@@ -1,0 +1,411 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { db, collection, onSnapshot } from '../firebase';
+import { ServiceRequest, ClientReport, BillingRecord, UserProfile } from '../types';
+import { Bell, Wrench, Calendar, MapPin, ChevronRight, Plus, AlertOctagon, Radio, CreditCard, ShieldAlert, MessageSquare } from 'lucide-react';
+
+interface ServiceNotificationBellProps {
+  onOpenRequestsTab: () => void;
+  onOpenServiceRequestModal: () => void;
+  onOpenMessages?: () => void;
+  onNavigateTab?: (tab: string) => void;
+  language: 'en' | 'ar';
+  currentUser?: UserProfile;
+}
+
+export interface EmployeeNotificationItem {
+  id: string;
+  category: 'request' | 'incident' | 'broadcast' | 'billing' | 'message';
+  title: string;
+  titleAr: string;
+  subtitle: string;
+  subtitleAr: string;
+  timestamp: string;
+  priority?: 'emergency' | 'urgent' | 'normal';
+  targetTab?: string;
+  isUnread?: boolean;
+}
+
+export default function ServiceNotificationBell({
+  onOpenRequestsTab,
+  onOpenServiceRequestModal,
+  onOpenMessages,
+  onNavigateTab,
+  language,
+  currentUser
+}: ServiceNotificationBellProps) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [activeCategory, setActiveCategory] = useState<'all' | 'request' | 'incident' | 'broadcast' | 'billing' | 'message'>('all');
+  
+  const [requests, setRequests] = useState<ServiceRequest[]>([]);
+  const [reports, setReports] = useState<ClientReport[]>([]);
+  const [broadcasts, setBroadcasts] = useState<any[]>([]);
+  const [billingAlerts, setBillingAlerts] = useState<BillingRecord[]>([]);
+  const [chatMessages, setChatMessages] = useState<any[]>([]);
+
+  const dropdownRef = useRef<HTMLDivElement>(null);
+
+  // Close dropdown on outside click
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+        setIsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  // Real-time listener across collections
+  useEffect(() => {
+    // 1. Service Requests
+    const unsubReq = onSnapshot(collection(db, 'service_requests'), (snapshot) => {
+      const list: ServiceRequest[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push({ id: docSnap.id, ...docSnap.data() } as ServiceRequest);
+      });
+      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      setRequests(list);
+    }, (err) => console.warn('service_requests notification error:', err));
+
+    // 2. Incident Reports
+    const unsubRep = onSnapshot(collection(db, 'client_reports'), (snapshot) => {
+      const list: ClientReport[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push({ id: docSnap.id, ...docSnap.data() } as ClientReport);
+      });
+      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      setReports(list);
+    }, (err) => console.warn('client_reports notification error:', err));
+
+    // 3. Broadcasts
+    const unsubBroad = onSnapshot(collection(db, 'broadcasts'), (snapshot) => {
+      const list: any[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push({ id: docSnap.id, ...docSnap.data() });
+      });
+      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      setBroadcasts(list);
+    }, (err) => console.warn('broadcasts notification error:', err));
+
+    // 4. Billing Records
+    const unsubBill = onSnapshot(collection(db, 'billing_records'), (snapshot) => {
+      const list: BillingRecord[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push({ id: docSnap.id, ...docSnap.data() } as BillingRecord);
+      });
+      setBillingAlerts(list);
+    }, (err) => console.warn('billing_records notification error:', err));
+
+    // 5. Chat Messages (Real-time team messages)
+    const unsubMsg = onSnapshot(collection(db, 'chat_messages'), (snapshot) => {
+      const list: any[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push({ id: docSnap.id, ...docSnap.data() });
+      });
+      list.sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+      setChatMessages(list);
+    }, (err) => console.warn('chat_messages notification error:', err));
+
+    return () => {
+      unsubReq();
+      unsubRep();
+      unsubBroad();
+      unsubBill();
+      unsubMsg();
+    };
+  }, []);
+
+  // Filter items
+  const pendingRequests = requests.filter(r => r.status === 'pending');
+  const openReports = reports.filter(r => r.status === 'open');
+  const overdueBills = billingAlerts.filter(b => (b.status as string) === 'overdue' || (b.status === 'unpaid' && b.amountDue > 5000));
+
+  // Compute unread messages
+  const lastReadChat = typeof window !== 'undefined' ? (localStorage.getItem('wingi_last_read_messages') || '') : '';
+  const currentUserId = currentUser?.id || currentUser?.email || '';
+  const relevantMessages = chatMessages.filter(m => {
+    // Exclude own messages
+    if (m.senderId === currentUserId || (currentUser?.email && m.senderId === currentUser.email)) return false;
+    // Direct message check
+    if (m.recipientId && m.recipientId !== currentUserId && m.recipientId !== currentUser?.email) return false;
+    return true;
+  });
+
+  const unreadMessages = relevantMessages.filter(m => {
+    if (!lastReadChat) return true;
+    return (m.timestamp || '') > lastReadChat;
+  });
+
+  const totalUrgentCount = pendingRequests.length + openReports.length + overdueBills.length + unreadMessages.length;
+
+  // Build combined notification items list
+  const combinedItems: EmployeeNotificationItem[] = [
+    // Unread and recent team messages
+    ...relevantMessages.slice(0, 10).map(m => ({
+      id: `msg_${m.id}`,
+      category: 'message' as const,
+      title: `${m.senderName || 'Team Member'}${m.channelId ? ` (#${m.channelId.replace('dm_', 'DM: ')})` : ''}`,
+      titleAr: `${m.senderName || 'عضو الفريق'}${m.channelId ? ` (#${m.channelId.replace('dm_', 'خاص: ')})` : ''}`,
+      subtitle: m.content || (m.mediaUrl ? 'Photo attachment' : 'New message'),
+      subtitleAr: m.content || (m.mediaUrl ? 'صورة مرفقة' : 'رسالة جديدة'),
+      timestamp: m.timestamp ? new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Recent',
+      priority: m.tag === 'urgent' ? ('emergency' as const) : ('normal' as const),
+      targetTab: 'messages',
+      isUnread: !lastReadChat || (m.timestamp || '') > lastReadChat
+    })),
+    ...pendingRequests.map(r => ({
+      id: `req_${r.id}`,
+      category: 'request' as const,
+      title: `${r.clientName} - ${r.serviceType}`,
+      titleAr: `${r.clientName} - ${r.serviceType}`,
+      subtitle: `Preferred: ${r.preferredDate} • Priority: ${r.priority}`,
+      subtitleAr: `الموعد المطلوب: ${r.preferredDate} • الأولوية: ${r.priority}`,
+      timestamp: r.createdAt || 'Recent',
+      priority: r.priority as any,
+      targetTab: 'route_schedule_ops'
+    })),
+    ...openReports.map(rep => ({
+      id: `rep_${rep.id}`,
+      category: 'incident' as const,
+      title: `Incident: ${rep.clientName}`,
+      titleAr: `بلاغ طوارئ: ${rep.clientName}`,
+      subtitle: `${(rep as any).category || (rep as any).issueType || 'Issue'} - ${((rep as any).details || rep.description || '').substring(0, 40)}...`,
+      subtitleAr: `${(rep as any).category || (rep as any).issueType || 'مشكلة'} - ${((rep as any).details || rep.description || '').substring(0, 40)}...`,
+      timestamp: rep.createdAt || 'Open',
+      priority: rep.severity === 'critical' ? ('emergency' as const) : ('urgent' as const),
+      targetTab: 'contracts'
+    })),
+    ...broadcasts.map(b => ({
+      id: `broad_${b.id}`,
+      category: 'broadcast' as const,
+      title: b.title || 'System Broadcast',
+      titleAr: b.titleAr || b.title || 'تنبيه نظام عام',
+      subtitle: b.message || 'Operational broadcast',
+      subtitleAr: b.messageAr || b.message || 'إعلان تشغيلي',
+      timestamp: b.timestamp || 'Active',
+      priority: 'normal' as const,
+      targetTab: 'it_manager'
+    })),
+    ...overdueBills.map(b => ({
+      id: `bill_${b.id}`,
+      category: 'billing' as const,
+      title: `Overdue Invoice #${(b as any).invoiceNumber || (b as any).invoiceNo || b.id.substring(0, 6)}`,
+      titleAr: `فاتورة متأخرة #${(b as any).invoiceNumber || (b as any).invoiceNo || b.id.substring(0, 6)}`,
+      subtitle: `AED ${b.amountDue} due from client`,
+      subtitleAr: `مبلغ ${b.amountDue} د.إ مستحق من العميل`,
+      timestamp: b.dueDate || 'Overdue',
+      priority: 'urgent' as const,
+      targetTab: 'accounting'
+    }))
+  ];
+
+  const filteredItems = combinedItems.filter(item => {
+    if (activeCategory === 'all') return true;
+    return item.category === activeCategory;
+  });
+
+  return (
+    <div className="relative inline-block" ref={dropdownRef}>
+      {/* Bell Button */}
+      <button
+        type="button"
+        onClick={() => setIsOpen(!isOpen)}
+        className={`relative p-2 rounded-xl transition cursor-pointer flex items-center justify-center border shadow-xs ${
+          isOpen
+            ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-300'
+            : totalUrgentCount > 0
+            ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-250 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+        }`}
+        title={language === 'ar' ? 'مركز التنبيهات والإشعارات الشامل' : 'Comprehensive Operations Notification Hub'}
+      >
+        <Bell className={`w-4 h-4 ${totalUrgentCount > 0 ? 'animate-bounce text-amber-600 dark:text-amber-400' : ''}`} />
+        
+        {totalUrgentCount > 0 && (
+          <span className="absolute -top-1.5 -right-1.5 bg-rose-600 text-white text-[9px] font-black font-mono w-4.5 h-4.5 rounded-full flex items-center justify-center border-2 border-white dark:border-slate-900 shadow-sm animate-pulse">
+            {totalUrgentCount > 9 ? '9+' : totalUrgentCount}
+          </span>
+        )}
+      </button>
+
+      {/* Floating Dropdown */}
+      {isOpen && (
+        <>
+          {/* Mobile Backdrop Overlay */}
+          <div
+            className="fixed inset-0 z-[140] bg-slate-950/40 backdrop-blur-[1px] sm:hidden"
+            onClick={() => setIsOpen(false)}
+          />
+
+          <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-16 sm:top-full mt-2 w-auto sm:w-96 max-w-[calc(100vw-1.5rem)] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl z-[150] overflow-hidden animate-fade-in text-left">
+            
+            {/* Header */}
+            <div className="bg-slate-900 dark:bg-slate-950 p-4 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="p-1.5 bg-amber-500 text-slate-950 rounded-xl font-bold">
+                  <Bell className="w-4 h-4" />
+                </div>
+                <div>
+                  <h4 className="text-xs font-black uppercase tracking-wider text-white">
+                    {language === 'ar' ? 'إشعارات العمليات المباشرة' : 'Operations Notification Hub'}
+                  </h4>
+                  <span className="text-[9.5px] font-mono text-amber-300 font-bold">
+                    {totalUrgentCount} {language === 'ar' ? 'تنبيهات طارئة تتطلب إجراء' : 'Urgent alerts requiring action'}
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsOpen(false);
+                  onOpenServiceRequestModal();
+                }}
+                className="p-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center gap-1 transition cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{language === 'ar' ? 'طلب' : 'New'}</span>
+              </button>
+            </div>
+
+            {/* Category Filter Pills */}
+            <div className="p-2 bg-slate-100 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex items-center gap-1 overflow-x-auto scrollbar-none">
+              {[
+                { id: 'all', labelEn: 'All Alerts', labelAr: 'الكل', count: combinedItems.length },
+                { id: 'message', labelEn: 'Messages', labelAr: 'الرسائل', count: unreadMessages.length },
+                { id: 'request', labelEn: 'Requests', labelAr: 'الطلبات', count: pendingRequests.length },
+                { id: 'incident', labelEn: 'Incidents', labelAr: 'البلاغات', count: openReports.length },
+                { id: 'billing', labelEn: 'Billing', labelAr: 'الفوترة', count: overdueBills.length },
+                { id: 'broadcast', labelEn: 'Broadcasts', labelAr: 'الإعلانات', count: broadcasts.length }
+              ].map(cat => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setActiveCategory(cat.id as any)}
+                  className={`px-2.5 py-1 rounded-xl text-[10px] font-bold whitespace-nowrap cursor-pointer transition flex items-center gap-1 ${
+                    activeCategory === cat.id
+                      ? 'bg-amber-500 text-slate-950 font-black shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span>{language === 'ar' ? cat.labelAr : cat.labelEn}</span>
+                  {cat.count > 0 && (
+                    <span className={`text-[8.5px] px-1.5 py-0.2 rounded-full font-mono ${
+                      activeCategory === cat.id ? 'bg-slate-950 text-white' : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}>
+                      {cat.count}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+
+            {/* List of Notification Items */}
+            <div className="max-h-[45vh] sm:max-h-84 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+              {filteredItems.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-400">
+                  {language === 'ar' ? 'لا يوجد إشعارات في هذا التصنيف' : 'No notifications in this category.'}
+                </div>
+              ) : (
+                filteredItems.map((item) => (
+                  <div
+                    key={item.id}
+                    onClick={() => {
+                      setIsOpen(false);
+                      if (item.category === 'message') {
+                        if (onOpenMessages) {
+                          onOpenMessages();
+                        } else if (onNavigateTab) {
+                          onNavigateTab('messages');
+                        }
+                      } else if (onNavigateTab && item.targetTab) {
+                        onNavigateTab(item.targetTab);
+                      } else {
+                        onOpenRequestsTab();
+                      }
+                    }}
+                    className={`p-3.5 transition hover:bg-slate-50 dark:hover:bg-slate-800/60 text-xs space-y-1.5 cursor-pointer ${
+                      item.priority === 'emergency' ? 'bg-rose-50/50 dark:bg-rose-950/20' :
+                      item.priority === 'urgent' ? 'bg-amber-50/40 dark:bg-amber-950/20' : 
+                      item.isUnread ? 'bg-indigo-50/40 dark:bg-indigo-950/20 font-semibold' : ''
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2 truncate max-w-[210px]">
+                        {item.category === 'message' && <MessageSquare className="w-3.5 h-3.5 text-indigo-600 shrink-0" />}
+                        {item.category === 'request' && <Wrench className="w-3.5 h-3.5 text-amber-600 shrink-0" />}
+                        {item.category === 'incident' && <AlertOctagon className="w-3.5 h-3.5 text-rose-600 shrink-0" />}
+                        {item.category === 'billing' && <CreditCard className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
+                        {item.category === 'broadcast' && <Radio className="w-3.5 h-3.5 text-indigo-600 shrink-0" />}
+                        
+                        <span className="font-extrabold text-slate-900 dark:text-white truncate">
+                          {language === 'ar' ? item.titleAr : item.title}
+                        </span>
+                      </div>
+
+                      <span className={`text-[8.5px] font-mono font-black uppercase px-2 py-0.5 rounded-full border ${
+                        item.priority === 'emergency'
+                          ? 'bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-950 dark:text-rose-300'
+                          : item.priority === 'urgent'
+                          ? 'bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950 dark:text-amber-300'
+                          : item.category === 'message'
+                          ? 'bg-indigo-100 text-indigo-800 border-indigo-250 dark:bg-indigo-950 dark:text-indigo-300'
+                          : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-400'
+                      }`}>
+                        {item.category === 'message' ? (language === 'ar' ? 'رسالة' : 'message') : item.category}
+                      </span>
+                    </div>
+
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300 font-medium truncate">
+                      {language === 'ar' ? item.subtitleAr : item.subtitle}
+                    </p>
+
+                    <div className="flex items-center justify-between text-[9.5px] font-mono text-slate-400">
+                      <span>{item.timestamp}</span>
+                      <span className="text-indigo-600 dark:text-indigo-400 font-bold flex items-center gap-0.5">
+                        <span>{language === 'ar' ? 'فتح' : 'View'}</span>
+                        <ChevronRight className="w-3 h-3" />
+                      </span>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Footer Link */}
+            <div className="p-3 bg-slate-50 dark:bg-slate-950 border-t border-slate-150 dark:border-slate-800 text-center">
+              {activeCategory === 'message' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsOpen(false);
+                    if (onOpenMessages) onOpenMessages();
+                    else if (onNavigateTab) onNavigateTab('messages');
+                  }}
+                  className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-1.5 shadow-xs"
+                >
+                  <MessageSquare className="w-4 h-4 text-white" />
+                  <span>{language === 'ar' ? 'فتح نافذة الرسائل' : 'Open Messages Window'}</span>
+                  <ChevronRight className="w-4 h-4 text-amber-300" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsOpen(false);
+                    onOpenRequestsTab();
+                  }}
+                  className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-1.5 shadow-xs"
+                >
+                  <span>{language === 'ar' ? 'فتح نافذة الجدولة والطلبات' : 'Open Route & Schedule Operations'}</span>
+                  <ChevronRight className="w-4 h-4 text-amber-300" />
+                </button>
+              )}
+            </div>
+
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

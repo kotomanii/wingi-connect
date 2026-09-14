@@ -1,0 +1,206 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Space Grotesk", sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+
+  --animate-laser-sweep: laser-sweep 2.2s ease-in-out infinite;
+  --animate-scale-up: scale-up 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+
+  @keyframes laser-sweep {
+    0%, 100% { top: 8%; opacity: 0.3; }
+    50% { top: 88%; opacity: 1; }
+  }
+  @keyframes scale-up {
+    from { transform: scale(0.95); opacity: 0; }
+    to { transform: scale(1); opacity: 1; }
+  }
+}
+
+@keyframes spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+.animate-spin {
+  animation: spin 1s linear infinite !important;
+}
+
+/* Continuous Infinite Client Logos Marquee Animation */
+@keyframes marquee-scroll-ltr {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-33.333333%, 0, 0);
+  }
+}
+
+@keyframes marquee-scroll-rtl {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(33.333333%, 0, 0);
+  }
+}
+
+.animate-marquee {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: marquee-scroll-ltr 38s linear infinite;
+}
+
+[dir="rtl"] .animate-marquee {
+  animation: marquee-scroll-rtl 38s linear infinite;
+}
+
+.animate-marquee:hover {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-marquee {
+    animation-duration: 90s;
+  }
+}
+
+@variant dark (&:where(.dark, .dark *));
+
+/* Custom modern scrollbar styles */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 5px;
+}
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* Print styles for client tutorial PDF */
+@media print {
+  body, html {
+    background: white !important;
+    color: #0f172a !important;
+  }
+  /* Hide non-printable app items */
+  header,
+  footer,
+  nav,
+  aside,
+  button,
+  input,
+  select,
+  .no-print,
+  #client-portal-tutorial-tab,
+  #client-portal-settings-tab {
+    display: none !important;
+  }
+  /* Format printing viewport */
+  .print-only {
+    display: block !important;
+  }
+  .print-container {
+    background: white !important;
+    color: #0f172a !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    width: 100% !important;
+  }
+  .print-card {
+    background: white !important;
+    color: #0f172a !important;
+    border: 1px solid #cbd5e1 !important;
+    box-shadow: none !important;
+    page-break-inside: avoid;
+    border-radius: 8px !important;
+    padding: 16px !important;
+    margin-bottom: 20px !important;
+  }
+  .print-image {
+    max-height: 200px !important;
+    object-contain: fit !important;
+    filter: none !important;
+  }
+  .print-heading {
+    color: #1e3a8a !important;
+    font-family: sans-serif !important;
+  }
+}
+
+/* Print optimization for official certificates & documents (Max 1-2 pages) */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 8mm;
+  }
+
+  body {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  #certificate-print-area,
+  #print-certificate-view,
+  #job-card-print-area,
+  #trip-jobcard-print-area,
+  #invoice-print-area {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: white !important;
+    color: #0f172a !important;
+    overflow: visible !important;
+    box-shadow: none !important;
+  }
+
+  .cert-block-avoid-break {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+
+  .cert-photo-card {
+    height: 120px !important;
+    max-height: 120px !important;
+  }
+}
+
+/* Mobile thermal & smooth scrolling optimization for employee phone app performance */
+@media (max-width: 768px) {
+  /* Disable heavy real-time GPU backdrop blurring on mobile devices to eliminate thermal throttling and frame drops */
+  .backdrop-blur,
+  .backdrop-blur-xs,
+  .backdrop-blur-sm,
+  .backdrop-blur-md,
+  .backdrop-blur-lg,
+  .backdrop-blur-xl,
+  .backdrop-blur-2xl,
+  .backdrop-blur-3xl {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+main, .overflow-y-auto, .overflow-x-auto, div[class*="overflow"] {
+  -webkit-overflow-scrolling: touch;
+}
+
+

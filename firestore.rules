@@ -1,0 +1,86 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /clients/{clientId} {
+      allow read, write: if true;
+      match /{allChildren=**} {
+        allow read, write: if true;
+      }
+    }
+    match /off_days/{offDayId} {
+      allow read, write: if true;
+    }
+    match /service_logs/{logId} {
+      allow read, write: if true;
+    }
+    match /billing_records/{recordId} {
+      allow read, write: if true;
+    }
+    match /consumables/{expenseId} {
+      allow read, write: if true;
+    }
+    match /job_inventory/{itemId} {
+      allow read, write: if true;
+    }
+    match /user_profiles/{profileId} {
+      allow read, write: if true;
+    }
+    match /pending_signups/{signupId} {
+      allow read, write: if true;
+    }
+    match /push_subscriptions/{subId} {
+      allow read, write: if true;
+    }
+    match /online_presence/{presenceId} {
+      allow read, write: if true;
+    }
+    match /whatsapp_logs/{logId} {
+      allow read, write: if true;
+    }
+    match /leads/{leadId} {
+      allow read, write: if true;
+    }
+    match /activities/{activityId} {
+      allow read, write: if true;
+    }
+    match /sales_settings/{settingId} {
+      allow read, write: if true;
+    }
+    match /sales_call_sessions/{sessionId} {
+      allow read, write: if true;
+    }
+    match /service_requests/{requestId} {
+      allow read, write: if true;
+    }
+    match /client_reports/{reportId} {
+      allow read, write: if true;
+    }
+    match /broadcasts/{broadcastId} {
+      allow read, write: if true;
+    }
+    match /client_feedback/{feedbackId} {
+      allow read, write: if true;
+    }
+    match /qr_scan_logs/{logId} {
+      allow read, write: if true;
+    }
+    match /it_activity_logs/{logId} {
+      allow read, write: if true;
+    }
+    match /portal_login_attempts/{attemptId} {
+      allow read, write: if true;
+    }
+    match /document_templates/{templateId} {
+      allow read, write: if true;
+    }
+    match /financial_allocations/{allocationId} {
+      allow read, write: if true;
+    }
+    match /chat_messages/{messageId} {
+      allow read, write: if true;
+    }
+    match /test/{testId} {
+      allow read, write: if true;
+    }
+  }
+}

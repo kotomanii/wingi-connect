@@ -1,0 +1,707 @@
+{
+  "entities": {
+    "client": {
+      "title": "Client",
+      "description": "Details of a cleaning service client.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The full name of the client."
+        },
+        "phone": {
+          "type": "string",
+          "description": "The contact phone number."
+        },
+        "location": {
+          "type": "string",
+          "description": "The cleaning service location/address."
+        },
+        "frequency": {
+          "type": "string",
+          "enum": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"],
+          "description": "Schedules frequency of cleaning visits per month."
+        },
+        "serviceType": {
+          "type": "string",
+          "enum": ["GTC", "GTC & MAINTENANCE", "GTC & DRAINAIGE MAINTENANCE", "DRAINAIGE MAINTENANCE", "MAINTENANCE"],
+          "description": "Type of cleaning service contract."
+        },
+        "duration": {
+          "type": "string",
+          "description": "Contract duration, e.g. 1 month, 3 months, 6 months, 12 months."
+        },
+        "startDate": {
+          "type": "string",
+          "format": "date",
+          "description": "Date when the cleaning contract starts, in YYYY-MM-DD."
+        },
+        "endDate": {
+          "type": "string",
+          "format": "date",
+          "description": "Date when the cleaning contract ends, in YYYY-MM-DD."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp when the client record was created."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "suspended", "expired", "completed"],
+          "description": "Current status of the client."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional notes regarding preferences, gate codes, pet info etc."
+        },
+        "pricePerClean": {
+          "type": "number",
+          "description": "The agreed price for each individual cleaning visit."
+        },
+        "mostRecentVisit": {
+          "type": "string",
+          "format": "date",
+          "description": "The custom historical or initial visit date."
+        },
+        "paymentTiming": {
+          "type": "string",
+          "enum": ["prepaid", "postpaid"],
+          "description": "Whether the client pays in advance (prepaid) or after the billing period (postpaid)."
+        },
+        "paymentType": {
+          "type": "string",
+          "enum": ["monthly", "every two months", "every three months", "every six months", "every year", "after each service"],
+          "description": "The recurring payment type or cycle."
+        },
+        "paymentDuePeriod": {
+          "type": "string",
+          "description": "The period of the month in which client must pay their monthly bill, e.g. '1-5', '5-10', '10-15', '15-20', '20-25', '25-31', or custom '1-10'."
+        },
+        "paymentDueDayStart": {
+          "type": "number",
+          "description": "Starting day of the monthly payment period window (1-31)."
+        },
+        "paymentDueDayEnd": {
+          "type": "number",
+          "description": "Ending maximum day of the monthly payment period window (1-31)."
+        },
+        "paymentNotes": {
+          "type": "string",
+          "description": "Owner executive notes regarding client payment habits and terms."
+        },
+        "technicianCost": {
+          "type": "number",
+          "description": "Technician cost in AED for profitability analysis."
+        },
+        "fuelCost": {
+          "type": "number",
+          "description": "Fuel cost in AED for profitability analysis."
+        },
+        "materialCost": {
+          "type": "number",
+          "description": "Materials cost in AED for profitability analysis."
+        },
+        "timeCost": {
+          "type": "number",
+          "description": "Time/overhead cost in AED for profitability analysis."
+        },
+        "profit": {
+          "type": "number",
+          "description": "Calculated net profit in AED."
+        }
+      },
+      "required": ["name", "phone", "location", "frequency", "serviceType", "startDate", "endDate"]
+    },
+    "off_day": {
+      "title": "Off Day",
+      "description": "Business holidays or off days where cleanings are suspended.",
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string",
+          "format": "date",
+          "description": "The specific date off in YYYY-MM-DD."
+        },
+        "reason": {
+          "type": "string",
+          "description": "The description/reason for the off day."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["date", "reason"]
+    },
+    "service_log": {
+      "title": "Service Log",
+      "description": "Log details of a specific service day (done, cancelled, rescheduled).",
+      "type": "object",
+      "properties": {
+        "clientId": {
+          "type": "string",
+          "description": "Associated client identifier."
+        },
+        "clientName": {
+          "type": "string",
+          "description": "Snapshot of client name."
+        },
+        "originalDate": {
+          "type": "string",
+          "format": "date",
+          "description": "The original date of the planned service in YYYY-MM-DD."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["done", "cancelled", "rescheduled"],
+          "description": "The logistic outcome of the service."
+        },
+        "rescheduledDate": {
+          "type": "string",
+          "format": "date",
+          "description": "If rescheduled, the adjusted destination date in YYYY-MM-DD."
+        },
+        "timeIn": {
+          "type": "string",
+          "description": "Arrival time snapshot, e.g. '09:00'."
+        },
+        "timeOut": {
+          "type": "string",
+          "description": "Departure time snapshot, e.g. '11:15'."
+        },
+        "beforePicture": {
+          "type": "string",
+          "description": "Base64 string or asset URI for proof of service before pictures."
+        },
+        "afterPicture": {
+          "type": "string",
+          "description": "Base64 string or asset URI for proof of service after pictures."
+        },
+        "beforeMedia": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Array of base64 strings or URIs for before pictures/videos."
+        },
+        "afterMedia": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Array of base64 strings or URIs for after pictures/videos."
+        },
+        "clientSignature": {
+          "type": "string",
+          "description": "Base64 signature of the client."
+        },
+        "clientSigneeName": {
+          "type": "string",
+          "description": "Name of the person who signed off."
+        },
+        "signedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO timestamp of when the client signed off."
+        },
+        "isSigned": {
+          "type": "boolean",
+          "description": "Flag to mark if the service log was signed."
+        },
+        "unsignedReasonCategory": {
+          "type": "string",
+          "description": "Category selected when service was unsigned."
+        },
+        "unsignedReasonDetails": {
+          "type": "string",
+          "description": "Optional details about why the service was unsigned."
+        },
+        "isOfflineQueued": {
+          "type": "boolean",
+          "description": "Indicates if the log was synced from an offline state."
+        },
+        "isSynthesized": {
+          "type": "boolean",
+          "description": "Indicates if the log is synthesized/mocked for forecasts."
+        },
+        "comments": {
+          "type": "string",
+          "description": "Operational remarks by staff."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["clientId", "originalDate", "status"]
+    },
+    "billing_record": {
+      "title": "Billing Record",
+      "description": "Billing details for a client, including due dates, payment status, and sums.",
+      "type": "object",
+      "properties": {
+        "clientId": {
+          "type": "string",
+          "description": "The client identifier."
+        },
+        "clientName": {
+          "type": "string",
+          "description": "Snapshot of client name."
+        },
+        "amountDue": {
+          "type": "number",
+          "description": "The invoiced amount in AED."
+        },
+        "amountPaid": {
+          "type": "number",
+          "description": "The amount actually paid in AED."
+        },
+        "dueDate": {
+          "type": "string",
+          "format": "date",
+          "description": "Date when the payment is due in YYYY-MM-DD."
+        },
+        "paidDate": {
+          "type": "string",
+          "format": "date",
+          "description": "Date when payment was made in YYYY-MM-DD."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["paid", "unpaid", "late"],
+          "description": "Collection status: paid, unpaid, or late."
+        },
+        "billingPeriod": {
+          "type": "string",
+          "description": "The billing month or cycle."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Operational billing notes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["clientId", "clientName", "amountDue", "dueDate", "status"]
+    },
+    "consumable_expense": {
+      "title": "Consumable Expense",
+      "description": "Log details of a product or consumable bought by a technician or accountant.",
+      "type": "object",
+      "properties": {
+        "productName": {
+          "type": "string",
+          "description": "The name or description of the product bought."
+        },
+        "quantity": {
+          "type": "number",
+          "description": "The quantity of items purchased."
+        },
+        "price": {
+          "type": "number",
+          "description": "Price per item in AED."
+        },
+        "totalAmount": {
+          "type": "number",
+          "description": "Total spent on this consumable purchase."
+        },
+        "vendor": {
+          "type": "string",
+          "description": "The supplier or vendor."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Cleaning Supplies", "PPE & Safety", "Equipment Maintenance", "Fuel", "Vehicle Care", "Office Supplies", "Others"],
+          "description": "The category of the purchased expense."
+        },
+        "purchaseDate": {
+          "type": "string",
+          "format": "date",
+          "description": "The purchase date in YYYY-MM-DD format (used to group by month)."
+        },
+        "invoiceFile": {
+          "type": "string",
+          "description": "Base64 data URL representing the attached invoice image or PDF."
+        },
+        "invoiceFileName": {
+          "type": "string",
+          "description": "The name of the invoice file."
+        },
+        "invoiceFileType": {
+          "type": "string",
+          "description": "The mime type of the invoice file."
+        },
+        "submittedBy": {
+          "type": "string",
+          "description": "The name of the user who submitted the purchase."
+        },
+        "submittedById": {
+          "type": "string",
+          "description": "The UID of the user who submitted the purchase."
+        },
+        "submittedByRole": {
+          "type": "string",
+          "description": "The role of the submitter."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Additional notes about the purchase."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The record creation timestamp."
+        }
+      },
+      "required": ["productName", "quantity", "price", "totalAmount", "category", "purchaseDate", "invoiceFile"]
+    },
+    "whatsapp_log": {
+      "title": "WhatsApp Log",
+      "description": "Log details of a WhatsApp communication message sent to a client.",
+      "type": "object",
+      "properties": {
+        "clientId": {
+          "type": "string",
+          "description": "The client identifier."
+        },
+        "clientName": {
+          "type": "string",
+          "description": "The name of the client."
+        },
+        "phone": {
+          "type": "string",
+          "description": "The phone number the message was sent to."
+        },
+        "templateType": {
+          "type": "string",
+          "enum": ["service_completed", "service_scheduled", "onboarding", "payment_reminder", "custom"],
+          "description": "The type of WhatsApp message template used."
+        },
+        "messageText": {
+          "type": "string",
+          "description": "The actual full message text."
+        },
+        "sentAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The timestamp when the message was sent."
+        },
+        "sentBy": {
+          "type": "string",
+          "description": "The username of who triggered/sent the message."
+        },
+         "status": {
+          "type": "string",
+          "enum": ["sent", "failed", "simulated"],
+          "description": "The delivery status."
+        }
+      },
+      "required": ["clientId", "clientName", "phone", "templateType", "messageText", "sentAt", "sentBy", "status"]
+    },
+    "lead": {
+      "title": "Sales Lead",
+      "description": "Details of a sales lead / potential customer.",
+      "type": "object",
+      "properties": {
+        "companyName": {
+          "type": "string",
+          "description": "The name of the restaurant or company."
+        },
+        "contactPerson": {
+          "type": "string",
+          "description": "Name of contact person."
+        },
+        "phone": {
+          "type": "string",
+          "description": "Phone number."
+        },
+        "location": {
+          "type": "string",
+          "description": "Location/Area, e.g. Al Ain, Dubai."
+        },
+        "numBranches": {
+          "type": "number",
+          "description": "Number of branches."
+        },
+        "estimatedValue": {
+          "type": "number",
+          "description": "Estimated monthly value in AED."
+        },
+        "source": {
+          "type": "string",
+          "description": "Lead source, e.g. Walk-in, Google, Referral."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["new", "contacted", "meeting_scheduled", "quotation_sent", "negotiation", "won", "lost"],
+          "description": "Pipeline status."
+        },
+        "lastContact": {
+          "type": "string",
+          "description": "Last contact details or date."
+        },
+        "nextAction": {
+          "type": "string",
+          "description": "Next action summary."
+        },
+        "salesPerson": {
+          "type": "string",
+          "description": "Name of the assigned salesperson."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Date created."
+        },
+        "notes": {
+          "type": "string",
+          "description": "General notes."
+        },
+        "lostReason": {
+          "type": "string",
+          "description": "Reason why the lead was lost."
+        },
+        "quotationDetails": {
+          "type": "object",
+          "properties": {
+            "branches": { "type": "number" },
+            "serviceFrequency": { "type": "string" },
+            "price": { "type": "number" },
+            "vat": { "type": "number" },
+            "terms": { "type": "string" },
+            "contractDuration": { "type": "string" },
+            "sentAt": { "type": "string" }
+          }
+        }
+      },
+      "required": ["companyName", "status", "estimatedValue"]
+    },
+    "activity": {
+      "title": "Lead Activity",
+      "description": "Log of interaction with a sales lead.",
+      "type": "object",
+      "properties": {
+        "leadId": {
+          "type": "string",
+          "description": "The associated lead ID."
+        },
+        "companyName": {
+          "type": "string",
+          "description": "Snapshot of company name."
+        },
+        "date": {
+          "type": "string",
+          "format": "date",
+          "description": "Interaction date."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["Call", "Visit", "WhatsApp", "Email", "Meeting"],
+          "description": "Type of interaction."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Summary notes."
+        },
+        "nextFollowUp": {
+          "type": "string",
+          "format": "date",
+          "description": "Optional next follow up date."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdBy": {
+          "type": "string"
+        }
+      },
+      "required": ["leadId", "date", "type", "notes"]
+    },
+    "sales_setting": {
+      "title": "Sales Settings",
+      "description": "Global sales settings for metrics.",
+      "type": "object",
+      "properties": {
+        "monthlyTarget": {
+          "type": "number"
+        },
+        "averageContractValue": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["monthlyTarget", "averageContractValue"]
+    },
+    "sales_call_session": {
+      "title": "Sales Call Session",
+      "description": "Recorded sales calls with transcripts, live copilot suggestions, and post-call deal win probability reports.",
+      "type": "object",
+      "properties": {
+        "companyName": { "type": "string" },
+        "contactPerson": { "type": "string" },
+        "phone": { "type": "string" },
+        "salesperson": { "type": "string" },
+        "date": { "type": "string", "format": "date-time" },
+        "durationSeconds": { "type": "number" },
+        "winProbability": { "type": "number" },
+        "probabilityTier": { "type": "string" },
+        "executiveSummary": { "type": "string" }
+      },
+      "required": ["companyName", "date", "winProbability"]
+    },
+    "service_request": {
+      "title": "Service Request",
+      "description": "Client requested extra services or rescheduling requests.",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string" },
+        "clientName": { "type": "string" },
+        "requestType": { "type": "string" },
+        "status": { "type": "string" },
+        "details": { "type": "string" }
+      }
+    },
+    "client_report": {
+      "title": "Client Report",
+      "description": "Service execution or inspection reports generated for clients.",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string" },
+        "clientName": { "type": "string" },
+        "reportType": { "type": "string" }
+      }
+    },
+    "broadcast": {
+      "title": "Broadcast",
+      "description": "Announcements sent to all or selected clients.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "client_feedback": {
+      "title": "Client Feedback",
+      "description": "Ratings and feedback provided by clients.",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string" },
+        "rating": { "type": "number" },
+        "comment": { "type": "string" }
+      }
+    },
+    "financial_allocation": {
+      "title": "Financial Allocation",
+      "description": "Allocation of specific client income to company operational expense and utility bills.",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "description": "Associated client identifier." },
+        "clientName": { "type": "string", "description": "Client business or individual name." },
+        "clientCode": { "type": "string", "description": "Client numerical or alphanumeric code." },
+        "category": { "type": "string", "description": "Expense category (e.g. wifi_telecom, fleet_fuel, utilities)." },
+        "targetPurpose": { "type": "string", "description": "The specific designated bill or purpose." },
+        "allocatedAmount": { "type": "number", "description": "Amount allocated in AED." },
+        "actualExpenseAmount": { "type": "number", "description": "Actual bill paid amount in AED." },
+        "billingMonth": { "type": "string", "description": "Month of allocation cycle." },
+        "status": { "type": "string", "enum": ["planned", "paid", "pending", "over_budget"] },
+        "dueDate": { "type": "string" },
+        "paidDate": { "type": "string" },
+        "receiptNumber": { "type": "string" },
+        "notes": { "type": "string" },
+        "assignedBy": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["clientId", "clientName", "targetPurpose", "allocatedAmount"]
+    },
+    "chat_message": {
+      "type": "object",
+      "properties": {
+        "channelId": { "type": "string", "description": "Channel ID or direct message channel" },
+        "senderId": { "type": "string", "description": "Sender UserProfile ID" },
+        "senderName": { "type": "string", "description": "Sender display name" },
+        "senderRole": { "type": "string", "description": "Sender user role" },
+        "senderAvatarColor": { "type": "string" },
+        "content": { "type": "string", "description": "Chat message text content" },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "mediaUrl": { "type": "string" },
+        "mediaName": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["image", "file"] },
+        "tag": { "type": "string", "enum": ["urgent", "completed", "info", "en_route"] },
+        "recipientId": { "type": "string" },
+        "recipientName": { "type": "string" }
+      },
+      "required": ["channelId", "senderId", "senderName", "content", "timestamp"]
+    }
+  },
+  "firestore": {
+    "/clients/{clientId}": {
+      "schema": "client",
+      "description": "Root collection storing of client information."
+    },
+    "/off_days/{offDayId}": {
+      "schema": "off_day",
+      "description": "Dates of business closure or company off days."
+    },
+    "/service_logs/{logId}": {
+      "schema": "service_log",
+      "description": "Log records of actual done, cancelled, or rescheduled cleanings."
+    },
+    "/billing_records/{recordId}": {
+      "schema": "billing_record",
+      "description": "Financial and invoicing ledger for cleaning contracts."
+    },
+    "/consumables/{expenseId}": {
+      "schema": "consumable_expense",
+      "description": "Invoice and details of consumable purchases by technicians or accountants."
+    },
+    "/whatsapp_logs/{logId}": {
+      "schema": "whatsapp_log",
+      "description": "Historical logs of all composed/transmitted client WhatsApp communications."
+    },
+    "/leads/{leadId}": {
+      "schema": "lead",
+      "description": "Details of sales leads and potential restaurant/café clients."
+    },
+    "/activities/{activityId}": {
+      "schema": "activity",
+      "description": "Log of phone calls, visits, meetings and WhatsApp interactions with prospects."
+    },
+    "/sales_settings/{settingId}": {
+      "schema": "sales_setting",
+      "description": "Shared sales metrics targets and calculator settings."
+    },
+    "/sales_call_sessions/{sessionId}": {
+      "schema": "sales_call_session",
+      "description": "AI sales call recording logs and win deal probability intelligence."
+    },
+    "/service_requests/{requestId}": {
+      "schema": "service_request",
+      "description": "Client requested extra services or rescheduling requests."
+    },
+    "/client_reports/{reportId}": {
+      "schema": "client_report",
+      "description": "Inspection and service execution reports."
+    },
+    "/broadcasts/{broadcastId}": {
+      "schema": "broadcast",
+      "description": "Company wide announcements for client portal."
+    },
+    "/client_feedback/{feedbackId}": {
+      "schema": "client_feedback",
+      "description": "Client service ratings and feedback."
+    },
+    "/financial_allocations/{allocationId}": {
+      "schema": "financial_allocation",
+      "description": "Allocated utility, fuel, equipment and corporate expenses mapped to specific clients."
+    },
+    "/chat_messages/{messageId}": {
+      "schema": "chat_message",
+      "description": "Real-time employee team communication channels and direct messages."
+    }
+  }
+}

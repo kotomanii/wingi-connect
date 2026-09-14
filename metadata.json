@@ -1,0 +1,6 @@
+{
+  "name": "Wingi Connect",
+  "description": "An administrative corporate management, client relationship scheduling, and operational support system. Track client accounts, dispatch facilities cleaning staff, log service reports, and monitor accounting ledger.",
+  "requestFramePermissions": ["camera", "geolocation", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

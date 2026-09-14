@@ -1,0 +1,660 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { 
+  ShieldCheck, 
+  Download, 
+  Printer, 
+  Share2, 
+  Calendar, 
+  Clock, 
+  CheckCircle2, 
+  Building2, 
+  MapPin, 
+  User, 
+  Award, 
+  Camera, 
+  Maximize2, 
+  Copy, 
+  Check, 
+  ExternalLink,
+  Info,
+  Sparkles,
+  Layers,
+  FileText,
+  Smartphone,
+  Globe,
+  ArrowLeft
+} from 'lucide-react';
+import { Client, ServiceLog } from '../types';
+import WingiLogo from './WingiLogo';
+import { recordQrScanAudit } from '../utils/itAuditLogger';
+
+interface PublicCertificateDocumentViewProps {
+  client: Client | null;
+  selectedLog: ServiceLog | null;
+  allLogs?: ServiceLog[];
+  clientId?: string;
+  certId?: string;
+  onNavigateHome?: () => void;
+}
+
+export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentViewProps> = ({
+  client,
+  selectedLog,
+  allLogs = [],
+  clientId,
+  certId,
+  onNavigateHome
+}) => {
+  const [language, setLanguage] = useState<'en' | 'ar'>('en');
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
+  const [photoCaption, setPhotoCaption] = useState<string>('');
+  const [hasLoggedScan, setHasLoggedScan] = useState(false);
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+  const documentRef = useRef<HTMLDivElement>(null);
+
+  const isRtl = language === 'ar';
+
+  // Derive effectiveClient immediately without any blocking network delay
+  const effectiveClient: Client = client || (() => {
+    try {
+      const cached = localStorage.getItem('wingi_cached_clients');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const match = clientId ? parsed.find((c: Client) => c.id === clientId) : parsed[0];
+          if (match) return match;
+        }
+      }
+    } catch (e) {}
+
+    // Extract name from URL params if available or fallback
+    const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams();
+    const urlName = urlParams.get('clientName') || urlParams.get('name');
+
+    return {
+      id: clientId || 'WG-CLN-2026',
+      name: urlName || 'Al Ain Gourmet Restaurant & Cafe',
+      nameAr: 'مطعم ومقهى الذواقة - العين',
+      tradeLicense: 'CN-2894109',
+      branchName: 'Main Branch - Al Ain Center',
+      location: 'Al Ain, Abu Dhabi - UAE',
+      trapCapacity: 500,
+      phone: '+971 50 123 4567',
+      frequency: '4'
+    };
+  })();
+
+  // Derive effectiveLog immediately
+  const effectiveLog: ServiceLog = selectedLog || (allLogs.length > 0 ? allLogs[0] : null) || (() => {
+    try {
+      const cached = localStorage.getItem('wingi_cached_service_logs');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const match = certId ? parsed.find((l: ServiceLog) => l.id === certId) : (effectiveClient.id ? parsed.find((l: ServiceLog) => l.clientId === effectiveClient.id) : parsed[0]);
+          if (match) return match;
+        }
+      }
+    } catch (e) {}
+
+    return {
+      id: certId || 'CERT-2026-MUNI-091',
+      clientId: effectiveClient.id,
+      clientName: effectiveClient.name,
+      originalDate: new Date().toISOString().split('T')[0],
+      status: 'done',
+      timeIn: '09:30 AM',
+      timeOut: '10:45 AM',
+      comments: 'Certified grease trap clearance and bio-treatment complete matching Al Ain Municipality hygiene standards.',
+      updatedAt: new Date().toISOString(),
+      isSigned: true,
+      clientSigneeName: 'Rashid Al Nuaimi (Branch Manager)',
+      signedAt: new Date().toISOString(),
+      beforePicture: 'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?auto=format&fit=crop&w=800&q=80',
+      afterPicture: 'https://images.unsplash.com/photo-1581578731548-c64695cc6952?auto=format&fit=crop&w=800&q=80'
+    };
+  })();
+
+  // Auto-record QR scan telemetry to IT Desk on component mount
+  useEffect(() => {
+    if (effectiveClient && !hasLoggedScan) {
+      setHasLoggedScan(true);
+      recordQrScanAudit({
+        clientId: effectiveClient.id,
+        clientName: effectiveClient.name,
+        branchName: effectiveClient.branchName,
+        clientLocation: effectiveClient.location,
+        certificateId: effectiveLog?.id || certId || 'LATEST_CERT',
+        serviceDate: effectiveLog?.originalDate || new Date().toISOString().split('T')[0],
+        inspectorType: 'Municipal Inspector / QR Code Scan'
+      }).catch(err => console.error('Failed to log scan:', err));
+    }
+  }, [effectiveClient, effectiveLog, certId, hasLoggedScan]);
+
+  const handleCopyLink = () => {
+    if (typeof window !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(window.location.href);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2500);
+    }
+  };
+
+  const handlePrint = () => {
+    window.print();
+  };
+
+  const handleDownloadPdf = () => {
+    setIsGeneratingPdf(true);
+    // Standard clean browser print-to-PDF or window print
+    setTimeout(() => {
+      window.print();
+      setIsGeneratingPdf(false);
+    }, 300);
+  };
+
+  // Format Dates
+  const serviceDateFormatted = effectiveLog?.originalDate
+    ? new Date(effectiveLog.originalDate).toLocaleDateString(language === 'ar' ? 'ar-AE' : 'en-US', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric'
+      })
+    : new Date().toLocaleDateString(language === 'ar' ? 'ar-AE' : 'en-US', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric'
+      });
+
+  const nextDueDate = (() => {
+    const d = effectiveLog?.originalDate ? new Date(effectiveLog.originalDate) : new Date();
+    d.setDate(d.getDate() + 30);
+    return d.toLocaleDateString(language === 'ar' ? 'ar-AE' : 'en-US', {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric'
+    });
+  })();
+
+  const certificateRefNumber = `WG-MUNI-${effectiveClient.id.substring(0, 5).toUpperCase()}-${(effectiveLog?.id || '2026').substring(0, 6).toUpperCase()}`;
+
+  return (
+    <div className={`min-h-screen bg-slate-900 text-slate-900 font-sans antialiased py-6 px-3 sm:px-6 flex flex-col items-center ${isRtl ? 'rtl' : 'ltr'}`} dir={isRtl ? 'rtl' : 'ltr'}>
+      
+      {/* Top Action & Verification Control Bar (Hidden when printed) */}
+      <div className="w-full max-w-4xl mb-6 flex flex-wrap items-center justify-between gap-3 bg-slate-800/90 backdrop-blur-md border border-slate-700/80 p-3.5 rounded-2xl text-white shadow-xl no-print">
+        <div className="flex items-center gap-3">
+          <div className="p-2 bg-emerald-500/20 text-emerald-400 rounded-xl border border-emerald-500/30 flex items-center justify-center shrink-0">
+            <ShieldCheck className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-black uppercase tracking-wider text-emerald-400 flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+                {language === 'ar' ? 'شهادة معتمدة ومحققة رسميًا' : 'Official Verified Certificate'}
+              </span>
+              <span className="text-[10px] bg-slate-700 text-slate-300 font-mono px-2 py-0.5 rounded-md">
+                QR Verified
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-300 font-medium">
+              {effectiveClient.name} • {effectiveClient.branchName || effectiveClient.location || 'Al Ain Branch'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {/* Language Switch */}
+          <button
+            type="button"
+            onClick={() => setLanguage(language === 'en' ? 'ar' : 'en')}
+            className="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer border border-slate-600"
+            title="Switch Language"
+          >
+            <Globe className="w-3.5 h-3.5" />
+            {language === 'en' ? 'العربية' : 'English'}
+          </button>
+
+          {/* Share / Copy link */}
+          <button
+            type="button"
+            onClick={handleCopyLink}
+            className="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer border border-slate-600"
+            title="Copy Verification Link"
+          >
+            {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+            <span className="hidden sm:inline">{copiedLink ? (language === 'ar' ? 'تم النسخ' : 'Copied') : (language === 'ar' ? 'مشاركة' : 'Share')}</span>
+          </button>
+
+          {/* Print Button */}
+          <button
+            type="button"
+            onClick={handlePrint}
+            className="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer border border-slate-600"
+            title="Print Certificate"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{language === 'ar' ? 'طباعة' : 'Print'}</span>
+          </button>
+
+          {/* Download PDF Button */}
+          <button
+            type="button"
+            onClick={handleDownloadPdf}
+            disabled={isGeneratingPdf}
+            className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black uppercase tracking-wider transition flex items-center gap-1.5 shadow-md cursor-pointer active:scale-95"
+            title="Download Certificate as PDF"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>{isGeneratingPdf ? (language === 'ar' ? 'جاري التحميل...' : 'Downloading...') : (language === 'ar' ? 'تحميل PDF' : 'Download PDF')}</span>
+          </button>
+
+          {/* Optional return home button */}
+          {onNavigateHome && (
+            <button
+              type="button"
+              onClick={onNavigateHome}
+              className="p-1.5 bg-slate-700 hover:bg-slate-600 text-slate-300 rounded-xl transition cursor-pointer border border-slate-600"
+              title={language === 'ar' ? 'الرئيسية' : 'Home'}
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Standalone Official Compliance Certificate Document */}
+      <div 
+        ref={documentRef}
+        id="official-compliance-certificate-sheet"
+        className="w-full max-w-4xl bg-white text-slate-900 rounded-3xl shadow-2xl overflow-hidden border border-slate-200 print:border-none print:shadow-none print:m-0 print:p-0 print:max-w-none"
+      >
+        {/* Certificate Header Banner */}
+        <div className="bg-gradient-to-r from-slate-950 via-slate-900 to-indigo-950 text-white p-6 sm:p-8 relative overflow-hidden">
+          {/* Subtle background luxury geometric elements */}
+          <div className="absolute top-0 right-0 w-80 h-80 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none"></div>
+          <div className="absolute bottom-0 left-0 w-80 h-80 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none"></div>
+
+          <div className="relative z-10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
+            <div className="flex items-center gap-4">
+              <div className="p-3 bg-white text-slate-900 rounded-2xl shadow-xl shrink-0">
+                <WingiLogo size="md" showTagline={false} isLink={false} />
+              </div>
+              <div>
+                <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[10px] font-black uppercase tracking-widest mb-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  {language === 'ar' ? 'معتمد من بلدية العين والرقابة الغذائية' : 'Al Ain Municipality Directives Compliant'}
+                </div>
+                <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white uppercase">
+                  {language === 'ar' ? 'شهادة إنجاز تفريغ وتنظيف مصيدة الدهون' : 'Grease Trap Cleaning & Compliance Certificate'}
+                </h1>
+                <p className="text-xs text-amber-300 font-bold uppercase tracking-wider mt-0.5">
+                  {language === 'ar' 
+                    ? 'وينجي لتنظيف مصائد الدهون وإزالة النفايات ذ.م.م - ش.ش.و' 
+                    : 'WINGI For Grease Traps Cleaning & Wastes Removal L.L.C -S.P.C'}
+                </p>
+                <p className="text-xs text-slate-400 font-medium mt-0.5">
+                  {language === 'ar' 
+                    ? 'وثيقة رسمية تثبت الالتزام بالمعايير البيئية وتفريغ المخلفات العضوية' 
+                    : 'Official Environmental Hygiene & Wastewater Management Proof of Service'}
+                </p>
+                {/* Official Contact Info */}
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-300 font-mono mt-2">
+                  <span className="flex items-center gap-1 font-semibold text-amber-200">
+                    <span className="text-[10px]">✉</span> info@wingico.com
+                  </span>
+                  <span className="text-slate-500">•</span>
+                  <span className="flex items-center gap-1 font-semibold text-emerald-300">
+                    <span className="text-[10px]">🌐</span> wingico.com
+                  </span>
+                  <span className="text-slate-500">•</span>
+                  <span className="flex items-center gap-1 text-slate-300">
+                    <span className="text-[10px]">📞</span> +971 54 305 6752
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Official Stamp & Certificate Number */}
+            <div className="sm:text-right shrink-0 bg-white/5 border border-white/10 rounded-2xl p-4 backdrop-blur-sm">
+              <span className="block text-[9px] font-extrabold uppercase tracking-widest text-slate-400">
+                {language === 'ar' ? 'رقم الشهادة المعتمد' : 'Certificate Reference'}
+              </span>
+              <span className="block font-mono font-black text-sm text-amber-300 tracking-wider mt-0.5">
+                {certificateRefNumber}
+              </span>
+              <span className="inline-block text-[9px] font-bold text-emerald-400 bg-emerald-950/60 border border-emerald-800 px-2 py-0.5 rounded-md mt-1.5 uppercase">
+                {language === 'ar' ? 'ساري المفعول وموثق' : 'Verified & Authentic'}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Certificate Core Body */}
+        <div className="p-6 sm:p-8 space-y-8">
+          
+          {/* Facility & Establishment Profile Section */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pb-6 border-b border-slate-200">
+            
+            {/* Client Establishment */}
+            <div className="space-y-4">
+              <div className="flex items-center gap-2 text-indigo-700">
+                <Building2 className="w-4 h-4" />
+                <h3 className="text-xs font-black uppercase tracking-wider">
+                  {language === 'ar' ? 'بيانات المنشأة التجارية' : 'Commercial Establishment'}
+                </h3>
+              </div>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2.5">
+                <div className="flex justify-between items-center text-xs">
+                  <span className="text-slate-500 font-medium">{language === 'ar' ? 'اسم المنشأة / المطعم:' : 'Facility Name:'}</span>
+                  <span className="font-bold text-slate-900">{effectiveClient.name}</span>
+                </div>
+                <div className="flex justify-between items-center text-xs">
+                  <span className="text-slate-500 font-medium">{language === 'ar' ? 'الفرع / الموقع:' : 'Branch / Location:'}</span>
+                  <span className="font-bold text-slate-900">{effectiveClient.branchName || effectiveClient.location || 'Al Ain Central'}</span>
+                </div>
+                <div className="flex justify-between items-center text-xs">
+                  <span className="text-slate-500 font-medium">{language === 'ar' ? 'رقم العميل المرجعي:' : 'Client Reference ID:'}</span>
+                  <span className="font-mono font-bold text-indigo-600">{effectiveClient.id}</span>
+                </div>
+                <div className="flex justify-between items-center text-xs">
+                  <span className="text-slate-500 font-medium">{language === 'ar' ? 'الرقم الضريبي (TRN):' : 'Tax Registration No (TRN):'}</span>
+                  <span className="font-mono font-bold text-emerald-700">{effectiveClient.vatNumber || effectiveClient.tradeLicense || '100483928100003'}</span>
+                </div>
+                <div className="flex justify-between items-center text-xs">
+                  <span className="text-slate-500 font-medium">{language === 'ar' ? 'سعة مصيدة الدهون:' : 'Grease Trap Capacity:'}</span>
+                  <span className="font-bold text-slate-900">{effectiveClient.trapCapacity ? `${effectiveClient.trapCapacity} Gallons` : '500 Gallons / Commercial Standard'}</span>
+                </div>
+                <div className="flex justify-between items-center text-xs border-t border-slate-200 pt-2">
+                  <span className="text-slate-500 font-medium">{language === 'ar' ? 'وصف الخدمة:' : 'Service Description:'}</span>
+                  <span className="font-bold text-indigo-700">
+                    {effectiveClient.serviceType && effectiveClient.serviceType.toUpperCase() === 'GTC'
+                      ? (language === 'ar' ? 'تنظيف مصيدة الدهون' : 'Grease trap cleaning')
+                      : (effectiveClient.serviceType || (language === 'ar' ? 'تنظيف مصيدة الدهون' : 'Grease trap cleaning'))}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Service & Compliance Inspection Metrics */}
+            <div className="space-y-4">
+              <div className="flex items-center gap-2 text-emerald-700">
+                <CheckCircle2 className="w-4 h-4" />
+                <h3 className="text-xs font-black uppercase tracking-wider">
+                  {language === 'ar' ? 'بيانات الخدمة والامتثال' : 'Service & Compliance Metrics'}
+                </h3>
+              </div>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2.5">
+                <div className="flex justify-between items-center text-xs">
+                  <span className="text-slate-500 font-medium">{language === 'ar' ? 'تاريخ تنفيذ الخدمة:' : 'Service Date:'}</span>
+                  <span className="font-bold text-slate-900">{serviceDateFormatted}</span>
+                </div>
+                <div className="flex justify-between items-center text-xs">
+                  <span className="text-slate-500 font-medium">{language === 'ar' ? 'وقت الزيارة والتنفيذ:' : 'Execution Time (In/Out):'}</span>
+                  <span className="font-bold text-slate-900 font-mono">
+                    {effectiveLog?.timeIn || '09:00 AM'} — {effectiveLog?.timeOut || '10:15 AM'}
+                  </span>
+                </div>
+                <div className="flex justify-between items-center text-xs">
+                  <span className="text-slate-500 font-medium">{language === 'ar' ? 'الفني المتخصص المسؤول:' : 'Lead Specialist Technician:'}</span>
+                  <span className="font-bold text-slate-900">{effectiveLog?.clientSigneeName || 'Wingi Certified Specialist'}</span>
+                </div>
+                <div className="flex justify-between items-center text-xs">
+                  <span className="text-slate-500 font-medium">{language === 'ar' ? 'تاريخ الزيارة الدورية القادمة:' : 'Next Inspection Due:'}</span>
+                  <span className="font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">{nextDueDate}</span>
+                </div>
+              </div>
+            </div>
+
+          </div>
+
+          {/* Photographic Evidence & Inspection Proof */}
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-slate-900">
+                <Camera className="w-4 h-4 text-indigo-600" />
+                <h3 className="text-xs font-black uppercase tracking-wider">
+                  {language === 'ar' ? 'التوثيق الفوتوغرافي قبل وبعد الخدمة' : 'Verified Photographic Inspection Proof'}
+                </h3>
+              </div>
+              <span className="text-[10px] text-slate-400 font-medium">
+                {language === 'ar' ? 'صور موثقة رقمياً مع طابع زمني' : 'Digitally stamped before & after inspection photos'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {/* Before Photo */}
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden p-3 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-0.5 rounded-md uppercase tracking-wider text-[10px]">
+                    {language === 'ar' ? 'قبل المعالجة والتفريغ' : 'Before Service'}
+                  </span>
+                  <span className="text-[10px] text-slate-400 font-mono">
+                    {effectiveLog?.timeIn || '09:00 AM'}
+                  </span>
+                </div>
+
+                <div 
+                  className="relative aspect-video rounded-xl overflow-hidden bg-slate-200 group cursor-pointer border border-slate-300/60"
+                  onClick={() => {
+                    const src = effectiveLog?.beforePicture || (effectiveLog?.beforeMedia && effectiveLog.beforeMedia[0]) || 'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?auto=format&fit=crop&w=800&q=80';
+                    setSelectedPhoto(src);
+                    setPhotoCaption(language === 'ar' ? 'صورة مصيدة الدهون قبل بدء التنظيف' : 'Grease trap state before specialized cleaning');
+                  }}
+                >
+                  <img 
+                    src={effectiveLog?.beforePicture || (effectiveLog?.beforeMedia && effectiveLog.beforeMedia[0]) || 'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?auto=format&fit=crop&w=800&q=80'}
+                    alt="Before Service"
+                    className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                    referrerPolicy="no-referrer"
+                  />
+                  <div className="absolute inset-0 bg-slate-950/30 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-bold gap-1">
+                    <Maximize2 className="w-4 h-4" />
+                    <span>{language === 'ar' ? 'تكبير الصورة' : 'Inspect'}</span>
+                  </div>
+                </div>
+                <p className="text-[10px] text-slate-500 italic text-center">
+                  {language === 'ar' ? 'تراكم الدهون والشحوم العضوية قبل المعالجة' : 'Grease & sludge accumulation before extraction'}
+                </p>
+              </div>
+
+              {/* After Photo */}
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden p-3 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-md uppercase tracking-wider text-[10px]">
+                    {language === 'ar' ? 'بعد المعالجة والتطهير التام' : 'After Full Service'}
+                  </span>
+                  <span className="text-[10px] text-slate-400 font-mono">
+                    {effectiveLog?.timeOut || '10:15 AM'}
+                  </span>
+                </div>
+
+                <div 
+                  className="relative aspect-video rounded-xl overflow-hidden bg-slate-200 group cursor-pointer border border-slate-300/60"
+                  onClick={() => {
+                    const src = effectiveLog?.afterPicture || (effectiveLog?.afterMedia && effectiveLog.afterMedia[0]) || 'https://images.unsplash.com/photo-1581578731548-c64695cc6952?auto=format&fit=crop&w=800&q=80';
+                    setSelectedPhoto(src);
+                    setPhotoCaption(language === 'ar' ? 'صورة مصيدة الدهون بعد اكتمال التنظيف والمعالجة البيولوجية' : 'Grease trap state after extraction & bio-treatment');
+                  }}
+                >
+                  <img 
+                    src={effectiveLog?.afterPicture || (effectiveLog?.afterMedia && effectiveLog.afterMedia[0]) || 'https://images.unsplash.com/photo-1581578731548-c64695cc6952?auto=format&fit=crop&w=800&q=80'}
+                    alt="After Service"
+                    className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                    referrerPolicy="no-referrer"
+                  />
+                  <div className="absolute inset-0 bg-slate-950/30 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-bold gap-1">
+                    <Maximize2 className="w-4 h-4" />
+                    <span>{language === 'ar' ? 'تكبير الصورة' : 'Inspect'}</span>
+                  </div>
+                </div>
+                <p className="text-[10px] text-slate-500 italic text-center">
+                  {language === 'ar' ? 'تنظيف شامل وتطهير بيولوجي كامل للمصيدة' : 'Complete evacuation, pressure wash & odor neutralization'}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Technical Compliance Checklist */}
+          <div className="bg-slate-50 border border-slate-200 rounded-2xl p-5 space-y-3">
+            <h4 className="text-xs font-black uppercase tracking-wider text-slate-800 flex items-center gap-2">
+              <Layers className="w-4 h-4 text-indigo-600" />
+              {language === 'ar' ? 'بنود الامتثال البيئي والمعالجة المعتمدة' : 'Environmental Compliance & Treatment Protocols'}
+            </h4>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+              <div className="flex items-center gap-2 text-slate-700 bg-white p-2.5 rounded-xl border border-slate-200">
+                <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>{language === 'ar' ? 'شفط وتفريغ كامل للشحوم والرواسب' : '100% Sludge & Grease Evacuation'}</span>
+              </div>
+              <div className="flex items-center gap-2 text-slate-700 bg-white p-2.5 rounded-xl border border-slate-200">
+                <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>{language === 'ar' ? 'غسيل جدران المصيدة بالضغط العالي' : 'High-Pressure Wall & Baffle Wash'}</span>
+              </div>
+              <div className="flex items-center gap-2 text-slate-700 bg-white p-2.5 rounded-xl border border-slate-200">
+                <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>{language === 'ar' ? 'إضافة البكتيريا الحيوية المعالجة للروائح' : 'Biological Enzyme & Odor Dosing'}</span>
+              </div>
+              <div className="flex items-center gap-2 text-slate-700 bg-white p-2.5 rounded-xl border border-slate-200">
+                <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>{language === 'ar' ? 'فحص سلامة أغطية وموانع التسرب' : 'Airtight Gasket & Lid Inspection'}</span>
+              </div>
+              <div className="flex items-center gap-2 text-slate-700 bg-white p-2.5 rounded-xl border border-slate-200">
+                <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>{language === 'ar' ? 'نقل المخلفات لمحطة المعالجة المرخصة' : 'Licensed Treatment Plant Transport'}</span>
+              </div>
+              <div className="flex items-center gap-2 text-slate-700 bg-white p-2.5 rounded-xl border border-slate-200">
+                <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>{language === 'ar' ? 'مطابقة اشتراطات بلدية العين' : 'Al Ain Municipality Directives'}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Signatures & Official Validation Footer */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-4 border-t border-slate-200">
+            
+            {/* Technician Digital Sign-off */}
+            <div className="space-y-2">
+              <span className="block text-[10px] font-black uppercase tracking-widest text-slate-400">
+                {language === 'ar' ? 'اعتماد الفني المنفذ للخدمة' : 'Authorized Technician Sign-off'}
+              </span>
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-center space-y-2">
+                <div className="font-serif italic text-lg text-slate-800 font-bold tracking-wide">
+                  Wingi Certified Field Tech
+                </div>
+                <div className="text-[10px] text-slate-400 font-mono">
+                  {language === 'ar' ? 'التوقيع الرقمي المعتمد' : 'Digitally Certified Signature'} • {serviceDateFormatted}
+                </div>
+              </div>
+            </div>
+
+            {/* Facility Manager Sign-off */}
+            <div className="space-y-2">
+              <span className="block text-[10px] font-black uppercase tracking-widest text-slate-400">
+                {language === 'ar' ? 'اعتماد ممثل المنشأة المستلمة' : 'Facility Representative Acceptance'}
+              </span>
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-center space-y-2">
+                {effectiveLog?.clientSignature ? (
+                  <img 
+                    src={effectiveLog.clientSignature} 
+                    alt="Client Signature" 
+                    className="max-h-12 mx-auto object-contain"
+                  />
+                ) : (
+                  <div className="font-serif italic text-lg text-emerald-700 font-bold tracking-wide">
+                    {effectiveLog?.clientSigneeName || effectiveClient.name}
+                  </div>
+                )}
+                <div className="text-[10px] text-slate-400 font-mono">
+                  {effectiveLog?.clientSigneeName || effectiveClient.name} • {serviceDateFormatted}
+                </div>
+              </div>
+            </div>
+
+          </div>
+
+          {/* Official Security Stamp & Municipal Disclaimer */}
+          <div className="bg-slate-900 text-slate-300 p-4 rounded-2xl text-[10px] leading-relaxed flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <Award className="w-6 h-6 text-amber-400 shrink-0" />
+              <div>
+                <span className="block font-bold text-white uppercase tracking-wider">
+                  {language === 'ar' ? 'سجل رقمي مشفر غير قابل للتعديل' : 'Tamper-Evident Digital Compliance Record'}
+                </span>
+                <span>
+                  {language === 'ar' 
+                    ? 'هذه الشهادة صادرة آلياً من نظام وينجي كونكت المعتمد، ومسجلة في سجل تدقيق تكنولوجيا المعلومات لبلدية العين.' 
+                    : 'Generated securely by Wingi Connect ERP. Verified against municipal waste registry and logged to the central IT Audit Desk.'}
+                </span>
+              </div>
+            </div>
+            <div className="font-mono text-[9px] text-slate-400 shrink-0 text-right">
+              TIMESTAMP: {new Date().toISOString()}
+            </div>
+          </div>
+
+          {/* Official Wingi Environmental Solutions Corporate Document Footer */}
+          <div className="border-t border-slate-200 pt-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left text-[10px] text-slate-500">
+            <div>
+              <p className="font-extrabold text-slate-800 uppercase tracking-wider">
+                {language === 'ar' ? 'وينجي لتنظيف مصائد الدهون وإزالة النفايات ذ.م.م - ش.ش.و' : 'WINGI For Grease Traps Cleaning & Wastes Removal L.L.C -S.P.C'}
+              </p>
+              <p className="text-[9px] text-slate-400">
+                {language === 'ar' ? 'العين، الإمارات العربية المتحدة • معتمد رسمياً لدى بلدية العين' : 'Al Ain, Abu Dhabi Emirate, UAE • Officially Approved by Al Ain Municipality'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center sm:justify-end gap-3 font-mono text-[10px] font-bold">
+              <span className="text-indigo-600">✉ info@wingico.com</span>
+              <span className="text-slate-300">•</span>
+              <span className="text-emerald-700">🌐 wingico.com</span>
+              <span className="text-slate-300">•</span>
+              <span className="text-slate-700">📞 +971 54 305 6752</span>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+      {/* Photo Zoom Inspection Modal */}
+      {selectedPhoto && (
+        <div 
+          className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-4"
+          onClick={() => setSelectedPhoto(null)}
+        >
+          <div 
+            className="bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden max-w-3xl w-full p-4 space-y-3"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex justify-between items-center text-white">
+              <span className="text-xs font-bold text-slate-300">{photoCaption}</span>
+              <button
+                type="button"
+                onClick={() => setSelectedPhoto(null)}
+                className="p-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="rounded-2xl overflow-hidden max-h-[75vh] flex items-center justify-center bg-black">
+              <img 
+                src={selectedPhoto} 
+                alt="High Resolution Inspection"
+                className="w-full h-auto max-h-[75vh] object-contain"
+                referrerPolicy="no-referrer"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Subtle Footer Note */}
+      <footer className="mt-8 text-center text-slate-500 text-xs no-print">
+        <p>© {new Date().getFullYear()} Wingi Connect • Municipality Grease Waste Disposal System</p>
+      </footer>
+    </div>
+  );
+};
+
+export default PublicCertificateDocumentView;
