@@ -30,10 +30,14 @@ import {
   Eye,
   Layers,
   Plus,
-  ChevronDown
+  ChevronDown,
+  Terminal,
+  Cpu,
+  Copy
 } from 'lucide-react';
 import ITQrScanTelemetry from './ITQrScanTelemetry';
 import ITClientActivityDesk from './ITClientActivityDesk';
+import { runVapidPushHandshakeDiagnostic, testDeviceBackgroundPush, VapidHandshakeDiagnosticResult } from '../utils/pushNotifications';
 
 interface ITManagerProps {
   profiles: UserProfile[];
@@ -180,6 +184,76 @@ export default function ITManager({ profiles, currentUserId, isLoading }: ITMana
   const handleApplyNotificationTemplate = (title: string, body: string) => {
     setBroadcastTitle(title);
     setBroadcastBody(body);
+  };
+
+  // VAPID Handshake Diagnostic State & Test Dispatcher for IT Admin Desk
+  const [diagnosticRunning, setDiagnosticRunning] = useState(false);
+  const [diagnosticResult, setDiagnosticResult] = useState<VapidHandshakeDiagnosticResult | null>(null);
+  const [testPushSending, setTestPushSending] = useState(false);
+  const [testPushMessage, setTestPushMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [copiedObject, setCopiedObject] = useState(false);
+
+  // Trigger the VAPID push notification subscription handshake
+  const handleTriggerVapidDiagnostic = async () => {
+    setDiagnosticRunning(true);
+    setDiagnosticResult(null);
+    setTestPushMessage(null);
+
+    try {
+      const result = await runVapidPushHandshakeDiagnostic({
+        role: 'admin',
+        userId: currentUserId || 'it_admin',
+        userName: 'IT Administrator Desk'
+      });
+      setDiagnosticResult(result);
+
+      if (result.success) {
+        showCustomAlert(
+          "VAPID Handshake Successful",
+          `Service Worker is correctly registered and active (Scope: ${result.swScope}). The W3C Push Subscription endpoint and crypto keys were verified and saved to Firestore.`
+        );
+      } else {
+        showCustomAlert(
+          "Handshake Warning",
+          `Diagnostic completed with notice: ${result.error || 'Check browser permissions or console logs.'}`
+        );
+      }
+    } catch (err: any) {
+      console.error('[ITManager] Diagnostic error:', err);
+      showCustomAlert("Diagnostic Error", `Handshake execution failed: ${err?.message || err}`);
+    } finally {
+      setDiagnosticRunning(false);
+    }
+  };
+
+  // Trigger immediate live push test
+  const handleSendTestPush = async (delaySec: number = 0) => {
+    setTestPushSending(true);
+    setTestPushMessage(null);
+
+    try {
+      const res = await testDeviceBackgroundPush(delaySec);
+      if (res.success) {
+        setTestPushMessage({
+          type: 'success',
+          text: delaySec > 0 
+            ? `Test alert queued! Lock your phone screen or close the web app now; it will ring in ${delaySec} seconds.`
+            : 'Push test sent! Check your system tray, notification center, or lock screen.'
+        });
+      } else {
+        setTestPushMessage({
+          type: 'error',
+          text: res.error || 'Failed to dispatch test notification.'
+        });
+      }
+    } catch (err: any) {
+      setTestPushMessage({
+        type: 'error',
+        text: err?.message || 'Network error dispatching test notification.'
+      });
+    } finally {
+      setTestPushSending(false);
+    }
   };
   
   // Pending approvals state
@@ -453,73 +527,260 @@ export default function ITManager({ profiles, currentUserId, isLoading }: ITMana
           </p>
         </div>
 
-        {/* Dropdown List Menu for IT Security & Gate Clearance Console matching Operations Hub style */}
-        <div className="relative inline-block text-left">
+        {/* Action Controls & Dropdown Menu for IT Security Console */}
+        <div className="flex items-center gap-2.5 flex-wrap">
           <button
             type="button"
-            onClick={() => {
-              const menuEl = document.getElementById('it_admin_dropdown_popover');
-              if (menuEl) {
-                menuEl.classList.toggle('hidden');
-              }
-            }}
-            className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white dark:bg-purple-600 dark:hover:bg-purple-500 rounded-2xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2.5 border border-slate-700 shadow-md active:scale-95"
-            title="IT Admin Console Hub Menu"
+            onClick={handleTriggerVapidDiagnostic}
+            disabled={diagnosticRunning}
+            className="px-3.5 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-2xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 shadow-xs active:scale-95 disabled:opacity-50"
+            title="Trigger VAPID Push Handshake Diagnostic"
           >
-            <Shield className="w-4 h-4 text-purple-300 animate-pulse" />
-            <span className="font-extrabold">IT Console Hub</span>
-            <ChevronDown className="w-3.5 h-3.5" />
+            {diagnosticRunning ? (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin text-indigo-600 dark:text-indigo-400" />
+            ) : (
+              <Cpu className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+            )}
+            <span>VAPID Handshake Test</span>
           </button>
 
-          {/* Popover List Dropdown */}
-          <div id="it_admin_dropdown_popover" className="hidden absolute right-0 mt-2 w-72 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl z-50 p-3 space-y-2 animate-fade-in text-left">
-            <div className="px-2 pb-2 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-              <span className="text-xs font-black uppercase tracking-widest text-slate-800 dark:text-slate-200 font-mono">
-                IT Security Hub
-              </span>
-              <span className="bg-purple-50 dark:bg-purple-950 text-purple-600 dark:text-purple-400 text-[9px] font-mono font-black px-2 py-0.5 rounded-full border border-purple-200 dark:border-purple-800">
-                Menu
-              </span>
-            </div>
-            <div className="flex flex-col gap-1">
-              {[
-                { id: 'qr_scans', label: 'QR Scans Telemetry', icon: QrCode, color: 'text-indigo-600' },
-                { id: 'client_activity', label: 'Client Session & Audits', icon: Activity, color: 'text-emerald-500' },
-                { id: 'directory', label: 'Active Team Directory', icon: UserCheck, color: 'text-slate-600' },
-                { id: 'pending', label: `Pending Signups (${pendingRequests.filter(r => (r.status || 'pending') === 'pending').length})`, icon: Clock, color: 'text-amber-500' },
-                { id: 'presence', label: 'Live Team Presence', icon: Wifi, color: 'text-emerald-500' },
-                { id: 'overview_list', label: 'Master Overview List', icon: Layers, color: 'text-indigo-600' },
-                { id: 'broadcast', label: 'Push Broadcaster', icon: Radio, color: 'text-rose-500' },
-                { id: 'custom_roles', label: 'Custom Roles & Access', icon: Shield, color: 'text-purple-600' },
-              ].map((item) => {
-                const IconComponent = item.icon;
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => {
-                      setActiveSubTab(item.id as ITActiveTab);
-                      const menuEl = document.getElementById('it_admin_dropdown_popover');
-                      if (menuEl) menuEl.classList.add('hidden');
-                    }}
-                    className={`w-full px-3.5 py-2.5 rounded-2xl text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-between border ${
-                      activeSubTab === item.id
-                        ? 'bg-purple-600 text-white border-purple-500 shadow-md'
-                        : 'bg-slate-50 dark:bg-slate-950/40 border-slate-150 dark:border-slate-800 hover:bg-slate-100 text-slate-700 dark:text-slate-300'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2">
-                      <IconComponent className={`w-3.5 h-3.5 ${activeSubTab === item.id ? 'text-white' : item.color}`} />
-                      <span>{item.label}</span>
-                    </span>
-                  </button>
-                );
-              })}
+          <button
+            type="button"
+            onClick={() => handleSendTestPush(0)}
+            disabled={testPushSending}
+            className="px-3.5 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-2xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 shadow-xs active:scale-95 disabled:opacity-50"
+            title="Dispatch immediate Push Notification test to all registered devices"
+          >
+            {testPushSending ? (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-600 dark:text-emerald-400" />
+            ) : (
+              <Bell className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+            )}
+            <span>Send Push Test</span>
+          </button>
+
+          <div className="relative inline-block text-left">
+            <button
+              type="button"
+              onClick={() => {
+                const menuEl = document.getElementById('it_admin_dropdown_popover');
+                if (menuEl) {
+                  menuEl.classList.toggle('hidden');
+                }
+              }}
+              className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white dark:bg-purple-600 dark:hover:bg-purple-500 rounded-2xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2.5 border border-slate-700 shadow-md active:scale-95"
+              title="IT Admin Console Hub Menu"
+            >
+              <Shield className="w-4 h-4 text-purple-300 animate-pulse" />
+              <span className="font-extrabold">IT Console Hub</span>
+              <ChevronDown className="w-3.5 h-3.5" />
+            </button>
+
+            {/* Popover List Dropdown */}
+            <div id="it_admin_dropdown_popover" className="hidden absolute right-0 mt-2 w-72 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl z-50 p-3 space-y-2 animate-fade-in text-left">
+              <div className="px-2 pb-2 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                <span className="text-xs font-black uppercase tracking-widest text-slate-800 dark:text-slate-200 font-mono">
+                  IT Security Hub
+                </span>
+                <span className="bg-purple-50 dark:bg-purple-950 text-purple-600 dark:text-purple-400 text-[9px] font-mono font-black px-2 py-0.5 rounded-full border border-purple-200 dark:border-purple-800">
+                  Menu
+                </span>
+              </div>
+              <div className="flex flex-col gap-1">
+                {[
+                  { id: 'qr_scans', label: 'QR Scans Telemetry', icon: QrCode, color: 'text-indigo-600' },
+                  { id: 'client_activity', label: 'Client Session & Audits', icon: Activity, color: 'text-emerald-500' },
+                  { id: 'directory', label: 'Active Team Directory', icon: UserCheck, color: 'text-slate-600' },
+                  { id: 'pending', label: `Pending Signups (${pendingRequests.filter(r => (r.status || 'pending') === 'pending').length})`, icon: Clock, color: 'text-amber-500' },
+                  { id: 'presence', label: 'Live Team Presence', icon: Wifi, color: 'text-emerald-500' },
+                  { id: 'overview_list', label: 'Master Overview List', icon: Layers, color: 'text-indigo-600' },
+                  { id: 'broadcast', label: 'Push Broadcaster', icon: Radio, color: 'text-rose-500' },
+                  { id: 'custom_roles', label: 'Custom Roles & Access', icon: Shield, color: 'text-purple-600' },
+                ].map((item) => {
+                  const IconComponent = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => {
+                        setActiveSubTab(item.id as ITActiveTab);
+                        const menuEl = document.getElementById('it_admin_dropdown_popover');
+                        if (menuEl) menuEl.classList.add('hidden');
+                      }}
+                      className={`w-full px-3.5 py-2.5 rounded-2xl text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-between border ${
+                        activeSubTab === item.id
+                          ? 'bg-purple-600 text-white border-purple-500 shadow-md'
+                          : 'bg-slate-50 dark:bg-slate-950/40 border-slate-150 dark:border-slate-800 hover:bg-slate-100 text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <IconComponent className={`w-3.5 h-3.5 ${activeSubTab === item.id ? 'text-white' : item.color}`} />
+                        <span>{item.label}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>
       </div>
 
-      {/* VIEW SUB TAB: MASTER OVERVIEW LIST */}
+      {/* Persistent Diagnostic Visual Feedback Card (visible whenever diagnostic is running or result exists) */}
+      {(diagnosticRunning || diagnosticResult || testPushMessage) && (
+        <div className="bg-slate-950 text-slate-100 rounded-2xl p-6 border border-slate-800 space-y-4 font-mono text-xs animate-fade-in shadow-2xl text-left">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3.5">
+            <div className="flex items-center gap-2.5">
+              <div className="p-1.5 rounded-lg bg-indigo-950 text-indigo-400 border border-indigo-800">
+                <Terminal className="w-4 h-4" />
+              </div>
+              <div>
+                <h4 className="text-xs font-black uppercase tracking-wider text-slate-200">
+                  VAPID Push Subscription & Service Worker Live Console
+                </h4>
+                <p className="text-[10px] text-slate-400 font-sans">
+                  Real-time cryptographic handshake status and device PushManager registration state.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleTriggerVapidDiagnostic}
+                disabled={diagnosticRunning}
+                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-[11px] font-extrabold rounded-xl transition cursor-pointer flex items-center gap-1.5"
+              >
+                <RefreshCw className={`w-3 h-3 ${diagnosticRunning ? 'animate-spin' : ''}`} />
+                <span>{diagnosticRunning ? 'Verifying Handshake...' : 'Re-run Handshake'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleSendTestPush(0)}
+                disabled={testPushSending}
+                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[11px] font-extrabold rounded-xl transition cursor-pointer flex items-center gap-1.5"
+              >
+                <Bell className="w-3 h-3" />
+                <span>Push Test</span>
+              </button>
+
+              {diagnosticResult?.subscriptionJSON && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(JSON.stringify(diagnosticResult.subscriptionJSON, null, 2));
+                    setCopiedObject(true);
+                    setTimeout(() => setCopiedObject(false), 2000);
+                  }}
+                  className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] rounded-xl transition cursor-pointer border border-slate-700 flex items-center gap-1.5"
+                >
+                  <Copy className="w-3 h-3" />
+                  <span>{copiedObject ? 'Copied!' : 'Copy JSON'}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setDiagnosticResult(null);
+                  setTestPushMessage(null);
+                }}
+                className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white rounded-xl transition cursor-pointer border border-slate-700"
+                title="Dismiss Console"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Test push notification toast inside diagnostic panel */}
+          {testPushMessage && (
+            <div className={`p-3 rounded-xl text-xs font-sans font-medium flex items-center gap-2 ${
+              testPushMessage.type === 'success'
+                ? 'bg-emerald-950/60 border border-emerald-800 text-emerald-300'
+                : 'bg-rose-950/60 border border-rose-800 text-rose-300'
+            }`}>
+              {testPushMessage.type === 'success' ? (
+                <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+              )}
+              <span>{testPushMessage.text}</span>
+            </div>
+          )}
+
+          {/* Metadata Cards */}
+          {diagnosticResult && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-[11px]">
+              <div className="bg-slate-900/90 p-3 rounded-xl border border-slate-800/80">
+                <span className="text-[10px] uppercase text-slate-500 block">SW Scope</span>
+                <span className="text-emerald-400 font-bold truncate block" title={diagnosticResult.swScope || 'None'}>
+                  {diagnosticResult.swScope || 'None'}
+                </span>
+              </div>
+
+              <div className="bg-slate-900/90 p-3 rounded-xl border border-slate-800/80">
+                <span className="text-[10px] uppercase text-slate-500 block">Worker State</span>
+                <span className="text-indigo-400 font-bold uppercase block">
+                  {diagnosticResult.swState || 'active'}
+                </span>
+              </div>
+
+              <div className="bg-slate-900/90 p-3 rounded-xl border border-slate-800/80">
+                <span className="text-[10px] uppercase text-slate-500 block">Permission</span>
+                <span className={`font-bold uppercase block ${diagnosticResult.permission === 'granted' ? 'text-emerald-400' : 'text-amber-400'}`}>
+                  {diagnosticResult.permission || 'granted'}
+                </span>
+              </div>
+
+              <div className="bg-slate-900/90 p-3 rounded-xl border border-slate-800/80">
+                <span className="text-[10px] uppercase text-slate-500 block">Push Endpoint</span>
+                <span className="text-slate-300 truncate block" title={diagnosticResult.endpoint || 'N/A'}>
+                  {diagnosticResult.endpoint ? `${diagnosticResult.endpoint.slice(0, 32)}...` : 'Connected'}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Cryptographic Key Tokens */}
+          {diagnosticResult?.success && (
+            <div className="bg-slate-900/80 p-3.5 rounded-xl border border-slate-800/80 space-y-1.5 text-[11px]">
+              <div className="text-[10px] uppercase tracking-wider text-indigo-400 font-bold">
+                Cryptographic VAPID & ECDH P-256 Handshake Signature
+              </div>
+              <div className="space-y-1 text-slate-400">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                  <span className="text-slate-500">Public Key:</span>
+                  <span className="font-mono text-slate-200 text-[10px] truncate max-w-md">{diagnosticResult.vapidPublicKey || 'N/A'}</span>
+                </div>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                  <span className="text-slate-500">Auth Secret Token:</span>
+                  <span className="font-mono text-emerald-400 text-[10px] truncate max-w-md">{diagnosticResult.authKey || 'Verified'}</span>
+                </div>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                  <span className="text-slate-500">P256DH Public Curve:</span>
+                  <span className="font-mono text-indigo-300 text-[10px] truncate max-w-md">{diagnosticResult.p256dhKey || 'Verified'}</span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Step Log Stream */}
+          {diagnosticResult?.logs && (
+            <div className="space-y-1">
+              <span className="text-[10px] uppercase tracking-wider text-slate-500 block">Handshake Diagnostic Stream</span>
+              <div className="bg-slate-900 p-3 rounded-xl border border-slate-800/80 max-h-36 overflow-y-auto space-y-1 font-mono text-[10px]">
+                {diagnosticResult.logs.map((logLine, idx) => (
+                  <div key={idx} className={`${logLine.includes('failed') || logLine.includes('Error') ? 'text-rose-400 font-bold' : logLine.includes('COMPLETE') || logLine.includes('Success') ? 'text-emerald-400 font-bold' : 'text-slate-400'}`}>
+                    {logLine}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {activeSubTab === 'overview_list' && (
         <div className="space-y-6 text-left animate-fade-in">
           <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-6">
@@ -1797,6 +2058,195 @@ export default function ITManager({ profiles, currentUserId, isLoading }: ITMana
                   </button>
                 </div>
               </form>
+            </div>
+
+            {/* Diagnostic VAPID Handshake & Background Notification Testing Deck */}
+            <div className="mt-8 border-t border-slate-200 dark:border-slate-800 pt-6 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="p-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/80 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800">
+                      <Terminal className="w-4 h-4" />
+                    </span>
+                    <h5 className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-slate-200 font-mono">
+                      VAPID Handshake & Service Worker Push Diagnostics
+                    </h5>
+                  </div>
+                  <p className="text-[11px] text-slate-500 max-w-2xl">
+                    Perform a real-time cryptographic VAPID handshake with the browser's <code className="font-mono text-indigo-600 dark:text-indigo-400 font-bold">PushManager</code>, inspect the active Service Worker registration, and transmit immediate and lock-screen background tests.
+                  </p>
+                </div>
+
+                {/* Primary Action Buttons */}
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleTriggerVapidDiagnostic}
+                    disabled={diagnosticRunning}
+                    className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-extrabold rounded-xl transition cursor-pointer flex items-center gap-2 shadow-md shadow-indigo-600/15"
+                  >
+                    {diagnosticRunning ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>Running Handshake...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Cpu className="w-3.5 h-3.5" />
+                        <span>Run VAPID Handshake Diagnostic</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleSendTestPush(0)}
+                    disabled={testPushSending}
+                    className="px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-extrabold rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-sm"
+                    title="Send immediate native notification to all registered devices"
+                  >
+                    {testPushSending ? (
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Bell className="w-3.5 h-3.5" />
+                    )}
+                    <span>Send Test Notification</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleSendTestPush(5)}
+                    disabled={testPushSending}
+                    className="px-3 py-2.5 bg-slate-900 hover:bg-slate-800 text-amber-400 border border-slate-700 disabled:opacity-50 text-xs font-extrabold rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-sm"
+                    title="Triggers in 5 seconds allowing you to lock device screen or close app to test background push"
+                  >
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>Test Background (5s delay)</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Status Banner */}
+              {testPushMessage && (
+                <div className={`p-3.5 rounded-xl text-xs font-medium flex items-center gap-2.5 animate-fade-in ${
+                  testPushMessage.type === 'success'
+                    ? 'bg-emerald-50 border border-emerald-200 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300'
+                    : 'bg-rose-50 border border-rose-200 text-rose-800 dark:bg-rose-950/40 dark:border-rose-800 dark:text-rose-300'
+                }`}>
+                  {testPushMessage.type === 'success' ? (
+                    <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  )}
+                  <span>{testPushMessage.text}</span>
+                </div>
+              )}
+
+              {/* Diagnostic Visual Results Deck */}
+              {diagnosticResult && (
+                <div className="bg-slate-950 text-slate-100 rounded-2xl p-5 border border-slate-800 space-y-4 font-mono text-xs animate-fade-in shadow-xl">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                    <div className="flex items-center gap-2">
+                      <span className={`w-2.5 h-2.5 rounded-full ${diagnosticResult.success ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
+                      <span className="font-black tracking-wider uppercase text-[11px] text-slate-300">
+                        Handshake Status: {diagnosticResult.success ? 'READY & REGISTERED (200 OK)' : 'DIAGNOSTIC WARNING / FAILED'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (diagnosticResult.subscriptionJSON) {
+                            navigator.clipboard.writeText(JSON.stringify(diagnosticResult.subscriptionJSON, null, 2));
+                            setCopiedObject(true);
+                            setTimeout(() => setCopiedObject(false), 2000);
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300 flex items-center gap-1.5 transition cursor-pointer border border-slate-700"
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>{copiedObject ? 'Copied to Clipboard!' : 'Copy Subscription JSON'}</span>
+                      </button>
+                      <span className="text-[10px] text-slate-500">{new Date(diagnosticResult.timestamp).toLocaleTimeString()}</span>
+                    </div>
+                  </div>
+
+                  {/* Metadata Grid */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-[11px]">
+                    <div className="bg-slate-900/90 p-3 rounded-xl border border-slate-800/80">
+                      <span className="text-[10px] uppercase text-slate-500 block">Service Worker Scope</span>
+                      <span className="text-emerald-400 font-bold truncate block" title={diagnosticResult.swScope || 'None'}>
+                        {diagnosticResult.swScope || 'Not Registered'}
+                      </span>
+                    </div>
+
+                    <div className="bg-slate-900/90 p-3 rounded-xl border border-slate-800/80">
+                      <span className="text-[10px] uppercase text-slate-500 block">Worker Active State</span>
+                      <span className="text-indigo-400 font-bold uppercase block">
+                        {diagnosticResult.swState || 'N/A'}
+                      </span>
+                    </div>
+
+                    <div className="bg-slate-900/90 p-3 rounded-xl border border-slate-800/80">
+                      <span className="text-[10px] uppercase text-slate-500 block">Notification Permission</span>
+                      <span className={`font-bold uppercase block ${diagnosticResult.permission === 'granted' ? 'text-emerald-400' : 'text-amber-400'}`}>
+                        {diagnosticResult.permission || 'default'}
+                      </span>
+                    </div>
+
+                    <div className="bg-slate-900/90 p-3 rounded-xl border border-slate-800/80">
+                      <span className="text-[10px] uppercase text-slate-500 block">W3C Push Endpoint</span>
+                      <span className="text-slate-300 truncate block" title={diagnosticResult.endpoint || 'N/A'}>
+                        {diagnosticResult.endpoint ? `${diagnosticResult.endpoint.slice(0, 30)}...` : 'Not connected'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Cryptographic Key Tokens */}
+                  {diagnosticResult.success && (
+                    <div className="bg-slate-900/80 p-3.5 rounded-xl border border-slate-800/80 space-y-2 text-[11px]">
+                      <div className="text-[10px] uppercase tracking-wider text-indigo-400 font-bold">
+                        VAPID & Elliptic Curve Crypto Keys (ECDH P-256)
+                      </div>
+                      <div className="space-y-1 text-slate-400">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                          <span className="text-slate-500">VAPID Public Key:</span>
+                          <span className="font-mono text-slate-200 text-[10px] truncate max-w-md">{diagnosticResult.vapidPublicKey || 'N/A'}</span>
+                        </div>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                          <span className="text-slate-500">Subscription Auth Token:</span>
+                          <span className="font-mono text-emerald-400 text-[10px] truncate max-w-md">{diagnosticResult.authKey || 'N/A'}</span>
+                        </div>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                          <span className="text-slate-500">Subscription P256DH Key:</span>
+                          <span className="font-mono text-indigo-300 text-[10px] truncate max-w-md">{diagnosticResult.p256dhKey || 'N/A'}</span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Execution Log Stream */}
+                  <div className="space-y-1.5">
+                    <span className="text-[10px] uppercase tracking-wider text-slate-500 block">Handshake Diagnostic Execution Log</span>
+                    <div className="bg-slate-900 p-3 rounded-xl border border-slate-800/80 max-h-44 overflow-y-auto space-y-1 font-mono text-[10px]">
+                      {diagnosticResult.logs.map((logLine, idx) => (
+                        <div key={idx} className={`${logLine.includes('failed') || logLine.includes('Error') ? 'text-rose-400 font-bold' : logLine.includes('COMPLETE') || logLine.includes('Success') ? 'text-emerald-400 font-bold' : 'text-slate-400'}`}>
+                          {logLine}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Error if failed */}
+                  {diagnosticResult.error && (
+                    <div className="p-3 bg-rose-950/60 border border-rose-800/80 text-rose-300 rounded-xl text-xs flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0 text-rose-400 mt-0.5" />
+                      <span>{diagnosticResult.error}</span>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>

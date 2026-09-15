@@ -20,6 +20,20 @@ export interface SendPushPayload {
   delaySeconds?: number;
 }
 
+// Convert ArrayBuffer to URL-safe Base64 string
+export function arrayBufferToUrlBase64(buffer: ArrayBuffer | null): string | null {
+  if (!buffer) return null;
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary)
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+}
+
 // Convert VAPID Public Key from base64 string to Uint8Array for PushManager
 export function urlBase64ToUint8Array(base64String: string): Uint8Array {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -30,6 +44,32 @@ export function urlBase64ToUint8Array(base64String: string): Uint8Array {
     outputArray[i] = rawData.charCodeAt(i);
   }
   return outputArray;
+}
+
+// Check detailed platform and PWA standalone status for cross-platform UX
+export function getPushCompatibilityDetails(): {
+  isSupported: boolean;
+  isIOS: boolean;
+  isStandalone: boolean;
+  needsPwaInstall: boolean;
+} {
+  if (typeof window === 'undefined') {
+    return { isSupported: false, isIOS: false, isStandalone: false, needsPwaInstall: false };
+  }
+
+  const isSupported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !(window as any).MSStream;
+  const isStandalone = window.matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone === true;
+  
+  // iOS 16.4+ supports Web Push ONLY if added to Home Screen (standalone)
+  const needsPwaInstall = isIOS && !isStandalone;
+
+  return {
+    isSupported,
+    isIOS,
+    isStandalone,
+    needsPwaInstall
+  };
 }
 
 // Check if browser environment supports Web Push & Service Workers
@@ -80,22 +120,51 @@ export async function subscribeDeviceToPush(options: PushSubscriptionOptions = {
   subscription?: PushSubscription;
   error?: string;
 }> {
+  const compat = getPushCompatibilityDetails();
+
+  if (compat.needsPwaInstall) {
+    return {
+      success: false,
+      permission: 'default',
+      error: 'On iPhone/iPad (iOS), Apple requires adding the app to your Home Screen first: Tap Share (⎋) -> "Add to Home Screen", then open from your home screen to enable background notifications.'
+    };
+  }
+
   if (!isPushSupported()) {
     return { success: false, permission: 'unsupported', error: 'Push notifications are not supported in this browser.' };
   }
 
   try {
-    // 1. Request Browser Notification Permission
-    let permission = Notification.permission;
-    if (permission !== 'granted') {
+    // 1. Always request native device & browser notification permissions directly
+    // This triggers the device/browser system prompt asking the user to allow notifications
+    let permission: NotificationPermission = 'default';
+    try {
       permission = await Notification.requestPermission();
+    } catch (permErr) {
+      console.warn('[Push] Notification.requestPermission error:', permErr);
+      permission = Notification.permission;
     }
 
     if (permission !== 'granted') {
-      return { success: false, permission, error: 'Notification permission was not granted by user.' };
+      return { 
+        success: false, 
+        permission, 
+        error: permission === 'denied' 
+          ? 'Notification permission was denied. Please allow notifications in your browser or device settings.' 
+          : 'Permission request was closed. Please select "Allow" when prompted to enable alerts.' 
+      };
     }
 
-    // 2. Register Service Worker & Wait for ready
+    // Request persistent storage so the device does not purge service worker or subscription tokens during low disk cleanup
+    if (navigator.storage && navigator.storage.persist) {
+      try {
+        await navigator.storage.persist();
+      } catch (storageErr) {
+        console.warn('[Push] navigator.storage.persist error:', storageErr);
+      }
+    }
+
+    // 3. Register Service Worker & Wait for ready
     const registration = await getServiceWorkerRegistration();
     if (!registration) {
       return { success: false, permission, error: 'Service Worker failed to activate.' };
@@ -111,15 +180,46 @@ export async function subscribeDeviceToPush(options: PushSubscriptionOptions = {
       throw new Error('VAPID public key was empty from server.');
     }
 
-    // 4. Subscribe to PushManager
+    // 4. Subscribe to PushManager (auto-renew if missing or has corrupt keys)
+    const convertedVapidKey = urlBase64ToUint8Array(publicKey);
     let subscription = await registration.pushManager.getSubscription();
+    
+    // Check if existing subscription has valid keys; if corrupt or missing, unsubscribe and re-subscribe cleanly
+    if (subscription) {
+      const existingP256dh = subscription.getKey ? subscription.getKey('p256dh') : null;
+      if (!existingP256dh || existingP256dh.byteLength !== 65) {
+        console.warn('[Push] Existing subscription has invalid or corrupted p256dh key. Unsubscribing and re-registering...');
+        try {
+          await subscription.unsubscribe();
+        } catch (_) {}
+        subscription = null;
+      }
+    }
+
     if (!subscription) {
-      const convertedVapidKey = urlBase64ToUint8Array(publicKey);
       subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: convertedVapidKey
       });
     }
+
+    // Extract raw keys directly from subscription buffer if toJSON() keys are missing or truncated
+    const rawP256dhBuffer = subscription.getKey ? subscription.getKey('p256dh') : null;
+    const rawAuthBuffer = subscription.getKey ? subscription.getKey('auth') : null;
+    const subJson = subscription.toJSON();
+
+    const p256dhKey = arrayBufferToUrlBase64(rawP256dhBuffer) || subJson.keys?.p256dh || '';
+    const authKey = arrayBufferToUrlBase64(rawAuthBuffer) || subJson.keys?.auth || '';
+
+    // Validate key presence and length
+    const cleanSubscription = {
+      endpoint: subscription.endpoint,
+      expirationTime: subscription.expirationTime || null,
+      keys: {
+        p256dh: p256dhKey,
+        auth: authKey
+      }
+    };
 
     // 5. Generate unique subscription identifier from endpoint
     const endpointHash = btoa(subscription.endpoint).replace(/[^a-zA-Z0-9]/g, '').slice(-32);
@@ -129,7 +229,7 @@ export async function subscribeDeviceToPush(options: PushSubscriptionOptions = {
 
     // 6. Save or update subscription record in Firestore `push_subscriptions`
     const subscriptionData = {
-      subscription: subscription.toJSON(),
+      subscription: cleanSubscription,
       role,
       userId: options.userId || null,
       userName: options.userName || null,
@@ -208,4 +308,203 @@ export async function testDeviceBackgroundPush(delaySeconds: number = 0): Promis
     tag: `test-push-${Date.now()}`,
     delaySeconds
   });
+}
+
+export interface VapidHandshakeDiagnosticResult {
+  step: 'check_support' | 'check_permission' | 'sw_registration' | 'vapid_fetch' | 'push_handshake' | 'db_sync' | 'completed' | 'failed';
+  success: boolean;
+  swScope?: string;
+  swState?: string;
+  permission?: NotificationPermission | 'unsupported';
+  vapidPublicKey?: string;
+  subscriptionJSON?: any;
+  endpoint?: string;
+  authKey?: string;
+  p256dhKey?: string;
+  timestamp: string;
+  details?: string;
+  error?: string;
+  logs: string[];
+}
+
+// Diagnostic runner for IT Admin Desk: triggers and logs full VAPID push subscription handshake
+export async function runVapidPushHandshakeDiagnostic(options: PushSubscriptionOptions = {}): Promise<VapidHandshakeDiagnosticResult> {
+  const logs: string[] = [];
+  const addLog = (msg: string) => {
+    const time = new Date().toLocaleTimeString();
+    const entry = `[${time}] ${msg}`;
+    logs.push(entry);
+    console.log(`[Push Diagnostic] ${entry}`);
+  };
+
+  addLog('Starting comprehensive VAPID Push Subscription handshake diagnostic...');
+
+  try {
+    // Step 1: Check environment compatibility
+    if (typeof window === 'undefined') {
+      throw new Error('Window environment is undefined.');
+    }
+    const hasSW = 'serviceWorker' in navigator;
+    const hasPM = 'PushManager' in window;
+    const hasNotif = 'Notification' in window;
+    addLog(`Checking browser APIs: serviceWorker=${hasSW}, PushManager=${hasPM}, Notification=${hasNotif}`);
+
+    if (!hasSW || !hasPM || !hasNotif) {
+      throw new Error(`Browser missing required Web Push APIs (SW: ${hasSW}, PM: ${hasPM}, Notif: ${hasNotif})`);
+    }
+
+    // Step 2: Check & request permission
+    let currentPerm = Notification.permission;
+    addLog(`Current Notification permission: "${currentPerm}"`);
+    if (currentPerm !== 'granted') {
+      addLog('Requesting Notification permission from user...');
+      currentPerm = await Notification.requestPermission();
+      addLog(`User responded with permission: "${currentPerm}"`);
+      if (currentPerm !== 'granted') {
+        return {
+          step: 'check_permission',
+          success: false,
+          permission: currentPerm,
+          timestamp: new Date().toISOString(),
+          error: `User or browser permission state is "${currentPerm}". Notifications cannot be received until permission is granted.`,
+          logs
+        };
+      }
+    }
+
+    // Step 3: Register or verify Service Worker
+    addLog('Registering / checking Service Worker (/sw.js, scope: "/")...');
+    const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    addLog(`Service Worker registered. Scope: "${registration.scope}"`);
+
+    addLog('Awaiting navigator.serviceWorker.ready state...');
+    const activeReg = await navigator.serviceWorker.ready;
+    const swState = activeReg.active ? activeReg.active.state : 'installing/waiting';
+    addLog(`Active Service Worker ready! State: "${swState}"`);
+
+    // Step 4: Fetch VAPID Public Key from server
+    addLog('Fetching VAPID Public Key from backend (/api/vapid-public-key)...');
+    const keyRes = await fetch('/api/vapid-public-key');
+    if (!keyRes.ok) {
+      throw new Error(`Failed to fetch VAPID key: HTTP ${keyRes.status} ${keyRes.statusText}`);
+    }
+    const keyData = await keyRes.json();
+    const publicKey = keyData.publicKey;
+    if (!publicKey) {
+      throw new Error('Server returned empty or invalid VAPID public key.');
+    }
+    addLog(`VAPID Public Key retrieved (${publicKey.length} chars): ${publicKey.slice(0, 16)}...`);
+
+    // Step 5: Perform Push Subscription Handshake with PushManager
+    addLog('Converting VAPID key to Uint8Array...');
+    const applicationServerKey = urlBase64ToUint8Array(publicKey);
+
+    addLog('Checking for existing PushManager subscription...');
+    let subscription = await activeReg.pushManager.getSubscription();
+
+    if (subscription) {
+      const testP256dh = subscription.getKey ? subscription.getKey('p256dh') : null;
+      if (!testP256dh || testP256dh.byteLength !== 65) {
+        addLog('Existing active subscription had invalid key length. Unsubscribing and re-registering fresh token...');
+        try {
+          await subscription.unsubscribe();
+        } catch (_) {}
+        subscription = null;
+      } else {
+        addLog('Existing active Push Subscription found with verified 65-byte EC public key.');
+      }
+    }
+
+    if (!subscription) {
+      addLog('Initiating new PushManager.subscribe() handshake with applicationServerKey...');
+      subscription = await activeReg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey
+      });
+      addLog('New Push Subscription successfully granted by Push Service!');
+    }
+
+    const rawP256dhBuffer = subscription.getKey ? subscription.getKey('p256dh') : null;
+    const rawAuthBuffer = subscription.getKey ? subscription.getKey('auth') : null;
+    const subJson = subscription.toJSON();
+
+    const authKey = arrayBufferToUrlBase64(rawAuthBuffer) || subJson.keys?.auth || '';
+    const p256dhKey = arrayBufferToUrlBase64(rawP256dhBuffer) || subJson.keys?.p256dh || '';
+    const endpoint = subscription.endpoint;
+
+    const cleanSubscription = {
+      endpoint,
+      expirationTime: subscription.expirationTime || null,
+      keys: {
+        p256dh: p256dhKey,
+        auth: authKey
+      }
+    };
+
+    addLog(`Endpoint: ${endpoint.slice(0, 45)}...`);
+    addLog(`Auth Key: ${authKey ? `${authKey.slice(0, 12)}...` : 'N/A'}`);
+    addLog(`P256DH Key: ${p256dhKey ? `${p256dhKey.slice(0, 16)}...` : 'N/A'}`);
+
+    // Step 6: Sync to Firestore database
+    addLog('Syncing subscription registration to Firestore collection "push_subscriptions"...');
+    const endpointHash = btoa(endpoint).replace(/[^a-zA-Z0-9]/g, '').slice(-32);
+    const role = options.role || (options.clientId ? 'client' : 'admin');
+    const userIdentifier = options.userId || options.clientId || 'it_diagnostic';
+    const subDocId = `${role}_${userIdentifier}_${endpointHash}`;
+
+    await setDoc(doc(db, 'push_subscriptions', subDocId), {
+      subscription: cleanSubscription,
+      role,
+      userId: options.userId || 'it_diagnostic',
+      userName: options.userName || 'IT Administrator',
+      clientId: options.clientId || null,
+      clientName: options.clientName || null,
+      userAgent: navigator.userAgent,
+      platform: navigator.platform,
+      diagnosticRunAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    }, { merge: true });
+
+    addLog(`Firestore record successfully updated with document ID: ${subDocId}`);
+    addLog('HANDSHAKE COMPLETE: Service Worker is registered, active, and fully ready to receive push events!');
+
+    // Also output directly to window console
+    console.group('%c[IT Admin Desk] VAPID Push Handshake Diagnostic Success', 'color: #10b981; font-weight: bold; font-size: 13px;');
+    console.log('Service Worker Scope:', activeReg.scope);
+    console.log('Service Worker State:', swState);
+    console.log('VAPID Public Key:', publicKey);
+    console.log('Subscription Object:', subJson);
+    console.log('Endpoint:', endpoint);
+    console.log('Keys:', { auth: authKey, p256dh: p256dhKey });
+    console.groupEnd();
+
+    return {
+      step: 'completed',
+      success: true,
+      swScope: activeReg.scope,
+      swState,
+      permission: currentPerm,
+      vapidPublicKey: publicKey,
+      subscriptionJSON: subJson,
+      endpoint,
+      authKey,
+      p256dhKey,
+      timestamp: new Date().toISOString(),
+      details: 'Handshake completed successfully. The Service Worker is active and the device is registered with the W3C Push Service.',
+      logs
+    };
+
+  } catch (err: any) {
+    const errorMsg = err?.message || String(err);
+    addLog(`Diagnostic failed with error: ${errorMsg}`);
+    console.error('[IT Admin Desk] VAPID Push Diagnostic Error:', err);
+
+    return {
+      step: 'failed',
+      success: false,
+      timestamp: new Date().toISOString(),
+      error: errorMsg,
+      logs
+    };
+  }
 }

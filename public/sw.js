@@ -31,14 +31,15 @@ self.addEventListener('push', (event) => {
 
   const title = data.title || 'Wingi Connect Alert';
   const options = {
-    body: data.body || 'You have a new update.',
+    body: data.body || 'You have a new urgent operational update.',
     icon: '/icon-192.png',
     badge: '/icon-192.png',
-    vibrate: [200, 100, 200, 100, 250],
+    vibrate: [300, 100, 300, 100, 400],
     data: data.data || { url: '/' },
     tag: data.tag || `wingi-${Date.now()}`,
     renotify: true,
     requireInteraction: true,
+    silent: false,
     actions: [
       { action: 'open', title: 'Open Wingi' },
       { action: 'dismiss', title: 'Dismiss' }

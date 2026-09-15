@@ -209,10 +209,12 @@ Extracted Generic Terms:
     }
   });
 
-  // API Route: Get VAPID Public Key for client subscription
-  app.get("/api/vapid-public-key", (req, res) => {
+  // API Route: Get VAPID Public Key for client subscription (supports /api/vapid-public-key and /api/push/vapid-public-key)
+  const handleVapidKey = (req: any, res: any) => {
     res.json({ publicKey: vapidKeys.publicKey });
-  });
+  };
+  app.get("/api/vapid-public-key", handleVapidKey);
+  app.get("/api/push/vapid-public-key", handleVapidKey);
 
   // Helper: Core Web Push Dispatcher with Audience Targeting
   async function broadcastPushNotification(options: {
@@ -246,6 +248,37 @@ Extracted Generic Terms:
         const subscription = data.subscription;
         
         if (!subscription || !subscription.endpoint) {
+          return;
+        }
+
+        // Validate cryptographic keys (p256dh and auth) required by RFC 8291 Web Push encryption
+        // Web Push standard requires p256dh key to be an uncompressed P-256 EC public key (65 bytes = 87-88 base64 chars)
+        const keys = subscription.keys;
+        if (!keys || !keys.p256dh || !keys.auth) {
+          console.warn(`[Web Push] Subscription ${docSnap.id} missing keys. Cleaning up...`);
+          try {
+            await getClientDeleteDoc(getClientDoc(dbClient, "push_subscriptions", docSnap.id));
+          } catch (_) {}
+          failCount++;
+          return;
+        }
+
+        try {
+          const p256dhBuffer = Buffer.from(keys.p256dh, 'base64');
+          if (p256dhBuffer.length !== 65) {
+            console.warn(`[Web Push] Subscription ${docSnap.id} has invalid p256dh key length (${p256dhBuffer.length} bytes, expected 65). Pruning corrupted subscription from database...`);
+            try {
+              await getClientDeleteDoc(getClientDoc(dbClient, "push_subscriptions", docSnap.id));
+            } catch (_) {}
+            failCount++;
+            return;
+          }
+        } catch (keyErr) {
+          console.warn(`[Web Push] Subscription ${docSnap.id} has malformed base64 keys. Pruning...`, keyErr);
+          try {
+            await getClientDeleteDoc(getClientDoc(dbClient, "push_subscriptions", docSnap.id));
+          } catch (_) {}
+          failCount++;
           return;
         }
 
@@ -299,16 +332,21 @@ Extracted Generic Terms:
                 category,
                 timestamp: new Date().toISOString()
               }
-            })
+            }),
+            {
+              urgency: "high", // High urgency bypasses low-power throttling on mobile systems (Android/iOS)
+              TTL: 86400       // Retain in push queue for 24 hours so device receives it when reconnected
+            }
           );
           sentCount++;
         } catch (err: any) {
           console.error(`Failed to send push to subscription ${docSnap.id}:`, err?.message || err);
-          // If subscription is expired or unsubscribed (404 Not Found or 410 Gone), remove it from Firestore
-          if (err.statusCode === 404 || err.statusCode === 410) {
+          const errMsg = String(err?.message || err);
+          // If subscription is expired/unsubscribed (404/410) or has an invalid/corrupt key, remove it from Firestore
+          if (err.statusCode === 404 || err.statusCode === 410 || errMsg.includes('p256dh') || errMsg.includes('bytes long') || errMsg.includes('auth')) {
             try {
               await getClientDeleteDoc(getClientDoc(dbClient, "push_subscriptions", docSnap.id));
-              console.log(`[Web Push] Removed expired push subscription: ${docSnap.id}`);
+              console.log(`[Web Push] Removed invalid or expired push subscription: ${docSnap.id}`);
             } catch (deleteErr) {
               console.error(`[Web Push] Failed to delete expired subscription ${docSnap.id}:`, deleteErr);
             }
@@ -396,6 +434,21 @@ Extracted Generic Terms:
     } catch (err: any) {
       console.error("Push Broadcast Error:", err);
       res.status(500).json({ success: false, error: err.message || "Failed to broadcast notifications." });
+    }
+  });
+
+  // Alias endpoint: /api/push/test for universal testing
+  app.post("/api/push/test", async (req, res) => {
+    try {
+      const result = await broadcastPushNotification({
+        title: req.body.title || '🔔 Wingi Connect Alert',
+        body: req.body.body || 'Test notification delivered successfully even with app closed!',
+        url: req.body.url || '/',
+        tag: 'test-ping'
+      });
+      res.json({ success: true, ...result });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
     }
   });
 
