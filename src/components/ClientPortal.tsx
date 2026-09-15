@@ -6,6 +6,7 @@ import ClientPortalSkeleton from './ClientPortalSkeleton';
 import ServiceMenuExporter from './ServiceMenuExporter';
 import { FranchiseOverviewDashboard } from './FranchiseOverviewDashboard';
 import TrustedClientsBanner from './TrustedClientsBanner';
+import DeviceNotificationBanner from './DeviceNotificationBanner';
 import { 
   Building2, 
   Search, 
@@ -2785,6 +2786,14 @@ const contractChunkCache = new Map<string, string>();
       {/* Background visual glowing atmosphere */}
       <div className="absolute top-[-20%] left-[-20%] w-[60%] h-[60%] bg-indigo-500/5 rounded-full blur-[160px] pointer-events-none"></div>
       <div className="absolute bottom-[-20%] right-[-20%] w-[60%] h-[60%] bg-purple-500/5 rounded-full blur-[160px] pointer-events-none"></div>
+
+      {/* Device Lock Screen Push Notification Banner for Clients */}
+      <DeviceNotificationBanner
+        language={language}
+        userRole="client"
+        clientId={activeClient?.id}
+        clientName={activeClient?.name}
+      />
 
       {/* Top Header Navigation */}
       <header className="border-b border-slate-250/60 dark:border-slate-850 bg-white/85 dark:bg-slate-950/85 backdrop-blur-md sticky top-0 z-40 shadow-sm">

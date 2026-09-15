@@ -8,6 +8,7 @@ interface ServiceNotificationBellProps {
   onOpenServiceRequestModal: () => void;
   onOpenMessages?: () => void;
   onNavigateTab?: (tab: string) => void;
+  onOpenDevicePushModal?: () => void;
   language: 'en' | 'ar';
   currentUser?: UserProfile;
 }
@@ -30,6 +31,7 @@ export default function ServiceNotificationBell({
   onOpenServiceRequestModal,
   onOpenMessages,
   onNavigateTab,
+  onOpenDevicePushModal,
   language,
   currentUser
 }: ServiceNotificationBellProps) {
@@ -267,6 +269,28 @@ export default function ServiceNotificationBell({
                 <span>{language === 'ar' ? 'طلب' : 'New'}</span>
               </button>
             </div>
+
+            {/* Device Background Push Notifications Setup Banner */}
+            {onOpenDevicePushModal && (
+              <div className="bg-indigo-600 dark:bg-indigo-700 px-3.5 py-2 text-white flex items-center justify-between gap-2 border-b border-indigo-700 shadow-inner">
+                <div className="flex items-center gap-2 truncate">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping shrink-0" />
+                  <span className="text-[10.5px] font-bold truncate">
+                    {language === 'ar' ? 'تنبيهات شاشة القفل عند إغلاق التطبيق' : 'Lockscreen alerts when app is closed'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsOpen(false);
+                    onOpenDevicePushModal();
+                  }}
+                  className="px-2.5 py-1 bg-white text-indigo-750 hover:bg-indigo-50 rounded-lg text-[9px] font-black uppercase tracking-wider shrink-0 transition shadow-xs cursor-pointer active:scale-95"
+                >
+                  {language === 'ar' ? 'تفعيل / فحص' : 'Enable / Test'}
+                </button>
+              </div>
+            )}
 
             {/* Category Filter Pills */}
             <div className="p-2 bg-slate-100 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex items-center gap-1 overflow-x-auto scrollbar-none">

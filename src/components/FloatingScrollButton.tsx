@@ -1,13 +1,33 @@
 import React, { useState, useEffect } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 
-export default function FloatingScrollButton() {
+interface FloatingScrollButtonProps {
+  disabled?: boolean;
+}
+
+export default function FloatingScrollButton({ disabled = false }: FloatingScrollButtonProps) {
   const [scrollDirection, setScrollDirection] = useState<'down' | 'up'>('down');
-  const [isVisible, setIsVisible] = useState(true);
+  const [isVisible, setIsVisible] = useState(false);
 
   useEffect(() => {
+    if (disabled) {
+      setIsVisible(false);
+      return;
+    }
+
     const handleScroll = () => {
-      const formElem = document.getElementById('client-form-container') || document.querySelector('form');
+      // Never display floating scroll button if chat window or messages tab is open/active
+      const isChatActive = document.querySelector('[data-chat-window]') || 
+                           document.querySelector('[data-chat-form]') ||
+                           document.querySelector('#employee-chat-workspace');
+      if (isChatActive || disabled) {
+        setIsVisible(false);
+        return;
+      }
+
+      // Check specifically for dedicated client form container or explicit scroll-nav forms
+      const formElem = document.getElementById('client-form-container') || 
+                       document.querySelector('form[data-scroll-nav="true"]');
 
       if (formElem) {
         setIsVisible(true);
@@ -26,7 +46,7 @@ export default function FloatingScrollButton() {
         return;
       }
 
-      // No form present: check global page scroll
+      // No long form present: check global page scroll
       const scrollY = window.scrollY || window.pageYOffset || document.documentElement.scrollTop || document.body.scrollTop || 0;
       const windowHeight = window.innerHeight;
       const fullHeight = Math.max(
@@ -36,8 +56,8 @@ export default function FloatingScrollButton() {
         document.body.offsetHeight
       );
 
-      // Only display if page content exceeds viewport
-      const isScrollable = fullHeight > windowHeight + 100;
+      // Only display if page content exceeds viewport by a notable margin
+      const isScrollable = fullHeight > windowHeight + 250;
       setIsVisible(isScrollable);
 
       // When scrolled past 250px or near bottom, show UP arrow; otherwise DOWN arrow
@@ -59,10 +79,11 @@ export default function FloatingScrollButton() {
       document.removeEventListener('scroll', handleScroll, { capture: true } as any);
       window.removeEventListener('resize', handleScroll);
     };
-  }, []);
+  }, [disabled]);
 
   const handleScrollToggle = () => {
-    const formElem = document.getElementById('client-form-container') || document.querySelector('form');
+    const formElem = document.getElementById('client-form-container') || 
+                     document.querySelector('form[data-scroll-nav="true"]');
 
     if (formElem) {
       if (scrollDirection === 'down') {
@@ -91,22 +112,22 @@ export default function FloatingScrollButton() {
     }
   };
 
-  if (!isVisible) return null;
+  if (!isVisible || disabled) return null;
 
   return (
-    <div className="fixed bottom-6 right-6 z-50">
+    <div className="fixed bottom-20 sm:bottom-6 right-5 sm:right-6 z-30 pointer-events-auto">
       <button
         type="button"
         onClick={handleScrollToggle}
         id="global-floating-scroll-btn"
-        className="bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white p-3.5 rounded-full shadow-2xl hover:shadow-blue-500/40 hover:scale-110 active:scale-95 transition-all duration-300 flex items-center justify-center border-2 border-white cursor-pointer"
+        className="bg-blue-600/90 hover:bg-blue-600 active:bg-blue-700 text-white p-3 rounded-full shadow-xl hover:shadow-blue-500/40 hover:scale-110 active:scale-95 transition-all duration-300 flex items-center justify-center border-2 border-white cursor-pointer"
         title={scrollDirection === 'down' ? 'Scroll down' : 'Scroll up'}
         aria-label={scrollDirection === 'down' ? 'Scroll down' : 'Scroll up'}
       >
         {scrollDirection === 'down' ? (
-          <ArrowDown className="w-6 h-6 stroke-[2.5]" />
+          <ArrowDown className="w-5 h-5 stroke-[2.5]" />
         ) : (
-          <ArrowUp className="w-6 h-6 stroke-[2.5]" />
+          <ArrowUp className="w-5 h-5 stroke-[2.5]" />
         )}
       </button>
     </div>

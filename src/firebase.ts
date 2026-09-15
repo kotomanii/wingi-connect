@@ -1,6 +1,8 @@
 import { initializeApp } from 'firebase/app';
 import { 
   getFirestore,
+  initializeFirestore,
+  setLogLevel,
   collection as originalCollection,
   addDoc as originalAddDoc,
   updateDoc as originalUpdateDoc,
@@ -15,8 +17,24 @@ import {
 import firebaseConfig from '../firebase-applet-config.json';
 import { Client, OffDay, ServiceLog, BillingRecord, UserProfile } from './types';
 
+// Suppress transient connection retry warnings in console
+try {
+  setLogLevel('error');
+} catch (_) {}
+
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+let firestoreInstance: any;
+try {
+  // Use experimentalForceLongPolling for robust connectivity inside iframes, proxies, and web clients
+  firestoreInstance = initializeFirestore(app, {
+    experimentalForceLongPolling: true,
+  }, firebaseConfig.firestoreDatabaseId);
+} catch (_) {
+  firestoreInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+}
+
+export const db = firestoreInstance;
 
 // Clear wingi_quota_exceeded on page load to attempt real Firestore connection.
 // If Firestore quota is actually exceeded, it will trigger the error again and re-set it.

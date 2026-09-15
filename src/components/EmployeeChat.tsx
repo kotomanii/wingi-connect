@@ -27,12 +27,16 @@ import {
   RefreshCw,
   Info,
   PanelLeftClose,
-  PanelLeft
+  PanelLeft,
+  ArrowLeft,
+  Smartphone,
+  Check
 } from 'lucide-react';
 import { db, collection, onSnapshot, addDoc, query, orderBy, limit } from '../firebase';
 import { EmployeeChatMessage, UserProfile, UserRole } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
 import { compressImage } from '../utils/imageUtils';
+import { isPushSupported, getNotificationPermission, subscribeDeviceToPush } from '../utils/pushNotifications';
 
 interface EmployeeChatProps {
   currentUser: UserProfile;
@@ -111,8 +115,29 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [previewImage, setPreviewImage] = useState<string | null>(null);
-  const [isMaximized, setIsMaximized] = useState(false);
+  const [floatingWidth, setFloatingWidth] = useState<'half' | 'wide' | 'full'>('half');
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [mobileView, setMobileView] = useState<'rooms' | 'chat'>('chat');
+  const [pushPermission, setPushPermission] = useState<string>('default');
+  const [isPushActive, setIsPushActive] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (isPushSupported()) {
+      const perm = getNotificationPermission();
+      setPushPermission(perm);
+      setIsPushActive(perm === 'granted');
+    }
+  }, []);
+
+  const handleTogglePush = async () => {
+    const res = await subscribeDeviceToPush({
+      role: currentUser.role as any,
+      userId: currentUser.id,
+      userName: currentUser.name
+    });
+    setPushPermission(res.permission);
+    setIsPushActive(res.success);
+  };
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -295,64 +320,120 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
   const renderInnerContent = () => (
     <>
       {/* Header Bar */}
-      <div className="px-5 py-3.5 bg-slate-900 dark:bg-slate-950 text-white flex items-center justify-between gap-3 border-b border-slate-800 shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-2xl bg-indigo-600 text-white shadow-md shadow-indigo-900/40">
-            <MessageSquare className="w-5 h-5" />
+      <div className="px-4 py-3 sm:px-5 sm:py-3.5 bg-slate-900 dark:bg-slate-950 text-white flex items-center justify-between gap-2.5 sm:gap-3 border-b border-slate-800 shrink-0">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+          {/* Mobile Back Button when in Chat View */}
+          {mobileView === 'chat' && (
+            <button
+              type="button"
+              onClick={() => setMobileView('rooms')}
+              className="sm:hidden p-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black flex items-center gap-1 shadow-sm active:scale-95 shrink-0 cursor-pointer"
+              title={isAr ? 'الرجوع للقنوات والزملاء' : 'Back to Rooms'}
+            >
+              <ArrowLeft className="w-4 h-4 rtl:rotate-180" />
+              <span>{isAr ? 'القنوات' : 'Rooms'}</span>
+            </button>
+          )}
+
+          <div className="p-2 sm:p-2.5 rounded-2xl bg-indigo-600 text-white shadow-md shadow-indigo-900/40 shrink-0">
+            <MessageSquare className="w-4 h-4 sm:w-5 sm:h-5" />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h3 className="text-base font-black tracking-tight text-white">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <h3 className="text-sm sm:text-base font-black tracking-tight text-white truncate">
                 {isAr ? 'الرسائل' : 'Messages'}
               </h3>
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+              <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[8.5px] sm:text-[9px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shrink-0">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse mr-1" />
                 Live Sync
               </span>
             </div>
-            <p className="text-[11px] text-slate-400 font-medium">
+            <p className="text-[10px] sm:text-[11px] text-slate-400 font-medium truncate">
               {selectedDmUser 
-                ? (isAr ? `محادثة خاصة مع ${selectedDmUser.name}` : `Direct message with ${selectedDmUser.name}`)
+                ? (isAr ? `خاص: ${selectedDmUser.name}` : `Direct: ${selectedDmUser.name}`)
                 : (isAr ? (CHANNELS.find(c => c.id === activeChannelId)?.nameAr || 'القناة العامة') : (CHANNELS.find(c => c.id === activeChannelId)?.nameEn || 'General Team'))
               }
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          {/* Toggle Channels & DMs Sidebar */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Quick Push Notification Indicator & Toggle */}
+          <button
+            type="button"
+            onClick={handleTogglePush}
+            className={`p-1.5 px-2 sm:px-2.5 rounded-xl text-[10px] sm:text-xs font-bold border transition flex items-center gap-1 cursor-pointer ${
+              isPushActive
+                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                : 'bg-amber-500/20 text-amber-300 border-amber-500/40 hover:bg-amber-500/30'
+            }`}
+            title={isPushActive ? (isAr ? 'إشعارات الهاتف مفعّلة في الخلفية' : 'Push notifications active') : (isAr ? 'انقر لتفعيل إشعارات الهاتف' : 'Enable device push')}
+          >
+            <Smartphone className="w-3.5 h-3.5 text-amber-300" />
+            <span className="hidden xs:inline">
+              {isPushActive ? (isAr ? 'إشعارات الهاتف: مفعّلة' : 'Push: Active') : (isAr ? 'تفعيل الإشعارات' : 'Enable Push')}
+            </span>
+          </button>
+
+          {/* Toggle Channels & DMs Sidebar (Desktop) */}
           <button
             type="button"
             onClick={() => setIsSidebarOpen(prev => !prev)}
-            className={`p-2 rounded-xl transition cursor-pointer flex items-center gap-1 ${
+            className={`hidden sm:flex px-2.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer items-center gap-1.5 border ${
               isSidebarOpen 
-                ? 'text-indigo-400 bg-slate-800' 
-                : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                ? 'text-indigo-300 bg-indigo-950/60 border-indigo-700 shadow-xs' 
+                : 'text-slate-300 bg-slate-800 hover:text-white hover:bg-slate-750 border-slate-700'
             }`}
-            title={isSidebarOpen ? (isAr ? 'إخفاء القنوات والجهات لتوسيع الدردشة' : 'Hide channels sidebar for wide chat') : (isAr ? 'إظهار القنوات وجهات الاتصال' : 'Show channels & team members')}
+            title={isSidebarOpen ? (isAr ? 'إخفاء القنوات والجهات' : 'Hide sidebar') : (isAr ? 'إظهار القنوات والجهات' : 'Show sidebar')}
           >
             {isSidebarOpen ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeft className="w-4 h-4" />}
+            <span>{isSidebarOpen ? (isAr ? 'إخفاء القوائم' : 'Hide Rooms') : (isAr ? 'القوائم' : 'Rooms')}</span>
           </button>
 
           {/* Sound Toggle */}
           <button
             type="button"
             onClick={() => setSoundEnabled(!soundEnabled)}
-            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
-            title={soundEnabled ? (isAr ? 'كتم صوت الرسائل' : 'Mute message sounds') : (isAr ? 'تفعيل الصوت' : 'Enable sounds')}
+            className={`p-1.5 sm:p-2 rounded-xl border transition cursor-pointer flex items-center justify-center ${
+              soundEnabled
+                ? 'bg-slate-800 border-slate-700 text-emerald-400 hover:bg-slate-750'
+                : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-white'
+            }`}
+            title={soundEnabled ? (isAr ? 'صوت التنبيهات مفعّل' : 'Message sounds active') : (isAr ? 'كتم الصوت' : 'Mute sounds')}
           >
-            {soundEnabled ? <Volume2 className="w-4 h-4 text-emerald-400" /> : <VolumeX className="w-4 h-4" />}
+            {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
           </button>
 
-          {/* Maximize / Half-screen Toggle */}
+          {/* Width Mode Toggle (Half 50%, Wide 75%, Full 100%) */}
           {isFloating && (
             <button
               type="button"
-              onClick={() => setIsMaximized(prev => !prev)}
-              className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
-              title={isMaximized ? (isAr ? 'استعادة إلى نصف الشاشة' : 'Restore half screen') : (isAr ? 'تكبير لشاشة كاملة' : 'Maximize window')}
+              onClick={() => {
+                setFloatingWidth(prev => prev === 'half' ? 'wide' : prev === 'wide' ? 'full' : 'half');
+              }}
+              className="px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-750 transition cursor-pointer flex items-center gap-1.5 border border-slate-700 shadow-xs"
+              title={
+                floatingWidth === 'half' ? (isAr ? 'توسيع إلى 75%' : 'Expand to 75% width') :
+                floatingWidth === 'wide' ? (isAr ? 'تكبير لشاشة كاملة' : 'Maximize to full width') :
+                (isAr ? 'استعادة إلى نصف الشاشة' : 'Restore half screen')
+              }
             >
-              {isMaximized ? <Minimize2 className="w-4 h-4 text-amber-400" /> : <Maximize2 className="w-4 h-4" />}
+              {floatingWidth === 'full' ? (
+                <>
+                  <Minimize2 className="w-3.5 h-3.5 text-amber-400" />
+                  <span className="text-[10.5px] font-mono font-black text-amber-300">100%</span>
+                </>
+              ) : floatingWidth === 'wide' ? (
+                <>
+                  <Maximize2 className="w-3.5 h-3.5 text-indigo-400" />
+                  <span className="text-[10.5px] font-mono font-black text-indigo-300">75%</span>
+                </>
+              ) : (
+                <>
+                  <Maximize2 className="w-3.5 h-3.5 text-slate-400" />
+                  <span className="text-[10.5px] font-mono font-black text-slate-300">50%</span>
+                </>
+              )}
             </button>
           )}
 
@@ -361,146 +442,197 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
             <button
               type="button"
               onClick={onClose}
-              className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+              className="p-1.5 sm:p-2 rounded-xl text-slate-400 hover:text-white bg-slate-800 hover:bg-rose-900/60 border border-slate-700 hover:border-rose-700 transition cursor-pointer"
               title={isAr ? 'إغلاق نافذة الرسائل' : 'Close Messages'}
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           )}
         </div>
       </div>
 
+      {/* Mobile Mode Switcher Bar */}
+      <div className="sm:hidden flex items-center border-b border-slate-250/70 dark:border-slate-800 bg-slate-100/90 dark:bg-slate-950 p-1 gap-1 shrink-0">
+        <button
+          type="button"
+          onClick={() => setMobileView('rooms')}
+          className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-black transition flex items-center justify-center gap-1.5 cursor-pointer ${
+            mobileView === 'rooms'
+              ? 'bg-indigo-600 text-white shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+          }`}
+        >
+          <Users className="w-3.5 h-3.5" />
+          <span>{isAr ? 'القنوات والزملاء' : 'Rooms & Team'}</span>
+          <span className="text-[10px] opacity-80 font-mono">({allEmployees.length})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileView('chat')}
+          className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-black transition flex items-center justify-center gap-1.5 cursor-pointer ${
+            mobileView === 'chat'
+              ? 'bg-indigo-600 text-white shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+          }`}
+        >
+          <MessageSquare className="w-3.5 h-3.5" />
+          <span className="truncate">
+            {selectedDmUser ? selectedDmUser.name.split(' ')[0] : (isAr ? 'المحادثة' : 'Active Chat')}
+          </span>
+        </button>
+      </div>
+
       {/* Main Workspace Layout */}
       <div className="flex-1 flex overflow-hidden relative">
         {/* Left Sidebar: Channels & Team Members */}
-        {isSidebarOpen && (
-          <div className="w-44 sm:w-52 bg-slate-50 dark:bg-slate-950/70 border-r border-slate-200 dark:border-slate-800 flex flex-col shrink-0 overflow-y-auto animate-fade-in">
-            {/* Channels Section */}
-            <div className="p-2.5 space-y-1">
-              <span className="px-2 text-[10px] font-black uppercase tracking-wider text-slate-400">
-                {isAr ? 'قنوات الرسائل' : 'Message Channels'}
+        <div
+          className={`${
+            mobileView === 'rooms' ? 'flex w-full' : 'hidden'
+          } sm:flex ${
+            isSidebarOpen ? 'sm:w-52' : 'sm:hidden'
+          } bg-slate-50 dark:bg-slate-950/70 border-r border-slate-200 dark:border-slate-800 flex-col shrink-0 overflow-y-auto animate-fade-in`}
+        >
+          {/* Channels Section */}
+          <div className="p-2.5 space-y-1">
+            <span className="px-2 text-[10px] font-black uppercase tracking-wider text-slate-400">
+              {isAr ? 'قنوات الرسائل' : 'Message Channels'}
+            </span>
+            {CHANNELS.map((ch) => {
+              const Icon = ch.icon;
+              const isActive = !selectedDmUser && activeChannelId === ch.id;
+              return (
+                <button
+                  key={ch.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedDmUser(null);
+                    setActiveChannelId(ch.id);
+                    setMobileView('chat');
+                  }}
+                  className={`w-full p-2.5 sm:p-2 rounded-xl flex items-center gap-2 text-xs font-bold transition text-left cursor-pointer min-h-[44px] ${
+                    isActive
+                      ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-600/30 font-black'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                  }`}
+                >
+                  <div className={`p-1.5 rounded-lg shrink-0 ${isActive ? 'bg-indigo-700 text-white' : ch.color}`}>
+                    <Icon className="w-3.5 h-3.5" />
+                  </div>
+                  <span className="truncate font-semibold">{isAr ? ch.nameAr : ch.nameEn}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="h-px bg-slate-200 dark:bg-slate-800 mx-3 my-1" />
+
+          {/* Direct Messages Section */}
+          <div className="p-2.5 space-y-1 flex-1">
+            <div className="flex items-center justify-between px-2">
+              <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                {isAr ? 'رسائل مباشرة' : 'Direct Messages'}
               </span>
-              {CHANNELS.map((ch) => {
-                const Icon = ch.icon;
-                const isActive = !selectedDmUser && activeChannelId === ch.id;
-                return (
-                  <button
-                    key={ch.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedDmUser(null);
-                      setActiveChannelId(ch.id);
-                    }}
-                    className={`w-full p-2 rounded-xl flex items-center gap-2 text-xs font-bold transition text-left cursor-pointer ${
-                      isActive
-                        ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-600/30 font-black'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80'
-                    }`}
-                  >
-                    <div className={`p-1.5 rounded-lg shrink-0 ${isActive ? 'bg-indigo-700 text-white' : ch.color}`}>
-                      <Icon className="w-3.5 h-3.5" />
-                    </div>
-                    <span className="truncate">{isAr ? ch.nameAr : ch.nameEn}</span>
-                  </button>
-                );
-              })}
+              <span className="text-[9px] font-mono text-slate-400">
+                {allEmployees.length}
+              </span>
             </div>
 
-            <div className="h-px bg-slate-200 dark:bg-slate-800 mx-3 my-1" />
-
-            {/* Direct Messages Section */}
-            <div className="p-2.5 space-y-1 flex-1">
-              <div className="flex items-center justify-between px-2">
-                <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                  {isAr ? 'رسائل مباشرة' : 'Direct Messages'}
-                </span>
-                <span className="text-[9px] font-mono text-slate-400">
-                  {allEmployees.length}
-                </span>
-              </div>
-
-              {allEmployees.map((emp) => {
-                const isSelected = selectedDmUser?.id === emp.id || selectedDmUser?.email === emp.email;
-                const isSelf = emp.id === currentUser.id || emp.email === currentUser.email;
-                return (
-                  <button
-                    key={emp.id || emp.email}
-                    type="button"
-                    onClick={() => {
-                      setSelectedDmUser(emp);
-                    }}
-                    className={`w-full p-2 rounded-xl flex items-center gap-2 text-xs font-bold transition text-left cursor-pointer ${
-                      isSelected
-                        ? 'bg-indigo-600 text-white shadow-sm font-black'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80'
-                    }`}
-                  >
-                    <div className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-black text-white shrink-0 shadow-2xs ${emp.avatarColor || 'bg-slate-600'}`}>
-                      {emp.name.charAt(0).toUpperCase()}
+            {allEmployees.map((emp) => {
+              const isSelected = selectedDmUser?.id === emp.id || selectedDmUser?.email === emp.email;
+              const isSelf = emp.id === currentUser.id || emp.email === currentUser.email;
+              return (
+                <button
+                  key={emp.id || emp.email}
+                  type="button"
+                  onClick={() => {
+                    setSelectedDmUser(emp);
+                    setMobileView('chat');
+                  }}
+                  className={`w-full p-2.5 sm:p-2 rounded-xl flex items-center gap-2 text-xs font-bold transition text-left cursor-pointer min-h-[44px] ${
+                    isSelected
+                      ? 'bg-indigo-600 text-white shadow-sm font-black'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                  }`}
+                >
+                  <div className={`w-7 h-7 sm:w-6 sm:h-6 rounded-full flex items-center justify-center text-[11px] sm:text-[10px] font-black text-white shrink-0 shadow-2xs ${emp.avatarColor || 'bg-slate-600'}`}>
+                    {emp.name.charAt(0).toUpperCase()}
+                  </div>
+                  <div className="flex-1 truncate">
+                    <div className="flex items-center gap-1">
+                      <span className="truncate">{emp.name}</span>
+                      {isSelf && (
+                        <span className="text-[8px] opacity-75">({isAr ? 'أنت' : 'You'})</span>
+                      )}
                     </div>
-                    <div className="flex-1 truncate">
-                      <div className="flex items-center gap-1">
-                        <span className="truncate">{emp.name}</span>
-                        {isSelf && (
-                          <span className="text-[8px] opacity-75">({isAr ? 'أنت' : 'You'})</span>
-                        )}
-                      </div>
-                      <span className="text-[9px] font-mono opacity-70 block capitalize truncate">
-                        {emp.role}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
+                    <span className="text-[9px] font-mono opacity-70 block capitalize truncate">
+                      {emp.role}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Current User Info Card */}
+          <div className="p-2.5 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2 shrink-0">
+            <div className={`w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-black text-white shrink-0 ${currentUser.avatarColor || 'bg-indigo-600'}`}>
+              {currentUser.name.charAt(0).toUpperCase()}
             </div>
-
-            {/* Current User Info Card */}
-            <div className="p-2.5 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2 shrink-0">
-              <div className={`w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-black text-white shrink-0 ${currentUser.avatarColor || 'bg-indigo-600'}`}>
-                {currentUser.name.charAt(0).toUpperCase()}
-              </div>
-              <div className="flex-1 truncate">
-                <h5 className="text-[11px] font-black text-slate-800 dark:text-white truncate">
-                  {currentUser.name}
-                </h5>
-                <span className="text-[9px] font-mono text-indigo-600 dark:text-indigo-400 font-bold uppercase truncate block">
-                  {currentUser.role}
-                </span>
-              </div>
+            <div className="flex-1 truncate">
+              <h5 className="text-[11px] font-black text-slate-800 dark:text-white truncate">
+                {currentUser.name}
+              </h5>
+              <span className="text-[9px] font-mono text-indigo-600 dark:text-indigo-400 font-bold uppercase truncate block">
+                {currentUser.role}
+              </span>
             </div>
           </div>
-        )}
+        </div>
 
         {/* Right Pane: Message Feed & Input */}
-        <div className="flex-1 flex flex-col bg-white dark:bg-slate-900 min-w-0">
+        <div
+          className={`${
+            mobileView === 'chat' ? 'flex' : 'hidden'
+          } sm:flex flex-1 flex-col bg-white dark:bg-slate-900 min-w-0 h-full`}
+        >
           {/* Channel Info Subheader & Search */}
-          <div className="px-3.5 py-2 bg-slate-50/80 dark:bg-slate-950/40 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0 flex-wrap">
-            <div className="flex items-center gap-2 truncate min-w-0">
-              {!isSidebarOpen && (
-                <button
-                  type="button"
-                  onClick={() => setIsSidebarOpen(true)}
-                  className="p-1 px-2 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 text-[10px] font-bold inline-flex items-center gap-1 hover:bg-indigo-100 cursor-pointer shrink-0"
-                  title={isAr ? 'إظهار القنوات وجهات الاتصال' : 'Show channels'}
-                >
-                  <PanelLeft className="w-3.5 h-3.5" />
-                  <span className="hidden xs:inline">{isAr ? 'القنوات' : 'Rooms'}</span>
-                </button>
-              )}
+          <div className="px-3.5 py-2.5 bg-slate-50/90 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              {/* Mobile Back Button in subheader */}
+              <button
+                type="button"
+                onClick={() => setMobileView('rooms')}
+                className="sm:hidden p-1.5 px-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black flex items-center gap-1 shadow-sm active:scale-95 shrink-0 cursor-pointer"
+                title={isAr ? 'الرجوع للقنوات' : 'Back to Rooms'}
+              >
+                <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
+                <span>{isAr ? 'القنوات' : 'Rooms'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsSidebarOpen(prev => !prev)}
+                className="hidden sm:inline-flex p-1.5 px-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 text-xs font-bold items-center gap-1.5 hover:bg-indigo-100 cursor-pointer shrink-0"
+                title={isSidebarOpen ? (isAr ? 'إخفاء القنوات لتوسيع الدردشة' : 'Collapse rooms') : (isAr ? 'عرض القنوات والزملاء' : 'View rooms')}
+              >
+                {isSidebarOpen ? <PanelLeftClose className="w-3.5 h-3.5" /> : <PanelLeft className="w-3.5 h-3.5" />}
+                <span>{isSidebarOpen ? (isAr ? 'إخفاء' : 'Collapse') : (isAr ? 'القنوات' : 'Rooms')}</span>
+              </button>
+
               {selectedDmUser ? (
-                <>
-                  <div className={`w-5 h-5 rounded-full flex items-center justify-center text-[9px] font-black text-white shrink-0 ${selectedDmUser.avatarColor || 'bg-indigo-600'}`}>
+                <div className="flex items-center gap-1.5 min-w-0 truncate">
+                  <div className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-black text-white shrink-0 shadow-2xs ${selectedDmUser.avatarColor || 'bg-indigo-600'}`}>
                     {selectedDmUser.name.charAt(0).toUpperCase()}
                   </div>
                   <span className="text-xs font-black text-slate-900 dark:text-white truncate">
                     {selectedDmUser.name}
                   </span>
-                  <span className="text-[9px] font-mono text-slate-400 uppercase font-bold shrink-0">
+                  <span className="text-[9px] font-mono text-slate-400 uppercase font-bold shrink-0 hidden sm:inline">
                     [{selectedDmUser.role}]
                   </span>
-                </>
+                </div>
               ) : (
-                <>
+                <div className="flex items-center gap-1.5 min-w-0 truncate">
                   <Hash className="w-4 h-4 text-indigo-600 shrink-0" />
                   <span className="text-xs font-black text-slate-900 dark:text-white truncate">
                     {isAr ? (CHANNELS.find(c => c.id === activeChannelId)?.nameAr) : (CHANNELS.find(c => c.id === activeChannelId)?.nameEn)}
@@ -508,20 +640,29 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
                   <span className="text-[10px] text-slate-400 truncate hidden md:inline">
                     — {isAr ? (CHANNELS.find(c => c.id === activeChannelId)?.descriptionAr) : (CHANNELS.find(c => c.id === activeChannelId)?.descriptionEn)}
                   </span>
-                </>
+                </div>
               )}
             </div>
 
             {/* Quick in-channel Search */}
-            <div className="relative w-32 sm:w-44 shrink-0">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <div className="relative w-28 xs:w-36 sm:w-44 shrink-0">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={isAr ? 'بحث في الرسائل...' : 'Search...'}
-                className="w-full pl-8 pr-2.5 py-1 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-hidden focus:ring-1 focus:ring-indigo-500"
+                placeholder={isAr ? 'بحث...' : 'Search...'}
+                className="w-full pl-8 pr-6 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-hidden focus:ring-1 focus:ring-indigo-500"
               />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
             </div>
           </div>
 
@@ -686,10 +827,15 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
           )}
 
           {/* Input & Action Bar */}
-          <form onSubmit={handleSendMessage} className="p-3 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 shrink-0 space-y-2">
+          <form 
+            onSubmit={handleSendMessage} 
+            data-chat-form="true"
+            id="employee-chat-form"
+            className="p-3 sm:p-3.5 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 shrink-0 space-y-2.5 relative z-20"
+          >
             {/* Tag Selection Row */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar shrink-0">
-              <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider shrink-0">
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar shrink-0">
+              <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider shrink-0">
                 {isAr ? 'وسم الرسالة:' : 'Tag:'}
               </span>
               {QUICK_TAGS.map((t) => {
@@ -699,10 +845,10 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
                     key={t.id}
                     type="button"
                     onClick={() => setSelectedTag(isSelected ? undefined : (t.id as any))}
-                    className={`px-2 py-0.5 rounded-md text-[9px] font-bold transition border cursor-pointer shrink-0 ${
+                    className={`px-3 py-1 rounded-lg text-xs font-bold transition border cursor-pointer shrink-0 active:scale-95 flex items-center gap-1 ${
                       isSelected
-                        ? t.color + ' ring-1 ring-offset-1'
-                        : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:bg-slate-100'
+                        ? t.color + ' ring-2 ring-indigo-500 shadow-xs'
+                        : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100'
                     }`}
                   >
                     {isAr ? t.labelAr : t.labelEn}
@@ -724,7 +870,7 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950 transition cursor-pointer shrink-0"
+                className="p-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950 transition cursor-pointer shrink-0 active:scale-95 border border-slate-200 dark:border-slate-700 min-w-[44px] min-h-[44px] flex items-center justify-center"
                 title={isAr ? 'إرفاق صورة ميدانية' : 'Attach field photo'}
               >
                 <ImageIcon className="w-4 h-4" />
@@ -736,14 +882,15 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
                 value={inputText}
                 onChange={(e) => setInputText(e.target.value)}
                 placeholder={isAr ? 'اكتب رسالتك لزملائك هنا... (اضغط Enter للإرسال)' : 'Type your message to the team... (Press Enter to send)'}
-                className="flex-1 px-3.5 py-2.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-indigo-500"
+                className="flex-1 px-4 py-2.5 text-xs sm:text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-indigo-500 shadow-inner"
               />
 
               {/* Send Button */}
               <button
                 type="submit"
+                id="chat-send-btn"
                 disabled={isSending || (!inputText.trim() && !attachedImage)}
-                className="p-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold transition shadow-md shadow-indigo-600/30 cursor-pointer shrink-0 flex items-center justify-center"
+                className="p-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold transition shadow-md shadow-indigo-600/30 cursor-pointer shrink-0 flex items-center justify-center active:scale-95 relative z-30 min-w-[46px] min-h-[46px]"
                 title={isAr ? 'إرسال' : 'Send'}
               >
                 <Send className="w-4 h-4" />
@@ -775,18 +922,24 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
   );
 
   if (isFloating) {
+    const widthClass = 
+      floatingWidth === 'full' 
+        ? 'w-full' 
+        : floatingWidth === 'wide' 
+        ? 'w-full sm:w-[85vw] md:w-[80vw] lg:w-[75vw] max-w-full' 
+        : 'w-full sm:w-[580px] md:w-[640px] lg:w-[700px] xl:w-1/2 max-w-full';
+
     return (
       <div 
-        className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs flex justify-end rtl:justify-start animate-fade-in"
+        className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex justify-end rtl:justify-start animate-fade-in"
         onClick={onClose}
+        data-chat-window="true"
+        id="employee-chat-workspace"
       >
         <div 
-          className={`h-full flex flex-col bg-white dark:bg-slate-900 shadow-2xl border-l rtl:border-l-0 rtl:border-r border-slate-200 dark:border-slate-800 overflow-hidden transition-all duration-300 ${
-            isMaximized 
-              ? 'w-full' 
-              : 'w-full sm:w-[560px] md:w-[620px] lg:w-[680px] xl:w-1/2 max-w-full'
-          }`}
+          className={`h-full flex flex-col bg-white dark:bg-slate-900 shadow-2xl border-l rtl:border-l-0 rtl:border-r border-slate-200 dark:border-slate-800 overflow-hidden transition-all duration-300 ${widthClass}`}
           onClick={(e) => e.stopPropagation()}
+          data-chat-window="true"
         >
           {renderInnerContent()}
         </div>
@@ -795,7 +948,11 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
   }
 
   return (
-    <div className="w-full h-full flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl overflow-hidden shadow-2xl transition-all duration-200">
+    <div 
+      className="w-full h-full flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl transition-all duration-200"
+      data-chat-window="true"
+      id="employee-chat-workspace"
+    >
       {renderInnerContent()}
     </div>
   );

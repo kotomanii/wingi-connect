@@ -5,7 +5,22 @@ import { GoogleGenAI, Type } from "@google/genai";
 import webpush from "web-push";
 import fs from "fs";
 import { initializeApp as initClientApp, getApps as getClientApps } from "firebase/app";
-import { getFirestore as getClientFirestore, collection as getClientCollection, query as getClientQuery, where as getClientWhere, getDocs as getClientDocs, doc as getClientDoc, deleteDoc as getClientDeleteDoc } from "firebase/firestore";
+import { 
+  getFirestore as getClientFirestore, 
+  setLogLevel as setClientLogLevel,
+  collection as getClientCollection, 
+  query as getClientQuery, 
+  where as getClientWhere, 
+  getDocs as getClientDocs, 
+  doc as getClientDoc, 
+  deleteDoc as getClientDeleteDoc, 
+  onSnapshot as getClientOnSnapshot 
+} from "firebase/firestore";
+
+// Suppress transient connection retry warnings in Node.js runtime
+try {
+  setClientLogLevel('error');
+} catch (_) {}
 
 // Lazy Firebase Client SDK Initialization to prevent startup crashes and bypass IAM permission denied errors.
 let dbClientInstance: any = null;
@@ -199,35 +214,76 @@ Extracted Generic Terms:
     res.json({ publicKey: vapidKeys.publicKey });
   });
 
-  // API Route: Send Web Push Notifications
-  app.post("/api/send-push", async (req, res) => {
-    const { clientId, title, body } = req.body;
-    if (!title || !body) {
-      return res.status(400).json({ success: false, error: "Title and body are required." });
-    }
-
+  // Helper: Core Web Push Dispatcher with Audience Targeting
+  async function broadcastPushNotification(options: {
+    title: string;
+    body: string;
+    category?: string;
+    audience?: string; // 'all' | 'employees' | 'clients' | 'client' | 'role' | 'user'
+    targetUserId?: string;
+    excludeUserId?: string;
+    clientId?: string;
+    role?: string;
+    url?: string;
+    tag?: string;
+  }) {
+    const { title, body, category = 'general', audience = 'all', targetUserId, excludeUserId, clientId, role, url = '/', tag } = options;
+    
     try {
       const dbClient = getClientDb();
       const colRef = getClientCollection(dbClient, "push_subscriptions");
-      let q = colRef;
-      if (clientId) {
-        q = getClientQuery(colRef, getClientWhere("clientId", "==", clientId)) as any;
-      }
-
-      const snapshot = await getClientDocs(q);
+      const snapshot = await getClientDocs(colRef);
       if (snapshot.empty) {
-        return res.json({ success: true, sentCount: 0, message: "No active push subscriptions found." });
+        console.log(`[Web Push] No push subscriptions found in database.`);
+        return { sentCount: 0, failCount: 0, total: 0 };
       }
 
       let sentCount = 0;
       let failCount = 0;
 
-      const promises = snapshot.docs.map(async (docSnap) => {
+      const promises = snapshot.docs.map(async (docSnap: any) => {
         const data = docSnap.data();
         const subscription = data.subscription;
         
         if (!subscription || !subscription.endpoint) {
           return;
+        }
+
+        // 0. Exclude sender if requested (prevent notifying the person who just wrote the message)
+        if (excludeUserId && (data.userId === excludeUserId || data.userName === excludeUserId)) {
+          return;
+        }
+
+        // Apply Audience Filtering:
+        // 1. Specific Target User (e.g. direct message or specific assignee)
+        if (targetUserId) {
+          if (data.userId !== targetUserId && data.userName !== targetUserId) {
+            return;
+          }
+        }
+        // 2. Specific Client
+        else if (audience === 'client' && clientId) {
+          if (data.clientId !== clientId && data.role !== 'client') {
+            return;
+          }
+        }
+        // 3. All Clients
+        else if (audience === 'clients') {
+          if (data.role !== 'client' && !data.clientId) {
+            return;
+          }
+        }
+        // 4. All Employees / Staff
+        else if (audience === 'employees') {
+          if (data.role === 'client') {
+            return;
+          }
+        }
+        // 5. Specific Role
+        else if (audience === 'role' && role) {
+          if (data.role !== role) {
+            return;
+          }
         }
 
         try {
@@ -236,19 +292,25 @@ Extracted Generic Terms:
             JSON.stringify({
               title,
               body,
-              data: { url: "/" }
+              category,
+              tag: tag || `wingi-${category}-${Date.now()}`,
+              data: {
+                url: url || "/",
+                category,
+                timestamp: new Date().toISOString()
+              }
             })
           );
           sentCount++;
         } catch (err: any) {
-          console.error(`Failed to send push to subscription ${docSnap.id}:`, err);
-          // If subscription is expired or unsubscribed, remove it from Firestore
+          console.error(`Failed to send push to subscription ${docSnap.id}:`, err?.message || err);
+          // If subscription is expired or unsubscribed (404 Not Found or 410 Gone), remove it from Firestore
           if (err.statusCode === 404 || err.statusCode === 410) {
             try {
               await getClientDeleteDoc(getClientDoc(dbClient, "push_subscriptions", docSnap.id));
-              console.log(`Removed expired push subscription: ${docSnap.id}`);
+              console.log(`[Web Push] Removed expired push subscription: ${docSnap.id}`);
             } catch (deleteErr) {
-              console.error(`Failed to delete expired subscription ${docSnap.id}:`, deleteErr);
+              console.error(`[Web Push] Failed to delete expired subscription ${docSnap.id}:`, deleteErr);
             }
           }
           failCount++;
@@ -256,12 +318,79 @@ Extracted Generic Terms:
       });
 
       await Promise.all(promises);
+      return { sentCount, failCount, total: snapshot.size };
+    } catch (err: any) {
+      console.error("[Web Push] broadcastPushNotification Error:", err);
+      throw err;
+    }
+  }
+
+  // API Route: Send Web Push Notifications (Supports immediate or delayed background testing)
+  app.post("/api/send-push", async (req, res) => {
+    const {
+      clientId,
+      title,
+      body,
+      category = 'general',
+      audience = 'all',
+      role,
+      url = '/',
+      tag,
+      delaySeconds = 0
+    } = req.body;
+
+    if (!title || !body) {
+      return res.status(400).json({ success: false, error: "Title and body are required." });
+    }
+
+    try {
+      // If a delay was requested (e.g. 5 seconds for background testing), wait before sending
+      if (delaySeconds > 0 && typeof delaySeconds === 'number') {
+        const cappedDelay = Math.min(delaySeconds, 60);
+        console.log(`[Web Push] Delaying push dispatch by ${cappedDelay}s for background test verification...`);
+        setTimeout(async () => {
+          try {
+            await broadcastPushNotification({
+              title,
+              body,
+              category,
+              audience: clientId ? 'client' : audience,
+              clientId,
+              role,
+              url,
+              tag
+            });
+            console.log(`[Web Push] Delayed push dispatch completed.`);
+          } catch (delayedErr) {
+            console.error(`[Web Push] Delayed push failed:`, delayedErr);
+          }
+        }, cappedDelay * 1000);
+
+        return res.json({
+          success: true,
+          scheduled: true,
+          delaySeconds: cappedDelay,
+          message: `Notification scheduled to send in ${cappedDelay} seconds. You can now close or minimize the web app to test background arrival!`
+        });
+      }
+
+      // Immediate dispatch
+      const result = await broadcastPushNotification({
+        title,
+        body,
+        category,
+        audience: clientId ? 'client' : audience,
+        clientId,
+        role,
+        url,
+        tag
+      });
 
       res.json({
         success: true,
-        sentCount,
-        failCount,
-        message: `Notification broadcast completed. Sent to ${sentCount} devices. Failed: ${failCount}`
+        sentCount: result.sentCount,
+        failCount: result.failCount,
+        message: `Notification dispatched to ${result.sentCount} active devices.`
       });
 
     } catch (err: any) {
@@ -1578,8 +1707,159 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
     });
   }
 
+  function initBackgroundPushSync() {
+    try {
+      const dbClient = getClientDb();
+      console.log(`[Push Sync] Background push notification watchers initialized.`);
+
+      // 1. Chat Messages Watcher (chat_messages)
+      const chatColl = getClientCollection(dbClient, "chat_messages");
+      let isChatInitial = true;
+      getClientOnSnapshot(chatColl, (snapshot: any) => {
+        if (isChatInitial) {
+          isChatInitial = false;
+          console.log(`[Push Sync] chat_messages initial sync complete (${snapshot.size} docs cached).`);
+          return;
+        }
+        snapshot.docChanges().forEach((change: any) => {
+          if (change.type === "added") {
+            const msg = change.doc.data();
+            console.log(`[Push Sync] New chat message detected from ${msg.senderName}: "${msg.content?.substring(0, 30)}"`);
+            if (msg.recipientId) {
+              // Direct message to specific colleague
+              broadcastPushNotification({
+                title: `💬 ${msg.senderName || 'Team Member'} (Direct)`,
+                body: msg.content || (msg.mediaType ? '📷 Sent a photo' : 'Sent you a direct message.'),
+                category: 'message',
+                audience: 'user',
+                targetUserId: msg.recipientId,
+                excludeUserId: msg.senderId,
+                url: '/?tab=messages',
+                tag: `msg-${change.doc.id}`
+              }).catch(e => console.error('[Push Sync] Direct Chat push error:', e));
+            } else {
+              // Group Channel message to team
+              broadcastPushNotification({
+                title: `💬 #${msg.channelId || 'team'}: ${msg.senderName || 'Team Member'}`,
+                body: msg.content || (msg.mediaType ? '📷 Sent a photo' : 'New team message.'),
+                category: 'message',
+                audience: 'employees',
+                excludeUserId: msg.senderId,
+                url: '/?tab=messages',
+                tag: `msg-${change.doc.id}`
+              }).catch(e => console.error('[Push Sync] Channel Chat push error:', e));
+            }
+          }
+        });
+      }, (err: any) => console.warn('[Push Sync] chat_messages listener error:', err?.message));
+
+      // 2. Incident Reports Watcher (client_reports)
+      const reportsColl = getClientCollection(dbClient, "client_reports");
+      let isReportsInitial = true;
+      getClientOnSnapshot(reportsColl, (snapshot: any) => {
+        if (isReportsInitial) {
+          isReportsInitial = false;
+          return;
+        }
+        snapshot.docChanges().forEach((change: any) => {
+          if (change.type === "added") {
+            const rep = change.doc.data();
+            console.log(`[Push Sync] New incident report detected: ${rep.title}`);
+            broadcastPushNotification({
+              title: `⚠️ Incident Alert: ${rep.clientName || 'Facility Incident'}`,
+              body: `${rep.title || 'Damage/Incident Report'} - ${rep.description || 'Action required immediately.'}`,
+              category: 'incident',
+              audience: 'employees',
+              url: '/?tab=incidents',
+              tag: `incident-${change.doc.id}`
+            }).catch(e => console.error('[Push Sync] Incident push error:', e));
+          }
+        });
+      }, (err: any) => console.warn('[Push Sync] client_reports listener error:', err?.message));
+
+      // 3. Service Requests Watcher (service_requests)
+      const reqColl = getClientCollection(dbClient, "service_requests");
+      let isReqInitial = true;
+      getClientOnSnapshot(reqColl, (snapshot: any) => {
+        if (isReqInitial) {
+          isReqInitial = false;
+          return;
+        }
+        snapshot.docChanges().forEach((change: any) => {
+          if (change.type === "added") {
+            const req = change.doc.data();
+            console.log(`[Push Sync] New service request detected: ${req.clientName}`);
+            broadcastPushNotification({
+              title: `🚨 Service Alert: ${req.clientName || 'Client Request'}`,
+              body: `${req.serviceType || 'Grease Trap Cleaning'} - ${req.notes || 'New service request logged.'}`,
+              category: 'alert',
+              audience: 'employees',
+              url: '/?tab=operations',
+              tag: `req-${change.doc.id}`
+            }).catch(e => console.error('[Push Sync] Service request push error:', e));
+          }
+        });
+      }, (err: any) => console.warn('[Push Sync] service_requests listener error:', err?.message));
+
+      // 4. Broadcasts Watcher (broadcasts)
+      const broadColl = getClientCollection(dbClient, "broadcasts");
+      let isBroadInitial = true;
+      getClientOnSnapshot(broadColl, (snapshot: any) => {
+        if (isBroadInitial) {
+          isBroadInitial = false;
+          return;
+        }
+        snapshot.docChanges().forEach((change: any) => {
+          if (change.type === "added") {
+            const broad = change.doc.data();
+            console.log(`[Push Sync] New broadcast detected: ${broad.title}`);
+            broadcastPushNotification({
+              title: `📢 Announcement: ${broad.title || 'Corporate Broadcast'}`,
+              body: broad.message || broad.content || 'Important operations announcement.',
+              category: 'broadcast',
+              audience: 'all',
+              url: '/',
+              tag: `broad-${change.doc.id}`
+            }).catch(e => console.error('[Push Sync] Broadcast push error:', e));
+          }
+        });
+      }, (err: any) => console.warn('[Push Sync] broadcasts listener error:', err?.message));
+
+      // 5. Billing Records Watcher (billing_records)
+      const billColl = getClientCollection(dbClient, "billing_records");
+      let isBillInitial = true;
+      getClientOnSnapshot(billColl, (snapshot: any) => {
+        if (isBillInitial) {
+          isBillInitial = false;
+          return;
+        }
+        snapshot.docChanges().forEach((change: any) => {
+          if (change.type === "added") {
+            const bill = change.doc.data();
+            console.log(`[Push Sync] New billing record detected: ${bill.clientName}`);
+            broadcastPushNotification({
+              title: `🧾 New Billing Invoice: ${bill.clientName || 'Client'}`,
+              body: `Total Amount: ${bill.totalAmount || bill.amount || 0} AED (Tax Included). Due on ${bill.dueDate || bill.period || 'schedule'}.`,
+              category: 'billing',
+              audience: 'client',
+              clientId: bill.clientId,
+              url: '/portal',
+              tag: `bill-${change.doc.id}`
+            }).catch(e => console.error('[Push Sync] Billing push error:', e));
+          }
+        });
+      }, (err: any) => console.warn('[Push Sync] billing_records listener error:', err?.message));
+
+    } catch (err: any) {
+      console.warn('[Push Sync] Background watchers error:', err?.message || err);
+    }
+  }
+
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`[Wingi Full-Stack Server] listening on http://localhost:${PORT}`);
+    setTimeout(() => {
+      initBackgroundPushSync();
+    }, 2000);
   });
 }
 

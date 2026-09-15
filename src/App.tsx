@@ -24,6 +24,8 @@ import TripView from './components/TripView';
 import RouteScheduleOps from './components/RouteScheduleOps';
 import ServiceRequestModal from './components/ServiceRequestModal';
 import ServiceNotificationBell from './components/ServiceNotificationBell';
+import DevicePushModal from './components/DevicePushModal';
+import DeviceNotificationBanner from './components/DeviceNotificationBanner';
 import { cleanContractTerms } from './utils/contractUtils';
 import { useLanguage } from './utils/LanguageContext';
 import { Sparkles, Plus, AlertCircle, RefreshCw, Layers, Calendar as CalendarIcon, ClipboardList, CreditCard, Check, Shield, ShieldAlert, User, LogOut, Settings, ArrowLeft, Bell, ShoppingCart, MessageSquare, History, Camera, Sun, Moon, TrendingUp, Navigation, Route, Wrench, MoreVertical, MoreHorizontal, ChevronDown, Palette, Key, Split, Crown } from 'lucide-react';
@@ -595,6 +597,7 @@ export default function App() {
     }
   }, [isOpsNavOpen]);
   const [isServiceRequestModalOpen, setIsServiceRequestModalOpen] = useState<boolean>(false);
+  const [isDevicePushModalOpen, setIsDevicePushModalOpen] = useState<boolean>(false);
   const [showTemplateWindowModal, setShowTemplateWindowModal] = useState<boolean>(false);
   const [whatsAppPreselectedClient, setWhatsAppPreselectedClient] = useState<Client | null>(null);
   const [whatsAppPreselectedTemplate, setWhatsAppPreselectedTemplate] = useState<'service_completed' | 'service_scheduled' | 'onboarding' | 'payment_reminder' | 'portal_instructions' | 'portal_direct_link' | 'feedback_request' | 'compliance_alert' | 'custom' | null>(null);
@@ -1928,6 +1931,14 @@ export default function App() {
           </div>
         </div>
       )}
+      {/* Persistent Device Lock Screen Push Notification Banner (Works Even When App/Browser Closed) */}
+      <DeviceNotificationBanner
+        language={language}
+        userRole={currentUser.role}
+        userName={currentUser.name}
+        userId={currentUser.id}
+      />
+
       {/* Upper Navigation banner */}
       <header className="sticky top-0 z-40 bg-white/85 dark:bg-slate-950/85 backdrop-blur-md border-b border-slate-200 dark:border-slate-850 px-3 sm:px-6 py-4 w-full transition-colors">
         <div className="max-w-7xl mx-auto w-full flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -2070,6 +2081,7 @@ export default function App() {
               onOpenRequestsTab={() => setActiveMainTab('route_schedule_ops')}
               onOpenServiceRequestModal={() => setIsServiceRequestModalOpen(true)}
               onOpenMessages={() => setIsFloatingChatOpen(true)}
+              onOpenDevicePushModal={() => setIsDevicePushModalOpen(true)}
               onNavigateTab={(tab) => {
                 if (tab === 'messages' || tab === 'team_chat') {
                   setIsFloatingChatOpen(true);
@@ -2614,14 +2626,15 @@ export default function App() {
           <div className="hidden sm:flex items-center gap-2">
             <button
               onClick={() => setActiveMainTab('messages')}
-              className={`relative px-3 py-1.5 rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer flex items-center gap-1.5 ${
+              className={`relative p-2 sm:px-2.5 sm:py-1.5 rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer flex items-center justify-center gap-1.5 ${
                 activeMainTab === 'team_chat' || activeMainTab === 'messages'
                   ? 'bg-indigo-600 text-white shadow-xs'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-300 hover:bg-slate-200'
               }`}
+              title={language === 'ar' ? 'الرسائل' : 'Messages'}
+              aria-label={language === 'ar' ? 'الرسائل' : 'Messages'}
             >
-              <MessageSquare className="w-3.5 h-3.5 text-indigo-500" />
-              <span>{language === 'ar' ? 'الرسائل' : 'Messages'}</span>
+              <MessageSquare className="w-4 h-4 text-indigo-500" />
               {unreadChatCount > 0 && (
                 <span className="min-w-3.5 h-3.5 px-1 rounded-full bg-rose-500 text-[8px] font-mono font-black text-white flex items-center justify-center animate-pulse">
                   {unreadChatCount > 99 ? '99+' : unreadChatCount}
@@ -3002,7 +3015,7 @@ export default function App() {
         )}
 
         {(activeMainTab === 'team_chat' || activeMainTab === 'messages') && (
-          <div className="animate-fade-in max-w-7xl mx-auto py-2 h-[82vh]">
+          <div className="animate-fade-in max-w-7xl mx-auto p-0 sm:py-2 h-[calc(100dvh-130px)] sm:h-[84vh] w-full">
             <EmployeeChat 
               currentUser={currentUser} 
               userProfiles={userProfiles} 
@@ -3019,6 +3032,16 @@ export default function App() {
         onClose={() => setIsServiceRequestModalOpen(false)}
         clients={clients}
         currentUser={currentUser}
+      />
+
+      {/* Device Push Notifications Modal */}
+      <DevicePushModal
+        isOpen={isDevicePushModalOpen}
+        onClose={() => setIsDevicePushModalOpen(false)}
+        language={language}
+        userRole={currentUser.role}
+        userName={currentUser.name}
+        userId={currentUser.id || currentUser.email}
       />
 
       {/* Standalone Window Overlay for Template Studio */}
@@ -3101,7 +3124,7 @@ export default function App() {
       )}
 
       {/* Global Floating Scroll Navigation Button */}
-      <FloatingScrollButton />
+      <FloatingScrollButton disabled={isFloatingChatOpen || activeMainTab === 'messages' || activeMainTab === 'team_chat'} />
     </div>
   );
 }
