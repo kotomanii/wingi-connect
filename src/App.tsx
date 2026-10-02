@@ -1331,6 +1331,20 @@ export default function App() {
     const userName = (currentUser.name || '').toLowerCase().trim();
     const userRole = (currentUser.role || '').toLowerCase().trim();
 
+    // 0. Direct tabPermissions saved permanently on currentUser profile document
+    if ((currentUser as any)?.tabPermissions && Object.keys((currentUser as any).tabPermissions).length > 0) {
+      return {
+        id: currentUser.id,
+        employeeId: currentUser.id,
+        employeeName: currentUser.name,
+        employeeEmail: currentUser.email,
+        employeeRole: currentUser.role,
+        permissions: (currentUser as any).tabPermissions,
+        updatedAt: (currentUser as any).permissionsUpdatedAt || new Date().toISOString(),
+        updatedBy: (currentUser as any).permissionsUpdatedBy || 'IT Admin Desk'
+      };
+    }
+
     // Merge in-memory state with localStorage cache to guarantee instant zero-delay resolution
     let permsSource: Record<string, EmployeeTabPermissionsProfile> = { ...employeeTabPermissions };
     try {
@@ -1546,15 +1560,8 @@ export default function App() {
           // Explicitly locked in the Tab Locking Matrix - strictly enforce lock
           return false;
         } else if (rule.status === 'unlocked') {
-          // Explicitly unlocked by IT Desk for this employee
-          if (rule.accessType === 'temporary' && rule.expiresAt) {
-            if (new Date(rule.expiresAt).getTime() > Date.now()) {
-              return true;
-            }
-            // If temporary clearance expired, fall through to role baseline defaults
-          } else {
-            return true; // Permanent unlock clearance
-          }
+          // Explicitly unlocked in the Tab Locking Matrix - permanent clearance until edited
+          return true;
         }
       }
     }

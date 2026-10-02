@@ -318,6 +318,16 @@ export default function TabAccessGrantsManager({
   // Selected employee in the Matrix
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>('p_sales');
 
+  // Real-time Cloud Permissions Map from Firestore employee_tab_permissions collection
+  const [cloudPermissionsMap, setCloudPermissionsMap] = useState<Record<string, EmployeeTabPermissionsProfile>>(() => {
+    try {
+      const cached = localStorage.getItem('wingi_employee_tab_permissions');
+      return cached ? JSON.parse(cached) : {};
+    } catch {
+      return {};
+    }
+  });
+
   // Matrix state: map of tabId -> EmployeeTabPermissionRule
   const [employeePermissions, setEmployeePermissions] = useState<Record<string, EmployeeTabPermissionRule>>({});
   const [isSavingPermissions, setIsSavingPermissions] = useState(false);
@@ -414,82 +424,115 @@ export default function TabAccessGrantsManager({
     return () => unsubscribe();
   }, []);
 
-  // Listen to employee_tab_permissions doc for selected employee
+  // Real-time synchronization of employee_tab_permissions collection from Cloud Firestore
   useEffect(() => {
-    if (!selectedEmp || !selectedEmp.id) return;
-    const docId = selectedEmp.id;
-    const emailKey = (selectedEmp.email || '').toLowerCase().trim();
-    const permDocRef = doc(db, 'employee_tab_permissions', docId);
-
+    const permsCollection = collection(db, 'employee_tab_permissions');
     const unsubscribe = onSnapshot(
-      permDocRef,
-      (docSnap) => {
-        if (docSnap.exists()) {
-          const data = docSnap.data() as EmployeeTabPermissionsProfile;
-          if (data && data.permissions) {
-            setEmployeePermissions(data.permissions);
-            setHasUnsavedChanges(false);
-            return;
-          }
-        }
-
-        // If no explicit doc in Firestore under docId, check localStorage
-        try {
-          const cachedAll = localStorage.getItem('wingi_employee_tab_permissions');
-          if (cachedAll) {
-            const parsed = JSON.parse(cachedAll);
-            const foundPerms = parsed[docId]?.permissions || (emailKey && parsed[emailKey]?.permissions);
-            if (foundPerms) {
-              setEmployeePermissions(foundPerms);
-              setHasUnsavedChanges(false);
-              return;
-            }
-          }
-        } catch (_) {}
-
-        // Fallback: build initial matrix from role baseline + active grants for this employee
-        const initialMap: Record<string, EmployeeTabPermissionRule> = {};
-        OPERATIONS_HUB_MODULES.forEach(mod => {
-          // Check if there is an active grant for this tab
-          const activeGrant = grants.find(g => {
-            if (g.status !== 'active' || g.tab !== mod.id) return false;
-            const isEmp = (g.employeeId && g.employeeId === selectedEmp.id) ||
-              (g.employeeEmail && selectedEmp.email && g.employeeEmail.toLowerCase() === selectedEmp.email.toLowerCase()) ||
-              (g.employeeRole && selectedEmp.role === g.employeeRole);
-            return isEmp;
-          });
-
-          if (activeGrant) {
-            initialMap[mod.id] = {
-              tab: mod.id,
-              status: 'unlocked',
-              accessType: activeGrant.accessType,
-              durationDays: activeGrant.durationDays,
-              expiresAt: activeGrant.expiresAt,
-              grantedAt: activeGrant.grantedAt,
-              reason: activeGrant.reason || 'Authorized by IT Admin'
-            };
-          } else {
-            const defStatus = getRoleDefaultPermission(mod.id, selectedEmp.role);
-            initialMap[mod.id] = {
-              tab: mod.id,
-              status: defStatus,
-              accessType: 'permanent',
-              reason: `Role baseline default (${defStatus})`
-            };
-          }
+      permsCollection,
+      (snapshot) => {
+        const permsMap: Record<string, EmployeeTabPermissionsProfile> = {};
+        snapshot.forEach((docSnap) => {
+          permsMap[docSnap.id] = {
+            id: docSnap.id,
+            ...(docSnap.data() as any)
+          };
         });
-
-        setEmployeePermissions(initialMap);
-        setHasUnsavedChanges(false);
+        setCloudPermissionsMap(permsMap);
+        try {
+          localStorage.setItem('wingi_employee_tab_permissions', JSON.stringify(permsMap));
+        } catch (_) {}
       },
       (error) => {
-        console.warn('Error reading employee_tab_permissions:', error);
+        console.warn('Error reading employee_tab_permissions collection:', error);
       }
     );
-
     return () => unsubscribe();
-  }, [selectedEmp, grants]);
+  }, []);
+
+  // Listen & resolve permanent permissions for selected employee
+  useEffect(() => {
+    if (!selectedEmp || !selectedEmp.id) return;
+    if (hasUnsavedChanges) return;
+
+    const docId = selectedEmp.id;
+    const emailKey = (selectedEmp.email || '').toLowerCase().trim();
+    const emailDocId = emailKey ? emailKey.replace(/[^a-z0-9_]/g, '_') : '';
+
+    // 1. Check cloud permissions map from Firestore
+    let foundProfile: EmployeeTabPermissionsProfile | undefined =
+      cloudPermissionsMap[docId] ||
+      (emailKey ? cloudPermissionsMap[emailKey] : undefined) ||
+      (emailDocId ? cloudPermissionsMap[emailDocId] : undefined);
+
+    if (!foundProfile) {
+      const allProfilesList = Object.values(cloudPermissionsMap);
+      foundProfile = allProfilesList.find(p =>
+        p.employeeId === docId ||
+        p.id === docId ||
+        (emailKey && p.employeeEmail && p.employeeEmail.toLowerCase().trim() === emailKey) ||
+        (p.employeeName && p.employeeName.toLowerCase().trim() === selectedEmp.name.toLowerCase().trim())
+      );
+    }
+
+    if (foundProfile && foundProfile.permissions && Object.keys(foundProfile.permissions).length > 0) {
+      setEmployeePermissions(foundProfile.permissions);
+      setHasUnsavedChanges(false);
+      return;
+    }
+
+    // 2. Check tabPermissions from selectedEmp user profile
+    if ((selectedEmp as any).tabPermissions && Object.keys((selectedEmp as any).tabPermissions).length > 0) {
+      setEmployeePermissions((selectedEmp as any).tabPermissions);
+      setHasUnsavedChanges(false);
+      return;
+    }
+
+    // 3. Check localStorage cache
+    try {
+      const cachedAll = localStorage.getItem('wingi_employee_tab_permissions');
+      if (cachedAll) {
+        const parsed = JSON.parse(cachedAll);
+        const cachedPerms = parsed[docId]?.permissions || (emailKey && parsed[emailKey]?.permissions);
+        if (cachedPerms && Object.keys(cachedPerms).length > 0) {
+          setEmployeePermissions(cachedPerms);
+          setHasUnsavedChanges(false);
+          return;
+        }
+      }
+    } catch (_) {}
+
+    // 4. Fallback: only if user has never had permissions configured, build initial matrix from role baseline
+    const initialMap: Record<string, EmployeeTabPermissionRule> = {};
+    OPERATIONS_HUB_MODULES.forEach(mod => {
+      const activeGrant = grants.find(g => {
+        if (g.status !== 'active' || g.tab !== mod.id) return false;
+        return (g.employeeId && g.employeeId === selectedEmp.id) ||
+          (g.employeeEmail && selectedEmp.email && g.employeeEmail.toLowerCase() === selectedEmp.email.toLowerCase()) ||
+          (g.employeeRole && selectedEmp.role === g.employeeRole);
+      });
+
+      if (activeGrant) {
+        initialMap[mod.id] = {
+          tab: mod.id,
+          status: 'unlocked',
+          accessType: 'permanent',
+          grantedAt: activeGrant.grantedAt || new Date().toISOString(),
+          reason: activeGrant.reason || 'Authorized by IT Admin'
+        };
+      } else {
+        const defStatus = getRoleDefaultPermission(mod.id, selectedEmp.role);
+        initialMap[mod.id] = {
+          tab: mod.id,
+          status: defStatus,
+          accessType: defStatus === 'unlocked' ? 'permanent' : undefined,
+          reason: `Role baseline default (${defStatus})`
+        };
+      }
+    });
+
+    setEmployeePermissions(initialMap);
+    setHasUnsavedChanges(false);
+  }, [selectedEmp, cloudPermissionsMap, grants, hasUnsavedChanges]);
 
   // Compute live expiration helper
   const getGrantStatus = (grant: TabAccessGrant): { status: 'active' | 'expired' | 'revoked'; label: string; color: string } => {
@@ -788,15 +831,33 @@ export default function TabAccessGrantsManager({
     setFeedbackMsg(null);
 
     try {
+      const now = new Date().toISOString();
       const docId = emp.id;
+      const cleanEmail = (emp.email || '').toLowerCase().trim();
+      const emailDocId = cleanEmail ? cleanEmail.replace(/[^a-z0-9_]/g, '_') : '';
+
+      // Guarantee all unlocked permissions have permanent accessType and NO expiration
+      const permanentPermissions: Record<string, EmployeeTabPermissionRule> = {};
+      Object.entries(perms).forEach(([tabId, rule]) => {
+        permanentPermissions[tabId] = {
+          tab: tabId,
+          status: rule.status,
+          accessType: rule.status === 'unlocked' ? 'permanent' : undefined,
+          durationDays: undefined,
+          expiresAt: undefined,
+          grantedAt: rule.grantedAt || now,
+          reason: rule.reason || (rule.status === 'locked' ? 'Locked by IT Administrator' : 'Permanently unlocked by IT Administrator')
+        };
+      });
+
       const payload: EmployeeTabPermissionsProfile = {
         id: docId,
         employeeId: emp.id,
         employeeName: emp.name,
         employeeEmail: emp.email,
         employeeRole: emp.role,
-        permissions: perms,
-        updatedAt: new Date().toISOString(),
+        permissions: permanentPermissions,
+        updatedAt: now,
         updatedBy: currentUserName || 'IT Admin Desk'
       };
 
@@ -805,25 +866,51 @@ export default function TabAccessGrantsManager({
       await setDoc(docRef, payload, { merge: true });
 
       // If employee has an email address, also mirror doc under email IDs for foolproof multi-environment lookup
-      if (emp.email) {
-        const cleanEmail = emp.email.toLowerCase().trim();
-        const emailDocId = cleanEmail.replace(/[^a-z0-9_]/g, '_');
+      if (cleanEmail) {
         try {
           await setDoc(doc(db, 'employee_tab_permissions', cleanEmail), payload, { merge: true });
         } catch (_) {}
-        if (emailDocId !== docId && emailDocId !== cleanEmail) {
+        if (emailDocId && emailDocId !== docId && emailDocId !== cleanEmail) {
           try {
             await setDoc(doc(db, 'employee_tab_permissions', emailDocId), payload, { merge: true });
           } catch (_) {}
         }
       }
 
-      // 2. Sync to tab_access_grants:
+      // 2. Also permanently update user_profiles collection in Cloud Firestore
+      try {
+        await setDoc(doc(db, 'user_profiles', docId), {
+          tabPermissions: permanentPermissions,
+          permissionsUpdatedAt: now,
+          permissionsUpdatedBy: currentUserName || 'IT Admin Desk'
+        }, { merge: true });
+
+        // If employee profile exists in allProfiles with another docId, update that too
+        const matchingProfiles = allProfiles.filter(p =>
+          (p.email && cleanEmail && p.email.toLowerCase().trim() === cleanEmail) ||
+          p.id === docId
+        );
+        for (const mp of matchingProfiles) {
+          if (mp.id && mp.id !== docId) {
+            try {
+              await setDoc(doc(db, 'user_profiles', mp.id), {
+                tabPermissions: permanentPermissions,
+                permissionsUpdatedAt: now,
+                permissionsUpdatedBy: currentUserName || 'IT Admin Desk'
+              }, { merge: true });
+            } catch (_) {}
+          }
+        }
+      } catch (errProfile) {
+        console.warn('Note on user_profiles sync:', errProfile);
+      }
+
+      // 3. Sync to tab_access_grants:
       // A) For UNLOCKED tabs: Create or update active grant
-      const activeTabsUnlocked = Object.entries(perms).filter(([_, r]) => r.status === 'unlocked');
+      const activeTabsUnlocked = Object.entries(permanentPermissions).filter(([_, r]) => r.status === 'unlocked');
       for (const [tabId, rule] of activeTabsUnlocked) {
         const tabMeta = OPERATIONS_HUB_MODULES.find(m => m.id === tabId);
-        const tabLabel = tabMeta ? tabMeta.label : tabId;
+        const tabLabel = tabMeta ? (language === 'ar' ? tabMeta.labelAr : tabMeta.label) : tabId;
         
         // Find existing grant or create
         const existing = grants.find(g => 
@@ -834,12 +921,12 @@ export default function TabAccessGrantsManager({
 
         if (existing && existing.id) {
           await updateDoc(doc(db, 'tab_access_grants', existing.id), {
-            accessType: rule.accessType || 'permanent',
-            durationDays: rule.durationDays || null,
-            expiresAt: rule.expiresAt || null,
+            accessType: 'permanent',
+            durationDays: null,
+            expiresAt: null,
             status: 'active',
-            grantedAt: rule.grantedAt || new Date().toISOString(),
-            reason: rule.reason || 'Permissions matrix update'
+            grantedAt: rule.grantedAt || now,
+            reason: rule.reason || 'Permanent matrix permission'
           });
         } else {
           await addDoc(collection(db, 'tab_access_grants'), {
@@ -849,21 +936,21 @@ export default function TabAccessGrantsManager({
             employeeRole: emp.role,
             tab: tabId,
             tabLabel,
-            accessType: rule.accessType || 'permanent',
-            durationDays: rule.durationDays,
-            grantedAt: rule.grantedAt || new Date().toISOString(),
-            expiresAt: rule.expiresAt || null,
+            accessType: 'permanent',
+            durationDays: null,
+            expiresAt: null,
+            grantedAt: rule.grantedAt || now,
             status: 'active',
             grantedBy: currentUserName || 'IT Admin Desk',
             grantedById: currentUserId || 'it_admin',
-            reason: rule.reason || 'Unlocked via IT Desk Permissions Matrix',
-            createdAt: new Date().toISOString()
+            reason: rule.reason || 'Unlocked via IT Desk Permissions Matrix (Permanent)',
+            createdAt: now
           });
         }
       }
 
       // B) For LOCKED tabs: Revoke any previously active grant for this employee and tab
-      const lockedTabs = Object.entries(perms).filter(([_, r]) => r.status === 'locked');
+      const lockedTabs = Object.entries(permanentPermissions).filter(([_, r]) => r.status === 'locked');
       for (const [tabId] of lockedTabs) {
         const existingActiveGrants = grants.filter(g =>
           g.status === 'active' &&
@@ -879,13 +966,22 @@ export default function TabAccessGrantsManager({
             try {
               await updateDoc(doc(db, 'tab_access_grants', ex.id), {
                 status: 'revoked',
-                revokedAt: new Date().toISOString(),
+                revokedAt: now,
                 revokedBy: currentUserName || 'IT Admin Desk'
               });
             } catch (_) {}
           }
         }
       }
+
+      // Update in-memory state
+      setEmployeePermissions(permanentPermissions);
+      setCloudPermissionsMap(prev => ({
+        ...prev,
+        [docId]: payload,
+        ...(cleanEmail ? { [cleanEmail]: payload } : {}),
+        ...(emailDocId ? { [emailDocId]: payload } : {})
+      }));
 
       // Update in-memory grants state to reflect revoking locked tabs
       setGrants(prev => prev.map(g => {
@@ -924,7 +1020,7 @@ export default function TabAccessGrantsManager({
       setHasUnsavedChanges(false);
       setFeedbackMsg({
         type: 'success',
-        text: `Permissions saved successfully! Operations Hub tabs for ${emp.name} are now customized and live.`
+        text: `Permanent permissions saved to database and cloud! Operations Hub tabs for ${emp.name} will stay locked/unlocked indefinitely until edited.`
       });
 
       if (onGrantChanged) onGrantChanged();
