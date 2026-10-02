@@ -37,12 +37,14 @@ import {
 } from 'lucide-react';
 import ITQrScanTelemetry from './ITQrScanTelemetry';
 import ITClientActivityDesk from './ITClientActivityDesk';
+import TabAccessGrantsManager from './TabAccessGrantsManager';
 import { runVapidPushHandshakeDiagnostic, testDeviceBackgroundPush, VapidHandshakeDiagnosticResult } from '../utils/pushNotifications';
 
 interface ITManagerProps {
   profiles: UserProfile[];
   currentUserId: string;
   isLoading: boolean;
+  onGrantChanged?: () => void;
 }
 
 const AVATAR_COLORS = [
@@ -56,11 +58,11 @@ const AVATAR_COLORS = [
   'bg-violet-600'
 ];
 
-type ITActiveTab = 'qr_scans' | 'client_activity' | 'directory' | 'pending' | 'presence' | 'broadcast' | 'custom_roles' | 'overview_list';
+type ITActiveTab = 'tab_access_grants' | 'qr_scans' | 'client_activity' | 'directory' | 'pending' | 'presence' | 'broadcast' | 'custom_roles' | 'overview_list';
 
-export default function ITManager({ profiles, currentUserId, isLoading }: ITManagerProps) {
+export default function ITManager({ profiles, currentUserId, isLoading, onGrantChanged }: ITManagerProps) {
   const { theme } = useLanguage();
-  const [activeSubTab, setActiveSubTab] = useState<ITActiveTab>('qr_scans');
+  const [activeSubTab, setActiveSubTab] = useState<ITActiveTab>('tab_access_grants');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'approved' | 'declined'>('all');
 
   // Custom Roles & Access Builder state
@@ -588,6 +590,7 @@ export default function ITManager({ profiles, currentUserId, isLoading }: ITMana
               </div>
               <div className="flex flex-col gap-1">
                 {[
+                  { id: 'tab_access_grants', label: 'Operations Hub Extra Access', icon: Key, color: 'text-amber-500' },
                   { id: 'qr_scans', label: 'QR Scans Telemetry', icon: QrCode, color: 'text-indigo-600' },
                   { id: 'client_activity', label: 'Client Session & Audits', icon: Activity, color: 'text-emerald-500' },
                   { id: 'directory', label: 'Active Team Directory', icon: UserCheck, color: 'text-slate-600' },
@@ -623,6 +626,44 @@ export default function ITManager({ profiles, currentUserId, isLoading }: ITMana
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Horizontal Sub-Navigation Tab Switcher for Quick Access */}
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+        {[
+          { id: 'tab_access_grants', label: 'Extra Tab Access', icon: Key, badge: 'NEW' },
+          { id: 'qr_scans', label: 'QR Scans', icon: QrCode },
+          { id: 'client_activity', label: 'Client Activity', icon: Activity },
+          { id: 'directory', label: 'Team Directory', icon: UserCheck },
+          { id: 'pending', label: `Pending (${pendingRequests.filter(r => (r.status || 'pending') === 'pending').length})`, icon: Clock },
+          { id: 'presence', label: 'Live Presence', icon: Wifi },
+          { id: 'overview_list', label: 'Master Overview', icon: Layers },
+          { id: 'broadcast', label: 'Broadcast', icon: Radio },
+          { id: 'custom_roles', label: 'Custom Roles', icon: Shield },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeSubTab === tab.id;
+          return (
+            <button
+              type="button"
+              key={tab.id}
+              onClick={() => setActiveSubTab(tab.id as ITActiveTab)}
+              className={`px-3.5 py-2 rounded-2xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 shrink-0 border ${
+                isActive
+                  ? 'bg-indigo-600 text-white border-indigo-700 shadow-md'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-650 dark:text-slate-400 hover:bg-slate-50 hover:text-slate-900'
+              }`}
+            >
+              <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-amber-300' : 'text-indigo-600 dark:text-indigo-400'}`} />
+              <span>{tab.label}</span>
+              {tab.badge && (
+                <span className="px-1.5 py-0.2 bg-amber-400 text-slate-950 rounded text-[8px] font-mono font-black">
+                  {tab.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
 
       {/* Persistent Diagnostic Visual Feedback Card (visible whenever diagnostic is running or result exists) */}
@@ -779,6 +820,16 @@ export default function ITManager({ profiles, currentUserId, isLoading }: ITMana
             </div>
           )}
         </div>
+      )}
+
+      {/* VIEW SUB TAB: OPERATIONS HUB EXTRA TAB ACCESS GRANTS */}
+      {activeSubTab === 'tab_access_grants' && (
+        <TabAccessGrantsManager
+          profiles={profiles}
+          currentUserId={currentUserId}
+          currentUserName="IT Admin Desk"
+          onGrantChanged={onGrantChanged}
+        />
       )}
 
       {activeSubTab === 'overview_list' && (

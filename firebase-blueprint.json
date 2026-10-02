@@ -636,6 +636,42 @@
         "recipientName": { "type": "string" }
       },
       "required": ["channelId", "senderId", "senderName", "content", "timestamp"]
+    },
+    "tab_access_grant": {
+      "type": "object",
+      "properties": {
+        "employeeId": { "type": "string", "description": "Profile ID of the employee" },
+        "employeeName": { "type": "string", "description": "Full name of the employee" },
+        "employeeEmail": { "type": "string", "description": "Email of the employee" },
+        "employeeRole": { "type": "string", "description": "Base role of the employee (e.g. sales, technician)" },
+        "tab": { "type": "string", "description": "Operations Hub target tab identifier (e.g. expenses, accounting)" },
+        "tabLabel": { "type": "string", "description": "Human-readable label for the tab (e.g. Stock & Expenses)" },
+        "accessType": { "type": "string", "enum": ["temporary", "permanent"], "description": "Access grant duration mode" },
+        "durationDays": { "type": "number", "description": "Number of days access is granted for if temporary" },
+        "grantedAt": { "type": "string", "format": "date-time", "description": "When the grant was created" },
+        "expiresAt": { "type": "string", "format": "date-time", "description": "When temporary access will expire (null if permanent)" },
+        "status": { "type": "string", "enum": ["active", "revoked", "expired"], "description": "Current lifecycle status of the grant" },
+        "grantedBy": { "type": "string", "description": "Name of IT admin who authorized access" },
+        "grantedById": { "type": "string", "description": "User ID of IT admin" },
+        "reason": { "type": "string", "description": "Optional administrative reason or audit notes" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["employeeId", "employeeName", "employeeEmail", "tab", "accessType", "status", "grantedBy", "grantedAt"]
+    },
+    "employee_tab_permission_profile": {
+      "title": "Employee Tab Permissions Profile",
+      "description": "Granular tab access locking and unlocking matrix for a specific employee.",
+      "type": "object",
+      "properties": {
+        "employeeId": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "employeeEmail": { "type": "string" },
+        "employeeRole": { "type": "string" },
+        "permissions": { "type": "object", "description": "Map of tabId to permission rule with locked/unlocked status and expiry" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string" }
+      },
+      "required": ["employeeId", "permissions", "updatedAt"]
     }
   },
   "firestore": {
@@ -702,6 +738,14 @@
     "/chat_messages/{messageId}": {
       "schema": "chat_message",
       "description": "Real-time employee team communication channels and direct messages."
+    },
+    "/tab_access_grants/{grantId}": {
+      "schema": "tab_access_grant",
+      "description": "Operations Hub temporary and permanent tab access permissions granted by IT admin."
+    },
+    "/employee_tab_permissions/{docId}": {
+      "schema": "employee_tab_permission_profile",
+      "description": "Custom tab locking and unlocking permissions matrix per employee."
     }
   }
 }

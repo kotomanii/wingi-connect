@@ -49,6 +49,7 @@ import { canViewFinancials } from '../utils/roleUtils';
 
 interface ConsumablesViewProps {
   currentUser: UserProfile;
+  hasExtraAccess?: boolean;
 }
 
 const CATEGORIES = [
@@ -181,7 +182,7 @@ const DEFAULT_INVENTORY_SEED: Omit<InventoryItem, 'id'>[] = [
   }
 ];
 
-export default function ConsumablesView({ currentUser }: ConsumablesViewProps) {
+export default function ConsumablesView({ currentUser, hasExtraAccess = false }: ConsumablesViewProps) {
   const { language, t, isRtl } = useLanguage();
   
   // View Active Tab ('inventory' | 'purchases')
@@ -1206,7 +1207,7 @@ export default function ConsumablesView({ currentUser }: ConsumablesViewProps) {
     });
   }, [allCombinedExpenses, productName, quantity, price, totalAmount, purchaseDate, invoiceFile, vendor, vendorTaxNumber]);
 
-  const canSeeAllFinancialLogs = canViewFinancials(currentUser.role);
+  const canSeeAllFinancialLogs = hasExtraAccess || canViewFinancials(currentUser.role);
 
   // Filter expenses accessible to the user
   const userAccessibleExpenses = allCombinedExpenses.filter((expense) => {
@@ -2257,7 +2258,7 @@ export default function ConsumablesView({ currentUser }: ConsumablesViewProps) {
                     {language === 'ar' ? 'إجمالي المشتريات المصفاة' : 'Filtered Total Cost'}
                   </span>
                   <p className="text-2xl font-black text-indigo-900 font-mono leading-none">
-                    {canViewFinancials(currentUser.role)
+                    {canSeeAllFinancialLogs
                       ? `${totalInvoicedFiltered.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED`
                       : '••• AED'}
                   </p>
@@ -2467,7 +2468,7 @@ export default function ConsumablesView({ currentUser }: ConsumablesViewProps) {
                             
                             {/* Quantity Breakdown */}
                             <div className="text-left lg:text-right text-xs">
-                              {(canViewFinancials(currentUser.role) || expense.submittedById === currentUser.id) ? (
+                              {(canSeeAllFinancialLogs || expense.submittedById === currentUser.id) ? (
                                 <>
                                   <p className="text-slate-400 font-bold font-mono">
                                     {expense.quantity.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 3 })} × {expense.price.toFixed(2)} AED

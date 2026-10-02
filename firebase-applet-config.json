@@ -6,5 +6,7 @@
   "firestoreDatabaseId": "ai-studio-d29c93eb-a8c2-4315-a34b-bc94b700b1b5",
   "storageBucket": "massive-creek-6dpgw.firebasestorage.app",
   "messagingSenderId": "430000212661",
-  "measurementId": ""
+  "measurementId": "",
+  "oAuthClientId": "430000212661-515pu7ssnfv91t29m7b2hou1hhou2be2.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
 }

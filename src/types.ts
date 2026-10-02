@@ -533,3 +533,47 @@ export interface IncomeExpenseBudgetSummary {
   allocationsCount: number;
 }
 
+export type TabAccessDurationType = 'temporary' | 'permanent';
+
+export interface TabAccessGrant {
+  id?: string;
+  employeeId: string;
+  employeeName: string;
+  employeeEmail: string;
+  employeeRole: UserRole | string;
+  tab: string; // e.g. 'expenses', 'accounting', 'contracts', etc.
+  tabLabel: string; // e.g. 'Stock & Expenses'
+  accessType: TabAccessDurationType;
+  durationDays?: number; // e.g. 10
+  grantedAt: string; // ISO string
+  expiresAt?: string | null; // ISO string for temporary access, null for permanent
+  status: 'active' | 'revoked' | 'expired';
+  grantedBy: string; // IT admin name
+  grantedById?: string;
+  reason?: string;
+  createdAt?: string;
+  revokedAt?: string;
+  revokedBy?: string;
+}
+
+export interface EmployeeTabPermissionRule {
+  tab: string; // Operations hub tab id e.g. 'expenses'
+  status: 'unlocked' | 'locked';
+  accessType?: 'permanent' | 'temporary';
+  durationDays?: number;
+  expiresAt?: string | null;
+  grantedAt?: string;
+  reason?: string;
+}
+
+export interface EmployeeTabPermissionsProfile {
+  id?: string;
+  employeeId: string;
+  employeeName: string;
+  employeeEmail: string;
+  employeeRole: string;
+  permissions: Record<string, EmployeeTabPermissionRule>; // keyed by tabId e.g. { expenses: { status: 'unlocked', accessType: 'temporary', durationDays: 10, expiresAt: '...' } }
+  updatedAt: string;
+  updatedBy: string;
+}
+

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { db, collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, getDocFromServer, setDoc, getDocs, handleFirestoreError, OperationType } from './firebase';
 import { Client, OffDay, ServiceLog, BillingRecord } from './types';
 
@@ -28,8 +28,9 @@ import DevicePushModal from './components/DevicePushModal';
 import DeviceNotificationBanner from './components/DeviceNotificationBanner';
 import { cleanContractTerms } from './utils/contractUtils';
 import { useLanguage } from './utils/LanguageContext';
-import { Sparkles, Plus, AlertCircle, RefreshCw, Layers, Calendar as CalendarIcon, ClipboardList, CreditCard, Check, Shield, ShieldAlert, User, LogOut, Settings, ArrowLeft, Bell, ShoppingCart, MessageSquare, History, Camera, Sun, Moon, TrendingUp, Navigation, Route, Wrench, MoreVertical, MoreHorizontal, ChevronDown, Palette, Key, Split, Crown } from 'lucide-react';
-import { UserProfile } from './types';
+import { Sparkles, Plus, AlertCircle, RefreshCw, Layers, Calendar as CalendarIcon, ClipboardList, CreditCard, Check, Shield, ShieldAlert, User, LogOut, Settings, ArrowLeft, Bell, ShoppingCart, MessageSquare, History, Camera, Sun, Moon, TrendingUp, Navigation, Route, Wrench, MoreVertical, MoreHorizontal, ChevronDown, Palette, Key, Split, Crown, Lock, Unlock } from 'lucide-react';
+import { UserProfile, TabAccessGrant, EmployeeTabPermissionsProfile, EmployeeTabPermissionRule } from './types';
+import { OPERATIONS_HUB_MODULES, getRoleDefaultPermission } from './components/TabAccessGrantsManager';
 import SalesManager from './components/SalesManager';
 import TemplateStudio from './components/TemplateStudio';
 import AppLayoutStudio from './components/AppLayoutStudio';
@@ -56,6 +57,22 @@ const AVAILABLE_PROFILES: UserProfile[] = [
     avatarColor: 'bg-indigo-600',
     passcode: '8888'
   },
+  {
+    id: 'p_sales',
+    name: 'Zaid Al-Harbi (Sales)',
+    role: 'sales',
+    email: 'sales@wingico.com',
+    avatarColor: 'bg-emerald-600',
+    passcode: '1111'
+  },
+  {
+    id: 'p_it',
+    name: 'IT Support Desk',
+    role: 'it',
+    email: 'it@wingico.com',
+    avatarColor: 'bg-purple-600',
+    passcode: '1111'
+  }
 ];
 
 export default function App() {
@@ -69,6 +86,22 @@ export default function App() {
     }
     return AVAILABLE_PROFILES[0];
   });
+  const [tabAccessGrants, setTabAccessGrants] = useState<TabAccessGrant[]>(() => {
+    try {
+      const cached = localStorage.getItem('wingi_tab_access_grants');
+      return cached ? JSON.parse(cached) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [employeeTabPermissions, setEmployeeTabPermissions] = useState<Record<string, EmployeeTabPermissionsProfile>>(() => {
+    try {
+      const cached = localStorage.getItem('wingi_employee_tab_permissions');
+      return cached ? JSON.parse(cached) : {};
+    } catch {
+      return {};
+    }
+  });
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
     return localStorage.getItem('wingi_authenticated') === 'true';
   });
@@ -77,6 +110,17 @@ export default function App() {
   });
   const [userProfiles, setUserProfiles] = useState<UserProfile[]>([]);
   const [profilesLoading, setProfilesLoading] = useState(true);
+
+  // Combined list of Firestore profiles + predefined accounts
+  const allManagedProfiles = useMemo(() => {
+    const list = [...userProfiles];
+    AVAILABLE_PROFILES.forEach(p => {
+      if (!list.some(existing => (existing.email && existing.email.toLowerCase() === p.email.toLowerCase()) || existing.id === p.id)) {
+        list.push(p);
+      }
+    });
+    return list;
+  }, [userProfiles]);
 
   // Instant local cache hydration to prevent cold Firestore delay on startup
   const [clients, setClients] = useState<Client[]>(() => {
@@ -1151,12 +1195,93 @@ export default function App() {
       }
     );
 
+    // Real-time synchronization of IT Admin tab access grants
+    const grantsCollection = collection(db, 'tab_access_grants');
+    const unsubscribeGrants = onSnapshot(
+      grantsCollection,
+      (snapshot) => {
+        const grantsData: TabAccessGrant[] = [];
+        snapshot.forEach((docSnap) => {
+          grantsData.push({
+            id: docSnap.id,
+            ...(docSnap.data() as any),
+          });
+        });
+        setTabAccessGrants(grantsData);
+        try {
+          localStorage.setItem('wingi_tab_access_grants', JSON.stringify(grantsData));
+        } catch (_) {}
+      },
+      (error) => {
+        console.warn('Firestore subscription error (tab_access_grants):', error);
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'tab_access_grants');
+        } catch (e) {}
+      }
+    );
+
+    // Real-time synchronization of employee tab permissions matrix from IT Desk
+    const permsCollection = collection(db, 'employee_tab_permissions');
+    const unsubscribePerms = onSnapshot(
+      permsCollection,
+      (snapshot) => {
+        const permsMap: Record<string, EmployeeTabPermissionsProfile> = {};
+        snapshot.forEach((docSnap) => {
+          permsMap[docSnap.id] = {
+            id: docSnap.id,
+            ...(docSnap.data() as any),
+          };
+        });
+        setEmployeeTabPermissions(permsMap);
+        try {
+          localStorage.setItem('wingi_employee_tab_permissions', JSON.stringify(permsMap));
+        } catch (_) {}
+      },
+      (error) => {
+        console.warn('Firestore subscription error (employee_tab_permissions):', error);
+      }
+    );
+
+    // Cross-tab and immediate local synchronization event for tab access grants
+    const handleLocalGrantsUpdate = (e: any) => {
+      if (e?.detail && Array.isArray(e.detail)) {
+        setTabAccessGrants(e.detail);
+      } else {
+        try {
+          const cached = localStorage.getItem('wingi_tab_access_grants');
+          if (cached) setTabAccessGrants(JSON.parse(cached));
+        } catch (_) {}
+      }
+    };
+
+    // Immediate local synchronization for employee tab permissions
+    const handleLocalPermsUpdate = (e: any) => {
+      if (e?.detail && typeof e.detail === 'object') {
+        setEmployeeTabPermissions(prev => ({ ...prev, ...e.detail }));
+      }
+      try {
+        const cached = localStorage.getItem('wingi_employee_tab_permissions');
+        if (cached) setEmployeeTabPermissions(JSON.parse(cached));
+      } catch (_) {}
+    };
+
+    window.addEventListener('wingi_tab_access_grants_updated', handleLocalGrantsUpdate);
+    window.addEventListener('wingi_employee_tab_permissions_updated', handleLocalPermsUpdate);
+    window.addEventListener('storage', handleLocalGrantsUpdate);
+    window.addEventListener('storage', handleLocalPermsUpdate);
+
     return () => {
       unsubscribeClients();
       unsubscribeOffDays();
       unsubscribeLogs();
       unsubscribeBilling();
       unsubscribeProfiles();
+      unsubscribeGrants();
+      unsubscribePerms();
+      window.removeEventListener('wingi_tab_access_grants_updated', handleLocalGrantsUpdate);
+      window.removeEventListener('wingi_employee_tab_permissions_updated', handleLocalPermsUpdate);
+      window.removeEventListener('storage', handleLocalGrantsUpdate);
+      window.removeEventListener('storage', handleLocalPermsUpdate);
     };
   }, []);
 
@@ -1198,41 +1323,291 @@ export default function App() {
     };
   }, [isAuthenticated, currentUser, activeMainTab]);
 
-  // Role Access helpers and automatic tab alignment
-  const isTabAllowed = (tab: string) => {
-    // Strictly Owner-only check for Owner Payment Schedule Desk
-    if (tab === 'owner_payment_schedule') {
-      return (
-        currentUser.role === 'owner' ||
-        (currentUser.email || '').toLowerCase().includes('itzjustahmed@gmail.com') ||
-        (currentUser.email || '').toLowerCase().includes('itsjustahmed@gmail.com')
+  // Dynamically resolve the IT Desk employee tab permissions profile for currentUser
+  const currentUserPermissionsProfile = useMemo((): EmployeeTabPermissionsProfile | null => {
+    if (!currentUser) return null;
+    const userEmail = (currentUser.email || '').toLowerCase().trim();
+    const userId = (currentUser.id || '').trim();
+    const userName = (currentUser.name || '').toLowerCase().trim();
+    const userRole = (currentUser.role || '').toLowerCase().trim();
+
+    // Merge in-memory state with localStorage cache to guarantee instant zero-delay resolution
+    let permsSource: Record<string, EmployeeTabPermissionsProfile> = { ...employeeTabPermissions };
+    try {
+      const cached = localStorage.getItem('wingi_employee_tab_permissions');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        permsSource = { ...parsed, ...permsSource };
+      }
+    } catch (_) {}
+
+    const profilesList = Object.values(permsSource);
+
+    // 1. Direct match by employeeId or doc ID
+    const byId = profilesList.find(p => p.employeeId === userId || p.id === userId);
+    if (byId) return byId;
+
+    // 2. Direct match by corporate email address
+    if (userEmail) {
+      const byEmail = profilesList.find(p =>
+        (p.employeeEmail && p.employeeEmail.toLowerCase().trim() === userEmail) ||
+        p.id?.toLowerCase() === userEmail ||
+        p.id?.toLowerCase() === userEmail.replace(/[^a-z0-9_]/g, '_')
       );
+      if (byEmail) return byEmail;
+
+      // 2b. Normalized email (handles slight seed differences e.g. sale@ vs sales@)
+      const byNormEmail = profilesList.find(p => {
+        const pEmail = (p.employeeEmail || p.id || '').toLowerCase().trim();
+        if (!pEmail) return false;
+        return (
+          pEmail.replace(/[^a-z0-9]/g, '') === userEmail.replace(/[^a-z0-9]/g, '') ||
+          (pEmail.includes('@') && userEmail.includes('@') && pEmail.split('@')[0] === userEmail.split('@')[0])
+        );
+      });
+      if (byNormEmail) return byNormEmail;
     }
 
-    // Check custom roles defined in localStorage
+    // 2c. Match by Employee Name (e.g. "Zaid Al-Harbi (Sales)" matches "Zaid Al-Harbi")
+    if (userName) {
+      const cleanCurrentName = userName.replace(/[^a-z0-9]/g, '');
+      const byName = profilesList.find(p => {
+        if (!p.employeeName) return false;
+        const cleanPName = p.employeeName.toLowerCase().replace(/[^a-z0-9]/g, '');
+        return cleanPName === cleanCurrentName || 
+          (cleanCurrentName.length > 3 && cleanPName.includes(cleanCurrentName)) ||
+          (cleanPName.length > 3 && cleanCurrentName.includes(cleanPName));
+      });
+      if (byName) return byName;
+    }
+
+    // 3. Match by role-wide target (e.g. all_sales or role matches)
+    if (userRole) {
+      const byRole = profilesList.find(p =>
+        p.employeeId === `all_${userRole}` ||
+        p.id === `all_${userRole}` ||
+        (p.employeeRole && p.employeeRole.toLowerCase() === userRole && p.employeeId?.startsWith('all_'))
+      );
+      if (byRole) return byRole;
+    }
+
+    // 4. Universal enterprise staff clearance
+    const byAll = profilesList.find(p => p.employeeId === 'all_employees' || p.employeeId === 'all_role' || p.id === 'all_employees');
+    if (byAll) return byAll;
+
+    return null;
+  }, [currentUser, employeeTabPermissions]);
+
+  // Helper to retrieve an active IT Admin tab grant for the current user and tab
+  const getActiveTabGrant = (tab: string): TabAccessGrant | null => {
+    return tabAccessGrants.find(grant => {
+      if (grant.status !== 'active') return false;
+      if (grant.tab !== tab && grant.tab?.toLowerCase() !== tab.toLowerCase()) return false;
+
+      const userEmail = (currentUser?.email || '').toLowerCase().trim();
+      const grantEmail = (grant.employeeEmail || '').toLowerCase().trim();
+      const userName = (currentUser?.name || '').toLowerCase().trim();
+      const grantName = (grant.employeeName || '').toLowerCase().trim();
+      const userRole = (currentUser?.role || '').toLowerCase().trim();
+      const grantRole = (grant.employeeRole || '').toLowerCase().trim();
+      const userId = (currentUser?.id || '').toLowerCase().trim();
+      const grantEmpId = (grant.employeeId || '').toLowerCase().trim();
+
+      // Check all matching possibilities:
+      const idMatch = Boolean(grantEmpId && (
+        grantEmpId === userId ||
+        grantEmpId === userEmail ||
+        grantEmpId === 'all' ||
+        grantEmpId === 'all_role' ||
+        grantEmpId === 'all_employees' ||
+        grantEmpId === `all_${userRole}`
+      ));
+
+      const emailMatch = Boolean(grantEmail && userEmail && (
+        grantEmail === userEmail ||
+        grantEmail.replace(/[^a-z0-9]/g, '') === userEmail.replace(/[^a-z0-9]/g, '') ||
+        grantEmail.split('@')[0] === userEmail.split('@')[0]
+      ));
+
+      const nameMatch = Boolean(grantName && userName && (
+        grantName === userName ||
+        (grantName.length > 3 && userName.length > 3 && (grantName.includes(userName) || userName.includes(grantName)))
+      ));
+
+      // Role match ONLY applies if grant was explicitly designated for the entire role or enterprise
+      const roleMatch = Boolean(
+        (grantEmpId === `all_${userRole}` || grantEmpId === 'all_role' || grantEmpId === 'all_employees' || grantEmail === 'all@wingico.com') &&
+        (grantRole === userRole || grantRole === 'all' || !grantRole)
+      );
+
+      const isMatch = Boolean(idMatch || emailMatch || nameMatch || roleMatch);
+      if (!isMatch) return false;
+
+      if (grant.accessType === 'temporary') {
+        if (!grant.expiresAt) return false;
+        return new Date(grant.expiresAt).getTime() > Date.now();
+      }
+      return true; // permanent access
+    }) || null;
+  };
+
+  // Dynamically compute all active extra tab access clearances for current employee
+  const currentUserActiveGrants = useMemo(() => {
+    const list: TabAccessGrant[] = [];
+    const seen = new Set<string>();
+
+    // 1. Grants from tabAccessGrants collection (ledger)
+    tabAccessGrants.forEach(grant => {
+      if (grant.status === 'active' && !seen.has(grant.tab)) {
+        const activeGrant = getActiveTabGrant(grant.tab);
+        if (activeGrant) {
+          seen.add(grant.tab);
+          list.push(activeGrant);
+        }
+      }
+    });
+
+    // 2. Clearances from employeeTabPermissions matrix
+    if (currentUserPermissionsProfile && currentUserPermissionsProfile.permissions) {
+      Object.entries(currentUserPermissionsProfile.permissions).forEach(([tabId, rule]) => {
+        if (rule.status === 'unlocked' && !seen.has(tabId)) {
+          // Check expiration if temporary
+          if (rule.accessType === 'temporary' && rule.expiresAt) {
+            if (new Date(rule.expiresAt).getTime() <= Date.now()) return;
+          }
+          const def = getRoleDefaultPermission(tabId, currentUser.role);
+          // Highlight if it's restricted for their role or temporary clearance
+          if (def === 'locked' || rule.accessType === 'temporary') {
+            seen.add(tabId);
+            const tabMeta = OPERATIONS_HUB_MODULES.find(m => m.id === tabId);
+            list.push({
+              employeeId: currentUser.id,
+              employeeName: currentUser.name,
+              employeeEmail: currentUser.email,
+              employeeRole: currentUser.role,
+              tab: tabId,
+              tabLabel: tabMeta ? (language === 'ar' ? tabMeta.labelAr : tabMeta.label) : tabId,
+              accessType: rule.accessType || 'permanent',
+              durationDays: rule.durationDays,
+              grantedAt: rule.grantedAt || new Date().toISOString(),
+              expiresAt: rule.expiresAt,
+              status: 'active',
+              grantedBy: currentUserPermissionsProfile.updatedBy || 'IT Admin Desk',
+              reason: rule.reason || 'Authorized by IT Admin Desk'
+            });
+          }
+        }
+      });
+    }
+
+    return list;
+  }, [tabAccessGrants, currentUserPermissionsProfile, currentUser, language]);
+
+  const isPrivileged = useMemo(() => {
+    if (!currentUser) return false;
+    const userRole = (currentUser.role || '').toLowerCase();
+    const userEmail = (currentUser.email || '').toLowerCase();
+    return userRole === 'owner' || userRole === 'admin' || userRole === 'it' || userEmail.includes('itzjustahmed@gmail.com') || userEmail.includes('itsjustahmed@gmail.com');
+  }, [currentUser]);
+
+  const formatGrantRemaining = (grant: TabAccessGrant): string => {
+    // For regular employees, never display duration numbers, countdowns or expiry dates
+    if (!isPrivileged) {
+      return '';
+    }
+    if (grant.accessType === 'permanent') return language === 'ar' ? 'صلاحية دائمة' : 'Permanent';
+    if (!grant.expiresAt) return language === 'ar' ? 'صلاحية مؤقتة' : 'Temporary';
+    const diffMs = new Date(grant.expiresAt).getTime() - Date.now();
+    if (diffMs <= 0) return language === 'ar' ? 'منتهية' : 'Expired';
+    const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+    const diffHours = Math.floor((diffMs % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+    if (diffDays > 0) return `${diffDays}d ${diffHours}h left`;
+    return `${diffHours}h left`;
+  };
+
+  // Role Access helpers and automatic tab alignment
+  const isTabAllowed = (tab: string): boolean => {
+    if (!currentUser) return false;
+    const userRole = (currentUser.role || '').toLowerCase();
+    const userEmail = (currentUser.email || '').toLowerCase();
+    const isOwner = userRole === 'owner' || userRole === 'admin' || userEmail.includes('itzjustahmed@gmail.com') || userEmail.includes('itsjustahmed@gmail.com');
+
+    // System management tabs can never be locked out
+    if (tab === 'it_desk' || tab === 'profile_settings') {
+      if (tab === 'it_desk') return isOwner || userRole === 'it';
+      return true;
+    }
+
+    // 1. Check granular IT Desk permissions matrix profile for this specific employee
+    if (currentUserPermissionsProfile && currentUserPermissionsProfile.permissions) {
+      const rule = currentUserPermissionsProfile.permissions[tab];
+      if (rule) {
+        if (rule.status === 'locked') {
+          // Explicitly locked in the Tab Locking Matrix - strictly enforce lock
+          return false;
+        } else if (rule.status === 'unlocked') {
+          // Explicitly unlocked by IT Desk for this employee
+          if (rule.accessType === 'temporary' && rule.expiresAt) {
+            if (new Date(rule.expiresAt).getTime() > Date.now()) {
+              return true;
+            }
+            // If temporary clearance expired, fall through to role baseline defaults
+          } else {
+            return true; // Permanent unlock clearance
+          }
+        }
+      }
+    }
+
+    // 2. Check if the IT Admin Desk has granted extra temporary or permanent access in tabAccessGrants
+    // (Only if not explicitly locked in the matrix for this employee)
+    const isExplicitlyLocked = currentUserPermissionsProfile?.permissions?.[tab]?.status === 'locked';
+    if (!isExplicitlyLocked && getActiveTabGrant(tab)) {
+      return true;
+    }
+
+    // 3. Strictly Owner-only check for Owner Payment Schedule Desk
+    if (tab === 'owner_payment_schedule') {
+      return isOwner;
+    }
+
+    // 4. Check custom roles defined in localStorage
     try {
       const rawCustomRoles = localStorage.getItem('wingi_custom_roles');
       if (rawCustomRoles) {
         const customRoles: any[] = JSON.parse(rawCustomRoles);
-        const matchedRole = customRoles.find(r => r.name.toLowerCase() === (currentUser.role || '').toLowerCase() || r.id === currentUser.role);
+        const matchedRole = customRoles.find(r => r.name.toLowerCase() === userRole || r.id === userRole);
         if (matchedRole && matchedRole.allowedTabs) {
           return matchedRole.allowedTabs.includes(tab);
         }
       }
     } catch (_) {}
 
-    if (tab === 'whatsapp' || tab === 'photo_audit' || tab === 'trip' || tab === 'templates' || tab === 'route_schedule_ops' || tab === 'layout_studio' || tab === 'team_chat' || tab === 'messages') {
-      return true; // Universal tabs
+    // 5. IT Desk access (Owner or IT or Admin)
+    if (tab === 'it_desk') {
+      return isOwner || userRole === 'it';
     }
-    if (currentUser.role === 'owner' || currentUser.role === 'admin' || (currentUser.email || '').toLowerCase().includes('itzjustahmed@gmail.com') || (currentUser.email || '').toLowerCase().includes('itsjustahmed@gmail.com')) {
-      return true; // Full access for system owner
-    }
-    if (tab === 'accounting' || tab === 'income_split' || tab === 'expenses') {
-      return (currentUser.role as string) === 'owner' || currentUser.role === 'manager' || currentUser.role === 'accountant';
-    }
-    if (tab === 'client_cards' || tab === 'profile_settings') {
+
+    // 6. Owner has universal master access to operational & financial desks
+    if (isOwner) {
       return true;
     }
+
+    // 7. Restricted financial tabs default to Owner, Manager, Accountant
+    if (tab === 'accounting' || tab === 'income_split' || tab === 'expenses') {
+      return ['owner', 'manager', 'accountant'].includes(userRole);
+    }
+
+    // 8. Sales suite default
+    if (tab === 'sales_desk') {
+      return ['owner', 'manager', 'sales', 'accountant'].includes(userRole);
+    }
+
+    // 9. Standard operations and client tabs
+    if (['whatsapp', 'photo_audit', 'trip', 'templates', 'route_schedule_ops', 'layout_studio', 'team_chat', 'messages', 'contracts', 'client_cards', 'schedules', 'archive', 'logistics', 'profile_settings'].includes(tab)) {
+      return true;
+    }
+
     return false;
   };
 
@@ -2027,10 +2402,8 @@ export default function App() {
               </div>
             )}
 
-            {/* Active User Information Badge */}
-            <div
-              className="inline-flex items-center gap-2.5 px-3 py-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-250/60 dark:border-slate-800 rounded-xl text-slate-800 dark:text-white select-none shadow-sm text-left align-middle"
-            >
+            {/* Active User Information Badge (Static - Quick Switch Removed) */}
+            <div className="inline-flex items-center gap-2.5 px-3 py-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-250/60 dark:border-slate-800 rounded-xl text-slate-800 dark:text-white select-none shadow-sm text-left align-middle">
               {currentUser.photo ? (
                 <img 
                   src={currentUser.photo} 
@@ -2249,9 +2622,16 @@ export default function App() {
                                   <ClipboardList className={`w-4 h-4 shrink-0 ${activeMainTab === 'contracts' ? 'text-amber-300' : 'text-indigo-600 dark:text-indigo-400'}`} />
                                   <span className="truncate">{language === 'ar' ? 'مكتب العقود' : 'Contracts Desk'}</span>
                                 </span>
-                                <span className="text-[8px] px-1.5 py-0.5 rounded-md font-bold font-mono border bg-slate-100 dark:bg-slate-800 border-slate-200 text-slate-500 shrink-0">
-                                  SLA
-                                </span>
+                                {getActiveTabGrant('contracts') && isPrivileged && formatGrantRemaining(getActiveTabGrant('contracts')!) ? (
+                                  <span className="text-[8px] px-1.5 py-0.5 rounded-md font-black uppercase tracking-wider bg-amber-400 text-slate-950 font-mono shrink-0 shadow-xs flex items-center gap-1 border border-amber-500 animate-pulse">
+                                    <Key className="w-2.5 h-2.5" />
+                                    {formatGrantRemaining(getActiveTabGrant('contracts')!)}
+                                  </span>
+                                ) : (
+                                  <span className="text-[8px] px-1.5 py-0.5 rounded-md font-bold font-mono border bg-slate-100 dark:bg-slate-800 border-slate-200 text-slate-500 shrink-0">
+                                    SLA
+                                  </span>
+                                )}
                               </button>
                             )}
                             {isTabAllowed('client_cards') && (
@@ -2404,9 +2784,16 @@ export default function App() {
                                   <CreditCard className={`w-4 h-4 shrink-0 ${activeMainTab === 'accounting' ? 'text-amber-300' : 'text-emerald-600 dark:text-emerald-400'}`} />
                                   <span className="truncate">{language === 'ar' ? 'الحسابات والفواتير' : 'Accounting Desk'}</span>
                                 </span>
-                                <span className="text-[8px] px-1.5 py-0.5 rounded-md font-bold font-mono border bg-slate-100 dark:bg-slate-800 border-slate-200 text-slate-500 shrink-0">
-                                  AED
-                                </span>
+                                {getActiveTabGrant('accounting') && isPrivileged && formatGrantRemaining(getActiveTabGrant('accounting')!) ? (
+                                  <span className="text-[8px] px-1.5 py-0.5 rounded-md font-black uppercase tracking-wider bg-amber-400 text-slate-950 font-mono shrink-0 shadow-xs flex items-center gap-1 border border-amber-500 animate-pulse">
+                                    <Key className="w-2.5 h-2.5" />
+                                    {formatGrantRemaining(getActiveTabGrant('accounting')!)}
+                                  </span>
+                                ) : (
+                                  <span className="text-[8px] px-1.5 py-0.5 rounded-md font-bold font-mono border bg-slate-100 dark:bg-slate-800 border-slate-200 text-slate-500 shrink-0">
+                                    AED
+                                  </span>
+                                )}
                               </button>
                             )}
                             {isTabAllowed('income_split') && (
@@ -2422,9 +2809,16 @@ export default function App() {
                                   <Split className={`w-4 h-4 shrink-0 ${activeMainTab === 'income_split' ? 'text-amber-300' : 'text-indigo-600 dark:text-indigo-400'}`} />
                                   <span className="truncate">{language === 'ar' ? 'تقسيم الدخل والمصروفات' : 'Income Split & Bills'}</span>
                                 </span>
-                                <span className="text-[8px] px-1.5 py-0.5 rounded-md font-bold font-mono border bg-slate-100 dark:bg-slate-800 border-slate-200 text-slate-500 shrink-0">
-                                  SPLIT
-                                </span>
+                                {getActiveTabGrant('income_split') && isPrivileged && formatGrantRemaining(getActiveTabGrant('income_split')!) ? (
+                                  <span className="text-[8px] px-1.5 py-0.5 rounded-md font-black uppercase tracking-wider bg-amber-400 text-slate-950 font-mono shrink-0 shadow-xs flex items-center gap-1 border border-amber-500 animate-pulse">
+                                    <Key className="w-2.5 h-2.5" />
+                                    {formatGrantRemaining(getActiveTabGrant('income_split')!)}
+                                  </span>
+                                ) : (
+                                  <span className="text-[8px] px-1.5 py-0.5 rounded-md font-bold font-mono border bg-slate-100 dark:bg-slate-800 border-slate-200 text-slate-500 shrink-0">
+                                    SPLIT
+                                  </span>
+                                )}
                               </button>
                             )}
                             {isTabAllowed('templates') && (
@@ -2458,9 +2852,16 @@ export default function App() {
                                   <ShoppingCart className={`w-4 h-4 shrink-0 ${activeMainTab === 'expenses' ? 'text-amber-300' : 'text-emerald-600 dark:text-emerald-400'}`} />
                                   <span className="truncate">{language === 'ar' ? 'المشتريات والمستودع' : 'Stock & Expenses'}</span>
                                 </span>
-                                <span className="text-[8px] px-1.5 py-0.5 rounded-md font-bold font-mono border bg-slate-100 dark:bg-slate-800 border-slate-200 text-slate-500 shrink-0">
-                                  INV
-                                </span>
+                                {getActiveTabGrant('expenses') && isPrivileged && formatGrantRemaining(getActiveTabGrant('expenses')!) ? (
+                                  <span className="text-[8px] px-1.5 py-0.5 rounded-md font-black uppercase tracking-wider bg-amber-400 text-slate-950 font-mono shrink-0 shadow-xs flex items-center gap-1 border border-amber-500 animate-pulse">
+                                    <Key className="w-2.5 h-2.5" />
+                                    {formatGrantRemaining(getActiveTabGrant('expenses')!)}
+                                  </span>
+                                ) : (
+                                  <span className="text-[8px] px-1.5 py-0.5 rounded-md font-bold font-mono border bg-slate-100 dark:bg-slate-800 border-slate-200 text-slate-500 shrink-0">
+                                    INV
+                                  </span>
+                                )}
                               </button>
                             )}
                             {isTabAllowed('logistics') && (
@@ -2623,65 +3024,151 @@ export default function App() {
           </div>
 
           {/* Quick Module Jump Shortcuts */}
-          <div className="hidden sm:flex items-center gap-2">
-            <button
-              onClick={() => setActiveMainTab('messages')}
-              className={`relative p-2 sm:px-2.5 sm:py-1.5 rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer flex items-center justify-center gap-1.5 ${
-                activeMainTab === 'team_chat' || activeMainTab === 'messages'
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-300 hover:bg-slate-200'
-              }`}
-              title={language === 'ar' ? 'الرسائل' : 'Messages'}
-              aria-label={language === 'ar' ? 'الرسائل' : 'Messages'}
-            >
-              <MessageSquare className="w-4 h-4 text-indigo-500" />
-              {unreadChatCount > 0 && (
-                <span className="min-w-3.5 h-3.5 px-1 rounded-full bg-rose-500 text-[8px] font-mono font-black text-white flex items-center justify-center animate-pulse">
-                  {unreadChatCount > 99 ? '99+' : unreadChatCount}
-                </span>
-              )}
-            </button>
-            <button
-              onClick={() => setActiveMainTab('route_schedule_ops')}
-              className={`px-3 py-1.5 rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer ${
-                activeMainTab === 'route_schedule_ops' ? 'bg-amber-500 text-slate-950 shadow-xs' : 'bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-300 hover:bg-slate-200'
-              }`}
-            >
-              {language === 'ar' ? 'المسارات' : 'Routes'}
-            </button>
-            <button
-              onClick={() => setActiveMainTab('contracts')}
-              className={`px-3 py-1.5 rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer ${
-                activeMainTab === 'contracts' ? 'bg-indigo-600 text-white shadow-xs' : 'bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-300 hover:bg-slate-200'
-              }`}
-            >
-              {language === 'ar' ? 'العقود' : 'Contracts'}
-            </button>
-            <button
-              onClick={() => setActiveMainTab('client_cards')}
-              className={`px-3 py-1.5 rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer flex items-center gap-1.5 ${
-                activeMainTab === 'client_cards'
-                  ? 'bg-amber-500 text-slate-950 shadow-xs'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-300 hover:bg-slate-200'
-              }`}
-              title={language === 'ar' ? 'بطاقات بيانات دخول العملاء' : 'Client Credential Cards A4 Sheet'}
-            >
-              <Key className="w-3.5 h-3.5" />
-              <span>{language === 'ar' ? 'بطاقات العملاء' : 'Client Cards'}</span>
-            </button>
+          <div className="hidden sm:flex items-center gap-2 overflow-x-auto max-w-full pb-1 scrollbar-none">
+            {isTabAllowed('messages') && (
+              <button
+                onClick={() => setActiveMainTab('messages')}
+                className={`relative p-2 sm:px-2.5 sm:py-1.5 rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer flex items-center justify-center gap-1.5 shrink-0 ${
+                  activeMainTab === 'team_chat' || activeMainTab === 'messages'
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-300 hover:bg-slate-200'
+                }`}
+                title={language === 'ar' ? 'الرسائل' : 'Messages'}
+                aria-label={language === 'ar' ? 'الرسائل' : 'Messages'}
+              >
+                <MessageSquare className="w-4 h-4 text-indigo-500" />
+                {unreadChatCount > 0 && (
+                  <span className="min-w-3.5 h-3.5 px-1 rounded-full bg-rose-500 text-[8px] font-mono font-black text-white flex items-center justify-center animate-pulse">
+                    {unreadChatCount > 99 ? '99+' : unreadChatCount}
+                  </span>
+                )}
+              </button>
+            )}
 
-            <button
-              onClick={() => setActiveMainTab('trip')}
-              className={`px-3 py-1.5 rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer ${
-                activeMainTab === 'trip' ? 'bg-emerald-600 text-white shadow-xs' : 'bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-300 hover:bg-slate-200'
-              }`}
-            >
-              GPS TRIP
-            </button>
+            {isTabAllowed('route_schedule_ops') && (
+              <button
+                onClick={() => setActiveMainTab('route_schedule_ops')}
+                className={`px-3 py-1.5 rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer shrink-0 ${
+                  activeMainTab === 'route_schedule_ops' ? 'bg-amber-500 text-slate-950 shadow-xs' : 'bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-300 hover:bg-slate-200'
+                }`}
+              >
+                {language === 'ar' ? 'المسارات' : 'Routes'}
+              </button>
+            )}
+
+            {isTabAllowed('contracts') && (
+              <button
+                onClick={() => setActiveMainTab('contracts')}
+                className={`px-3 py-1.5 rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer shrink-0 ${
+                  activeMainTab === 'contracts' ? 'bg-indigo-600 text-white shadow-xs' : 'bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-300 hover:bg-slate-200'
+                }`}
+              >
+                {language === 'ar' ? 'العقود' : 'Contracts'}
+              </button>
+            )}
+
+            {isTabAllowed('client_cards') && (
+              <button
+                onClick={() => setActiveMainTab('client_cards')}
+                className={`px-3 py-1.5 rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer flex items-center gap-1.5 shrink-0 ${
+                  activeMainTab === 'client_cards'
+                    ? 'bg-amber-500 text-slate-950 shadow-xs'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-300 hover:bg-slate-200'
+                }`}
+                title={language === 'ar' ? 'بطاقات بيانات دخول العملاء' : 'Client Credential Cards A4 Sheet'}
+              >
+                <Key className="w-3.5 h-3.5" />
+                <span>{language === 'ar' ? 'بطاقات العملاء' : 'Client Cards'}</span>
+              </button>
+            )}
+
+            {isTabAllowed('schedules') && (
+              <button
+                onClick={() => setActiveMainTab('schedules')}
+                className={`px-3 py-1.5 rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer flex items-center gap-1.5 shrink-0 ${
+                  activeMainTab === 'schedules' ? 'bg-indigo-600 text-white shadow-xs' : 'bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-300 hover:bg-slate-200'
+                }`}
+              >
+                <CalendarIcon className="w-3.5 h-3.5 text-indigo-500" />
+                <span>{language === 'ar' ? 'الجدولة' : 'Schedules'}</span>
+              </button>
+            )}
+
+            {isTabAllowed('trip') && (
+              <button
+                onClick={() => setActiveMainTab('trip')}
+                className={`px-3 py-1.5 rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer shrink-0 ${
+                  activeMainTab === 'trip' ? 'bg-emerald-600 text-white shadow-xs' : 'bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-300 hover:bg-slate-200'
+                }`}
+              >
+                GPS TRIP
+              </button>
+            )}
+
+            {isTabAllowed('photo_audit') && (
+              <button
+                onClick={() => setActiveMainTab('photo_audit')}
+                className={`px-3 py-1.5 rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer flex items-center gap-1.5 shrink-0 ${
+                  activeMainTab === 'photo_audit' ? 'bg-indigo-600 text-white shadow-xs' : 'bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-300 hover:bg-slate-200'
+                }`}
+              >
+                <Camera className="w-3.5 h-3.5 text-indigo-500" />
+                <span>{language === 'ar' ? 'تدقيق الصور' : 'Photo Audit'}</span>
+              </button>
+            )}
+
+            {/* Expenses & Stock Tab (Visible if allowed) */}
+            {isTabAllowed('expenses') && (
+              <button
+                onClick={() => setActiveMainTab('expenses')}
+                className={`px-3 py-1.5 rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer flex items-center gap-1.5 shrink-0 ${
+                  activeMainTab === 'expenses'
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-300 hover:bg-slate-200'
+                }`}
+                title={language === 'ar' ? 'المشتريات والمستودع والمصروفات' : 'Stock & Expenses Tab'}
+              >
+                <ShoppingCart className="w-3.5 h-3.5 text-emerald-500" />
+                <span>{language === 'ar' ? 'المصروفات' : 'Expenses'}</span>
+              </button>
+            )}
+
+            {/* Accounting Desk Button (Visible if allowed) */}
+            {isTabAllowed('accounting') && (
+              <button
+                onClick={() => setActiveMainTab('accounting')}
+                className={`px-3 py-1.5 rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer flex items-center gap-1.5 shrink-0 ${
+                  activeMainTab === 'accounting'
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-300 hover:bg-slate-200'
+                }`}
+                title={language === 'ar' ? 'الحسابات والفواتير' : 'Accounting Desk'}
+              >
+                <CreditCard className="w-3.5 h-3.5 text-emerald-500" />
+                <span>{language === 'ar' ? 'الحسابات' : 'Accounting'}</span>
+              </button>
+            )}
+
+            {/* Sales Desk Button (Visible if allowed) */}
+            {isTabAllowed('sales_desk') && (
+              <button
+                onClick={() => setActiveMainTab('sales_desk')}
+                className={`px-3 py-1.5 rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer flex items-center gap-1.5 shrink-0 ${
+                  activeMainTab === 'sales_desk'
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-300 hover:bg-slate-200'
+                }`}
+                title={language === 'ar' ? 'المبيعات والعملاء' : 'Sales Suite'}
+              >
+                <TrendingUp className="w-3.5 h-3.5 text-indigo-500" />
+                <span>{language === 'ar' ? 'المبيعات' : 'Sales'}</span>
+              </button>
+            )}
+
             {isTabAllowed('income_split') && (
               <button
                 onClick={() => setActiveMainTab('income_split')}
-                className={`px-3 py-1.5 rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer flex items-center gap-1.5 ${
+                className={`px-3 py-1.5 rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer flex items-center gap-1.5 shrink-0 ${
                   activeMainTab === 'income_split'
                     ? 'bg-indigo-600 text-white shadow-xs'
                     : 'bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-300 hover:bg-slate-200'
@@ -2692,10 +3179,47 @@ export default function App() {
                 <span>{language === 'ar' ? 'تقسيم الدخل' : 'Income Split'}</span>
               </button>
             )}
+
+            {isTabAllowed('archive') && (
+              <button
+                onClick={() => setActiveMainTab('archive')}
+                className={`px-3 py-1.5 rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer flex items-center gap-1.5 shrink-0 ${
+                  activeMainTab === 'archive' ? 'bg-indigo-600 text-white shadow-xs' : 'bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-300 hover:bg-slate-200'
+                }`}
+              >
+                <History className="w-3.5 h-3.5 text-indigo-500" />
+                <span>{language === 'ar' ? 'الأرشيف' : 'Archive'}</span>
+              </button>
+            )}
+
+            {isTabAllowed('templates') && (
+              <button
+                onClick={() => setActiveMainTab('templates')}
+                className={`px-3 py-1.5 rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer flex items-center gap-1.5 shrink-0 ${
+                  activeMainTab === 'templates' ? 'bg-indigo-600 text-white shadow-xs' : 'bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-300 hover:bg-slate-200'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
+                <span>{language === 'ar' ? 'القوالب' : 'Templates'}</span>
+              </button>
+            )}
+
+            {isTabAllowed('logistics') && (
+              <button
+                onClick={() => setActiveMainTab('logistics')}
+                className={`px-3 py-1.5 rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer flex items-center gap-1.5 shrink-0 ${
+                  activeMainTab === 'logistics' ? 'bg-indigo-600 text-white shadow-xs' : 'bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-300 hover:bg-slate-200'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5 text-emerald-500" />
+                <span>{language === 'ar' ? 'اللوجستيات' : 'Logistics'}</span>
+              </button>
+            )}
+
             {isTabAllowed('owner_payment_schedule') && (
               <button
                 onClick={() => setActiveMainTab('owner_payment_schedule')}
-                className={`px-3 py-1.5 rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer flex items-center gap-1.5 ${
+                className={`px-3 py-1.5 rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer flex items-center gap-1.5 shrink-0 ${
                   activeMainTab === 'owner_payment_schedule'
                     ? 'bg-amber-500 text-slate-950 shadow-xs'
                     : 'bg-amber-50 dark:bg-amber-950/50 text-amber-850 dark:text-amber-300 border border-amber-250 dark:border-amber-800 hover:bg-amber-100'
@@ -2706,11 +3230,30 @@ export default function App() {
                 <span>{language === 'ar' ? 'جدولة السداد' : 'Due Periods'}</span>
               </button>
             )}
+
+            {/* Other extra granted tabs that might not be in the list above */}
+            {currentUserActiveGrants
+              .filter(g => isTabAllowed(g.tab) && !['messages', 'route_schedule_ops', 'contracts', 'client_cards', 'schedules', 'trip', 'photo_audit', 'archive', 'expenses', 'accounting', 'sales_desk', 'income_split', 'templates', 'logistics', 'owner_payment_schedule'].includes(g.tab))
+              .map(g => (
+                <button
+                  key={`custom_bar_${g.id || g.tab}`}
+                  onClick={() => setActiveMainTab(g.tab as any)}
+                  className={`px-3 py-1.5 rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer flex items-center gap-1.5 shrink-0 ${
+                    activeMainTab === g.tab
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-300 hover:bg-slate-200'
+                  }`}
+                >
+                  <Key className="w-3.5 h-3.5 shrink-0" />
+                  <span>{g.tabLabel || g.tab}</span>
+                </button>
+              ))}
           </div>
         </div>
 
         {/* Main Body workspace view */}
         <main className="w-full space-y-6">
+
         {/* Nav Header Page Back Button */}
         {(activeMainTab !== 'contracts' || showForm) && (
           <div className="flex animate-fade-in">
@@ -2723,305 +3266,368 @@ export default function App() {
             </button>
           </div>
         )}
-        {activeMainTab === 'contracts' && (
-          <div className="animate-fade-in space-y-6">
-            {/* Statistics section */}
-            <DashboardStats clients={clients} userRole={currentUser.role} />
+        {/* If Active Tab is Locked by IT Admin Desk, display clean restriction message and block ALL access */}
+        {!isTabAllowed(activeMainTab) ? (
+          <div className="bg-white dark:bg-slate-900 border-2 border-rose-250 dark:border-rose-800 rounded-3xl p-8 sm:p-12 text-center max-w-xl mx-auto space-y-5 shadow-xl animate-fade-in my-8">
+            <div className="w-16 h-16 rounded-3xl bg-rose-100 dark:bg-rose-950/80 text-rose-600 dark:text-rose-400 flex items-center justify-center mx-auto border border-rose-200 dark:border-rose-800 shadow-inner">
+              <Lock className="w-8 h-8" />
+            </div>
+            <div className="space-y-2">
+              <span className="text-[10px] font-mono font-black uppercase tracking-widest px-3 py-1 rounded-full bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 border border-rose-300">
+                IT DESK RESTRICTION APPLIED
+              </span>
+              <h3 className="text-lg font-black text-slate-900 dark:text-white">
+                {language === 'ar' ? 'هذا التبويب مقفل لملفك التعريفي' : 'Module Locked by IT Administrator'}
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
+                {language === 'ar'
+                  ? `تم قفل صلاحية الوصول إلى "${activeMainTab.toUpperCase().replace('_', ' ')}" لحساب ${currentUser.name} (${currentUser.role}). لطلب الفتح، يرجى مراجعة مسؤول تقنية المعلومات IT Desk.`
+                  : `Access to the "${activeMainTab.toUpperCase().replace('_', ' ')}" module has been locked for ${currentUser.name} (${currentUser.role.toUpperCase()}). Clearance can be adjusted via the IT Desk.`}
+              </p>
+            </div>
+            <div className="flex items-center justify-center gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const candidateTabs = ['route_schedule_ops', 'contracts', 'schedules', 'client_cards', 'messages', 'trip', 'profile_settings'];
+                  const fallbackTab = candidateTabs.find(t => isTabAllowed(t)) ||
+                    OPERATIONS_HUB_MODULES.map(m => m.id).find(t => isTabAllowed(t)) ||
+                    'profile_settings';
+                  setActiveMainTab(fallbackTab as any);
+                }}
+                className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer shadow-md"
+              >
+                {language === 'ar' ? 'العودة للتبويبات المتاحة' : 'Go to Allowed Module'}
+              </button>
+              {(currentUser.role === 'owner' || currentUser.role === 'it' || currentUser.role === 'admin') && (
+                <button
+                  type="button"
+                  onClick={() => setActiveMainTab('it_desk')}
+                  className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-200 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer border border-slate-300 dark:border-slate-700"
+                >
+                  {language === 'ar' ? 'فتح لوحة IT لضبط الأذونات' : 'Open IT Desk to Unlock'}
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <>
+            {activeMainTab === 'contracts' && (
+              <div className="animate-fade-in space-y-6">
+                {/* Statistics section */}
+                <DashboardStats clients={clients} userRole={currentUser.role} />
 
-            {/* Create/Edit Form container */}
-            {showForm && (
-              <div className="animate-fade-in duration-200">
-                <ClientForm
-                  initialClient={selectedClient}
+                {/* Create/Edit Form container */}
+                {showForm && (
+                  <div className="animate-fade-in duration-200">
+                    <ClientForm
+                      initialClient={selectedClient}
+                      clients={clients}
+                      onSubmit={handleFormSubmit}
+                      onCancel={() => {
+                        setShowForm(false);
+                        setSelectedClient(null);
+                      }}
+                      isSubmitting={isSubmitting}
+                    />
+                  </div>
+                )}
+
+                {/* Main Clients Database */}
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-bold uppercase tracking-widest text-indigo-600 flex items-center gap-2">
+                      <span className="p-1 bg-indigo-50 text-indigo-600 rounded">
+                        <ClipboardList className="w-4 h-4" />
+                      </span>
+                      Client Database Registry
+                    </h3>
+                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest font-mono">
+                      {clients.length} contractor accounts active
+                    </p>
+                  </div>
+                  
+                  <ClientList
+                    clients={clients}
+                    serviceLogs={serviceLogs}
+                    billingRecords={billingRecords}
+                    currentUser={currentUser}
+                    onEdit={handleEditSelect}
+                    onDelete={handleDeleteClient}
+                    isLoading={isLoading}
+                    userRole={currentUser.role}
+                    onSendWhatsApp={handleSendWhatsAppTrigger}
+                  />
+                </div>
+              </div>
+            )}
+
+            {activeMainTab === 'client_cards' && (
+              <div className="animate-fade-in space-y-6">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-bold uppercase tracking-widest text-indigo-600 flex items-center gap-2">
+                    <span className="p-1 bg-indigo-50 text-indigo-600 rounded">
+                      <Key className="w-4 h-4" />
+                    </span>
+                    {language === 'ar' ? 'بطاقات دخول العملاء (A7)' : 'Client Credential Cards Desk'}
+                  </h3>
+                  <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest font-mono">
+                    {clients.length} {language === 'ar' ? 'بطاقة متعاقد نشطة' : 'active client cards'}
+                  </p>
+                </div>
+                
+                <ClientList
                   clients={clients}
-                  onSubmit={handleFormSubmit}
-                  onCancel={() => {
-                    setShowForm(false);
-                    setSelectedClient(null);
-                  }}
-                  isSubmitting={isSubmitting}
+                  serviceLogs={serviceLogs}
+                  billingRecords={billingRecords}
+                  currentUser={currentUser}
+                  onEdit={handleEditSelect}
+                  onDelete={handleDeleteClient}
+                  isLoading={isLoading}
+                  userRole={currentUser.role}
+                  onSendWhatsApp={handleSendWhatsAppTrigger}
+                  initialViewMode="a7_cards"
                 />
               </div>
             )}
 
-            {/* Main Clients Database */}
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xs font-bold uppercase tracking-widest text-indigo-600 flex items-center gap-2">
-                  <span className="p-1 bg-indigo-50 text-indigo-600 rounded">
-                    <ClipboardList className="w-4 h-4" />
-                  </span>
-                  Client Database Registry
-                </h3>
-                <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest font-mono">
-                  {clients.length} contractor accounts active
-                </p>
-              </div>
-              
-              <ClientList
-                clients={clients}
-                serviceLogs={serviceLogs}
-                billingRecords={billingRecords}
-                currentUser={currentUser}
-                onEdit={handleEditSelect}
-                onDelete={handleDeleteClient}
-                isLoading={isLoading}
-                userRole={currentUser.role}
-                onSendWhatsApp={handleSendWhatsAppTrigger}
-              />
-            </div>
-          </div>
-        )}
-
-        {activeMainTab === 'client_cards' && (
-          <div className="animate-fade-in space-y-6">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-bold uppercase tracking-widest text-indigo-600 flex items-center gap-2">
-                <span className="p-1 bg-indigo-50 text-indigo-600 rounded">
-                  <Key className="w-4 h-4" />
-                </span>
-                {language === 'ar' ? 'بطاقات دخول العملاء (A7)' : 'Client Credential Cards Desk'}
-              </h3>
-              <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest font-mono">
-                {clients.length} {language === 'ar' ? 'بطاقة متعاقد نشطة' : 'active client cards'}
-              </p>
-            </div>
-            
-            <ClientList
-              clients={clients}
-              serviceLogs={serviceLogs}
-              billingRecords={billingRecords}
-              currentUser={currentUser}
-              onEdit={handleEditSelect}
-              onDelete={handleDeleteClient}
-              isLoading={isLoading}
-              userRole={currentUser.role}
-              onSendWhatsApp={handleSendWhatsAppTrigger}
-              initialViewMode="a7_cards"
-            />
-          </div>
-        )}
-
-        {activeMainTab === 'schedules' && (
-          <div className="animate-fade-in space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-bold uppercase tracking-widest text-indigo-600 flex items-center gap-2">
-                <span className="p-1 bg-indigo-50 text-indigo-700 rounded">
-                  <CalendarIcon className="w-4 h-4" />
-                </span>
-                Schedules & Interactive Forecasts
-              </h3>
-              <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">
-                Full 30-Day contract Operations forecast
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              {/* Left Column: Spacious Interactive Calendar view */}
-              <div className="lg:col-span-2">
-                <CalendarView clients={clients} offDays={offDays} serviceLogs={fullyMergedServiceLogs} userRole={currentUser.role} />
-              </div>
-
-              {/* Right Column: Administrative instructions & Summary metrics */}
-              <div className="space-y-4">
-                {/* Administrative guidance notice panel */}
-                <div className="bg-slate-50 dark:bg-slate-900 rounded-2xl p-6 text-slate-800 dark:text-white border border-slate-200 dark:border-slate-800 space-y-3.5 shadow-sm">
-                  <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-300">
-                    <Layers className="w-4 h-4" />
-                    <span className="text-[10px] font-bold tracking-widest uppercase">Administrative forecast guide</span>
-                  </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed font-normal">
-                    Schedules are dynamically rendered within active contract dates. Click any calendar item card to mark cleanings as <span className="text-green-600 dark:text-green-400 font-semibold">Done</span>, <span className="text-rose-600 dark:text-rose-400 font-semibold">Cancelled</span>, or <span className="text-indigo-600 dark:text-indigo-400 font-semibold">Rescheduled</span>, logging service receipts in real-time.
+            {activeMainTab === 'schedules' && (
+              <div className="animate-fade-in space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-bold uppercase tracking-widest text-indigo-600 flex items-center gap-2">
+                    <span className="p-1 bg-indigo-50 text-indigo-700 rounded">
+                      <CalendarIcon className="w-4 h-4" />
+                    </span>
+                    Schedules & Interactive Forecasts
+                  </h3>
+                  <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">
+                    Full 30-Day contract Operations forecast
                   </p>
-                  <div className="pt-2 text-[10px] text-green-600 dark:text-green-400 font-bold uppercase tracking-widest flex gap-1.5 items-center">
-                    <span className="w-1.5 h-1.5 rounded-full bg-green-500 dark:bg-green-400 animate-pulse"></span>
-                    Dynamic cloud database synced instantly.
-                  </div>
                 </div>
 
-                {/* KPI Overview and mini indices */}
-                <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
-                  <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Forecast Summary Index</h4>
-                  <div className="grid grid-cols-1 gap-3">
-                    <div className="p-3 bg-indigo-50/70 text-slate-800 rounded-xl border border-indigo-100 flex justify-between items-center">
-                      <div>
-                        <span className="block text-[9px] font-bold text-slate-400 uppercase tracking-wider">Scheduled visits</span>
-                        <span className="text-sm font-bold text-indigo-700 tracking-tight mt-0.5">Estimated frequency load</span>
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                  {/* Left Column: Spacious Interactive Calendar view */}
+                  <div className="lg:col-span-2">
+                    <CalendarView clients={clients} offDays={offDays} serviceLogs={fullyMergedServiceLogs} userRole={currentUser.role} />
+                  </div>
+
+                  {/* Right Column: Administrative instructions & Summary metrics */}
+                  <div className="space-y-4">
+                    {/* Administrative guidance notice panel */}
+                    <div className="bg-slate-50 dark:bg-slate-900 rounded-2xl p-6 text-slate-800 dark:text-white border border-slate-200 dark:border-slate-800 space-y-3.5 shadow-sm">
+                      <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-300">
+                        <Layers className="w-4 h-4" />
+                        <span className="text-[10px] font-bold tracking-widest uppercase">Administrative forecast guide</span>
                       </div>
-                      <span className="text-lg font-bold font-mono text-indigo-700">
-                        {clients.filter(c => c.status === 'active').reduce((sum, c) => sum + (parseInt(c.frequency, 10) || 0), 0)} / mo
-                      </span>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed font-normal">
+                        Schedules are dynamically rendered within active contract dates. Click any calendar item card to mark cleanings as <span className="text-green-600 dark:text-green-400 font-semibold">Done</span>, <span className="text-rose-600 dark:text-rose-400 font-semibold">Cancelled</span>, or <span className="text-indigo-600 dark:text-indigo-400 font-semibold">Rescheduled</span>, logging service receipts in real-time.
+                      </p>
+                      <div className="pt-2 text-[10px] text-green-600 dark:text-green-400 font-bold uppercase tracking-widest flex gap-1.5 items-center">
+                        <span className="w-1.5 h-1.5 rounded-full bg-green-500 dark:bg-green-400 animate-pulse"></span>
+                        Dynamic cloud database synced instantly.
+                      </div>
                     </div>
 
-                    <div className="p-3 bg-emerald-50/70 text-slate-800 rounded-xl border border-emerald-100 flex justify-between items-center">
-                      <div>
-                        <span className="block text-[9px] font-bold text-slate-400 uppercase tracking-wider">Unique sites</span>
-                        <span className="text-sm font-bold text-emerald-700 tracking-tight mt-0.5">Authorized properties</span>
+                    {/* KPI Overview and mini indices */}
+                    <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
+                      <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Forecast Summary Index</h4>
+                      <div className="grid grid-cols-1 gap-3">
+                        <div className="p-3 bg-indigo-50/70 text-slate-800 rounded-xl border border-indigo-100 flex justify-between items-center">
+                          <div>
+                            <span className="block text-[9px] font-bold text-slate-400 uppercase tracking-wider">Scheduled visits</span>
+                            <span className="text-sm font-bold text-indigo-700 tracking-tight mt-0.5">Estimated frequency load</span>
+                          </div>
+                          <span className="text-lg font-bold font-mono text-indigo-700">
+                            {clients.filter(c => c.status === 'active').reduce((sum, c) => sum + (parseInt(c.frequency, 10) || 0), 0)} / mo
+                          </span>
+                        </div>
+
+                        <div className="p-3 bg-emerald-50/70 text-slate-800 rounded-xl border border-emerald-100 flex justify-between items-center">
+                          <div>
+                            <span className="block text-[9px] font-bold text-slate-400 uppercase tracking-wider">Unique sites</span>
+                            <span className="text-sm font-bold text-emerald-700 tracking-tight mt-0.5">Authorized properties</span>
+                          </div>
+                          <span className="text-lg font-bold font-mono text-emerald-700">
+                            {clients.filter(c => c.status === 'active').length}
+                          </span>
+                        </div>
                       </div>
-                      <span className="text-lg font-bold font-mono text-emerald-700">
-                        {clients.filter(c => c.status === 'active').length}
-                      </span>
                     </div>
                   </div>
                 </div>
               </div>
-            </div>
-          </div>
-        )}
+            )}
 
-        {activeMainTab === 'trip' && (
-          <div className="animate-fade-in">
-            <TripView
-              clients={clients}
-              serviceLogs={fullyMergedServiceLogs}
-              offDays={offDays}
-              currentUser={currentUser}
-              language={language}
-            />
-          </div>
-        )}
+            {activeMainTab === 'trip' && (
+              <div className="animate-fade-in">
+                <TripView
+                  clients={clients}
+                  serviceLogs={fullyMergedServiceLogs}
+                  offDays={offDays}
+                  currentUser={currentUser}
+                  language={language}
+                />
+              </div>
+            )}
 
-        {activeMainTab === 'archive' && (
-          <div className="animate-fade-in">
-            <ArchiveManager
-              clients={clients}
-              serviceLogs={fullyMergedServiceLogs}
-              billingRecords={billingRecords}
-              userRole={currentUser.role}
-            />
-          </div>
-        )}
+            {activeMainTab === 'archive' && (
+              <div className="animate-fade-in">
+                <ArchiveManager
+                  clients={clients}
+                  serviceLogs={fullyMergedServiceLogs}
+                  billingRecords={billingRecords}
+                  userRole={currentUser.role}
+                />
+              </div>
+            )}
 
-        {activeMainTab === 'logistics' && (
-          <div className="animate-fade-in">
-            <LogisticsManager
-              offDays={offDays}
-              serviceLogs={fullyMergedServiceLogs}
-              clients={clients}
-              userRole={currentUser.role}
-              onSendWhatsApp={handleSendWhatsAppTrigger}
-            />
-          </div>
-        )}
+            {activeMainTab === 'logistics' && (
+              <div className="animate-fade-in">
+                <LogisticsManager
+                  offDays={offDays}
+                  serviceLogs={fullyMergedServiceLogs}
+                  clients={clients}
+                  userRole={currentUser.role}
+                  onSendWhatsApp={handleSendWhatsAppTrigger}
+                />
+              </div>
+            )}
 
-        {activeMainTab === 'accounting' && (
-          <div className="animate-fade-in">
-            <AccountingManager
-              clients={clients}
-              billingRecords={billingRecords}
-              onSendWhatsApp={handleSendWhatsAppTrigger}
-            />
-          </div>
-        )}
+            {activeMainTab === 'accounting' && (
+              <div className="animate-fade-in">
+                <AccountingManager
+                  clients={clients}
+                  billingRecords={billingRecords}
+                  onSendWhatsApp={handleSendWhatsAppTrigger}
+                />
+              </div>
+            )}
 
-        {activeMainTab === 'income_split' && (
-          <div className="animate-fade-in">
-            <IncomeSplitManager
-              clients={clients}
-              billingRecords={billingRecords}
-              currentUser={currentUser}
-            />
-          </div>
-        )}
+            {activeMainTab === 'income_split' && (
+              <div className="animate-fade-in">
+                <IncomeSplitManager
+                  clients={clients}
+                  billingRecords={billingRecords}
+                  currentUser={currentUser}
+                />
+              </div>
+            )}
 
-        {activeMainTab === 'owner_payment_schedule' && (
-          <div className="animate-fade-in">
-            <OwnerPaymentScheduleDesk
-              clients={clients}
-              currentUser={currentUser}
-              onSendWhatsApp={handleSendWhatsAppTrigger}
-            />
-          </div>
-        )}
+            {activeMainTab === 'owner_payment_schedule' && (
+              <div className="animate-fade-in">
+                <OwnerPaymentScheduleDesk
+                  clients={clients}
+                  currentUser={currentUser}
+                  onSendWhatsApp={handleSendWhatsAppTrigger}
+                />
+              </div>
+            )}
 
-        {activeMainTab === 'it_desk' && (
-          <div className="animate-fade-in">
-            <ITManager profiles={userProfiles} currentUserId={currentUser.id} isLoading={profilesLoading} />
-          </div>
-        )}
+            {activeMainTab === 'it_desk' && (
+              <div className="animate-fade-in">
+                <ITManager 
+                  profiles={allManagedProfiles} 
+                  currentUserId={currentUser.id} 
+                  isLoading={profilesLoading} 
+                  onGrantChanged={() => {
+                    try {
+                      const cached = localStorage.getItem('wingi_employee_tab_permissions');
+                      if (cached) setEmployeeTabPermissions(JSON.parse(cached));
+                      const cachedGrants = localStorage.getItem('wingi_tab_access_grants');
+                      if (cachedGrants) setTabAccessGrants(JSON.parse(cachedGrants));
+                    } catch (_) {}
+                  }}
+                />
+              </div>
+            )}
 
-        {activeMainTab === 'photo_audit' && (
-          <div className="animate-fade-in">
-            <PhotoMetadataInspector clients={clients} serviceLogs={fullyMergedServiceLogs} />
-          </div>
-        )}
+            {activeMainTab === 'photo_audit' && (
+              <div className="animate-fade-in">
+                <PhotoMetadataInspector clients={clients} serviceLogs={fullyMergedServiceLogs} />
+              </div>
+            )}
 
-        {activeMainTab === 'expenses' && (
-          <div className="animate-fade-in">
-            <ConsumablesView currentUser={currentUser} />
-          </div>
-        )}
+            {activeMainTab === 'expenses' && (
+              <div className="animate-fade-in">
+                <ConsumablesView
+                  currentUser={currentUser}
+                  hasExtraAccess={isTabAllowed('expenses')}
+                />
+              </div>
+            )}
 
-        {activeMainTab === 'whatsapp' && (
-          <div className="animate-fade-in">
-            <WhatsAppCenter
-              clients={clients}
-              serviceLogs={fullyMergedServiceLogs}
-              billingRecords={billingRecords}
-              currentUser={currentUser}
-              preselectedClient={whatsAppPreselectedClient}
-              preselectedTemplate={whatsAppPreselectedTemplate}
-              onClearPreselections={() => {
-                setWhatsAppPreselectedClient(null);
-                setWhatsAppPreselectedTemplate(null);
-              }}
-            />
-          </div>
-        )}
+            {activeMainTab === 'whatsapp' && (
+              <div className="animate-fade-in">
+                <WhatsAppCenter
+                  clients={clients}
+                  serviceLogs={fullyMergedServiceLogs}
+                  billingRecords={billingRecords}
+                  currentUser={currentUser}
+                  preselectedClient={whatsAppPreselectedClient}
+                  preselectedTemplate={whatsAppPreselectedTemplate}
+                  onClearPreselections={() => {
+                    setWhatsAppPreselectedClient(null);
+                    setWhatsAppPreselectedTemplate(null);
+                  }}
+                />
+              </div>
+            )}
 
-        {activeMainTab === 'profile_settings' && (
-          <div className="animate-fade-in">
-            <ProfileSettings 
-              currentUser={currentUser} 
-              onChangeCurrentUser={(updated) => {
-                setCurrentUser(updated);
-                localStorage.setItem('wingi_current_user', JSON.stringify(updated));
-              }}
-              onShowSuccessAlert={(title, message) => showCustomAlert(title, message)}
-            />
-          </div>
-        )}
+            {activeMainTab === 'profile_settings' && (
+              <div className="animate-fade-in">
+                <ProfileSettings 
+                  currentUser={currentUser} 
+                  onChangeCurrentUser={(updated) => {
+                    setCurrentUser(updated);
+                    localStorage.setItem('wingi_current_user', JSON.stringify(updated));
+                  }}
+                  onShowSuccessAlert={(title, message) => showCustomAlert(title, message)}
+                />
+              </div>
+            )}
 
-        {activeMainTab === 'sales_desk' && (
-          <div className="animate-fade-in">
-            <SalesManager currentUser={currentUser} clients={clients} />
-          </div>
-        )}
+            {activeMainTab === 'sales_desk' && (
+              <div className="animate-fade-in">
+                <SalesManager currentUser={currentUser} clients={clients} />
+              </div>
+            )}
 
-        {activeMainTab === 'templates' && (
-          <div className="animate-fade-in">
-            <TemplateStudio />
-          </div>
-        )}
+            {activeMainTab === 'templates' && (
+              <div className="animate-fade-in">
+                <TemplateStudio />
+              </div>
+            )}
 
-        {activeMainTab === 'route_schedule_ops' && (
-          <div className="animate-fade-in">
-            <RouteScheduleOps
-              clients={clients}
-              offDays={offDays}
-              serviceLogs={fullyMergedServiceLogs}
-              currentUser={currentUser}
-              language={language}
-              onOpenServiceRequestModal={() => setIsServiceRequestModalOpen(true)}
-              onSendWhatsApp={handleSendWhatsAppTrigger}
-            />
-          </div>
-        )}
+            {activeMainTab === 'route_schedule_ops' && (
+              <div className="animate-fade-in">
+                <RouteScheduleOps
+                  clients={clients}
+                  offDays={offDays}
+                  serviceLogs={fullyMergedServiceLogs}
+                  currentUser={currentUser}
+                  language={language}
+                  onOpenServiceRequestModal={() => setIsServiceRequestModalOpen(true)}
+                  onSendWhatsApp={handleSendWhatsAppTrigger}
+                />
+              </div>
+            )}
 
-        {activeMainTab === 'layout_studio' && (
-          <div className="animate-fade-in">
-            <AppLayoutStudio />
-          </div>
-        )}
+            {activeMainTab === 'layout_studio' && (
+              <div className="animate-fade-in">
+                <AppLayoutStudio />
+              </div>
+            )}
 
-        {(activeMainTab === 'team_chat' || activeMainTab === 'messages') && (
-          <div className="animate-fade-in max-w-7xl mx-auto p-0 sm:py-2 h-[calc(100dvh-130px)] sm:h-[84vh] w-full">
-            <EmployeeChat 
-              currentUser={currentUser} 
-              userProfiles={userProfiles} 
-              isFloating={false} 
-            />
-          </div>
+            {(activeMainTab === 'team_chat' || activeMainTab === 'messages') && (
+              <div className="animate-fade-in max-w-7xl mx-auto p-0 sm:py-2 h-[calc(100dvh-130px)] sm:h-[84vh] w-full">
+                <EmployeeChat 
+                  currentUser={currentUser} 
+                  userProfiles={userProfiles} 
+                  isFloating={false} 
+                />
+              </div>
+            )}
+          </>
         )}
       </main>
       </div>
