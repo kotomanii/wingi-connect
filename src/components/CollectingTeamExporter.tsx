@@ -110,13 +110,27 @@ export default function CollectingTeamExporter({
     return Array.from(set).sort((a, b) => b.localeCompare(a));
   }, [billingRecords]);
 
-  // Outstanding Records (Unpaid or Late in the system)
+  // Outstanding Records (Unpaid or Late in the system, sorted by due date)
   const outstandingRecords = useMemo(() => {
-    return billingRecords.filter(r => {
-      // Must not be fully paid on system
-      const isPaid = r.status === 'paid' || ((r.amountPaid || 0) >= (r.amountDue || 0) && r.amountDue > 0);
-      return !isPaid;
-    });
+    return billingRecords
+      .filter(r => {
+        // Must not be fully paid on system
+        const isPaid = r.status === 'paid' || ((r.amountPaid || 0) >= (r.amountDue || 0) && r.amountDue > 0);
+        return !isPaid;
+      })
+      .sort((a, b) => {
+        const dateStrA = (a.dueDate || '').trim();
+        const dateStrB = (b.dueDate || '').trim();
+        if (!dateStrA && dateStrB) return 1;
+        if (dateStrA && !dateStrB) return -1;
+        if (!dateStrA && !dateStrB) return (a.clientName || '').localeCompare(b.clientName || '');
+        const timeA = new Date(dateStrA).getTime();
+        const timeB = new Date(dateStrB).getTime();
+        if (!isNaN(timeA) && !isNaN(timeB) && timeA !== timeB) {
+          return timeA - timeB;
+        }
+        return dateStrA.localeCompare(dateStrB);
+      });
   }, [billingRecords]);
 
   // Filtered Records based on UI controls

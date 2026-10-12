@@ -10,6 +10,10 @@ import {
   ArrowRight, FileText, ChevronRight, AlertTriangle, Printer, Layers, Info,
   Camera, Image, User, CheckSquare, Maximize2, Minimize2, Minus, ChevronUp
 } from 'lucide-react';
+import ClientBalanceBar from './ClientBalanceBar';
+import RecordUpfrontPaymentModal from './RecordUpfrontPaymentModal';
+import { calculateClientBalance, shouldSkipMonthlyInvoiceForClient } from '../utils/clientBalanceUtils';
+import { getClientPaymentPeriodNumbers } from '../utils/paymentScheduleUtils';
 
 interface ClientProfileModalProps {
   client: Client;
@@ -193,6 +197,7 @@ export default function ClientProfileModal({
   const [newInvoiceStatus, setNewInvoiceStatus] = useState<BillingStatus>('unpaid');
   const [newInvoiceTiming, setNewInvoiceTiming] = useState<'prepaid' | 'postpaid'>(client.paymentTiming || 'postpaid');
   const [newInvoiceNotes, setNewInvoiceNotes] = useState('');
+  const [showUpfrontModal, setShowUpfrontModal] = useState(false);
 
   // Service Log Quick Actions & Forms
   const [showAddLogForm, setShowAddLogForm] = useState(false);
@@ -277,6 +282,54 @@ export default function ClientProfileModal({
     } catch (err: any) {
       console.error('Failed to mark month paid:', err);
       showNotice(err.message || 'Operation failed', 'error');
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  // Generate consolidated monthly invoice for completed services (Postpaid)
+  const handleGeneratePostpaidConsolidatedBill = async () => {
+    if (!isAuthorizedRole || !client.id) return;
+    setIsProcessing(true);
+    try {
+      const currentMonthYear = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+      const completedDoneLogs = clientLogs.filter(l => l.status === 'done');
+      const serviceCount = completedDoneLogs.length;
+      const rate = client.pricePerClean || 150;
+      const totalAmount = serviceCount > 0 ? serviceCount * rate : rate * (parseInt(client.frequency, 10) || 1);
+
+      // Due date from client paymentDuePeriod
+      const { end: dueDay } = getClientPaymentPeriodNumbers(client);
+      const safeDueDay = Math.min(Math.max(1, dueDay >= 99 ? 15 : dueDay), 28);
+      const now = new Date();
+      const clientDueDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(safeDueDay).padStart(2, '0')}`;
+
+      const datesList = completedDoneLogs.slice(-4).map(l => l.originalDate).join(', ');
+      const noteText = `Consolidated Monthly Invoice (${serviceCount} completed services). Executed on: ${datesList || 'Current month'}. Rate: ${rate} AED.`;
+
+      const billingColl = collection(db, 'billing_records');
+      await addDoc(billingColl, {
+        clientId: client.id,
+        clientName: client.name,
+        billingPeriod: currentMonthYear,
+        amountDue: totalAmount,
+        amountPaid: 0,
+        dueDate: clientDueDate,
+        status: 'unpaid' as BillingStatus,
+        paymentType: 'postpaid',
+        notes: noteText,
+        createdAt: new Date().toISOString()
+      });
+
+      showNotice(
+        isAr 
+          ? `تم إصدار فاتورة شهرية مجمعة للخدمات المنفذة (${totalAmount} د.إ) تستحق في ${clientDueDate} بنجاح!` 
+          : `Generated consolidated invoice (${totalAmount} AED) due ${clientDueDate} for ${serviceCount} completed services!`,
+        'success'
+      );
+    } catch (err: any) {
+      console.error('Error creating consolidated bill:', err);
+      showNotice(err.message || 'Failed to generate bill', 'error');
     } finally {
       setIsProcessing(false);
     }
@@ -469,6 +522,7 @@ export default function ClientProfileModal({
         status: editFormData.status,
         paymentTiming: editFormData.paymentTiming || 'postpaid',
         paymentType: editFormData.paymentType || 'monthly',
+        paymentDuePeriod: editFormData.paymentDuePeriod || client.paymentDuePeriod || '1-5',
         notes: editFormData.notes || '',
         passcode: editFormData.passcode || '',
         tradeLicense: editFormData.tradeLicense || '',
@@ -863,6 +917,18 @@ export default function ClientProfileModal({
           {/* TAB 1: OVERVIEW & CONTRACT DETAILS */}
           {activeTab === 'overview' && (
             <div className="space-y-6">
+              {/* Client Pending Balance Bar (Prepaid Deductions & Postpaid Accruals) */}
+              <ClientBalanceBar
+                client={client}
+                serviceLogs={clientLogs}
+                billingRecords={billingRecords}
+                variant="expanded"
+                showActions={isAuthorizedRole}
+                onOpenUpfrontModal={() => setShowUpfrontModal(true)}
+                onGenerateInvoice={handleGeneratePostpaidConsolidatedBill}
+                onSettlePayment={handleMarkCurrentMonthPaid}
+              />
+
               {/* Financial & Service Quick Stats */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
@@ -1007,6 +1073,18 @@ export default function ClientProfileModal({
           {/* TAB 2: INVOICES & BILLING 360° */}
           {activeTab === 'billing' && (
             <div className="space-y-6">
+              {/* Dynamic Client Pending Balance Bar */}
+              <ClientBalanceBar
+                client={client}
+                serviceLogs={clientLogs}
+                billingRecords={billingRecords}
+                variant="expanded"
+                showActions={isAuthorizedRole}
+                onOpenUpfrontModal={() => setShowUpfrontModal(true)}
+                onGenerateInvoice={handleGeneratePostpaidConsolidatedBill}
+                onSettlePayment={handleMarkCurrentMonthPaid}
+              />
+
               {/* Invoices Header & Add Button */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800">
                 <div>
@@ -1560,6 +1638,40 @@ export default function ClientProfileModal({
                   </select>
                 </div>
 
+                {/* Billing Timing (Prepaid vs Postpaid) */}
+                <div>
+                  <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                    {isAr ? 'نظام الفوترة والتوقيت' : 'Billing Timing'}
+                  </label>
+                  <select
+                    value={editFormData.paymentTiming || 'prepaid'}
+                    onChange={(e) => setEditFormData({ ...editFormData, paymentTiming: e.target.value as 'prepaid' | 'postpaid' })}
+                    className="w-full p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-indigo-600"
+                  >
+                    <option value="prepaid">{isAr ? 'دفع مسبق (خصم بعد كل خدمة)' : 'Prepaid (Deductions per Clean)'}</option>
+                    <option value="postpaid">{isAr ? 'دفع آجل (مديونية تتراكم بالسالب)' : 'Postpaid (Accrues Negative Debt)'}</option>
+                  </select>
+                </div>
+
+                {/* Payment Due Period */}
+                <div>
+                  <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                    {isAr ? 'فترة استحقاق الفاتورة' : 'Payment Due Window'}
+                  </label>
+                  <select
+                    value={editFormData.paymentDuePeriod || '1-5'}
+                    onChange={(e) => setEditFormData({ ...editFormData, paymentDuePeriod: e.target.value })}
+                    className="w-full p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-semibold"
+                  >
+                    <option value="1-5">1 - 5 of month (١ - ٥ من الشهر)</option>
+                    <option value="5-10">5 - 10 of month (٥ - ١٠ من الشهر)</option>
+                    <option value="10-15">10 - 15 of month (١٠ - ١٥ من الشهر)</option>
+                    <option value="15-20">15 - 20 of month (١٥ - ٢٠ من الشهر)</option>
+                    <option value="20-25">20 - 25 of month (٢٠ - ٢٥ من الشهر)</option>
+                    <option value="25-31">25 - 31 of month (٢٥ - ٣١ من الشهر)</option>
+                  </select>
+                </div>
+
                 {/* Trap Capacity */}
                 <div>
                   <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">{isAr ? 'سعة المصيدة (لتر)' : 'Trap Capacity (Litres)'}</label>
@@ -1844,6 +1956,20 @@ export default function ClientProfileModal({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Advance Upfront / Prepaid Multi-Month Payment Modal */}
+      {showUpfrontModal && (
+        <RecordUpfrontPaymentModal
+          isOpen={showUpfrontModal}
+          onClose={() => setShowUpfrontModal(false)}
+          clients={[client]}
+          initialClient={client}
+          currentUser={currentUser}
+          onSuccess={() => {
+            showNotice(isAr ? 'تم تسجيل الدفعة المقدمة بنجاح!' : 'Advance payment recorded successfully!', 'success');
+          }}
+        />
       )}
 
     </div>

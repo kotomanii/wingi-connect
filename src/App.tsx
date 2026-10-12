@@ -1002,47 +1002,63 @@ export default function App() {
       }
     );
 
-    // Realtime sync service logs
-    const logsCollection = collection(db, 'service_logs');
-    const unsubscribeLogs = onSnapshot(
-      logsCollection,
-      (snapshot) => {
-        const logData: ServiceLog[] = [];
-        snapshot.forEach((doc) => {
-          logData.push({
-            id: doc.id,
-            ...(doc.data() as Omit<ServiceLog, 'id'>),
-          });
-        });
-
-        let mergedLogs: ServiceLog[] = [...logData];
-        try {
-          const existingBackup = localStorage.getItem('wingi_backup_service_logs');
-          if (existingBackup) {
-            const parsed = JSON.parse(existingBackup);
-            if (Array.isArray(parsed)) {
-              const fetchedIds = new Set(logData.map(l => l.id));
-              mergedLogs = [...logData];
-              parsed.forEach((b: ServiceLog) => {
-                if (b && b.id && !fetchedIds.has(b.id)) {
-                  mergedLogs.push(b);
-                }
-              });
-            }
-          }
-          localStorage.setItem('wingi_cached_service_logs', JSON.stringify(mergedLogs));
-          localStorage.setItem('wingi_backup_service_logs', JSON.stringify(mergedLogs));
-        } catch (e) {}
-
-        setServiceLogs(mergedLogs);
-      },
-      (error) => {
-        console.error('Firestore subscription error (service_logs):', error);
-        try {
-          handleFirestoreError(error, OperationType.LIST, 'service_logs');
-        } catch (e) {}
-      }
+    // Check if client is running in dedicated client portal mode on their device
+    const isPureClientView = !isAuthenticated && (
+      isClientPortal || 
+      (typeof window !== 'undefined' && (
+        localStorage.getItem('wingi_view_preference') === 'client' ||
+        window.location.search.includes('portal=') ||
+        window.location.search.includes('verify=') ||
+        window.location.search.includes('cert=')
+      ))
     );
+
+    // Only subscribe to full global service_logs collection if in employee/admin mode.
+    // In client portal mode, ClientPortal performs a targeted sub-10ms query for only their logs,
+    // saving mobile devices from downloading 50MB+ of unrelated photos.
+    let unsubscribeLogs = () => {};
+    if (!isPureClientView) {
+      const logsCollection = collection(db, 'service_logs');
+      unsubscribeLogs = onSnapshot(
+        logsCollection,
+        (snapshot) => {
+          const logData: ServiceLog[] = [];
+          snapshot.forEach((doc) => {
+            logData.push({
+              id: doc.id,
+              ...(doc.data() as Omit<ServiceLog, 'id'>),
+            });
+          });
+
+          let mergedLogs: ServiceLog[] = [...logData];
+          try {
+            const existingBackup = localStorage.getItem('wingi_backup_service_logs');
+            if (existingBackup) {
+              const parsed = JSON.parse(existingBackup);
+              if (Array.isArray(parsed)) {
+                const fetchedIds = new Set(logData.map(l => l.id));
+                mergedLogs = [...logData];
+                parsed.forEach((b: ServiceLog) => {
+                  if (b && b.id && !fetchedIds.has(b.id)) {
+                    mergedLogs.push(b);
+                  }
+                });
+              }
+            }
+            localStorage.setItem('wingi_cached_service_logs', JSON.stringify(mergedLogs));
+            localStorage.setItem('wingi_backup_service_logs', JSON.stringify(mergedLogs));
+          } catch (e) {}
+
+          setServiceLogs(mergedLogs);
+        },
+        (error) => {
+          console.error('Firestore subscription error (service_logs):', error);
+          try {
+            handleFirestoreError(error, OperationType.LIST, 'service_logs');
+          } catch (e) {}
+        }
+      );
+    }
 
     // Realtime sync billing records
     const billingCollection = collection(db, 'billing_records');
@@ -3505,6 +3521,7 @@ export default function App() {
                 <AccountingManager
                   clients={clients}
                   billingRecords={billingRecords}
+                  serviceLogs={fullyMergedServiceLogs}
                   onSendWhatsApp={handleSendWhatsAppTrigger}
                 />
               </div>

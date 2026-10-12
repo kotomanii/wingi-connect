@@ -8,6 +8,8 @@ import { generateSecurePortalUrl } from '../utils/portalAuth';
 import WingiLoader from './WingiLoader';
 import ClientProfileModal from './ClientProfileModal';
 import WingiLogo from './WingiLogo';
+import ClientBalanceBar from './ClientBalanceBar';
+import RecordUpfrontPaymentModal from './RecordUpfrontPaymentModal';
 
 interface ClientListProps {
   clients: Client[];
@@ -30,8 +32,10 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
   const [filterService, setFilterService] = useState<string>('all');
   const [filterFrequency, setFilterFrequency] = useState<string>('all');
   const [filterStatus, setFilterStatus] = useState<string>('all');
+  const [filterTiming, setFilterTiming] = useState<string>('all');
   const [sortBy, setSortBy] = useState<string>('name-asc');
   const [viewMode, setViewMode] = useState<'detailed' | 'grid' | 'list' | 'a7_cards'>(initialViewMode);
+  const [upfrontModalClient, setUpfrontModalClient] = useState<Client | null>(null);
 
   React.useEffect(() => {
     if (initialViewMode) {
@@ -202,8 +206,12 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
       const matchesService = filterService === 'all' || client.serviceType === filterService;
       const matchesFrequency = filterFrequency === 'all' || client.frequency === filterFrequency;
       const matchesStatus = filterStatus === 'all' || client.status === filterStatus;
+      const matchesTiming = 
+        filterTiming === 'all' ||
+        (filterTiming === 'prepaid' && (client.paymentTiming === 'prepaid' || Boolean(client.isPrepaidUpfront))) ||
+        (filterTiming === 'postpaid' && client.paymentTiming === 'postpaid');
 
-      return matchesSearch && matchesService && matchesFrequency && matchesStatus;
+      return matchesSearch && matchesService && matchesFrequency && matchesStatus && matchesTiming;
     });
 
     return [...filtered].sort((a, b) => {
@@ -224,7 +232,7 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
       }
       return 0;
     });
-  }, [clients, searchTerm, filterService, filterFrequency, filterStatus, sortBy]);
+  }, [clients, searchTerm, filterService, filterFrequency, filterStatus, filterTiming, sortBy]);
 
   const canEditOrDelete = ['owner', 'manager', 'sales', 'it', 'admin'].includes((userRole || '').toLowerCase());
 
@@ -390,6 +398,21 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
               <option value="suspended">Suspended</option>
               <option value="expired">Expired</option>
               <option value="completed">Completed</option>
+            </select>
+          </div>
+
+          {/* Filter Payment Timing (Prepaid vs Postpaid) */}
+          <div className="flex items-center bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 focus-within:ring-2 focus-within:ring-indigo-600/15 focus-within:border-indigo-600 transition">
+            <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mr-1.5 whitespace-nowrap hidden md:inline">Billing Mode:</span>
+            <select
+              id="filter-timing-select"
+              className="bg-transparent text-xs font-semibold text-slate-700 outline-none cursor-pointer pr-4"
+              value={filterTiming}
+              onChange={(e) => setFilterTiming(e.target.value)}
+            >
+              <option value="all">All Modes (مسبق + آجل)</option>
+              <option value="prepaid">Prepaid Only (دفع مسبق)</option>
+              <option value="postpaid">Postpaid Only (دفع آجل)</option>
             </select>
           </div>
 
@@ -697,21 +720,14 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                     )}
                   </div>
 
-                  {/* Payment Terms Info */}
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-slate-500 bg-slate-50/50 rounded-xl px-3 py-2 border border-slate-200/50">
-                    <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider font-mono">Payment Terms:</span>
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border ${
-                      client.paymentTiming === 'postpaid'
-                        ? 'bg-amber-50 text-amber-700 border-amber-150'
-                        : 'bg-emerald-50 text-emerald-700 border-emerald-150'
-                    }`}>
-                      {client.paymentTiming || 'prepaid'}
-                    </span>
-                    <span className="text-slate-300 select-none">•</span>
-                    <span className="capitalize bg-white border border-slate-200 px-2 py-0.5 rounded text-[10px] font-bold text-slate-700">
-                      {client.paymentType || 'monthly'}
-                    </span>
-                  </div>
+                  {/* Dynamic Pending Balance Bar (Prepaid Deductions & Postpaid Accruals) */}
+                  <ClientBalanceBar
+                    client={client}
+                    serviceLogs={serviceLogs}
+                    billingRecords={billingRecords}
+                    showActions={canViewFinancials(userRole)}
+                    onOpenUpfrontModal={(c) => setUpfrontModalClient(c)}
+                  />
 
                   {/* Contact & Location Items */}
                   <div className="space-y-2.5 text-xs text-slate-600 font-medium">
@@ -964,6 +980,15 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                       <span>{getFrequencyLabel(client.frequency)}</span>
                       <span className="capitalize">{client.paymentTiming || 'prepaid'}</span>
                     </div>
+                    {/* Grid view compact balance bar */}
+                    <div className="pt-1 border-t border-slate-100/80">
+                      <ClientBalanceBar
+                        client={client}
+                        serviceLogs={serviceLogs}
+                        billingRecords={billingRecords}
+                        variant="compact"
+                      />
+                    </div>
                   </div>
 
                   {/* Location & Contact */}
@@ -1058,7 +1083,7 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                   <th className="py-3 px-4">Arabic Name</th>
                   <th className="py-3 px-4">Service & Cleans</th>
                   <th className="py-3 px-4">Contact & Location</th>
-                  <th className="py-3 px-4">Price & Terms</th>
+                  <th className="py-3 px-4 min-w-[210px]">{isAr ? 'شريط الرصيد ونظام الفوترة' : 'Pending Balance & Terms'}</th>
                   <th className="py-3 px-4">Contract Status</th>
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
@@ -1136,23 +1161,15 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                         </div>
                       </td>
 
-                      {/* Price & Payment terms */}
-                      <td className="py-3.5 px-4">
-                        <div className="flex flex-col">
-                          <span className="font-black text-slate-800">
-                            {canViewFinancials(userRole) ? (
-                              <>
-                                <span className="text-[10px] text-emerald-600 font-bold mr-0.5">AED</span>
-                                {client.pricePerClean}
-                                <span className="text-[9.5px] text-slate-400 font-normal"> / clean</span>
-                              </>
-                            ) : (
-                              <span className="text-xs text-slate-400 font-mono">•••</span>
-                            )}
-                          </span>
-                          <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
-                            {client.paymentTiming || 'prepaid'} • {client.paymentType || 'monthly'}
-                          </span>
+                      {/* Balance & Payment terms Bar */}
+                      <td className="py-3.5 px-4 min-w-[210px]">
+                        <div className="flex flex-col gap-1">
+                          <ClientBalanceBar
+                            client={client}
+                            serviceLogs={serviceLogs}
+                            billingRecords={billingRecords}
+                            variant="compact"
+                          />
                         </div>
                       </td>
 
@@ -1283,6 +1300,17 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
             onDelete(deletedId);
           }}
           onSendWhatsApp={onSendWhatsApp}
+        />
+      )}
+
+      {/* Advance Upfront / Prepaid Multi-Month Payment Modal */}
+      {upfrontModalClient && (
+        <RecordUpfrontPaymentModal
+          isOpen={!!upfrontModalClient}
+          onClose={() => setUpfrontModalClient(null)}
+          clients={clients}
+          initialClient={upfrontModalClient}
+          currentUser={currentUser}
         />
       )}
     </div>

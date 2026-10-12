@@ -7,6 +7,9 @@ import ServiceMenuExporter from './ServiceMenuExporter';
 import { FranchiseOverviewDashboard } from './FranchiseOverviewDashboard';
 import TrustedClientsBanner from './TrustedClientsBanner';
 import DeviceNotificationBanner from './DeviceNotificationBanner';
+import ClientBalanceBar from './ClientBalanceBar';
+import { getFastClientLogs, saveFastClientLogs, getSyncMemoryLogs } from '../utils/portalFastStorage';
+import { calculateClientBalance, shouldSkipMonthlyInvoiceForClient } from '../utils/clientBalanceUtils';
 import { 
   Building2, 
   Search, 
@@ -283,6 +286,10 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
     if (typeof window === 'undefined') return null;
     try {
       if (activeClient?.id) {
+        // Ultra-fast 0ms instant synchronous hot cache
+        const mem = getSyncMemoryLogs(activeClient.id);
+        if (mem && mem.length > 0) return mem;
+
         const clientSpecific = localStorage.getItem(`wingi_cached_service_logs_${activeClient.id}`);
         if (clientSpecific) {
           const parsed = JSON.parse(clientSpecific);
@@ -325,6 +332,8 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
             fetchedLogs.forEach(l => { if (l.id) map.set(l.id, l); });
             return Array.from(map.values());
           });
+          // Save to IndexedDB and memory hot-cache (no 5MB quota errors)
+          saveFastClientLogs(activeCid, fetchedLogs);
           try {
             localStorage.setItem(`wingi_cached_service_logs_${activeCid}`, JSON.stringify(fetchedLogs));
           } catch (e) {}
@@ -1537,7 +1546,28 @@ const contractChunkCache = new Map<string, string>();
       const activeCid = (activeClient.id || '').trim();
       if (!activeCid) return;
 
-      // Hydrate immediately from client-specific cache if not yet set
+      const resultMap = new Map<string, ServiceLog>();
+
+      // 1. Ultra-fast sub-10ms IndexedDB / Memory Cache Hydration
+      const syncMem = getSyncMemoryLogs(activeCid);
+      if (syncMem && syncMem.length > 0) {
+        syncMem.forEach(l => { if (l.id) resultMap.set(l.id, l); });
+        setRealtimePortalLogs(Array.from(resultMap.values()));
+        setIsSyncingLogs(false);
+      } else {
+        getFastClientLogs(activeCid).then((fastLogs) => {
+          if (isCancelled) return;
+          if (fastLogs && fastLogs.length > 0) {
+            fastLogs.forEach(l => {
+              if (l.id) resultMap.set(l.id, l);
+            });
+            setRealtimePortalLogs(Array.from(resultMap.values()));
+            setIsSyncingLogs(false);
+          }
+        }).catch(() => {});
+      }
+
+      // 2. Hydrate from localStorage as secondary instant fallback
       if (!realtimePortalLogs || realtimePortalLogs.length === 0) {
         try {
           const cached = localStorage.getItem(`wingi_cached_service_logs_${activeCid}`) || localStorage.getItem('wingi_cached_service_logs');
@@ -1545,6 +1575,7 @@ const contractChunkCache = new Map<string, string>();
             const parsed = JSON.parse(cached);
             if (Array.isArray(parsed) && parsed.length > 0) {
               setRealtimePortalLogs(parsed);
+              setIsSyncingLogs(false);
             }
           }
         } catch (e) {}
@@ -1564,7 +1595,6 @@ const contractChunkCache = new Map<string, string>();
 
       const logsCol = collection(db, 'service_logs');
       const unsubscribers: (() => void)[] = [];
-      const resultMap = new Map<string, ServiceLog>();
 
       // Populate initial resultMap with parent serviceLogs prop items matching active client
       if (serviceLogs && serviceLogs.length > 0) {
@@ -1575,6 +1605,7 @@ const contractChunkCache = new Map<string, string>();
         });
         if (resultMap.size > 0) {
           setRealtimePortalLogs(Array.from(resultMap.values()));
+          setIsSyncingLogs(false);
         }
       }
 
@@ -1593,6 +1624,8 @@ const contractChunkCache = new Map<string, string>();
           const list = Array.from(resultMap.values());
           setRealtimePortalLogs(list);
           setIsSyncingLogs(false);
+          // Persist to both IndexedDB and memory hot-cache
+          saveFastClientLogs(activeCid, list);
           try {
             localStorage.setItem(`wingi_cached_service_logs_${activeCid}`, JSON.stringify(list));
           } catch (e) {}
@@ -1616,6 +1649,7 @@ const contractChunkCache = new Map<string, string>();
           const list = Array.from(resultMap.values());
           setRealtimePortalLogs(list);
           setIsSyncingLogs(false);
+          saveFastClientLogs(activeCid, list);
           try {
             localStorage.setItem(`wingi_cached_service_logs_${activeCid}`, JSON.stringify(list));
           } catch (e) {}
@@ -1645,6 +1679,7 @@ const contractChunkCache = new Map<string, string>();
             const list = Array.from(resultMap.values());
             setRealtimePortalLogs(list);
             setIsSyncingLogs(false);
+            saveFastClientLogs(activeCid, list);
             try {
               localStorage.setItem(`wingi_cached_service_logs_${activeCid}`, JSON.stringify(list));
             } catch (e) {}
@@ -3501,6 +3536,16 @@ const contractChunkCache = new Map<string, string>();
               </div>
             </div>
 
+            {/* Dynamic Pending Balance Bar (Client Facing: Prepaid Deductions or Postpaid Settlement) */}
+            <div className="my-3 no-print">
+              <ClientBalanceBar
+                client={activeClient}
+                serviceLogs={clientLogs}
+                billingRecords={clientBills}
+                variant="expanded"
+              />
+            </div>
+
             {/* Top-Left Three Dots Navigation Menu Dashboard */}
             <div ref={portalTabsBarRef} className="flex flex-wrap items-center justify-between gap-3 bg-slate-100/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-2.5 no-print my-4 shadow-sm scroll-mt-6">
               <div className="flex items-center gap-3">
@@ -4747,6 +4792,76 @@ const contractChunkCache = new Map<string, string>();
 
               {activeTab === 'billing' && (
                 <div className="space-y-4 animate-fade-in">
+                  {/* Dynamic Pending Balance Bar */}
+                  <div className="no-print">
+                    <ClientBalanceBar
+                      client={activeClient}
+                      serviceLogs={clientLogs}
+                      billingRecords={clientBills}
+                      variant="expanded"
+                    />
+                  </div>
+
+                  {/* System Explanation Card for Billing & Advance vs Postpaid Mechanics */}
+                  <div className={`p-4 sm:p-5 rounded-2xl border ${
+                    activeClient.paymentTiming === 'prepaid' || activeClient.isPrepaidUpfront
+                      ? 'bg-emerald-50/70 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800'
+                      : 'bg-indigo-50/70 dark:bg-indigo-950/20 border-indigo-200 dark:border-indigo-800'
+                  } space-y-3 no-print`}>
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2">
+                        <Sparkles className={`w-5 h-5 ${
+                          activeClient.paymentTiming === 'prepaid' || activeClient.isPrepaidUpfront
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-indigo-600 dark:text-indigo-400'
+                        }`} />
+                        <h4 className="font-extrabold text-sm text-slate-900 dark:text-white">
+                          {language === 'ar' ? 'كيف يعمل نظام الرصيد المعلق والفوترة في حسابك؟' : 'How Your Balance & Invoicing System Works'}
+                        </h4>
+                      </div>
+                      <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider font-mono ${
+                        activeClient.paymentTiming === 'prepaid' || activeClient.isPrepaidUpfront
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-indigo-600 text-white'
+                      }`}>
+                        {activeClient.paymentTiming === 'prepaid' || activeClient.isPrepaidUpfront
+                          ? (language === 'ar' ? 'حساب مسبق الدفع (Upfront)' : 'Prepaid Upfront Account')
+                          : (language === 'ar' ? 'حساب دفع آجل (Postpaid)' : 'Postpaid Account')}
+                      </span>
+                    </div>
+
+                    <div className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed space-y-2">
+                      {(activeClient.paymentTiming === 'prepaid' || activeClient.isPrepaidUpfront) ? (
+                        <>
+                          <p>
+                            {language === 'ar'
+                              ? `لقد دفعت مقدماً مقابل تغطية (${activeClient.lastPaymentCoveredMonths || 1} أشهر). يتم إصدار فاتورة مجمعة واحدة فقط عن فترة الدفع المسبق، ولا يتم إصدار أي فواتير شهرية خلال الأشهر المغطاة حتى ${activeClient.paidThroughDate || 'نهاية الفترة'}.`
+                              : `You paid upfront covering (${activeClient.lastPaymentCoveredMonths || 1} months). A single consolidated invoice was issued for your advance payment, and monthly invoices are skipped through ${activeClient.paidThroughDate || 'the end of your covered period'}.`}
+                          </p>
+                          <p className="flex items-center gap-1.5 font-bold text-emerald-800 dark:text-emerald-300">
+                            <CheckCircle2 className="w-4 h-4 shrink-0" />
+                            {language === 'ar'
+                              ? `بعد إتمام كل زيارة خدمة، يتم خصم رسوم الخدمة (${activeClient.pricePerClean || 150} د.إ) تلقائياً من رصيدك في شريط الرصيد أعلاه.`
+                              : `After each completed service visit, the service fee (${activeClient.pricePerClean || 150} AED) is automatically deducted from your balance bar above.`}
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <p>
+                            {language === 'ar'
+                              ? `نظامك مفعل على الدفع الآجل (Postpaid). يبدأ رصيدك عند 0 د.إ. بعد كل خدمة مكتملة، يتحول الرصيد إلى قيمة سالبة (Negative Balance) ويزداد بالسالب مع كل زيارة منفذة.`
+                              : `Your facility is configured on Postpaid billing. Your balance starts at 0 AED. After each completed service, your balance reflects as negative debt and increases in negative after each visit.`}
+                          </p>
+                          <p className="flex items-center gap-1.5 font-bold text-indigo-900 dark:text-indigo-300">
+                            <Clock className="w-4 h-4 shrink-0" />
+                            {language === 'ar'
+                              ? `يتم تجميع كافة الخدمات المنفذة في فاتورة شهرية واحدة وفقاً لتاريخ الاستحقاق المحدد لك، وبمجرد سداد الفاتورة يعود الرصيد المعلق فوراً إلى صفر (0 د.إ).`
+                              : `All completed services are gathered into one consolidated monthly invoice based on your due date. Once you pay the balance, it instantly turns into zero (0 AED).`}
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  </div>
                   {/* Franchise Consolidated/Unified Billing Information */}
                   {activeClient.isFranchise && activeClient.billingResponsible === 'franchise_level' && (
                     <div className={`${seniorMode ? 'bg-amber-50 dark:bg-[#201D1A] border-2 border-amber-350 dark:border-amber-900' : 'bg-slate-900/10 border border-slate-900'} rounded-2xl p-4`}>

@@ -95,10 +95,11 @@ export default function RecordUpfrontPaymentModal({
         lastPaymentMethod: paymentMethod,
         lastPaymentReference: reference.trim(),
         isPrepaidUpfront: true,
+        paymentTiming: 'prepaid', // Ensures client is explicitly configured as prepaid
         paymentType: 'prepaid',
       });
 
-      // 2. Add an audit entry in billing_records reflecting the advance lump sum payment
+      // 2. Add ONE consolidated invoice in billing_records reflecting the advance lump sum payment
       try {
         await addDoc(collection(db, 'billing_records'), {
           clientId: currentClient.id,
@@ -109,8 +110,10 @@ export default function RecordUpfrontPaymentModal({
           paidDate: paymentDate,
           status: 'paid',
           paymentType: 'prepaid',
-          billingPeriod: `Upfront ${coveredMonths} Months (${paymentDate} to ${calculatedPaidThrough})`,
-          notes: `Advance multi-month payment recorded by ${currentUser.name}. Covered months: ${coveredMonths}. Reference: ${reference || 'N/A'}. ${notes}`,
+          coveredMonths: Number(coveredMonths),
+          paidThroughDate: calculatedPaidThrough,
+          billingPeriod: `Advance ${coveredMonths} Months (${paymentDate} to ${calculatedPaidThrough})`,
+          notes: `Consolidated Advance Invoice for ${coveredMonths} months. Monthly invoices for this covered period are skipped automatically. Ref: ${reference || 'N/A'}. ${notes}`,
           createdAt: new Date().toISOString(),
           isArchived: false,
         });

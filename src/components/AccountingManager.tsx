@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { db, collection, addDoc, updateDoc, doc, deleteDoc } from '../firebase';
 import { Client, BillingRecord, BillingStatus } from '../types';
-import { DollarSign, Search, Calendar, Plus, Trash2, CheckCircle2, AlertTriangle, Clock, CreditCard, Sparkles, Receipt, RefreshCw, FileText, Download, X, Check, MessageSquare, Upload, Folder, FolderArchive, Edit3, ArrowLeft, BarChart3, Filter, CheckSquare, Layers, PieChart, ExternalLink, ArrowRight, CornerUpLeft, ShieldCheck, ChevronRight, Printer, Truck, Users, PenTool, Eraser, Save, ChevronDown } from 'lucide-react';
+import { DollarSign, Search, Calendar, Plus, Trash2, CheckCircle2, AlertTriangle, Clock, CreditCard, Sparkles, Receipt, RefreshCw, FileText, Download, X, Check, MessageSquare, Upload, Folder, FolderArchive, Edit3, ArrowLeft, BarChart3, Filter, CheckSquare, Layers, PieChart, ExternalLink, ArrowRight, CornerUpLeft, ShieldCheck, ChevronRight, Printer, Truck, Users, PenTool, Eraser, Save, ChevronDown, ArrowUp, ArrowDown, ArrowUpDown } from 'lucide-react';
 import WingiLogo from './WingiLogo';
 import SearchableClientSelect from './SearchableClientSelect';
 import ClientStatementReport from './ClientStatementReport';
@@ -13,18 +13,79 @@ import { downloadElementAsPdf, sendWhatsAppWithPdf } from '../utils/pdfGenerator
 import { useLanguage } from '../utils/LanguageContext';
 import { compareClientsByPaymentPeriod, formatPaymentPeriodDisplay } from '../utils/paymentScheduleUtils';
 import RecordUpfrontPaymentModal from './RecordUpfrontPaymentModal';
+import { calculateClientBalance, shouldSkipMonthlyInvoiceForClient } from '../utils/clientBalanceUtils';
+import { getClientPaymentPeriodNumbers } from '../utils/paymentScheduleUtils';
+import { ServiceLog } from '../types';
 
 interface AccountingManagerProps {
   clients: Client[];
   billingRecords: BillingRecord[];
+  serviceLogs?: ServiceLog[];
   onSendWhatsApp?: (client: Client, template: 'service_completed' | 'service_scheduled' | 'onboarding' | 'payment_reminder' | 'portal_instructions' | 'feedback_request' | 'compliance_alert' | 'custom') => void;
 }
 
-export default function AccountingManager({ clients, billingRecords, onSendWhatsApp }: AccountingManagerProps) {
+export default function AccountingManager({ clients, billingRecords, serviceLogs = [], onSendWhatsApp }: AccountingManagerProps) {
   const { language, isRtl } = useLanguage();
   const isAr = language === 'ar';
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | BillingStatus>('all');
+  
+  // Sorting state for invoices (defaults to dueDate ascending: earliest due date first)
+  const [sortField, setSortField] = useState<'dueDate' | 'clientName' | 'amountDue' | 'status'>('dueDate');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
+
+  // Comparator function for sorting invoices
+  const compareInvoices = (
+    a: BillingRecord,
+    b: BillingRecord,
+    field: 'dueDate' | 'clientName' | 'amountDue' | 'status' = sortField,
+    order: 'asc' | 'desc' = sortOrder
+  ): number => {
+    if (field === 'dueDate') {
+      const dateStrA = (a.dueDate || '').trim();
+      const dateStrB = (b.dueDate || '').trim();
+      if (!dateStrA && dateStrB) return 1;
+      if (dateStrA && !dateStrB) return -1;
+      if (!dateStrA && !dateStrB) return (a.clientName || '').localeCompare(b.clientName || '');
+
+      const timeA = new Date(dateStrA).getTime();
+      const timeB = new Date(dateStrB).getTime();
+      let diff = 0;
+      if (!isNaN(timeA) && !isNaN(timeB)) {
+        diff = timeA - timeB;
+      } else {
+        diff = dateStrA.localeCompare(dateStrB);
+      }
+      if (diff !== 0) return order === 'asc' ? diff : -diff;
+      return (a.clientName || '').localeCompare(b.clientName || '');
+    }
+
+    if (field === 'amountDue') {
+      const diff = (a.amountDue || 0) - (b.amountDue || 0);
+      return order === 'asc' ? diff : -diff;
+    }
+
+    if (field === 'clientName') {
+      const diff = (a.clientName || '').localeCompare(b.clientName || '');
+      return order === 'asc' ? diff : -diff;
+    }
+
+    if (field === 'status') {
+      const diff = (a.status || '').localeCompare(b.status || '');
+      return order === 'asc' ? diff : -diff;
+    }
+
+    return 0;
+  };
+
+  const handleToggleSort = (field: 'dueDate' | 'clientName' | 'amountDue' | 'status') => {
+    if (sortField === field) {
+      setSortOrder(prev => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortField(field);
+      setSortOrder('asc');
+    }
+  };
   
   // Create state for Invoice Modal
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -312,12 +373,8 @@ export default function AccountingManager({ clients, billingRecords, onSendWhats
     Object.keys(map).forEach(key => {
       const item = map[key];
       item.collectionRate = item.totalBilled > 0 ? Math.round((item.totalCollected / item.totalBilled) * 100) : 0;
-      // Sort records by client payment period: 1st of the month first
-      item.records.sort((a, b) => {
-        const clientA = clients.find(c => c.id === a.clientId);
-        const clientB = clients.find(c => c.id === b.clientId);
-        return compareClientsByPaymentPeriod(clientA, clientB);
-      });
+      // Sort records depending on due date: earliest due date first
+      item.records.sort((a, b) => compareInvoices(a, b, 'dueDate', 'asc'));
     });
 
     return map;
@@ -478,14 +535,50 @@ export default function AccountingManager({ clients, billingRecords, onSendWhats
     });
   };
 
-  // Auto pre-fill bill rate when client is selected
+  // Auto pre-fill bill rate & services when client is selected
   const handleClientSelect = (clientId: string) => {
     setSelectedClientId(clientId);
     const client = clients.find(c => c.id === clientId);
     if (client) {
-      // Amount pre-filled based on serviceType or frequency times rate
-      // Let's multiply active rate by frequency as a guess or just standard pricePerClean
-      setAmountDue(client.pricePerClean ? Number(client.pricePerClean) : 0);
+      const isClientPrepaid = client.paymentTiming === 'prepaid' || (client.paymentTiming !== 'postpaid' && Boolean(client.isPrepaidUpfront));
+      setPaymentType(isClientPrepaid ? 'prepaid' : 'postpaid');
+
+      // Calculate proper due date based on client's due date settings
+      const { end: dueDay } = getClientPaymentPeriodNumbers(client);
+      const safeDueDay = Math.min(Math.max(1, dueDay >= 99 ? 15 : dueDay), 28);
+      const now = new Date();
+      const calculatedDueStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(safeDueDay).padStart(2, '0')}`;
+      if (client.paymentDuePeriod) {
+        setDueDate(calculatedDueStr);
+      }
+
+      if (!isClientPrepaid) {
+        // For Postpaid: Gather all completed services done for this client
+        const clientDoneLogs = (serviceLogs || []).filter(
+          s => (s.clientId === client.id || (client.name && s.clientName && s.clientName.toLowerCase().includes(client.name.toLowerCase()))) && s.status === 'done'
+        );
+        if (clientDoneLogs.length > 0) {
+          const totalServiceAmt = clientDoneLogs.length * (client.pricePerClean || 150);
+          setAmountDue(totalServiceAmt);
+          const datesList = clientDoneLogs.slice(-4).map(l => l.originalDate).join(', ');
+          setInvoiceNotes(`Consolidated Monthly Invoice (${clientDoneLogs.length} completed services). Executed on: ${datesList}. Rate: ${client.pricePerClean || 150} AED/visit.`);
+        } else {
+          const freq = parseInt(client.frequency, 10) || 1;
+          setAmountDue((client.pricePerClean || 0) * freq);
+          setInvoiceNotes('Monthly Consolidated Maintenance Services.');
+        }
+      } else {
+        // For Prepaid: Default to upfront deposit or contracted value
+        const freq = parseInt(client.frequency, 10) || 1;
+        const monthlyAmt = (client.pricePerClean || 0) * freq;
+        setAmountDue(monthlyAmt);
+        setInvoiceNotes(
+          client.paidThroughDate 
+            ? `Prepaid client covered through ${client.paidThroughDate}. Top-up / advance renewal invoice.`
+            : 'Advance Prepaid Invoice / Credit Deposit.'
+        );
+      }
+
       const isClientTaxable = Boolean(client.vatNumber && client.vatNumber.trim() && client.paysVat !== false);
       setInvoicePaysVat(isClientTaxable);
     }
@@ -578,21 +671,55 @@ export default function AccountingManager({ clients, billingRecords, onSendWhats
       const recordsCol = collection(db, 'billing_records');
       let createdCount = 0;
       let updatedCount = 0;
+      let skippedPrepaidCount = 0;
       
-      let index = 0;
+      const now = new Date();
+      const currentYear = now.getFullYear();
+      const currentMonthStr = String(now.getMonth() + 1).padStart(2, '0');
+
       for (const client of activeClients) {
+        // 1. PREPAID MULTI-MONTH CHECK:
+        // If client paid upfront (e.g. 3 months in advance), DO NOT generate monthly invoices during the covered months!
+        const skipCheck = shouldSkipMonthlyInvoiceForClient(client, now);
+        if (skipCheck.shouldSkip) {
+          skippedPrepaidCount++;
+          continue; // Skip generating monthly invoice for paid months
+        }
+
         // Check if invoice already exists for this client for this period
         const existingForClient = billingRecords.find(
           r => r.clientId === client.id && r.billingPeriod === currentPeriod
         );
 
+        const isPostpaid = client.paymentTiming === 'postpaid';
+        const pType: 'prepaid' | 'postpaid' = isPostpaid ? 'postpaid' : 'prepaid';
+
+        // 2. Client Due Date calculation depending on client's due date rules
+        const { end: dueDay } = getClientPaymentPeriodNumbers(client);
+        const safeDueDay = Math.min(Math.max(1, dueDay >= 99 ? 15 : dueDay), 28);
+        const clientDueDate = `${currentYear}-${currentMonthStr}-${String(safeDueDay).padStart(2, '0')}`;
+        const effectiveDueDate = client.paymentDuePeriod ? clientDueDate : defDueStr;
+
+        // 3. For Postpaid: Gather all completed services done for the client
+        const clientDoneLogs = (serviceLogs || []).filter(
+          s => (s.clientId === client.id || (client.name && s.clientName && s.clientName.toLowerCase().includes(client.name.toLowerCase()))) && s.status === 'done'
+        );
+
         const frequencyMultiplier = parseInt(client.frequency, 10) || 1;
-        const calculatedMonthlyAmount = (client.pricePerClean || 0) * frequencyMultiplier;
-        const pType: 'prepaid' | 'postpaid' = index % 2 === 0 ? 'postpaid' : 'prepaid';
+        let calculatedMonthlyAmount = (client.pricePerClean || 0) * frequencyMultiplier;
+        let invoiceNotes = 'Official Consolidated Settlement Voucher & Proof of Payment (Auto-Generated).';
+
+        if (isPostpaid && clientDoneLogs.length > 0) {
+          // Gather all completed services done
+          calculatedMonthlyAmount = clientDoneLogs.length * (client.pricePerClean || 150);
+          const datesList = clientDoneLogs.slice(-4).map(l => l.originalDate).join(', ');
+          invoiceNotes = `Consolidated Monthly Invoice (${clientDoneLogs.length} completed services). Executed visits: ${datesList}. Rate: ${client.pricePerClean || 150} AED.`;
+        }
+
         const clientPaysVat = Boolean(client.vatNumber && client.vatNumber.trim() && client.paysVat !== false);
 
         if (existingForClient) {
-          // Check if there is a new job done (e.g. client lastCleanDate is newer than existing invoice creation)
+          // Check if there is a new job done
           const hasNewJob = (client as any).lastCleanDate && new Date((client as any).lastCleanDate).getTime() > new Date(existingForClient.createdAt || 0).getTime();
           if (hasNewJob && existingForClient.id) {
             const newTotalAmt = existingForClient.amountDue + calculatedMonthlyAmount;
@@ -606,7 +733,7 @@ export default function AccountingManager({ clients, billingRecords, onSendWhats
             });
             updatedCount++;
           } else {
-            // Skip duplication as requested
+            // Skip duplication
             continue;
           }
         } else {
@@ -617,20 +744,24 @@ export default function AccountingManager({ clients, billingRecords, onSendWhats
             clientName: client.name,
             amountDue: calculatedMonthlyAmount,
             amountPaid: 0,
-            dueDate: defDueStr,
+            dueDate: effectiveDueDate,
             status: 'unpaid' as BillingStatus,
             paymentType: pType,
             billingPeriod: currentPeriod,
             paysVat: true,
             vatAmount: vatAmt,
-            notes: 'Official Settlement Voucher & Proof of Payment (Auto-Generated).',
+            notes: invoiceNotes,
             createdAt: new Date().toISOString()
           });
           createdCount++;
         }
-        index++;
       }
-      triggerAlert(`Success! Generated ${createdCount} new invoices (${updatedCount} updated with new jobs, duplicates prevented).`, 'success');
+
+      let summaryMsg = `Success! Generated ${createdCount} invoices (${updatedCount} updated).`;
+      if (skippedPrepaidCount > 0) {
+        summaryMsg += ` Skipped ${skippedPrepaidCount} prepaid clients covered by advance multi-month payments.`;
+      }
+      triggerAlert(summaryMsg, 'success');
     } catch (err) {
       console.error('Error bulk billing:', err);
       triggerAlert('Failed generating bulk monthly bill sheets.', 'error');
@@ -755,7 +886,7 @@ export default function AccountingManager({ clients, billingRecords, onSendWhats
     });
   }, [billingRecords, currentPeriodName]);
 
-  // Filter & Search active ledger, sorted by Client Payment Due Period (1st of month first)
+  // Filter & Search active ledger, sorted depending on due date (default) or active sort preference
   const filteredRecords = React.useMemo(() => {
     const list = activeLedgerRecords.filter(record => {
       const matchedClient = clients.find(c => c.id === record.clientId);
@@ -767,12 +898,8 @@ export default function AccountingManager({ clients, billingRecords, onSendWhats
       return matchesSearch && matchesFilter;
     });
 
-    return list.sort((a, b) => {
-      const clientA = clients.find(c => c.id === a.clientId);
-      const clientB = clients.find(c => c.id === b.clientId);
-      return compareClientsByPaymentPeriod(clientA, clientB);
-    });
-  }, [activeLedgerRecords, clients, searchTerm, statusFilter]);
+    return list.sort((a, b) => compareInvoices(a, b, sortField, sortOrder));
+  }, [activeLedgerRecords, clients, searchTerm, statusFilter, sortField, sortOrder]);
 
   return (
     <div id="accounting-manager-container" className="space-y-6">
@@ -1411,23 +1538,68 @@ export default function AccountingManager({ clients, billingRecords, onSendWhats
                         className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                       />
                     </th>
-                    <th className="px-5 py-3">{isAr ? 'تفاصيل العميل' : 'Client details'}</th>
-                    <th className={`px-5 py-3 ${isAr ? 'text-left' : 'text-right'}`}>{isAr ? 'المبلغ المفوتر' : 'Invoiced sum'}</th>
+                    <th onClick={() => handleToggleSort('clientName')} className="px-5 py-3 cursor-pointer hover:bg-slate-100 transition select-none group">
+                      <div className="flex items-center gap-1.5">
+                        <span>{isAr ? 'تفاصيل العميل' : 'Client details'}</span>
+                        {sortField === 'clientName' ? (
+                          sortOrder === 'asc' ? <ArrowUp className="w-3.5 h-3.5 text-indigo-600" /> : <ArrowDown className="w-3.5 h-3.5 text-indigo-600" />
+                        ) : (
+                          <ArrowUpDown className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
+                        )}
+                      </div>
+                    </th>
+                    <th onClick={() => handleToggleSort('amountDue')} className={`px-5 py-3 cursor-pointer hover:bg-slate-100 transition select-none group ${isAr ? 'text-left' : 'text-right'}`}>
+                      <div className={`flex items-center gap-1.5 ${isAr ? 'justify-start' : 'justify-end'}`}>
+                        <span>{isAr ? 'المبلغ المفوتر' : 'Invoiced sum'}</span>
+                        {sortField === 'amountDue' ? (
+                          sortOrder === 'asc' ? <ArrowUp className="w-3.5 h-3.5 text-indigo-600" /> : <ArrowDown className="w-3.5 h-3.5 text-indigo-600" />
+                        ) : (
+                          <ArrowUpDown className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
+                        )}
+                      </div>
+                    </th>
                     <th className={`px-5 py-3 ${isAr ? 'text-left' : 'text-right'}`}>{isAr ? 'المبلغ المدفوع' : 'Paid sum'}</th>
-                    <th className="px-5 py-3">{isAr ? 'مواعيد الاستحقاق' : 'Billing deadlines'}</th>
-                    <th className="px-5 py-3 text-center">{isAr ? 'حالة الدفع' : 'Payment status'}</th>
+                    <th onClick={() => handleToggleSort('dueDate')} className="px-5 py-3 cursor-pointer hover:bg-slate-100 transition select-none group">
+                      <div className="flex items-center gap-1.5">
+                        <span>{isAr ? 'مواعيد الاستحقاق' : 'Billing deadlines'}</span>
+                        {sortField === 'dueDate' ? (
+                          sortOrder === 'asc' ? (
+                            <ArrowUp className="w-3.5 h-3.5 text-indigo-600 font-bold" />
+                          ) : (
+                            <ArrowDown className="w-3.5 h-3.5 text-indigo-600 font-bold" />
+                          )
+                        ) : (
+                          <ArrowUpDown className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
+                        )}
+                        <span className="text-[8px] px-1.5 py-0.5 bg-indigo-50 text-indigo-600 font-semibold rounded border border-indigo-200/50">
+                          {sortField === 'dueDate' ? (sortOrder === 'asc' ? (isAr ? 'الأقرب' : 'Earliest') : (isAr ? 'الأحدث' : 'Latest')) : (isAr ? 'استحقاق' : 'Due')}
+                        </span>
+                      </div>
+                    </th>
+                    <th onClick={() => handleToggleSort('status')} className="px-5 py-3 text-center cursor-pointer hover:bg-slate-100 transition select-none group">
+                      <div className="flex items-center justify-center gap-1.5">
+                        <span>{isAr ? 'حالة الدفع' : 'Payment status'}</span>
+                        {sortField === 'status' ? (
+                          sortOrder === 'asc' ? <ArrowUp className="w-3.5 h-3.5 text-indigo-600" /> : <ArrowDown className="w-3.5 h-3.5 text-indigo-600" />
+                        ) : (
+                          <ArrowUpDown className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
+                        )}
+                      </div>
+                    </th>
                     <th className="px-5 py-3 text-center">{isAr ? 'إجراءات السجل' : 'Actions'}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-150 text-xs">
                   {(() => {
-                    const recs = (monthlyFoldersMap[selectedMonthFolder]?.records || []).filter(r => {
-                      const client = clients.find(c => c.id === r.clientId);
-                      const term = selectedFolderSearch.toLowerCase();
-                      const matchSearch = r.clientName.toLowerCase().includes(term) || (client?.nameAr && client.nameAr.toLowerCase().includes(term));
-                      const matchStatus = selectedFolderStatus === 'all' || r.status === selectedFolderStatus;
-                      return matchSearch && matchStatus;
-                    });
+                    const recs = (monthlyFoldersMap[selectedMonthFolder]?.records || [])
+                      .filter(r => {
+                        const client = clients.find(c => c.id === r.clientId);
+                        const term = selectedFolderSearch.toLowerCase();
+                        const matchSearch = r.clientName.toLowerCase().includes(term) || (client?.nameAr && client.nameAr.toLowerCase().includes(term));
+                        const matchStatus = selectedFolderStatus === 'all' || r.status === selectedFolderStatus;
+                        return matchSearch && matchStatus;
+                      })
+                      .sort((a, b) => compareInvoices(a, b, sortField, sortOrder));
 
                     if (recs.length === 0) {
                       return (
@@ -1713,6 +1885,42 @@ export default function AccountingManager({ clients, billingRecords, onSendWhats
                   {isAr ? 'متأخرة' : 'Late / Overdue'}
                 </button>
               </div>
+
+              {/* Due Date Sort Selector Control */}
+              <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
+                <span className="text-[9px] font-bold text-slate-500 uppercase px-1.5 flex items-center gap-1">
+                  <Calendar className="w-3 h-3 text-indigo-500" />
+                  {isAr ? 'ترتيب الفواتير:' : 'Sort Invoices:'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (sortField === 'dueDate') {
+                      setSortOrder(prev => (prev === 'asc' ? 'desc' : 'asc'));
+                    } else {
+                      setSortField('dueDate');
+                      setSortOrder('asc');
+                    }
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition ${
+                    sortField === 'dueDate'
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900 bg-white/70'
+                  }`}
+                  title={isAr ? 'ترتيب الفواتير حسب تاريخ الاستحقاق' : 'Sort invoices by due date'}
+                >
+                  <span>
+                    {sortField === 'dueDate'
+                      ? (sortOrder === 'asc' ? (isAr ? 'تاريخ الاستحقاق (الأقرب أولاً)' : 'Due Date (Earliest First)') : (isAr ? 'تاريخ الاستحقاق (الأحدث)' : 'Due Date (Latest First)'))
+                      : (isAr ? 'تاريخ الاستحقاق' : 'Due Date')}
+                  </span>
+                  {sortField === 'dueDate' ? (
+                    sortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-white" /> : <ArrowDown className="w-3 h-3 text-white" />
+                  ) : (
+                    <ArrowUpDown className="w-3 h-3 text-slate-400" />
+                  )}
+                </button>
+              </div>
             </div>
 
             {/* Right structural tools */}
@@ -1789,12 +1997,69 @@ export default function AccountingManager({ clients, billingRecords, onSendWhats
             <table className={`w-full ${isAr ? 'text-right' : 'text-left'} border-collapse`}>
               <thead>
                 <tr className="bg-slate-50/75 border-b border-slate-200 text-slate-400 text-[9px] font-bold uppercase tracking-wider">
-                  <th className="px-5 py-3">{isAr ? 'تفاصيل العميل' : 'Client details'}</th>
+                  <th 
+                    onClick={() => handleToggleSort('clientName')}
+                    className="px-5 py-3 cursor-pointer hover:bg-slate-100 transition select-none group"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span>{isAr ? 'تفاصيل العميل' : 'Client details'}</span>
+                      {sortField === 'clientName' ? (
+                        sortOrder === 'asc' ? <ArrowUp className="w-3.5 h-3.5 text-indigo-600" /> : <ArrowDown className="w-3.5 h-3.5 text-indigo-600" />
+                      ) : (
+                        <ArrowUpDown className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
+                      )}
+                    </div>
+                  </th>
                   <th className="px-5 py-3">{isAr ? 'شهر / فترة الفوترة' : 'Billing month/period'}</th>
-                  <th className={`px-5 py-3 ${isAr ? 'text-left' : 'text-right'}`}>{isAr ? 'المبلغ المفوتر' : 'Invoiced sum'}</th>
+                  <th 
+                    onClick={() => handleToggleSort('amountDue')}
+                    className={`px-5 py-3 cursor-pointer hover:bg-slate-100 transition select-none group ${isAr ? 'text-left' : 'text-right'}`}
+                  >
+                    <div className={`flex items-center gap-1.5 ${isAr ? 'justify-start' : 'justify-end'}`}>
+                      <span>{isAr ? 'المبلغ المفوتر' : 'Invoiced sum'}</span>
+                      {sortField === 'amountDue' ? (
+                        sortOrder === 'asc' ? <ArrowUp className="w-3.5 h-3.5 text-indigo-600" /> : <ArrowDown className="w-3.5 h-3.5 text-indigo-600" />
+                      ) : (
+                        <ArrowUpDown className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
+                      )}
+                    </div>
+                  </th>
                   <th className={`px-5 py-3 ${isAr ? 'text-left' : 'text-right'}`}>{isAr ? 'المبلغ المدفوع' : 'Paid sum'}</th>
-                  <th className="px-5 py-3">{isAr ? 'مواعيد الاستحقاق' : 'Billing deadlines'}</th>
-                  <th className="px-5 py-3 text-center">{isAr ? 'حالة الدفع' : 'Payment status'}</th>
+                  <th 
+                    onClick={() => handleToggleSort('dueDate')}
+                    className="px-5 py-3 cursor-pointer hover:bg-slate-100 transition select-none group"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span>{isAr ? 'مواعيد الاستحقاق' : 'Billing deadlines'}</span>
+                      {sortField === 'dueDate' ? (
+                        sortOrder === 'asc' ? (
+                          <ArrowUp className="w-3.5 h-3.5 text-indigo-600 font-bold" />
+                        ) : (
+                          <ArrowDown className="w-3.5 h-3.5 text-indigo-600 font-bold" />
+                        )
+                      ) : (
+                        <ArrowUpDown className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
+                      )}
+                      <span className="text-[8px] px-1.5 py-0.5 bg-indigo-50 text-indigo-600 font-semibold rounded border border-indigo-200/50">
+                        {sortField === 'dueDate' 
+                          ? (sortOrder === 'asc' ? (isAr ? 'الأقرب استحقاقاً' : 'Earliest Due') : (isAr ? 'الأحدث تاريخاً' : 'Latest Due')) 
+                          : (isAr ? 'تاريخ الاستحقاق' : 'Due Date')}
+                      </span>
+                    </div>
+                  </th>
+                  <th 
+                    onClick={() => handleToggleSort('status')}
+                    className="px-5 py-3 text-center cursor-pointer hover:bg-slate-100 transition select-none group"
+                  >
+                    <div className="flex items-center justify-center gap-1.5">
+                      <span>{isAr ? 'حالة الدفع' : 'Payment status'}</span>
+                      {sortField === 'status' ? (
+                        sortOrder === 'asc' ? <ArrowUp className="w-3.5 h-3.5 text-indigo-600" /> : <ArrowDown className="w-3.5 h-3.5 text-indigo-600" />
+                      ) : (
+                        <ArrowUpDown className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
+                      )}
+                    </div>
+                  </th>
                   <th className="px-5 py-3 text-center">{isAr ? 'إجراءات السجل' : 'Ledger actions'}</th>
                 </tr>
               </thead>
