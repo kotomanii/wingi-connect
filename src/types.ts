@@ -135,10 +135,54 @@ export interface EmployeeChatMessage {
   tag?: 'urgent' | 'completed' | 'info' | 'en_route';
   recipientId?: string; // For 1-on-1 direct messages
   recipientName?: string;
+  groupId?: string; // For WhatsApp-like team group chats
+  groupName?: string;
+  isBroadcast?: boolean;
+  broadcastAudience?: 'all_employees' | 'all_clients' | 'selected_contacts';
+  broadcastPriority?: 'normal' | 'urgent' | 'announcement';
+  broadcastTitle?: string;
+  recipientIds?: string[];
+}
+
+export interface ChatGroup {
+  id: string; // e.g. 'group_123456'
+  name: string;
+  nameAr?: string;
+  description?: string;
+  avatarColor?: string;
+  avatarEmoji?: string;
+  createdBy: string;
+  createdByName: string;
+  createdAt: string; // ISO string
+  memberIds: string[]; // employee ids / emails
+  memberNames: string[];
+  lastMessage?: string;
+  lastMessageTime?: string;
+  lastMessageSender?: string;
+}
+
+export interface BroadcastRecord {
+  id?: string;
+  title: string;
+  titleAr?: string;
+  message: string;
+  messageAr?: string;
+  senderId: string;
+  senderName: string;
+  senderRole: string;
+  audienceType: 'all_employees' | 'all_clients' | 'selected_contacts';
+  recipientTarget: 'all' | 'clients' | 'employees' | 'custom';
+  recipientIds?: string[];
+  recipientNames?: string[];
+  priority: 'normal' | 'urgent' | 'announcement';
+  timestamp: string; // ISO
+  createdAt?: string;
+  mediaUrl?: string;
+  status?: 'delivered' | 'sending';
 }
 
 export type ServiceRequestPriority = 'regular' | 'urgent' | 'emergency';
-export type ServiceRequestStatus = 'pending' | 'scheduled' | 'in-progress' | 'completed' | 'cancelled';
+export type ServiceRequestStatus = 'pending' | 'booked' | 'scheduled' | 'in-progress' | 'en-route' | 'completed' | 'rejected' | 'cancelled';
 
 export interface ServiceRequest {
   id?: string;
@@ -157,6 +201,13 @@ export interface ServiceRequest {
   createdAt: string; // ISO string
   updatedAt?: string;
   adminNotes?: string;
+  requestNumber?: string;
+  isNewClient?: boolean;
+  rejectionReason?: string;
+  rejectionDate?: string;
+  assignedTechnician?: string;
+  assignedVehicle?: string;
+  trapCapacity?: string;
 }
 
 export type BillingStatus = 'paid' | 'unpaid' | 'late';

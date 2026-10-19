@@ -149,6 +149,21 @@ export default function ClientNotificationBell({
     const unsubBroadcasts = onSnapshot(collection(db, 'broadcasts'), (snapshot) => {
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as any;
+        
+        // Filter: do not show employee-only broadcasts to clients
+        if (data.audienceType === 'all_employees') return;
+
+        // If custom/selected contacts, verify this client is in recipientIds or recipientNames
+        if (data.audienceType === 'selected_contacts') {
+          const ids = data.recipientIds || [];
+          const names = data.recipientNames || [];
+          const isTargeted = 
+            ids.includes(client.id) || 
+            ids.includes(client.email) || 
+            names.includes(client.name);
+          if (!isTargeted) return;
+        }
+
         const id = `broad_${docSnap.id}`;
         notifMap.set(id, {
           id,
@@ -159,7 +174,7 @@ export default function ClientNotificationBell({
           messageAr: data.messageAr || data.message || 'تنويه مهم من مركز عمليات وينجي كونيكت.',
           timestamp: data.timestamp || 'Active',
           targetTab: 'services',
-          severity: 'normal'
+          severity: data.priority === 'urgent' ? 'urgent' : 'normal'
         });
       });
       updateNotificationsList();

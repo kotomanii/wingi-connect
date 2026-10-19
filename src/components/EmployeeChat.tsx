@@ -30,17 +30,30 @@ import {
   PanelLeft,
   ArrowLeft,
   Smartphone,
-  Check
+  Check,
+  Radio,
+  Megaphone,
+  Plus,
+  PlusCircle,
+  UsersRound,
+  UserCheck,
+  Shield,
+  Award,
+  Trash2,
+  LogOut,
+  FolderPlus
 } from 'lucide-react';
-import { db, collection, onSnapshot, addDoc, query, orderBy, limit } from '../firebase';
-import { EmployeeChatMessage, UserProfile, UserRole } from '../types';
+import { db, collection, onSnapshot, addDoc, setDoc, updateDoc, deleteDoc, doc, query, orderBy, limit } from '../firebase';
+import { EmployeeChatMessage, UserProfile, UserRole, Client, BroadcastRecord, ChatGroup } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
 import { compressImage } from '../utils/imageUtils';
 import { isPushSupported, getNotificationPermission, subscribeDeviceToPush } from '../utils/pushNotifications';
+import BroadcastModal from './BroadcastModal';
 
 interface EmployeeChatProps {
   currentUser: UserProfile;
   userProfiles: UserProfile[];
+  clients?: Client[];
   isFloating?: boolean;
   onClose?: () => void;
 }
@@ -64,6 +77,15 @@ const CHANNELS: ChannelDef[] = [
     color: 'text-indigo-500 bg-indigo-50 dark:bg-indigo-950/50',
     descriptionEn: 'Company-wide announcements & general communication',
     descriptionAr: 'إعلانات وتواصل عام لجميع أفراد الشركة',
+  },
+  {
+    id: 'broadcasts',
+    nameEn: 'Broadcasts Hub',
+    nameAr: 'مركز البث والتعاميم',
+    icon: Radio,
+    color: 'text-rose-500 bg-rose-50 dark:bg-rose-950/50',
+    descriptionEn: 'Official management broadcasts & priority notices',
+    descriptionAr: 'التعاميم والبلاغات الرسمية المعتمدة من الإدارة والمالك',
   },
   {
     id: 'operations',
@@ -101,18 +123,66 @@ const QUICK_TAGS = [
   { id: 'info', labelEn: 'ℹ️ Info', labelAr: 'ℹ️ معلومة', color: 'bg-indigo-100 text-indigo-800 border-indigo-200 dark:bg-indigo-950 dark:text-indigo-300 dark:border-indigo-800' },
 ];
 
-export default function EmployeeChat({ currentUser, userProfiles, isFloating = false, onClose }: EmployeeChatProps) {
+const MEMBER_COLORS = [
+  'text-emerald-500 dark:text-emerald-400',
+  'text-sky-500 dark:text-sky-400',
+  'text-purple-500 dark:text-purple-400',
+  'text-amber-500 dark:text-amber-400',
+  'text-rose-500 dark:text-rose-400',
+  'text-cyan-500 dark:text-cyan-400',
+  'text-pink-500 dark:text-pink-400',
+  'text-indigo-500 dark:text-indigo-400'
+];
+
+export default function EmployeeChat({ currentUser, userProfiles, clients = [], isFloating = false, onClose }: EmployeeChatProps) {
   const { language, isRtl } = useLanguage();
   const isAr = language === 'ar';
 
   const [activeChannelId, setActiveChannelId] = useState<string>('general');
   const [selectedDmUser, setSelectedDmUser] = useState<UserProfile | null>(null);
+  const [selectedGroup, setSelectedGroup] = useState<ChatGroup | null>(null);
+  const [chatGroups, setChatGroups] = useState<ChatGroup[]>([]);
+  const [sidebarFilterTab, setSidebarFilterTab] = useState<'all' | 'groups' | 'direct' | 'broadcasts'>('all');
+
   const [messages, setMessages] = useState<EmployeeChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
   const [selectedTag, setSelectedTag] = useState<'urgent' | 'completed' | 'info' | 'en_route' | undefined>(undefined);
   const [attachedImage, setAttachedImage] = useState<string | null>(null);
   const [isSending, setIsSending] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [isBroadcastModalOpen, setIsBroadcastModalOpen] = useState(false);
+
+  // Active Broadcast banner state
+  const [activeBroadcastBanner, setActiveBroadcastBanner] = useState<BroadcastRecord | null>(null);
+
+  // Group creation modal state
+  const [isCreateGroupModalOpen, setIsCreateGroupModalOpen] = useState(false);
+  const [isGroupInfoModalOpen, setIsGroupInfoModalOpen] = useState(false);
+  const [newGroupName, setNewGroupName] = useState('');
+  const [newGroupNameAr, setNewGroupNameAr] = useState('');
+  const [newGroupEmoji, setNewGroupEmoji] = useState('🚛');
+  const [newGroupColor, setNewGroupColor] = useState('bg-indigo-600');
+  const [newGroupSelectedMembers, setNewGroupSelectedMembers] = useState<Set<string>>(new Set());
+  const [newGroupSearch, setNewGroupSearch] = useState('');
+  const [isSavingGroup, setIsSavingGroup] = useState(false);
+
+  // Permission check for Manager, Owner, and IT Manager
+  const canBroadcast = useMemo(() => {
+    if (!currentUser) return false;
+    const role = (currentUser.role || '').toLowerCase();
+    const email = (currentUser.email || '').toLowerCase();
+    return (
+      role === 'owner' ||
+      role === 'manager' ||
+      role === 'it' ||
+      role === 'it_manager' ||
+      role === 'admin' ||
+      email.includes('itzjustahmed@gmail.com') ||
+      email.includes('itsjustahmed@gmail.com') ||
+      email === 'it@wingico.com'
+    );
+  }, [currentUser]);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [floatingWidth, setFloatingWidth] = useState<'half' | 'wide' | 'full'>('half');
@@ -159,19 +229,22 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
     return list;
   }, [userProfiles]);
 
-  // Compute DM channel ID deterministically
+  // Compute DM channel ID or Group channel ID deterministically
   const currentChannelKey = useMemo(() => {
+    if (selectedGroup) {
+      return `group_${selectedGroup.id}`;
+    }
     if (selectedDmUser) {
       const ids = [currentUser.id || currentUser.email, selectedDmUser.id || selectedDmUser.email].sort();
       return `dm_${ids[0]}_${ids[1]}`;
     }
     return activeChannelId;
-  }, [selectedDmUser, activeChannelId, currentUser]);
+  }, [selectedGroup, selectedDmUser, activeChannelId, currentUser]);
 
-  // Real-time Firestore sync with local fallback
+  // 1. Real-time Firestore sync with local fallback for chat_messages
   useEffect(() => {
     const chatColl = collection(db, 'chat_messages');
-    const q = query(chatColl, orderBy('timestamp', 'asc'), limit(300));
+    const q = query(chatColl, orderBy('timestamp', 'asc'), limit(400));
 
     const unsubscribe = onSnapshot(
       q,
@@ -199,15 +272,141 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
     return () => unsubscribe();
   }, []);
 
-  // Filter messages for current channel or DM
+  // 2. Real-time Firestore sync for WhatsApp-like chat_groups
+  useEffect(() => {
+    const defaultSeedGroups: ChatGroup[] = [
+      {
+        id: 'ops_fleet_al_ain',
+        name: 'Al Ain Operations Fleet',
+        nameAr: 'أسطول العمليات الميدانية - العين',
+        description: 'Daily grease trap suction routes, tanker updates, and site dispatches',
+        avatarEmoji: '🚛',
+        avatarColor: 'bg-emerald-600',
+        createdBy: 'system',
+        createdByName: 'Operations Dispatch',
+        createdAt: new Date().toISOString(),
+        memberIds: allEmployees.map(e => e.id || e.email),
+        memberNames: allEmployees.map(e => e.name),
+        lastMessage: 'Ready for today\'s scheduled runs in Al Ain Industrial & Hili.',
+        lastMessageTime: new Date().toISOString(),
+        lastMessageSender: 'Operations Dispatch'
+      },
+      {
+        id: 'emergency_rapid_response',
+        name: 'Emergency & Rapid Response 24/7',
+        nameAr: 'الطوارئ والتدخل السريع 24/7',
+        description: 'Urgent trap blockages, overflow suction, and municipal emergency calls',
+        avatarEmoji: '🚨',
+        avatarColor: 'bg-rose-600',
+        createdBy: 'system',
+        createdByName: 'IT Dispatch',
+        createdAt: new Date().toISOString(),
+        memberIds: allEmployees.map(e => e.id || e.email),
+        memberNames: allEmployees.map(e => e.name),
+        lastMessage: 'Emergency standby active across all Al Ain sectors.',
+        lastMessageTime: new Date().toISOString(),
+        lastMessageSender: 'IT Dispatch'
+      },
+      {
+        id: 'management_quality_desk',
+        name: 'Management & Quality Desk',
+        nameAr: 'الإدارة وضبط الجودة والشهادات',
+        description: 'Contract reviews, municipal audit certificates, and manager approvals',
+        avatarEmoji: '📋',
+        avatarColor: 'bg-purple-600',
+        createdBy: 'system',
+        createdByName: 'Management',
+        createdAt: new Date().toISOString(),
+        memberIds: allEmployees.filter(e => ['owner', 'manager', 'it', 'it_manager', 'admin'].includes((e.role || '').toLowerCase())).map(e => e.id || e.email),
+        memberNames: allEmployees.filter(e => ['owner', 'manager', 'it', 'it_manager', 'admin'].includes((e.role || '').toLowerCase())).map(e => e.name),
+        lastMessage: 'All municipal compliance records synchronized.',
+        lastMessageTime: new Date().toISOString(),
+        lastMessageSender: 'Management'
+      }
+    ];
+
+    const groupsColl = collection(db, 'chat_groups');
+    const q = query(groupsColl, orderBy('createdAt', 'desc'));
+
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        if (!snapshot.empty) {
+          const list: ChatGroup[] = [];
+          snapshot.forEach((doc) => {
+            list.push({ id: doc.id, ...(doc.data() as ChatGroup) });
+          });
+          setChatGroups(list);
+          try {
+            localStorage.setItem('wingi_chat_groups', JSON.stringify(list));
+          } catch (e) {}
+        } else {
+          // If empty in Firestore, load seeds
+          setChatGroups(defaultSeedGroups);
+          try {
+            localStorage.setItem('wingi_chat_groups', JSON.stringify(defaultSeedGroups));
+          } catch (e) {}
+        }
+      },
+      (err) => {
+        console.warn('Firestore chat_groups error, loading local/seed:', err);
+        const cached = localStorage.getItem('wingi_chat_groups');
+        if (cached) {
+          try {
+            setChatGroups(JSON.parse(cached));
+          } catch (e) {
+            setChatGroups(defaultSeedGroups);
+          }
+        } else {
+          setChatGroups(defaultSeedGroups);
+        }
+      }
+    );
+
+    return () => unsubscribe();
+  }, [allEmployees]);
+
+  // 3. Listen to broadcasts to display the top active broadcast announcement banner
+  useEffect(() => {
+    const q = query(collection(db, 'broadcasts'), orderBy('timestamp', 'desc'), limit(10));
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        if (!snapshot.empty) {
+          const latestDoc = snapshot.docs[0];
+          const data = { id: latestDoc.id, ...(latestDoc.data() as BroadcastRecord) };
+          // If broadcast is within last 48 hours, keep as active banner
+          const ageHours = (Date.now() - new Date(data.timestamp).getTime()) / (1000 * 60 * 60);
+          if (ageHours <= 48 && (data.audienceType === 'all_employees' || data.audienceType === 'selected_contacts')) {
+            setActiveBroadcastBanner(data);
+          } else {
+            setActiveBroadcastBanner(null);
+          }
+        }
+      },
+      (err) => {
+        console.warn('Broadcast listener error in EmployeeChat:', err);
+      }
+    );
+
+    return () => unsubscribe();
+  }, []);
+
+  // Filter messages for current channel, DM or Group
   const channelMessages = useMemo(() => {
     return messages.filter((m) => {
+      if (selectedGroup) {
+        return m.channelId === currentChannelKey || m.groupId === selectedGroup.id;
+      }
       if (selectedDmUser) {
         return m.channelId === currentChannelKey;
       }
+      if (activeChannelId === 'broadcasts') {
+        return m.isBroadcast === true;
+      }
       return m.channelId === activeChannelId;
     });
-  }, [messages, selectedDmUser, currentChannelKey, activeChannelId]);
+  }, [messages, selectedGroup, selectedDmUser, currentChannelKey, activeChannelId]);
 
   // Filter by search query if present
   const displayedMessages = useMemo(() => {
@@ -267,7 +466,7 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
     } catch (e) {}
   };
 
-  // Send Message
+  // Send Message (Direct, Channel, or WhatsApp Group)
   const handleSendMessage = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const text = inputText.trim();
@@ -290,22 +489,48 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
       mediaName: attachedImage ? `photo_${Date.now()}.jpg` : undefined,
       recipientId: selectedDmUser?.id,
       recipientName: selectedDmUser?.name,
+      groupId: selectedGroup?.id,
+      groupName: selectedGroup?.name
     };
+
+    // Optimistic local update with immediate local persistence
+    const optimisticMsg: EmployeeChatMessage = { ...newMsg, id: `local_${Date.now()}` };
+    setMessages((prev) => {
+      const next = [...prev, optimisticMsg];
+      try {
+        localStorage.setItem('wingi_cached_chat_messages', JSON.stringify(next));
+      } catch (e) {}
+      return next;
+    });
+    playChime();
+    setInputText('');
+    setAttachedImage(null);
+    setSelectedTag(undefined);
 
     try {
       await addDoc(collection(db, 'chat_messages'), newMsg);
-      playChime();
-      setInputText('');
-      setAttachedImage(null);
-      setSelectedTag(undefined);
+
+      // If sending to a group, update group's last message
+      if (selectedGroup) {
+        try {
+          const groupRef = doc(db, 'chat_groups', selectedGroup.id);
+          await updateDoc(groupRef, {
+            lastMessage: text || (attachedImage ? (isAr ? '📷 صورة مرفقة' : '📷 Photo') : ''),
+            lastMessageTime: new Date().toISOString(),
+            lastMessageSender: currentUser.name
+          });
+        } catch (err) {
+          // Local fallback for group last message
+          setChatGroups(prev => prev.map(g => g.id === selectedGroup.id ? {
+            ...g,
+            lastMessage: text || (isAr ? '📷 صورة مرفقة' : '📷 Photo'),
+            lastMessageTime: new Date().toISOString(),
+            lastMessageSender: currentUser.name
+          } : g));
+        }
+      }
     } catch (err) {
-      console.warn('Direct Firestore write failed, writing locally:', err);
-      // Local optimistic update
-      setMessages((prev) => [...prev, { ...newMsg, id: `local_${Date.now()}` }]);
-      playChime();
-      setInputText('');
-      setAttachedImage(null);
-      setSelectedTag(undefined);
+      console.warn('Direct Firestore write failed, stored locally:', err);
     } finally {
       setIsSending(false);
     }
@@ -317,10 +542,103 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
     if (tag) setSelectedTag(tag);
   };
 
+  // Create WhatsApp-like Team Group
+  const handleCreateGroup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newGroupName.trim()) {
+      alert(isAr ? 'يرجى كتابة اسم المجموعة' : 'Please provide a group name.');
+      return;
+    }
+
+    setIsSavingGroup(true);
+    const groupId = `grp_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const selectedMembersList = allEmployees.filter(e => newGroupSelectedMembers.has(e.id || e.email));
+    
+    // Always include current user in members
+    const memberIds = Array.from(new Set([
+      currentUser.id || currentUser.email,
+      ...selectedMembersList.map(m => m.id || m.email)
+    ]));
+    const memberNames = Array.from(new Set([
+      currentUser.name,
+      ...selectedMembersList.map(m => m.name)
+    ]));
+
+    const newGroup: ChatGroup = {
+      id: groupId,
+      name: newGroupName.trim(),
+      nameAr: newGroupNameAr.trim() || newGroupName.trim(),
+      description: isAr ? 'مجموعة تواصل ميداني رسمية' : 'Official operational field group',
+      avatarEmoji: newGroupEmoji || '💬',
+      avatarColor: newGroupColor || 'bg-indigo-600',
+      createdBy: currentUser.id || currentUser.email,
+      createdByName: currentUser.name,
+      createdAt: new Date().toISOString(),
+      memberIds,
+      memberNames,
+      lastMessage: isAr ? `أنشأ ${currentUser.name} هذه المجموعة` : `Group created by ${currentUser.name}`,
+      lastMessageTime: new Date().toISOString(),
+      lastMessageSender: currentUser.name
+    };
+
+    try {
+      await setDoc(doc(db, 'chat_groups', groupId), newGroup);
+      
+      // Inject welcome message in chat_messages
+      const welcomeMsg: EmployeeChatMessage = {
+        channelId: `group_${groupId}`,
+        senderId: currentUser.id || currentUser.email,
+        senderName: currentUser.name,
+        senderRole: currentUser.role,
+        senderAvatarColor: currentUser.avatarColor || 'bg-indigo-600',
+        content: `🎉 ${isAr ? 'مرحباً بالجميع! تم إنشاء هذه المجموعة للتنسيق والمتابعة الفورية.' : 'Welcome team! This WhatsApp group is active for instant coordination and updates.'}`,
+        timestamp: new Date().toISOString(),
+        groupId,
+        groupName: newGroup.name,
+        tag: 'info'
+      };
+      await addDoc(collection(db, 'chat_messages'), welcomeMsg);
+
+      // Local update
+      setChatGroups(prev => [newGroup, ...prev]);
+      try {
+        localStorage.setItem('wingi_chat_groups', JSON.stringify([newGroup, ...chatGroups]));
+      } catch (err) {}
+
+      // Select newly created group
+      setSelectedGroup(newGroup);
+      setSelectedDmUser(null);
+      setIsCreateGroupModalOpen(false);
+      setNewGroupName('');
+      setNewGroupNameAr('');
+      setNewGroupSelectedMembers(new Set());
+      setMobileView('chat');
+    } catch (err) {
+      console.warn('Failed to save group to Firestore, saving locally:', err);
+      setChatGroups(prev => [newGroup, ...prev]);
+      setSelectedGroup(newGroup);
+      setSelectedDmUser(null);
+      setIsCreateGroupModalOpen(false);
+      setMobileView('chat');
+    } finally {
+      setIsSavingGroup(false);
+    }
+  };
+
+  // Member Color by Name Hash
+  const getSenderColor = (name: string) => {
+    let hash = 0;
+    for (let i = 0; i < name.length; i++) {
+      hash = name.charCodeAt(i) + ((hash << 5) - hash);
+    }
+    const idx = Math.abs(hash) % MEMBER_COLORS.length;
+    return MEMBER_COLORS[idx];
+  };
+
   const renderInnerContent = () => (
     <>
-      {/* Header Bar */}
-      <div className="px-4 py-3 sm:px-5 sm:py-3.5 bg-slate-900 dark:bg-slate-950 text-white flex items-center justify-between gap-2.5 sm:gap-3 border-b border-slate-800 shrink-0">
+      {/* Top Header Bar */}
+      <div className="px-3.5 sm:px-5 py-3 sm:py-3.5 bg-slate-900 dark:bg-slate-950 text-white flex items-center justify-between gap-2.5 sm:gap-3 border-b border-slate-800 shrink-0">
         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           {/* Mobile Back Button when in Chat View */}
           {mobileView === 'chat' && (
@@ -328,10 +646,10 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
               type="button"
               onClick={() => setMobileView('rooms')}
               className="sm:hidden p-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black flex items-center gap-1 shadow-sm active:scale-95 shrink-0 cursor-pointer"
-              title={isAr ? 'الرجوع للقنوات والزملاء' : 'Back to Rooms'}
+              title={isAr ? 'الرجوع للقنوات والمجموعات' : 'Back to Rooms & Groups'}
             >
               <ArrowLeft className="w-4 h-4 rtl:rotate-180" />
-              <span>{isAr ? 'القنوات' : 'Rooms'}</span>
+              <span>{isAr ? 'المحادثات' : 'Chats'}</span>
             </button>
           )}
 
@@ -341,7 +659,7 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 sm:gap-2">
               <h3 className="text-sm sm:text-base font-black tracking-tight text-white truncate">
-                {isAr ? 'الرسائل' : 'Messages'}
+                {isAr ? 'الرسائل والمجموعات' : 'Team Messages & WhatsApp Groups'}
               </h3>
               <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[8.5px] sm:text-[9px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shrink-0">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse mr-1" />
@@ -349,15 +667,50 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
               </span>
             </div>
             <p className="text-[10px] sm:text-[11px] text-slate-400 font-medium truncate">
-              {selectedDmUser 
-                ? (isAr ? `خاص: ${selectedDmUser.name}` : `Direct: ${selectedDmUser.name}`)
-                : (isAr ? (CHANNELS.find(c => c.id === activeChannelId)?.nameAr || 'القناة العامة') : (CHANNELS.find(c => c.id === activeChannelId)?.nameEn || 'General Team'))
-              }
+              {selectedGroup ? (
+                <span className="flex items-center gap-1">
+                  <span>{selectedGroup.avatarEmoji || '👥'}</span>
+                  <strong className="text-white">{isAr && selectedGroup.nameAr ? selectedGroup.nameAr : selectedGroup.name}</strong>
+                  <span className="text-indigo-400 font-bold">({selectedGroup.memberNames?.length || 2} {isAr ? 'أعضاء' : 'members'})</span>
+                </span>
+              ) : selectedDmUser ? (
+                isAr ? `محادثة خاصة: ${selectedDmUser.name}` : `Direct: ${selectedDmUser.name}`
+              ) : (
+                isAr ? (CHANNELS.find(c => c.id === activeChannelId)?.nameAr || 'القناة العامة') : (CHANNELS.find(c => c.id === activeChannelId)?.nameEn || 'General Team')
+              )}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* New WhatsApp Group Button */}
+          <button
+            type="button"
+            onClick={() => setIsCreateGroupModalOpen(true)}
+            className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] sm:text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-md shadow-emerald-900/30 hover:scale-105 active:scale-95 transition cursor-pointer border border-emerald-400/40 shrink-0"
+            title={isAr ? 'إنشاء مجموعة عمل جديدة كواتساب' : 'Create new WhatsApp-style team group'}
+          >
+            <UsersRound className="w-3.5 h-3.5 text-emerald-200" />
+            <span className="hidden xs:inline">
+              {isAr ? 'مجموعة جديدة' : 'New Group'}
+            </span>
+          </button>
+
+          {/* Broadcasting Feature for Manager, Owner, and IT Manager */}
+          {canBroadcast && (
+            <button
+              type="button"
+              onClick={() => setIsBroadcastModalOpen(true)}
+              className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 via-rose-500 to-indigo-600 hover:from-amber-400 hover:to-indigo-500 text-white text-[11px] sm:text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-md shadow-rose-900/30 hover:scale-105 active:scale-95 transition cursor-pointer border border-rose-400/40 shrink-0"
+              title={isAr ? 'بث رسالة للموظفين، العملاء أو جهات محددة' : 'Broadcast to employees, clients, or selected contacts'}
+            >
+              <Radio className="w-3.5 h-3.5 text-amber-200 animate-pulse" />
+              <span className="hidden xs:inline">
+                {isAr ? 'بث رسالة' : 'Broadcast'}
+              </span>
+            </button>
+          )}
+
           {/* Quick Push Notification Indicator & Toggle */}
           <button
             type="button"
@@ -370,24 +723,9 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
             title={isPushActive ? (isAr ? 'إشعارات الهاتف مفعّلة في الخلفية' : 'Push notifications active') : (isAr ? 'انقر لتفعيل إشعارات الهاتف' : 'Enable device push')}
           >
             <Smartphone className="w-3.5 h-3.5 text-amber-300" />
-            <span className="hidden xs:inline">
+            <span className="hidden md:inline">
               {isPushActive ? (isAr ? 'إشعارات الهاتف: مفعّلة' : 'Push: Active') : (isAr ? 'تفعيل الإشعارات' : 'Enable Push')}
             </span>
-          </button>
-
-          {/* Toggle Channels & DMs Sidebar (Desktop) */}
-          <button
-            type="button"
-            onClick={() => setIsSidebarOpen(prev => !prev)}
-            className={`hidden sm:flex px-2.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer items-center gap-1.5 border ${
-              isSidebarOpen 
-                ? 'text-indigo-300 bg-indigo-950/60 border-indigo-700 shadow-xs' 
-                : 'text-slate-300 bg-slate-800 hover:text-white hover:bg-slate-750 border-slate-700'
-            }`}
-            title={isSidebarOpen ? (isAr ? 'إخفاء القنوات والجهات' : 'Hide sidebar') : (isAr ? 'إظهار القنوات والجهات' : 'Show sidebar')}
-          >
-            {isSidebarOpen ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeft className="w-4 h-4" />}
-            <span>{isSidebarOpen ? (isAr ? 'إخفاء القوائم' : 'Hide Rooms') : (isAr ? 'القوائم' : 'Rooms')}</span>
           </button>
 
           {/* Sound Toggle */}
@@ -452,7 +790,7 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
       </div>
 
       {/* Mobile Mode Switcher Bar */}
-      <div className="sm:hidden flex items-center border-b border-slate-250/70 dark:border-slate-800 bg-slate-100/90 dark:bg-slate-950 p-1 gap-1 shrink-0">
+      <div className="sm:hidden flex items-center border-b border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950 p-1 gap-1 shrink-0">
         <button
           type="button"
           onClick={() => setMobileView('rooms')}
@@ -463,8 +801,8 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
           }`}
         >
           <Users className="w-3.5 h-3.5" />
-          <span>{isAr ? 'القنوات والزملاء' : 'Rooms & Team'}</span>
-          <span className="text-[10px] opacity-80 font-mono">({allEmployees.length})</span>
+          <span>{isAr ? 'المجموعات والقنوات' : 'Rooms & Groups'}</span>
+          <span className="text-[10px] opacity-80 font-mono">({chatGroups.length + CHANNELS.length})</span>
         </button>
         <button
           type="button"
@@ -477,101 +815,227 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
         >
           <MessageSquare className="w-3.5 h-3.5" />
           <span className="truncate">
-            {selectedDmUser ? selectedDmUser.name.split(' ')[0] : (isAr ? 'المحادثة' : 'Active Chat')}
+            {selectedGroup ? (isAr && selectedGroup.nameAr ? selectedGroup.nameAr : selectedGroup.name) : selectedDmUser ? selectedDmUser.name.split(' ')[0] : (isAr ? 'المحادثة' : 'Active Chat')}
           </span>
         </button>
       </div>
 
       {/* Main Workspace Layout */}
       <div className="flex-1 flex overflow-hidden relative">
-        {/* Left Sidebar: Channels & Team Members */}
+        {/* Left Sidebar: Channels, Groups & Direct Messages */}
         <div
           className={`${
             mobileView === 'rooms' ? 'flex w-full' : 'hidden'
           } sm:flex ${
-            isSidebarOpen ? 'sm:w-52' : 'sm:hidden'
+            isSidebarOpen ? 'sm:w-64 md:w-72' : 'sm:hidden'
           } bg-slate-50 dark:bg-slate-950/70 border-r border-slate-200 dark:border-slate-800 flex-col shrink-0 overflow-y-auto animate-fade-in`}
         >
-          {/* Channels Section */}
-          <div className="p-2.5 space-y-1">
-            <span className="px-2 text-[10px] font-black uppercase tracking-wider text-slate-400">
-              {isAr ? 'قنوات الرسائل' : 'Message Channels'}
-            </span>
-            {CHANNELS.map((ch) => {
-              const Icon = ch.icon;
-              const isActive = !selectedDmUser && activeChannelId === ch.id;
-              return (
-                <button
-                  key={ch.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedDmUser(null);
-                    setActiveChannelId(ch.id);
-                    setMobileView('chat');
-                  }}
-                  className={`w-full p-2.5 sm:p-2 rounded-xl flex items-center gap-2 text-xs font-bold transition text-left cursor-pointer min-h-[44px] ${
-                    isActive
-                      ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-600/30 font-black'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80'
-                  }`}
-                >
-                  <div className={`p-1.5 rounded-lg shrink-0 ${isActive ? 'bg-indigo-700 text-white' : ch.color}`}>
-                    <Icon className="w-3.5 h-3.5" />
-                  </div>
-                  <span className="truncate font-semibold">{isAr ? ch.nameAr : ch.nameEn}</span>
-                </button>
-              );
-            })}
+          {/* Quick Filter Tabs (All, Groups, Direct, Broadcasts) */}
+          <div className="p-2 border-b border-slate-200 dark:border-slate-800/80 bg-slate-100/60 dark:bg-slate-900/60 flex items-center gap-1 text-[10px] font-black uppercase tracking-wider">
+            <button
+              type="button"
+              onClick={() => setSidebarFilterTab('all')}
+              className={`flex-1 py-1 px-1.5 rounded-lg text-center transition cursor-pointer ${
+                sidebarFilterTab === 'all'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              {isAr ? 'الكل' : 'All'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarFilterTab('groups')}
+              className={`flex-1 py-1 px-1.5 rounded-lg text-center transition cursor-pointer flex items-center justify-center gap-1 ${
+                sidebarFilterTab === 'groups'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <span>{isAr ? 'مجموعات' : 'Groups'}</span>
+              <span className="text-[9px] px-1 rounded-full bg-emerald-500/20 text-emerald-300">{chatGroups.length}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarFilterTab('direct')}
+              className={`flex-1 py-1 px-1.5 rounded-lg text-center transition cursor-pointer ${
+                sidebarFilterTab === 'direct'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              {isAr ? 'خاص' : 'Direct'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarFilterTab('broadcasts')}
+              className={`flex-1 py-1 px-1.5 rounded-lg text-center transition cursor-pointer flex items-center justify-center gap-1 ${
+                sidebarFilterTab === 'broadcasts'
+                  ? 'bg-rose-600 text-white shadow-xs'
+                  : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Radio className="w-2.5 h-2.5 text-amber-300" />
+              <span>{isAr ? 'بث' : 'Broadcasts'}</span>
+            </button>
           </div>
+
+          {/* 1. WHATSAPP-LIKE TEAM GROUPS SECTION */}
+          {(sidebarFilterTab === 'all' || sidebarFilterTab === 'groups') && (
+            <div className="p-2.5 space-y-1">
+              <div className="flex items-center justify-between px-2 mb-1">
+                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                  <UsersRound className="w-3 h-3" />
+                  <span>{isAr ? 'مجموعات العمل (واتساب)' : 'WhatsApp Team Groups'}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsCreateGroupModalOpen(true)}
+                  className="p-1 rounded-md text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950 text-[10px] font-black flex items-center gap-0.5 cursor-pointer"
+                  title={isAr ? 'إنشاء مجموعة جديدة' : 'Create Group'}
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>{isAr ? 'إنشاء' : 'New'}</span>
+                </button>
+              </div>
+
+              {chatGroups.map((grp) => {
+                const isActive = selectedGroup?.id === grp.id;
+                return (
+                  <button
+                    key={grp.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedGroup(grp);
+                      setSelectedDmUser(null);
+                      setActiveChannelId('');
+                      setMobileView('chat');
+                    }}
+                    className={`w-full p-2 rounded-xl flex items-center gap-2.5 text-xs font-bold transition text-left cursor-pointer min-h-[44px] ${
+                      isActive
+                        ? 'bg-emerald-600 text-white shadow-md shadow-emerald-900/30 font-black'
+                        : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80 border border-transparent hover:border-slate-200 dark:hover:border-slate-800'
+                    }`}
+                  >
+                    <div className={`w-8 h-8 rounded-xl flex items-center justify-center text-base shrink-0 shadow-xs ${grp.avatarColor || 'bg-emerald-700'} text-white`}>
+                      {grp.avatarEmoji || '👥'}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate font-black text-xs">
+                          {isAr && grp.nameAr ? grp.nameAr : grp.name}
+                        </span>
+                        <span className={`text-[9px] font-mono shrink-0 ${isActive ? 'text-emerald-200' : 'text-slate-400'}`}>
+                          {grp.memberNames?.length || 2}p
+                        </span>
+                      </div>
+                      <p className={`text-[10px] truncate ${isActive ? 'text-emerald-100 font-medium' : 'text-slate-400'}`}>
+                        {grp.lastMessage || (isAr ? 'مجموعة نشطة' : 'Active group')}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* 2. CHANNELS SECTION */}
+          {(sidebarFilterTab === 'all' || sidebarFilterTab === 'broadcasts') && (
+            <div className="p-2.5 space-y-1">
+              <span className="px-2 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                {isAr ? 'قنوات الرسائل والعمليات' : 'Message Channels'}
+              </span>
+              {CHANNELS.filter(ch => sidebarFilterTab === 'all' || ch.id === 'broadcasts').map((ch) => {
+                const Icon = ch.icon;
+                const isActive = !selectedGroup && !selectedDmUser && activeChannelId === ch.id;
+                return (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedGroup(null);
+                      setSelectedDmUser(null);
+                      setActiveChannelId(ch.id);
+                      setMobileView('chat');
+                    }}
+                    className={`w-full p-2.5 sm:p-2 rounded-xl flex items-center gap-2 text-xs font-bold transition text-left cursor-pointer min-h-[44px] ${
+                      isActive
+                        ? ch.id === 'broadcasts'
+                          ? 'bg-gradient-to-r from-rose-600 to-amber-600 text-white shadow-md font-black'
+                          : 'bg-indigo-600 text-white shadow-sm shadow-indigo-600/30 font-black'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                    }`}
+                  >
+                    <div className={`p-1.5 rounded-lg shrink-0 ${isActive ? 'bg-black/20 text-white' : ch.color}`}>
+                      <Icon className="w-3.5 h-3.5" />
+                    </div>
+                    <div className="flex-1 truncate">
+                      <div className="flex items-center justify-between">
+                        <span className="truncate font-semibold">{isAr ? ch.nameAr : ch.nameEn}</span>
+                        {ch.id === 'broadcasts' && (
+                          <span className="text-[8px] font-mono px-1 py-0.2 rounded-full bg-rose-500/20 text-rose-300 font-bold uppercase">
+                            HUB
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <div className="h-px bg-slate-200 dark:bg-slate-800 mx-3 my-1" />
 
-          {/* Direct Messages Section */}
-          <div className="p-2.5 space-y-1 flex-1">
-            <div className="flex items-center justify-between px-2">
-              <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                {isAr ? 'رسائل مباشرة' : 'Direct Messages'}
-              </span>
-              <span className="text-[9px] font-mono text-slate-400">
-                {allEmployees.length}
-              </span>
-            </div>
+          {/* 3. DIRECT MESSAGES SECTION */}
+          {(sidebarFilterTab === 'all' || sidebarFilterTab === 'direct') && (
+            <div className="p-2.5 space-y-1 flex-1">
+              <div className="flex items-center justify-between px-2 mb-1">
+                <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                  {isAr ? 'رسائل مباشرة (1-على-1)' : 'Direct Messages'}
+                </span>
+                <span className="text-[9px] font-mono text-slate-400">
+                  {allEmployees.length}
+                </span>
+              </div>
 
-            {allEmployees.map((emp) => {
-              const isSelected = selectedDmUser?.id === emp.id || selectedDmUser?.email === emp.email;
-              const isSelf = emp.id === currentUser.id || emp.email === currentUser.email;
-              return (
-                <button
-                  key={emp.id || emp.email}
-                  type="button"
-                  onClick={() => {
-                    setSelectedDmUser(emp);
-                    setMobileView('chat');
-                  }}
-                  className={`w-full p-2.5 sm:p-2 rounded-xl flex items-center gap-2 text-xs font-bold transition text-left cursor-pointer min-h-[44px] ${
-                    isSelected
-                      ? 'bg-indigo-600 text-white shadow-sm font-black'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80'
-                  }`}
-                >
-                  <div className={`w-7 h-7 sm:w-6 sm:h-6 rounded-full flex items-center justify-center text-[11px] sm:text-[10px] font-black text-white shrink-0 shadow-2xs ${emp.avatarColor || 'bg-slate-600'}`}>
-                    {emp.name.charAt(0).toUpperCase()}
-                  </div>
-                  <div className="flex-1 truncate">
-                    <div className="flex items-center gap-1">
-                      <span className="truncate">{emp.name}</span>
-                      {isSelf && (
-                        <span className="text-[8px] opacity-75">({isAr ? 'أنت' : 'You'})</span>
-                      )}
+              {allEmployees.map((emp) => {
+                const isSelected = !selectedGroup && (selectedDmUser?.id === emp.id || selectedDmUser?.email === emp.email);
+                const isSelf = emp.id === currentUser.id || emp.email === currentUser.email;
+                return (
+                  <button
+                    key={emp.id || emp.email}
+                    type="button"
+                    onClick={() => {
+                      setSelectedGroup(null);
+                      setSelectedDmUser(emp);
+                      setMobileView('chat');
+                    }}
+                    className={`w-full p-2 rounded-xl flex items-center gap-2 text-xs font-bold transition text-left cursor-pointer min-h-[44px] ${
+                      isSelected
+                        ? 'bg-indigo-600 text-white shadow-sm font-black'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                    }`}
+                  >
+                    <div className={`w-7 h-7 sm:w-6 sm:h-6 rounded-full flex items-center justify-center text-[11px] sm:text-[10px] font-black text-white shrink-0 shadow-2xs ${emp.avatarColor || 'bg-slate-600'}`}>
+                      {emp.name.charAt(0).toUpperCase()}
                     </div>
-                    <span className="text-[9px] font-mono opacity-70 block capitalize truncate">
-                      {emp.role}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
+                    <div className="flex-1 truncate">
+                      <div className="flex items-center gap-1">
+                        <span className="truncate">{emp.name}</span>
+                        {isSelf && (
+                          <span className="text-[8px] opacity-75">({isAr ? 'أنت' : 'You'})</span>
+                        )}
+                      </div>
+                      <span className="text-[9px] font-mono opacity-70 block capitalize truncate">
+                        {emp.role}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {/* Current User Info Card */}
           <div className="p-2.5 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2 shrink-0">
@@ -595,7 +1059,36 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
             mobileView === 'chat' ? 'flex' : 'hidden'
           } sm:flex flex-1 flex-col bg-white dark:bg-slate-900 min-w-0 h-full`}
         >
-          {/* Channel Info Subheader & Search */}
+          {/* Active Broadcast Announcement Banner (Top Highlight) */}
+          {activeBroadcastBanner && (
+            <div className="bg-gradient-to-r from-amber-500 via-rose-600 to-indigo-600 text-white px-3.5 py-2 flex items-center justify-between gap-2 shadow-md shrink-0 animate-fade-in">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="p-1 rounded-lg bg-black/20 shrink-0">
+                  <Megaphone className="w-3.5 h-3.5 text-amber-200 animate-bounce" />
+                </div>
+                <div className="min-w-0">
+                  <span className="text-[10px] font-black uppercase tracking-wider font-mono mr-1 text-amber-200">
+                    [{isAr ? 'إعلان بث رسمي' : 'OFFICIAL BROADCAST'}]:
+                  </span>
+                  <span className="text-xs font-black truncate">{activeBroadcastBanner.title}</span>
+                  <span className="text-[11px] text-white/80 ml-2 hidden md:inline truncate">— {activeBroadcastBanner.message}</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedGroup(null);
+                  setSelectedDmUser(null);
+                  setActiveChannelId('broadcasts');
+                }}
+                className="px-2.5 py-1 rounded-lg bg-black/40 hover:bg-black/60 text-white text-[10px] font-black uppercase tracking-wider shrink-0 transition cursor-pointer"
+              >
+                {isAr ? 'عرض الإعلان' : 'View Broadcast'}
+              </button>
+            </div>
+          )}
+
+          {/* Channel / Group Subheader & Search */}
           <div className="px-3.5 py-2.5 bg-slate-50/90 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-2 min-w-0 flex-1">
               {/* Mobile Back Button in subheader */}
@@ -606,7 +1099,7 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
                 title={isAr ? 'الرجوع للقنوات' : 'Back to Rooms'}
               >
                 <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
-                <span>{isAr ? 'القنوات' : 'Rooms'}</span>
+                <span>{isAr ? 'القوائم' : 'Rooms'}</span>
               </button>
 
               <button
@@ -616,10 +1109,35 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
                 title={isSidebarOpen ? (isAr ? 'إخفاء القنوات لتوسيع الدردشة' : 'Collapse rooms') : (isAr ? 'عرض القنوات والزملاء' : 'View rooms')}
               >
                 {isSidebarOpen ? <PanelLeftClose className="w-3.5 h-3.5" /> : <PanelLeft className="w-3.5 h-3.5" />}
-                <span>{isSidebarOpen ? (isAr ? 'إخفاء' : 'Collapse') : (isAr ? 'القنوات' : 'Rooms')}</span>
+                <span>{isSidebarOpen ? (isAr ? 'إخفاء' : 'Collapse') : (isAr ? 'القوائم' : 'Rooms')}</span>
               </button>
 
-              {selectedDmUser ? (
+              {/* Group View Subheader */}
+              {selectedGroup ? (
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className={`w-7 h-7 rounded-xl flex items-center justify-center text-sm shrink-0 shadow-xs ${selectedGroup.avatarColor || 'bg-emerald-600'} text-white`}>
+                    {selectedGroup.avatarEmoji || '👥'}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs sm:text-sm font-black text-slate-900 dark:text-white truncate">
+                        {isAr && selectedGroup.nameAr ? selectedGroup.nameAr : selectedGroup.name}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setIsGroupInfoModalOpen(true)}
+                        className="p-1 rounded-md text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950 transition cursor-pointer"
+                        title={isAr ? 'تفاصيل المجموعة والأعضاء' : 'Group Info'}
+                      >
+                        <Info className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <p className="text-[10px] text-slate-400 truncate max-w-xs sm:max-w-md">
+                      {selectedGroup.memberNames?.slice(0, 4).join(', ')} {selectedGroup.memberNames?.length > 4 ? `+${selectedGroup.memberNames.length - 4}` : ''}
+                    </p>
+                  </div>
+                </div>
+              ) : selectedDmUser ? (
                 <div className="flex items-center gap-1.5 min-w-0 truncate">
                   <div className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-black text-white shrink-0 shadow-2xs ${selectedDmUser.avatarColor || 'bg-indigo-600'}`}>
                     {selectedDmUser.name.charAt(0).toUpperCase()}
@@ -658,7 +1176,7 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5 cursor-pointer"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -667,14 +1185,16 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
           </div>
 
           {/* Messages Feed */}
-          <div className="flex-1 p-4 overflow-y-auto space-y-3.5">
+          <div className="flex-1 p-3.5 sm:p-4 overflow-y-auto space-y-3.5">
             {displayedMessages.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-400 space-y-2">
                 <div className="p-4 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-400">
                   <MessageSquare className="w-8 h-8" />
                 </div>
                 <h4 className="text-sm font-black text-slate-700 dark:text-slate-300">
-                  {isAr ? 'لا توجد رسائل هنا بعد' : 'No messages in this channel yet'}
+                  {selectedGroup 
+                    ? (isAr ? `لا توجد رسائل في مجموعة (${selectedGroup.nameAr || selectedGroup.name}) بعد` : `No messages in ${selectedGroup.name} yet`)
+                    : (isAr ? 'لا توجد رسائل هنا بعد' : 'No messages in this chat yet')}
                 </h4>
                 <p className="text-xs text-slate-500 max-w-xs">
                   {isAr 
@@ -686,14 +1206,14 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
                   <button
                     type="button"
                     onClick={() => sendQuickReply(isAr ? 'السلام عليكم فريق العمل، جاهز للميدان.' : 'Good morning team, ready for today\'s routes.', 'info')}
-                    className="px-2.5 py-1 text-[10px] font-bold rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950 text-slate-600 dark:text-slate-300 hover:text-indigo-600 transition"
+                    className="px-2.5 py-1 text-[10px] font-bold rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950 text-slate-600 dark:text-slate-300 hover:text-indigo-600 transition cursor-pointer"
                   >
                     {isAr ? '👋 جاهز للميدان' : '👋 Ready for routes'}
                   </button>
                   <button
                     type="button"
                     onClick={() => sendQuickReply(isAr ? 'تم الانتهاء من تنظيف المصيدة وتسليم التقرير.' : 'Grease trap clean completed, report submitted.', 'completed')}
-                    className="px-2.5 py-1 text-[10px] font-bold rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-950 text-slate-600 dark:text-slate-300 hover:text-emerald-600 transition"
+                    className="px-2.5 py-1 text-[10px] font-bold rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-950 text-slate-600 dark:text-slate-300 hover:text-emerald-600 transition cursor-pointer"
                   >
                     {isAr ? '✅ تم إنجاز الخدمة' : '✅ Service completed'}
                   </button>
@@ -703,6 +1223,7 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
               displayedMessages.map((msg, idx) => {
                 const isMe = msg.senderId === (currentUser.id || currentUser.email) || msg.senderName === currentUser.name;
                 const timeStr = new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                const senderColorClass = getSenderColor(msg.senderName);
 
                 return (
                   <div
@@ -718,10 +1239,10 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
                     </div>
 
                     {/* Bubble Content */}
-                    <div className={`max-w-[80%] space-y-1 ${isMe ? 'items-end' : 'items-start'}`}>
+                    <div className={`max-w-[85%] sm:max-w-[75%] space-y-1 ${isMe ? 'items-end' : 'items-start'}`}>
                       {/* Sender Meta */}
                       <div className={`flex items-center gap-1.5 text-[10px] ${isMe ? 'flex-row-reverse' : 'flex-row'}`}>
-                        <span className="font-bold text-slate-700 dark:text-slate-300">
+                        <span className={`font-black ${isMe ? 'text-indigo-600 dark:text-indigo-400' : senderColorClass}`}>
                           {isMe ? (isAr ? 'أنت' : 'You') : msg.senderName}
                         </span>
                         <span className="font-mono text-[9px] px-1 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 uppercase font-semibold">
@@ -730,53 +1251,109 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
                         <span className="text-slate-400 text-[9px] font-mono">
                           {timeStr}
                         </span>
+                        {isMe && (
+                          <CheckCheck className="w-3.5 h-3.5 text-sky-400" />
+                        )}
                       </div>
 
-                      {/* Bubble */}
-                      <div className={`p-3 rounded-2xl shadow-xs space-y-1.5 ${
-                        isMe
-                          ? 'bg-indigo-600 text-white rounded-tr-xs'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 rounded-tl-xs'
-                      }`}>
-                        {/* Status Tag Pill if present */}
-                        {msg.tag && (
-                          <div>
-                            <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider border ${
-                              msg.tag === 'urgent'
-                                ? 'bg-rose-500/20 text-rose-100 border-rose-300'
-                                : msg.tag === 'completed'
-                                ? 'bg-emerald-500/20 text-emerald-100 border-emerald-300'
-                                : msg.tag === 'en_route'
-                                ? 'bg-sky-500/20 text-sky-100 border-sky-300'
-                                : 'bg-indigo-500/20 text-indigo-100 border-indigo-300'
+                      {/* Special Broadcast Card vs Standard Chat Bubble */}
+                      {msg.isBroadcast ? (
+                        <div className="p-4 rounded-2xl shadow-lg border-2 border-amber-500/80 bg-gradient-to-br from-amber-500/10 via-rose-500/10 to-indigo-950/80 backdrop-blur-md space-y-2.5 max-w-lg">
+                          <div className="flex items-center justify-between gap-2 border-b border-amber-500/30 pb-2">
+                            <div className="flex items-center gap-2">
+                              <div className="p-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-rose-600 text-white shadow-xs">
+                                <Radio className="w-3.5 h-3.5 animate-pulse" />
+                              </div>
+                              <span className="text-[10.5px] font-black uppercase tracking-wider text-amber-400 font-mono">
+                                {isAr ? '📢 بث رسمي من الإدارة' : '📢 OFFICIAL MANAGEMENT BROADCAST'}
+                              </span>
+                            </div>
+                            <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full ${
+                              msg.broadcastPriority === 'urgent'
+                                ? 'bg-rose-500 text-white animate-pulse'
+                                : 'bg-indigo-600 text-white'
                             }`}>
-                              {QUICK_TAGS.find(t => t.id === msg.tag)?.labelEn || msg.tag}
+                              {msg.broadcastPriority || 'ANNOUNCEMENT'}
                             </span>
                           </div>
-                        )}
 
-                        {/* Text Message */}
-                        {msg.content && (
-                          <p className="text-xs leading-relaxed font-medium whitespace-pre-wrap select-text">
-                            {msg.content}
+                          {msg.broadcastTitle && (
+                            <h4 className="text-sm font-black text-slate-900 dark:text-white">
+                              {msg.broadcastTitle}
+                            </h4>
+                          )}
+
+                          <p className="text-xs leading-relaxed font-medium whitespace-pre-wrap select-text text-slate-800 dark:text-slate-100">
+                            {msg.content.replace(/^\*\*\[BROADCAST.*?\]\*\*\n\n/, '')}
                           </p>
-                        )}
 
-                        {/* Media Attachment */}
-                        {msg.mediaUrl && (
-                          <div className="pt-1">
-                            <img
-                              src={msg.mediaUrl}
-                              alt="Attachment"
-                              onClick={() => setPreviewImage(msg.mediaUrl || null)}
-                              className="rounded-xl max-h-48 object-cover border border-white/20 hover:opacity-95 transition cursor-pointer shadow-sm"
-                            />
-                            <span className="text-[9px] opacity-75 block mt-0.5">
-                              {isAr ? 'اضغط لتكبير الصورة' : 'Click to enlarge'}
+                          {msg.mediaUrl && (
+                            <div className="pt-1">
+                              <img
+                                src={msg.mediaUrl}
+                                alt="Attachment"
+                                onClick={() => setPreviewImage(msg.mediaUrl || null)}
+                                className="rounded-xl max-h-56 object-cover border border-amber-400/40 hover:opacity-95 transition cursor-pointer shadow-md"
+                              />
+                            </div>
+                          )}
+
+                          <div className="flex items-center justify-between pt-1 border-t border-slate-700/40 text-[9px] text-slate-400 font-mono">
+                            <span>
+                              {isAr ? 'الجمهور المستهدف:' : 'Audience:'}{' '}
+                              {msg.broadcastAudience === 'all_employees' ? (isAr ? 'كافة الموظفين' : 'All Staff') :
+                               msg.broadcastAudience === 'all_clients' ? (isAr ? 'كافة العملاء' : 'All Clients') :
+                               (isAr ? 'جهات محددة' : 'Selected Contacts')}
                             </span>
+                            <span>{timeStr}</span>
                           </div>
-                        )}
-                      </div>
+                        </div>
+                      ) : (
+                        <div className={`p-3 rounded-2xl shadow-xs space-y-1.5 ${
+                          isMe
+                            ? 'bg-indigo-600 text-white rounded-tr-xs'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 rounded-tl-xs'
+                        }`}>
+                          {/* Status Tag Pill if present */}
+                          {msg.tag && (
+                            <div>
+                              <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider border ${
+                                msg.tag === 'urgent'
+                                  ? 'bg-rose-500/20 text-rose-100 border-rose-300'
+                                  : msg.tag === 'completed'
+                                  ? 'bg-emerald-500/20 text-emerald-100 border-emerald-300'
+                                  : msg.tag === 'en_route'
+                                  ? 'bg-sky-500/20 text-sky-100 border-sky-300'
+                                  : 'bg-indigo-500/20 text-indigo-100 border-indigo-300'
+                              }`}>
+                                {QUICK_TAGS.find(t => t.id === msg.tag)?.labelEn || msg.tag}
+                              </span>
+                            </div>
+                          )}
+
+                          {/* Text Message */}
+                          {msg.content && (
+                            <p className="text-xs leading-relaxed font-medium whitespace-pre-wrap select-text">
+                              {msg.content}
+                            </p>
+                          )}
+
+                          {/* Media Attachment */}
+                          {msg.mediaUrl && (
+                            <div className="pt-1">
+                              <img
+                                src={msg.mediaUrl}
+                                alt="Attachment"
+                                onClick={() => setPreviewImage(msg.mediaUrl || null)}
+                                className="rounded-xl max-h-48 object-cover border border-white/20 hover:opacity-95 transition cursor-pointer shadow-sm"
+                              />
+                              <span className="text-[9px] opacity-75 block mt-0.5">
+                                {isAr ? 'اضغط لتكبير الصورة' : 'Click to enlarge'}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
@@ -881,7 +1458,13 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
                 type="text"
                 value={inputText}
                 onChange={(e) => setInputText(e.target.value)}
-                placeholder={isAr ? 'اكتب رسالتك لزملائك هنا... (اضغط Enter للإرسال)' : 'Type your message to the team... (Press Enter to send)'}
+                placeholder={
+                  selectedGroup
+                    ? (isAr ? `اكتب رسالة إلى مجموعة (${selectedGroup.nameAr || selectedGroup.name})...` : `Message ${selectedGroup.name}...`)
+                    : selectedDmUser
+                    ? (isAr ? `رسالة خاصة إلى ${selectedDmUser.name}...` : `Direct message to ${selectedDmUser.name}...`)
+                    : (isAr ? 'اكتب رسالتك لزملائك هنا... (اضغط Enter للإرسال)' : 'Type your message to the team... (Press Enter to send)')
+                }
                 className="flex-1 px-4 py-2.5 text-xs sm:text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-indigo-500 shadow-inner"
               />
 
@@ -911,10 +1494,289 @@ export default function EmployeeChat({ currentUser, userProfiles, isFloating = f
             <button
               type="button"
               onClick={() => setPreviewImage(null)}
-              className="absolute top-4 right-4 p-2 rounded-full bg-black/70 text-white hover:bg-black transition"
+              className="absolute top-4 right-4 p-2 rounded-full bg-black/70 text-white hover:bg-black transition cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Broadcast Transmission Modal */}
+      <BroadcastModal
+        isOpen={isBroadcastModalOpen}
+        onClose={() => setIsBroadcastModalOpen(false)}
+        currentUser={currentUser}
+        userProfiles={userProfiles}
+        clients={clients}
+        onBroadcastSent={() => {
+          setActiveChannelId('broadcasts');
+          setSelectedGroup(null);
+          setSelectedDmUser(null);
+        }}
+      />
+
+      {/* CREATE NEW WHATSAPP GROUP MODAL */}
+      {isCreateGroupModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 animate-fade-in">
+          <div 
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col max-h-[90vh] animate-scale-up"
+            dir={isRtl ? 'rtl' : 'ltr'}
+          >
+            {/* Modal Header */}
+            <div className="p-4 sm:p-5 bg-gradient-to-r from-emerald-600 to-teal-700 text-white flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-white/20 text-white">
+                  <UsersRound className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black">
+                    {isAr ? 'إنشاء مجموعة واتساب للعمليات' : 'Create Team WhatsApp Group'}
+                  </h3>
+                  <p className="text-xs text-emerald-100">
+                    {isAr ? 'اجمع زملاء الفريق في محادثة جماعية واحدة للتنسيق المباشر' : 'Group team members for live operational messaging'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCreateGroupModalOpen(false)}
+                className="p-1.5 rounded-xl bg-black/20 hover:bg-black/40 text-white transition cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <form onSubmit={handleCreateGroup} className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
+              {/* Group Name & Icon */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-black uppercase text-slate-700 dark:text-slate-300">
+                  {isAr ? 'اسم المجموعة:' : 'Group Name:'}
+                </label>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={newGroupEmoji}
+                    onChange={(e) => setNewGroupEmoji(e.target.value)}
+                    className="p-2.5 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-lg outline-none cursor-pointer"
+                  >
+                    <option value="🚛">🚛</option>
+                    <option value="🚨">🚨</option>
+                    <option value="🛢️">🛢️</option>
+                    <option value="🔧">🔧</option>
+                    <option value="⚡">⚡</option>
+                    <option value="📋">📋</option>
+                    <option value="💬">💬</option>
+                    <option value="👥">👥</option>
+                  </select>
+                  <input
+                    type="text"
+                    required
+                    value={newGroupName}
+                    onChange={(e) => setNewGroupName(e.target.value)}
+                    placeholder={isAr ? 'مثال: فريق طوارئ العين، مسار الشفط 3...' : 'e.g. Al Ain Tanker Fleet 2'}
+                    className="flex-1 px-3.5 py-2.5 text-xs sm:text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500 font-bold"
+                  />
+                </div>
+              </div>
+
+              {/* Color Theme Selector */}
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                  {isAr ? 'لون شارة المجموعة:' : 'Group Badge Color:'}
+                </label>
+                <div className="flex items-center gap-2">
+                  {[
+                    { bg: 'bg-emerald-600', name: 'Emerald' },
+                    { bg: 'bg-indigo-600', name: 'Indigo' },
+                    { bg: 'bg-purple-600', name: 'Purple' },
+                    { bg: 'bg-rose-600', name: 'Rose' },
+                    { bg: 'bg-amber-600', name: 'Amber' },
+                    { bg: 'bg-cyan-600', name: 'Cyan' },
+                  ].map((c) => (
+                    <button
+                      key={c.bg}
+                      type="button"
+                      onClick={() => setNewGroupColor(c.bg)}
+                      className={`w-7 h-7 rounded-full ${c.bg} transition cursor-pointer border-2 ${
+                        newGroupColor === c.bg ? 'border-white ring-2 ring-emerald-500 scale-110' : 'border-transparent'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              {/* Members Selection Checklist */}
+              <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-black uppercase text-slate-700 dark:text-slate-300">
+                    {isAr ? 'إضافة أعضاء الفريق للمجموعة:' : 'Add Team Members:'}
+                  </label>
+                  <span className="text-[11px] font-mono font-bold text-emerald-600">
+                    {newGroupSelectedMembers.size} {isAr ? 'محدد' : 'selected'}
+                  </span>
+                </div>
+
+                {/* Member Search Bar */}
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={newGroupSearch}
+                    onChange={(e) => setNewGroupSearch(e.target.value)}
+                    placeholder={isAr ? 'بحث عن زميل...' : 'Search employee...'}
+                    className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl"
+                  />
+                </div>
+
+                <div className="max-h-48 overflow-y-auto space-y-1 border border-slate-200 dark:border-slate-800 rounded-xl p-2 bg-slate-50/50 dark:bg-slate-950/30">
+                  {allEmployees
+                    .filter(e => !newGroupSearch.trim() || e.name.toLowerCase().includes(newGroupSearch.toLowerCase()))
+                    .map((emp) => {
+                      const empKey = emp.id || emp.email;
+                      const isChecked = newGroupSelectedMembers.has(empKey);
+                      const isSelf = emp.id === currentUser.id || emp.email === currentUser.email;
+
+                      return (
+                        <label
+                          key={empKey}
+                          className="flex items-center justify-between p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition select-none"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <div className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0 ${emp.avatarColor || 'bg-slate-600'}`}>
+                              {emp.name.charAt(0)}
+                            </div>
+                            <div className="truncate">
+                              <span className="text-xs font-bold block truncate text-slate-900 dark:text-white">
+                                {emp.name} {isSelf && <span className="text-[9px] text-emerald-600">({isAr ? 'أنت' : 'You'})</span>}
+                              </span>
+                              <span className="text-[9px] text-slate-400 font-mono block uppercase">
+                                {emp.role}
+                              </span>
+                            </div>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={isChecked || isSelf}
+                            disabled={isSelf}
+                            onChange={() => {
+                              if (isSelf) return;
+                              setNewGroupSelectedMembers(prev => {
+                                const next = new Set(prev);
+                                if (next.has(empKey)) next.delete(empKey);
+                                else next.add(empKey);
+                                return next;
+                              });
+                            }}
+                            className="rounded text-emerald-600 focus:ring-emerald-500 w-4 h-4 cursor-pointer"
+                          />
+                        </label>
+                      );
+                    })}
+                </div>
+              </div>
+
+              {/* Submit Buttons */}
+              <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setIsCreateGroupModalOpen(false)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  {isAr ? 'إلغاء' : 'Cancel'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingGroup || !newGroupName.trim()}
+                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-black text-xs uppercase tracking-wider transition cursor-pointer shadow-md flex items-center gap-1.5"
+                >
+                  {isSavingGroup ? (
+                    <>
+                      <Clock className="w-3.5 h-3.5 animate-spin" />
+                      <span>{isAr ? 'جاري الإنشاء...' : 'Creating...'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>{isAr ? 'إنشاء المجموعة وبدء الدردشة' : 'Create & Start Chat'}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* GROUP INFO MODAL */}
+      {isGroupInfoModalOpen && selectedGroup && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 animate-fade-in">
+          <div 
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-md shadow-2xl overflow-hidden flex flex-col max-h-[85vh] animate-scale-up"
+            dir={isRtl ? 'rtl' : 'ltr'}
+          >
+            <div className="p-5 bg-gradient-to-r from-emerald-600 to-teal-700 text-white flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-3">
+                <div className={`w-10 h-10 rounded-2xl flex items-center justify-center text-xl shadow-md ${selectedGroup.avatarColor || 'bg-emerald-800'}`}>
+                  {selectedGroup.avatarEmoji || '👥'}
+                </div>
+                <div>
+                  <h3 className="text-base font-black">
+                    {isAr && selectedGroup.nameAr ? selectedGroup.nameAr : selectedGroup.name}
+                  </h3>
+                  <p className="text-xs text-emerald-100">
+                    {selectedGroup.memberNames?.length || 2} {isAr ? 'أعضاء مشاركون' : 'participants'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsGroupInfoModalOpen(false)}
+                className="p-1.5 rounded-xl bg-black/20 hover:bg-black/40 text-white transition cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 overflow-y-auto flex-1">
+              <div className="space-y-1">
+                <span className="text-[10px] font-mono text-slate-400 uppercase font-black">
+                  {isAr ? 'وصف المجموعة:' : 'Group Description:'}
+                </span>
+                <p className="text-xs text-slate-700 dark:text-slate-300 font-medium">
+                  {selectedGroup.description || (isAr ? 'مجموعة تواصل وتنسيق ميداني' : 'Operational communication group')}
+                </p>
+              </div>
+
+              <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <span className="text-xs font-black uppercase text-slate-700 dark:text-slate-300 block">
+                  {isAr ? 'قائمة الأعضاء المشاركين:' : 'Group Participants:'}
+                </span>
+
+                <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                  {selectedGroup.memberNames?.map((name, i) => (
+                    <div key={i} className="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60">
+                      <div className="flex items-center gap-2">
+                        <div className={`w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-black text-white ${MEMBER_COLORS[i % MEMBER_COLORS.length].replace('text-', 'bg-').split(' ')[0]}`}>
+                          {name.charAt(0)}
+                        </div>
+                        <span className="text-xs font-bold text-slate-900 dark:text-white">
+                          {name} {name === currentUser.name && <span className="text-[9px] text-emerald-500 font-mono">({isAr ? 'أنت' : 'You'})</span>}
+                        </span>
+                      </div>
+                      <span className="text-[9px] font-mono uppercase bg-slate-200 dark:bg-slate-700 px-1.5 py-0.5 rounded text-slate-600 dark:text-slate-300">
+                        Active
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="pt-2 text-[10px] text-slate-400 font-mono flex items-center justify-between">
+                <span>{isAr ? 'تم الإنشاء بواسطة:' : 'Created by:'} {selectedGroup.createdByName || 'Dispatch'}</span>
+                <span>{new Date(selectedGroup.createdAt).toLocaleDateString()}</span>
+              </div>
+            </div>
           </div>
         </div>
       )}

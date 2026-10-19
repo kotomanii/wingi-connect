@@ -38,6 +38,7 @@ import IncomeSplitManager from './components/IncomeSplitManager';
 import OwnerPaymentScheduleDesk from './components/OwnerPaymentScheduleDesk';
 import PublicCertificateDocumentView from './components/PublicCertificateDocumentView';
 import EmployeeChat from './components/EmployeeChat';
+import EmployeeAwaitingAccessView from './components/EmployeeAwaitingAccessView';
 import { syncQueuedData, getQueuedConsumables, getQueuedServiceLogs } from './utils/OfflineSync';
 
 const AVAILABLE_PROFILES: UserProfile[] = [
@@ -1421,10 +1422,6 @@ export default function App() {
       if (byRole) return byRole;
     }
 
-    // 4. Universal enterprise staff clearance
-    const byAll = profilesList.find(p => p.employeeId === 'all_employees' || p.employeeId === 'all_role' || p.id === 'all_employees');
-    if (byAll) return byAll;
-
     return null;
   }, [currentUser, employeeTabPermissions]);
 
@@ -1537,8 +1534,75 @@ export default function App() {
     if (!currentUser) return false;
     const userRole = (currentUser.role || '').toLowerCase();
     const userEmail = (currentUser.email || '').toLowerCase();
-    return userRole === 'owner' || userRole === 'admin' || userRole === 'it' || userEmail.includes('itzjustahmed@gmail.com') || userEmail.includes('itsjustahmed@gmail.com');
+    return userRole === 'owner' || userRole === 'admin' || userRole === 'it' || userRole === 'it_manager' || userEmail.includes('itzjustahmed@gmail.com') || userEmail.includes('itsjustahmed@gmail.com') || userEmail === 'it@wingico.com';
   }, [currentUser]);
+
+  // Mandatory Operations Hub Access Check:
+  // If access is not made by the Owner or IT Manager, regular employees have NO access to operational tabs.
+  const hasOwnerOrITGrant = useMemo(() => {
+    if (isPrivileged) return true; // Owner and IT Manager always have clearance
+    if (!currentUser) return false;
+
+    const currentEmail = (currentUser.email || '').toLowerCase().trim();
+    const currentId = (currentUser.id || '').trim();
+    const currentName = (currentUser.name || '').toLowerCase().trim();
+
+    // 1. Check in currentUserPermissionsProfile (from employee_tab_permissions)
+    if (currentUserPermissionsProfile && currentUserPermissionsProfile.permissions) {
+      const hasActiveUnlocked = Object.values(currentUserPermissionsProfile.permissions).some(
+        rule => rule.status === 'unlocked' && (!rule.expiresAt || new Date(rule.expiresAt).getTime() > Date.now())
+      );
+      if (hasActiveUnlocked) return true;
+    }
+
+    // 2. Check all loaded employeeTabPermissions records
+    const permProfiles = Object.values(employeeTabPermissions);
+    const matchedProfile = permProfiles.find(p => {
+      const pEmpId = (p.employeeId || p.id || '').trim();
+      const pEmail = (p.employeeEmail || '').toLowerCase().trim();
+      const pName = (p.employeeName || '').toLowerCase().trim();
+      return (
+        (pEmpId && pEmpId === currentId) ||
+        (pEmail && currentEmail && pEmail === currentEmail) ||
+        (pName && currentName && pName === currentName)
+      );
+    });
+    if (matchedProfile && matchedProfile.permissions) {
+      const hasActiveUnlocked = Object.values(matchedProfile.permissions).some(
+        rule => rule.status === 'unlocked' && (!rule.expiresAt || new Date(rule.expiresAt).getTime() > Date.now())
+      );
+      if (hasActiveUnlocked) return true;
+    }
+
+    // 3. Check active grants from tabAccessGrants collection
+    const activeGrant = tabAccessGrants.find(grant => {
+      if (grant.status !== 'active') return false;
+      const gEmpId = (grant.employeeId || '').trim();
+      const gEmail = (grant.employeeEmail || '').toLowerCase().trim();
+      const gName = (grant.employeeName || '').toLowerCase().trim();
+      const isMatch = (
+        (gEmpId && gEmpId === currentId) ||
+        (gEmail && currentEmail && gEmail === currentEmail) ||
+        (gName && currentName && gName === currentName)
+      );
+      if (!isMatch) return false;
+      if (grant.accessType === 'temporary' && grant.expiresAt) {
+        return new Date(grant.expiresAt).getTime() > Date.now();
+      }
+      return true;
+    });
+    if (activeGrant) return true;
+
+    // 4. Check direct tabPermissions attached to profile
+    if ((currentUser as any).tabPermissions && Object.keys((currentUser as any).tabPermissions).length > 0) {
+      const hasActiveUnlocked = Object.values((currentUser as any).tabPermissions).some(
+        (rule: any) => rule.status === 'unlocked' && (!rule.expiresAt || new Date(rule.expiresAt).getTime() > Date.now())
+      );
+      if (hasActiveUnlocked) return true;
+    }
+
+    return false;
+  }, [isPrivileged, currentUser, currentUserPermissionsProfile, employeeTabPermissions, tabAccessGrants]);
 
   const formatGrantRemaining = (grant: TabAccessGrant): string => {
     // For regular employees, never display duration numbers, countdowns or expiry dates
@@ -1561,76 +1625,61 @@ export default function App() {
     const userRole = (currentUser.role || '').toLowerCase();
     const userEmail = (currentUser.email || '').toLowerCase();
     const isOwner = userRole === 'owner' || userRole === 'admin' || userEmail.includes('itzjustahmed@gmail.com') || userEmail.includes('itsjustahmed@gmail.com');
+    const isIT = userRole === 'it' || userEmail === 'it@wingico.com';
 
-    // System management tabs can never be locked out
-    if (tab === 'it_desk' || tab === 'profile_settings') {
-      if (tab === 'it_desk') return isOwner || userRole === 'it';
+    // System management tabs: Owner & IT only
+    if (tab === 'it_desk') {
+      return isOwner || isIT;
+    }
+
+    // Owner payment schedule is strictly Owner-only
+    if (tab === 'owner_payment_schedule') {
+      return isOwner;
+    }
+
+    // Profile settings is always available so users can customize language, theme, or sign out
+    if (tab === 'profile_settings') {
       return true;
     }
 
-    // 1. Check granular IT Desk permissions matrix profile for this specific employee
+    // Owner has universal master access to operational & financial desks
+    if (isOwner) {
+      return true;
+    }
+
+    // IT Administrator clearance
+    if (isIT) {
+      return true;
+    }
+
+    // For any regular employee:
+    // If the employee has NOT been granted access by Owner or IT Manager, they get NO access!
+    if (!hasOwnerOrITGrant) {
+      return false;
+    }
+
+    // 1. Check granular Operations Hub Access permissions matrix profile for this specific employee
     if (currentUserPermissionsProfile && currentUserPermissionsProfile.permissions) {
       const rule = currentUserPermissionsProfile.permissions[tab];
       if (rule) {
         if (rule.status === 'locked') {
-          // Explicitly locked in the Tab Locking Matrix - strictly enforce lock
           return false;
         } else if (rule.status === 'unlocked') {
-          // Explicitly unlocked in the Tab Locking Matrix - permanent clearance until edited
+          if (rule.accessType === 'temporary' && rule.expiresAt) {
+            return new Date(rule.expiresAt).getTime() > Date.now();
+          }
           return true;
         }
       }
     }
 
-    // 2. Check if the IT Admin Desk has granted extra temporary or permanent access in tabAccessGrants
-    // (Only if not explicitly locked in the matrix for this employee)
-    const isExplicitlyLocked = currentUserPermissionsProfile?.permissions?.[tab]?.status === 'locked';
-    if (!isExplicitlyLocked && getActiveTabGrant(tab)) {
+    // 2. Check if the IT Admin Desk has granted access in tabAccessGrants
+    const activeGrant = getActiveTabGrant(tab);
+    if (activeGrant) {
       return true;
     }
 
-    // 3. Strictly Owner-only check for Owner Payment Schedule Desk
-    if (tab === 'owner_payment_schedule') {
-      return isOwner;
-    }
-
-    // 4. Check custom roles defined in localStorage
-    try {
-      const rawCustomRoles = localStorage.getItem('wingi_custom_roles');
-      if (rawCustomRoles) {
-        const customRoles: any[] = JSON.parse(rawCustomRoles);
-        const matchedRole = customRoles.find(r => r.name.toLowerCase() === userRole || r.id === userRole);
-        if (matchedRole && matchedRole.allowedTabs) {
-          return matchedRole.allowedTabs.includes(tab);
-        }
-      }
-    } catch (_) {}
-
-    // 5. IT Desk access (Owner or IT or Admin)
-    if (tab === 'it_desk') {
-      return isOwner || userRole === 'it';
-    }
-
-    // 6. Owner has universal master access to operational & financial desks
-    if (isOwner) {
-      return true;
-    }
-
-    // 7. Restricted financial tabs default to Owner, Manager, Accountant
-    if (tab === 'accounting' || tab === 'income_split' || tab === 'expenses') {
-      return ['owner', 'manager', 'accountant'].includes(userRole);
-    }
-
-    // 8. Sales suite default
-    if (tab === 'sales_desk') {
-      return ['owner', 'manager', 'sales', 'accountant'].includes(userRole);
-    }
-
-    // 9. Standard operations and client tabs
-    if (['whatsapp', 'photo_audit', 'trip', 'templates', 'route_schedule_ops', 'layout_studio', 'team_chat', 'messages', 'contracts', 'client_cards', 'schedules', 'archive', 'logistics', 'profile_settings'].includes(tab)) {
-      return true;
-    }
-
+    // For regular employees: If not explicitly granted, ACCESS IS STRICTLY DENIED!
     return false;
   };
 
@@ -2160,6 +2209,27 @@ export default function App() {
           setIsClientPortal(true);
           setIsHomePage(false);
         }}
+        onSelectGuestMode={() => {
+          localStorage.setItem('wingi_view_preference', 'client');
+          const guestDemoClient: Client = clients[0] || {
+            id: 'demo_guest_restaurant',
+            name: 'Al Fanar Restaurant & Cafe (Guest Demo)',
+            nameAr: 'مطعم ومقهى الفنار (عرض تجريبي للضيوف)',
+            phone: '+971 50 123 4567',
+            location: 'Al Ain Mall, Al Ain, UAE',
+            frequency: '14',
+            serviceType: 'GTC & MAINTENANCE',
+            duration: '12',
+            startDate: '2026-01-01',
+            endDate: '2026-12-31',
+            pricePerClean: 550,
+            status: 'active' as any,
+            trapCapacity: 350
+          };
+          setSelectedClient(guestDemoClient);
+          setIsClientPortal(true);
+          setIsHomePage(false);
+        }}
       />
     );
   }
@@ -2192,6 +2262,42 @@ export default function App() {
         }} 
         onNavigateHome={() => {
           setIsHomePage(true);
+        }}
+      />
+    );
+  }
+
+  // Mandatory Access Control: If an employee's access has NOT been configured / granted by Owner or IT Manager:
+  // The app is viewed empty with an informative screen to contact the IT Manager
+  if (!isPrivileged && !hasOwnerOrITGrant) {
+    return (
+      <EmployeeAwaitingAccessView
+        currentUser={currentUser}
+        onSignOut={() => {
+          localStorage.removeItem('wingi_authenticated');
+          localStorage.removeItem('wingi_current_user');
+          setIsAuthenticated(false);
+        }}
+        onRefreshPermissions={async () => {
+          try {
+            const permsSnap = await getDocs(collection(db, 'employee_tab_permissions'));
+            const permsMap: Record<string, EmployeeTabPermissionsProfile> = {};
+            permsSnap.forEach(d => {
+              permsMap[d.id] = { id: d.id, ...(d.data() as any) };
+            });
+            setEmployeeTabPermissions(permsMap);
+            localStorage.setItem('wingi_employee_tab_permissions', JSON.stringify(permsMap));
+
+            const grantsSnap = await getDocs(collection(db, 'tab_access_grants'));
+            const grantsList: TabAccessGrant[] = [];
+            grantsSnap.forEach(d => {
+              grantsList.push({ id: d.id, ...(d.data() as any) });
+            });
+            setTabAccessGrants(grantsList);
+            localStorage.setItem('wingi_tab_access_grants', JSON.stringify(grantsList));
+          } catch (err) {
+            console.warn('Refresh error:', err);
+          }
         }}
       />
     );
@@ -2515,16 +2621,6 @@ export default function App() {
                   </span>
                 )}
               </div>
-            </button>
-
-            {/* Employee Request a Service Button */}
-            <button
-              onClick={() => setIsServiceRequestModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 text-[10px] font-black uppercase tracking-wider rounded-xl shadow-xs transition cursor-pointer active:scale-95"
-              title={language === 'ar' ? 'تقديم طلب خدمة للعميل' : 'Submit Client Service Request'}
-            >
-              <Wrench className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{language === 'ar' ? 'طلب خدمة' : 'Request Service'}</span>
             </button>
 
             {/* Direct Settings Shortcut Button */}
@@ -3552,6 +3648,7 @@ export default function App() {
                 <ITManager 
                   profiles={allManagedProfiles} 
                   currentUserId={currentUser.id} 
+                  currentUser={currentUser}
                   isLoading={profilesLoading} 
                   onGrantChanged={() => {
                     try {
@@ -3647,6 +3744,7 @@ export default function App() {
                 <EmployeeChat 
                   currentUser={currentUser} 
                   userProfiles={userProfiles} 
+                  clients={clients}
                   isFloating={false} 
                 />
               </div>
@@ -3724,6 +3822,7 @@ export default function App() {
         <EmployeeChat
           currentUser={currentUser}
           userProfiles={userProfiles}
+          clients={clients}
           isFloating={true}
           onClose={() => setIsFloatingChatOpen(false)}
         />

@@ -43,6 +43,7 @@ import { runVapidPushHandshakeDiagnostic, testDeviceBackgroundPush, VapidHandsha
 interface ITManagerProps {
   profiles: UserProfile[];
   currentUserId: string;
+  currentUser?: UserProfile;
   isLoading: boolean;
   onGrantChanged?: () => void;
 }
@@ -60,7 +61,7 @@ const AVATAR_COLORS = [
 
 type ITActiveTab = 'tab_access_grants' | 'qr_scans' | 'client_activity' | 'directory' | 'pending' | 'presence' | 'broadcast' | 'custom_roles' | 'overview_list';
 
-export default function ITManager({ profiles, currentUserId, isLoading, onGrantChanged }: ITManagerProps) {
+export default function ITManager({ profiles, currentUserId, currentUser, isLoading, onGrantChanged }: ITManagerProps) {
   const { theme } = useLanguage();
   const [activeSubTab, setActiveSubTab] = useState<ITActiveTab>('tab_access_grants');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'approved' | 'declined'>('all');
@@ -590,7 +591,7 @@ export default function ITManager({ profiles, currentUserId, isLoading, onGrantC
               </div>
               <div className="flex flex-col gap-1">
                 {[
-                  { id: 'tab_access_grants', label: 'Operations Hub Extra Access', icon: Key, color: 'text-amber-500' },
+                  { id: 'tab_access_grants', label: 'Operations Hub Access', icon: Key, color: 'text-amber-500' },
                   { id: 'qr_scans', label: 'QR Scans Telemetry', icon: QrCode, color: 'text-indigo-600' },
                   { id: 'client_activity', label: 'Client Session & Audits', icon: Activity, color: 'text-emerald-500' },
                   { id: 'directory', label: 'Active Team Directory', icon: UserCheck, color: 'text-slate-600' },
@@ -631,7 +632,7 @@ export default function ITManager({ profiles, currentUserId, isLoading, onGrantC
       {/* Horizontal Sub-Navigation Tab Switcher for Quick Access */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
         {[
-          { id: 'tab_access_grants', label: 'Extra Tab Access', icon: Key, badge: 'NEW' },
+          { id: 'tab_access_grants', label: 'Operations Hub Access', icon: Key, badge: 'KEY' },
           { id: 'qr_scans', label: 'QR Scans', icon: QrCode },
           { id: 'client_activity', label: 'Client Activity', icon: Activity },
           { id: 'directory', label: 'Team Directory', icon: UserCheck },
@@ -822,12 +823,13 @@ export default function ITManager({ profiles, currentUserId, isLoading, onGrantC
         </div>
       )}
 
-      {/* VIEW SUB TAB: OPERATIONS HUB EXTRA TAB ACCESS GRANTS */}
+      {/* VIEW SUB TAB: OPERATIONS HUB ACCESS GRANTS */}
       {activeSubTab === 'tab_access_grants' && (
         <TabAccessGrantsManager
           profiles={profiles}
           currentUserId={currentUserId}
-          currentUserName="IT Admin Desk"
+          currentUserName={currentUser?.name || "IT Admin Desk"}
+          currentUser={currentUser}
           onGrantChanged={onGrantChanged}
         />
       )}

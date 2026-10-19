@@ -17,6 +17,7 @@ import {
   MapPin, 
   Phone, 
   X,
+  Radio,
   DollarSign, 
   FileText, 
   CheckCircle2, 
@@ -281,6 +282,45 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
   const [isRefreshingCloud, setIsRefreshingCloud] = useState<boolean>(false);
   const [syncStatusMsg, setSyncStatusMsg] = useState<string | null>(null);
   const [showServiceMenuModal, setShowServiceMenuModal] = useState<boolean>(false);
+
+  // Real-time Management Broadcasts for Clients
+  const [activeBroadcasts, setActiveBroadcasts] = useState<any[]>([]);
+  const [dismissedBroadcastIds, setDismissedBroadcastIds] = useState<Set<string>>(() => {
+    try {
+      const saved = localStorage.getItem('wingi_dismissed_broadcasts');
+      return saved ? new Set(JSON.parse(saved)) : new Set();
+    } catch (e) {
+      return new Set();
+    }
+  });
+
+  useEffect(() => {
+    if (!activeClient?.id) return;
+    try {
+      const unsub = onSnapshot(collection(db, 'broadcasts'), (snapshot) => {
+        const list: any[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as any;
+          if (data.audienceType === 'all_employees') return;
+          if (data.audienceType === 'selected_contacts') {
+            const ids = data.recipientIds || [];
+            const names = data.recipientNames || [];
+            const isTargeted = 
+              ids.includes(activeClient.id) || 
+              ids.includes(activeClient.email) || 
+              names.includes(activeClient.name);
+            if (!isTargeted) return;
+          }
+          list.push({ id: docSnap.id, ...data });
+        });
+        list.sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+        setActiveBroadcasts(list);
+      });
+      return () => unsub();
+    } catch (e) {
+      console.warn('Broadcasts client listener error:', e);
+    }
+  }, [activeClient?.id]);
 
   const [realtimePortalLogs, setRealtimePortalLogs] = useState<ServiceLog[] | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -3545,6 +3585,65 @@ const contractChunkCache = new Map<string, string>();
                 variant="expanded"
               />
             </div>
+
+            {/* Live Management Broadcast Announcement Banner for Clients */}
+            {activeBroadcasts
+              .filter(b => !dismissedBroadcastIds.has(b.id))
+              .slice(0, 2)
+              .map(b => (
+                <div
+                  key={b.id}
+                  className={`my-3 p-4 rounded-2xl border-2 shadow-lg transition-all animate-fade-in flex items-start justify-between gap-3 ${
+                    b.priority === 'urgent'
+                      ? 'bg-gradient-to-r from-rose-950/90 via-slate-900 to-rose-950/90 border-rose-500/70 text-white'
+                      : 'bg-gradient-to-r from-indigo-950/90 via-slate-900 to-indigo-950/90 border-indigo-500/70 text-white'
+                  }`}
+                >
+                  <div className="flex items-start gap-3">
+                    <div className={`p-2.5 rounded-xl shrink-0 ${
+                      b.priority === 'urgent' ? 'bg-rose-600 text-white animate-pulse' : 'bg-indigo-600 text-white'
+                    }`}>
+                      <Radio className="w-5 h-5" />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full ${
+                          b.priority === 'urgent' ? 'bg-rose-500 text-white' : 'bg-indigo-500 text-white'
+                        }`}>
+                          {b.priority === 'urgent' ? (language === 'ar' ? '🚨 تنبيه عاجل' : '🚨 URGENT NOTICE') : (language === 'ar' ? '📢 إعلان رسمي' : '📢 OFFICIAL ANNOUNCEMENT')}
+                        </span>
+                        <span className="text-[10px] text-slate-400 font-mono">
+                          {new Date(b.timestamp).toLocaleDateString(language === 'ar' ? 'ar-AE' : 'en-US')}
+                        </span>
+                      </div>
+                      <h4 className="text-sm font-black text-white">{b.title}</h4>
+                      <p className="text-xs text-slate-300 leading-relaxed font-medium whitespace-pre-wrap">{b.message}</p>
+                      {b.mediaUrl && (
+                        <div className="pt-1.5">
+                          <img src={b.mediaUrl} alt="Notice" className="max-h-36 rounded-xl border border-white/20 object-cover" />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDismissedBroadcastIds(prev => {
+                        const next = new Set(prev);
+                        next.add(b.id);
+                        try {
+                          localStorage.setItem('wingi_dismissed_broadcasts', JSON.stringify(Array.from(next)));
+                        } catch (e) {}
+                        return next;
+                      });
+                    }}
+                    className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer shrink-0"
+                    title={language === 'ar' ? 'إخفاء الإعلان' : 'Dismiss'}
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
 
             {/* Top-Left Three Dots Navigation Menu Dashboard */}
             <div ref={portalTabsBarRef} className="flex flex-wrap items-center justify-between gap-3 bg-slate-100/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-2.5 no-print my-4 shadow-sm scroll-mt-6">

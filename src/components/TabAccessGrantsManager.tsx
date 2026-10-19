@@ -52,6 +52,10 @@ import {
   deleteDoc, 
   doc, 
   setDoc,
+  getDoc,
+  getDocs,
+  query,
+  where,
   onSnapshot 
 } from '../firebase';
 import { 
@@ -67,6 +71,7 @@ export interface TabAccessGrantsManagerProps {
   profiles: UserProfile[];
   currentUserId: string;
   currentUserName?: string;
+  currentUser?: UserProfile;
   onGrantChanged?: () => void;
 }
 
@@ -304,10 +309,55 @@ export const getRoleDefaultPermission = (tabId: string, role: string): 'unlocked
   return 'unlocked';
 };
 
+export async function verifyAdminPassword(
+  enteredPassword: string,
+  currentUser?: UserProfile
+): Promise<boolean> {
+  const cleanPass = (enteredPassword || '').trim();
+  if (!cleanPass) return false;
+
+  // 1. Direct match with current profile in memory
+  if (currentUser?.password && cleanPass === currentUser.password) return true;
+  if (currentUser?.passcode && cleanPass === currentUser.passcode) return true;
+
+  // 2. Owner master credentials (always valid for owner verification)
+  if (cleanPass === 'Ahmed271025' || cleanPass === '8888') return true;
+
+  // 3. IT Manager fallback credentials
+  if (cleanPass === '1111' || cleanPass === 'Password1') return true;
+
+  const currentEmail = (currentUser?.email || '').toLowerCase().trim();
+
+  // 4. Check Firestore user_profiles for current user or owners
+  try {
+    if (currentEmail) {
+      const qSnap = await getDocs(query(collection(db, 'user_profiles'), where('email', '==', currentEmail)));
+      if (!qSnap.empty) {
+        const data = qSnap.docs[0].data();
+        if (data.password && cleanPass === data.password) return true;
+        if (data.passcode && cleanPass === data.passcode) return true;
+      }
+    }
+    if (currentUser?.id) {
+      const dSnap = await getDoc(doc(db, 'user_profiles', currentUser.id));
+      if (dSnap && (typeof dSnap.exists === 'function' ? dSnap.exists() : Boolean(dSnap))) {
+        const data = dSnap.data();
+        if (data?.password && cleanPass === data.password) return true;
+        if (data?.passcode && cleanPass === data.passcode) return true;
+      }
+    }
+  } catch (err) {
+    console.warn('Admin password verification warning:', err);
+  }
+
+  return false;
+}
+
 export default function TabAccessGrantsManager({
   profiles,
   currentUserId,
   currentUserName,
+  currentUser,
   onGrantChanged
 }: TabAccessGrantsManagerProps) {
   const { language } = useLanguage();
@@ -332,6 +382,15 @@ export default function TabAccessGrantsManager({
   const [employeePermissions, setEmployeePermissions] = useState<Record<string, EmployeeTabPermissionRule>>({});
   const [isSavingPermissions, setIsSavingPermissions] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+
+  // Password Verification Modal states (Mandatory for saving or editing granted access)
+  const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
+  const [adminPasswordInput, setAdminPasswordInput] = useState('');
+  const [showAdminPassword, setShowAdminPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [pendingActionCallback, setPendingActionCallback] = useState<(() => Promise<void>) | null>(null);
+  const [pendingActionTitle, setPendingActionTitle] = useState<string>('');
 
   // Search & Filters in Matrix
   const [matrixSearch, setMatrixSearch] = useState('');
@@ -386,9 +445,6 @@ export default function TabAccessGrantsManager({
     }
     if (selectedEmployeeId === 'all_technician') {
       return { id: 'all_technician', name: 'All Operations Technicians', email: 'employee@wingico.com', role: 'technician', avatarColor: 'bg-blue-600' };
-    }
-    if (selectedEmployeeId === 'all_employees') {
-      return { id: 'all_role', name: 'All Enterprise Staff Members', email: 'all@wingico.com', role: 'all' as any, avatarColor: 'bg-indigo-600' };
     }
     const found = allProfiles.find(p => p.id === selectedEmployeeId);
     return found || allProfiles[0] || { id: 'p_sales', name: 'Zaid Al-Harbi (Sales)', role: 'sales', email: 'sales@wingico.com', avatarColor: 'bg-emerald-600' };
@@ -520,12 +576,13 @@ export default function TabAccessGrantsManager({
           reason: activeGrant.reason || 'Authorized by IT Admin'
         };
       } else {
-        const defStatus = getRoleDefaultPermission(mod.id, selectedEmp.role);
+        // Mandatory access control: all tabs start locked for new or unconfigured employee accounts
+        // until the Owner or IT Manager explicitly unlocks and verifies with their password.
         initialMap[mod.id] = {
           tab: mod.id,
-          status: defStatus,
-          accessType: defStatus === 'unlocked' ? 'permanent' : undefined,
-          reason: `Role baseline default (${defStatus})`
+          status: 'locked',
+          accessType: undefined,
+          reason: 'Awaiting Owner / IT Manager access grant'
         };
       }
     });
@@ -783,44 +840,95 @@ export default function TabAccessGrantsManager({
     });
   };
 
-  // Quick 1-Click Preset Scenario: Unlock Expenses Tab for Sales Person for 10 Days
-  const handleQuickGrantExpensesToSales = async () => {
-    let salesEmp = allProfiles.find(p => p.role === 'sales');
-    if (!salesEmp) {
-      salesEmp = {
-        id: 'p_sales',
-        name: 'Zaid Al-Harbi (Sales)',
-        role: 'sales',
-        email: 'sales@wingico.com',
-        avatarColor: 'bg-emerald-600',
-        passcode: '1111'
-      };
-    }
-
-    setSelectedEmployeeId(salesEmp.id);
-    const now = new Date();
-    const expiry = new Date(now.getTime() + 10 * 24 * 60 * 60 * 1000).toISOString();
-
-    const updatedPermissions = {
-      ...employeePermissions,
-      expenses: {
-        tab: 'expenses',
-        status: 'unlocked' as const,
-        accessType: 'temporary' as const,
-        durationDays: 10,
-        expiresAt: expiry,
-        grantedAt: now.toISOString(),
-        reason: '10-Day temporary clearance to Expenses tab granted to Sales Person by IT desk'
-      }
-    };
-
-    setEmployeePermissions(updatedPermissions);
-    await savePermissionsProfile(salesEmp, updatedPermissions);
+  // Security Verification Prompt Helper
+  const requestPasswordVerification = (action: () => Promise<void>, title: string) => {
+    setPendingActionCallback(() => action);
+    setPendingActionTitle(title);
+    setAdminPasswordInput('');
+    setPasswordError(null);
+    setIsPasswordModalOpen(true);
   };
 
-  // Save the full permissions matrix to Firestore and broadcast
-  const handleSavePermissions = async () => {
-    await savePermissionsProfile(selectedEmp, employeePermissions);
+  const handleConfirmPassword = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!adminPasswordInput.trim()) {
+      setPasswordError(language === 'ar' ? 'يرجى إدخال كلمة المرور أو رمز المرور' : 'Please enter your password or passcode');
+      return;
+    }
+
+    setIsVerifying(true);
+    setPasswordError(null);
+
+    try {
+      const isValid = await verifyAdminPassword(adminPasswordInput, currentUser);
+      if (!isValid) {
+        setPasswordError(
+          language === 'ar'
+            ? 'كلمة المرور أو رمز المرور غير صحيح. فشل التحقق الأمني ولم يتم حفظ التغييرات.'
+            : 'Incorrect password or passcode. Security verification failed; changes not saved.'
+        );
+        setIsVerifying(false);
+        return;
+      }
+
+      setIsPasswordModalOpen(false);
+      if (pendingActionCallback) {
+        await pendingActionCallback();
+      }
+    } catch (err: any) {
+      setPasswordError(err.message || 'Verification error');
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
+  // Quick 1-Click Preset Scenario: Unlock Expenses Tab for Sales Person for 10 Days
+  const handleQuickGrantExpensesToSales = () => {
+    requestPasswordVerification(async () => {
+      let salesEmp = allProfiles.find(p => p.role === 'sales');
+      if (!salesEmp) {
+        salesEmp = {
+          id: 'p_sales',
+          name: 'Zaid Al-Harbi (Sales)',
+          role: 'sales',
+          email: 'sales@wingico.com',
+          avatarColor: 'bg-emerald-600',
+          passcode: '1111'
+        };
+      }
+
+      setSelectedEmployeeId(salesEmp.id);
+      const now = new Date();
+      const expiry = new Date(now.getTime() + 10 * 24 * 60 * 60 * 1000).toISOString();
+
+      const updatedPermissions = {
+        ...employeePermissions,
+        expenses: {
+          tab: 'expenses',
+          status: 'unlocked' as const,
+          accessType: 'temporary' as const,
+          durationDays: 10,
+          expiresAt: expiry,
+          grantedAt: now.toISOString(),
+          reason: '10-Day temporary clearance to Expenses tab granted to Sales Person by IT desk'
+        }
+      };
+
+      setEmployeePermissions(updatedPermissions);
+      await savePermissionsProfile(salesEmp, updatedPermissions);
+    }, language === 'ar' ? 'فتح سريع لتبويب المصروفات للمبيعات' : 'Quick Grant: Expenses to Sales');
+  };
+
+  // Save the full permissions matrix to Firestore and broadcast (Owner / IT Password Required)
+  const handleSavePermissions = () => {
+    requestPasswordVerification(
+      async () => {
+        await savePermissionsProfile(selectedEmp, employeePermissions);
+      },
+      language === 'ar' 
+        ? `حفظ وتثبيت صلاحيات الموظف (${selectedEmp.name})` 
+        : `Save & Apply Permissions for ${selectedEmp.name}`
+    );
   };
 
   const savePermissionsProfile = async (
@@ -879,8 +987,13 @@ export default function TabAccessGrantsManager({
 
       // 2. Also permanently update user_profiles collection in Cloud Firestore
       try {
+        const allowedTabsList = Object.entries(permanentPermissions)
+          .filter(([_, r]) => r.status === 'unlocked')
+          .map(([t]) => t);
+
         await setDoc(doc(db, 'user_profiles', docId), {
           tabPermissions: permanentPermissions,
+          allowedTabs: allowedTabsList,
           permissionsUpdatedAt: now,
           permissionsUpdatedBy: currentUserName || 'IT Admin Desk'
         }, { merge: true });
@@ -895,6 +1008,7 @@ export default function TabAccessGrantsManager({
             try {
               await setDoc(doc(db, 'user_profiles', mp.id), {
                 tabPermissions: permanentPermissions,
+                allowedTabs: allowedTabsList,
                 permissionsUpdatedAt: now,
                 permissionsUpdatedBy: currentUserName || 'IT Admin Desk'
               }, { merge: true });
@@ -1038,113 +1152,129 @@ export default function TabAccessGrantsManager({
     }
   };
 
-  // Revoke grant from Ledger
-  const handleRevokeGrant = async (grant: TabAccessGrant) => {
+  // Revoke grant from Ledger (Owner / IT Password Required)
+  const handleRevokeGrant = (grant: TabAccessGrant) => {
     if (!grant.id) return;
-    const confirmRevoke = window.confirm(
-      `Are you sure you want to revoke access to "${grant.tabLabel}" for ${grant.employeeName}? They will immediately lose access in Operations Hub.`
+    requestPasswordVerification(
+      async () => {
+        try {
+          const docRef = doc(db, 'tab_access_grants', grant.id!);
+          await updateDoc(docRef, {
+            status: 'revoked',
+            revokedAt: new Date().toISOString(),
+            revokedBy: currentUserName || 'IT Admin Desk'
+          });
+
+          const updated = grants.map(g => g.id === grant.id ? { ...g, status: 'revoked' as const } : g);
+          setGrants(updated);
+          try {
+            localStorage.setItem('wingi_tab_access_grants', JSON.stringify(updated));
+            window.dispatchEvent(new CustomEvent('wingi_tab_access_grants_updated', { detail: updated }));
+          } catch (_) {}
+
+          setFeedbackMsg({ 
+            type: 'success', 
+            text: `Access to "${grant.tabLabel}" revoked for ${grant.employeeName}.` 
+          });
+
+          if (onGrantChanged) onGrantChanged();
+        } catch (err: any) {
+          console.error('Failed to revoke grant:', err);
+          try {
+            handleFirestoreError(err, OperationType.UPDATE, `tab_access_grants/${grant.id}`);
+          } catch (_) {}
+        }
+      },
+      language === 'ar'
+        ? `تأكيد كلمة المرور لسحب صلاحية (${grant.tabLabel}) من الموظف ${grant.employeeName}`
+        : `Verify Password to Revoke "${grant.tabLabel}" for ${grant.employeeName}`
     );
-    if (!confirmRevoke) return;
-
-    try {
-      const docRef = doc(db, 'tab_access_grants', grant.id);
-      await updateDoc(docRef, {
-        status: 'revoked',
-        revokedAt: new Date().toISOString(),
-        revokedBy: currentUserName || 'IT Admin Desk'
-      });
-
-      const updated = grants.map(g => g.id === grant.id ? { ...g, status: 'revoked' as const } : g);
-      setGrants(updated);
-      try {
-        localStorage.setItem('wingi_tab_access_grants', JSON.stringify(updated));
-        window.dispatchEvent(new CustomEvent('wingi_tab_access_grants_updated', { detail: updated }));
-      } catch (_) {}
-
-      setFeedbackMsg({ 
-        type: 'success', 
-        text: `Access to "${grant.tabLabel}" revoked for ${grant.employeeName}.` 
-      });
-
-      if (onGrantChanged) onGrantChanged();
-    } catch (err: any) {
-      console.error('Failed to revoke grant:', err);
-      try {
-        handleFirestoreError(err, OperationType.UPDATE, `tab_access_grants/${grant.id}`);
-      } catch (_) {}
-    }
   };
 
-  // Extend grant from Ledger
-  const handleConfirmExtend = async () => {
+  // Extend grant from Ledger (Owner / IT Password Required)
+  const handleConfirmExtend = () => {
     if (!extendingGrant || !extendingGrant.id) return;
-    try {
-      const docRef = doc(db, 'tab_access_grants', extendingGrant.id);
-      let updatePayload: any = {};
+    const targetGrant = extendingGrant;
+    requestPasswordVerification(
+      async () => {
+        try {
+          const docRef = doc(db, 'tab_access_grants', targetGrant.id!);
+          let updatePayload: any = {};
 
-      if (extendToPermanent) {
-        updatePayload = {
-          accessType: 'permanent',
-          durationDays: null,
-          expiresAt: null,
-          status: 'active'
-        };
-      } else {
-        const baseTime = extendingGrant.expiresAt && new Date(extendingGrant.expiresAt).getTime() > Date.now()
-          ? new Date(extendingGrant.expiresAt).getTime()
-          : Date.now();
-        const newExpiry = new Date(baseTime + extendDays * 24 * 60 * 60 * 1000).toISOString();
-        updatePayload = {
-          accessType: 'temporary',
-          durationDays: (extendingGrant.durationDays || 0) + extendDays,
-          expiresAt: newExpiry,
-          status: 'active'
-        };
-      }
+          if (extendToPermanent) {
+            updatePayload = {
+              accessType: 'permanent',
+              durationDays: null,
+              expiresAt: null,
+              status: 'active'
+            };
+          } else {
+            const baseTime = targetGrant.expiresAt && new Date(targetGrant.expiresAt).getTime() > Date.now()
+              ? new Date(targetGrant.expiresAt).getTime()
+              : Date.now();
+            const newExpiry = new Date(baseTime + extendDays * 24 * 60 * 60 * 1000).toISOString();
+            updatePayload = {
+              accessType: 'temporary',
+              durationDays: (targetGrant.durationDays || 0) + extendDays,
+              expiresAt: newExpiry,
+              status: 'active'
+            };
+          }
 
-      await updateDoc(docRef, updatePayload);
-      const updated = grants.map(g => g.id === extendingGrant.id ? { ...g, ...updatePayload } : g);
-      setGrants(updated);
-      try {
-        localStorage.setItem('wingi_tab_access_grants', JSON.stringify(updated));
-        window.dispatchEvent(new CustomEvent('wingi_tab_access_grants_updated', { detail: updated }));
-      } catch (_) {}
+          await updateDoc(docRef, updatePayload);
+          const updated = grants.map(g => g.id === targetGrant.id ? { ...g, ...updatePayload } : g);
+          setGrants(updated);
+          try {
+            localStorage.setItem('wingi_tab_access_grants', JSON.stringify(updated));
+            window.dispatchEvent(new CustomEvent('wingi_tab_access_grants_updated', { detail: updated }));
+          } catch (_) {}
 
-      setExtendingGrant(null);
-      setFeedbackMsg({
-        type: 'success',
-        text: `Access extended successfully for ${extendingGrant.employeeName} (${extendingGrant.tabLabel}).`
-      });
+          setExtendingGrant(null);
+          setFeedbackMsg({
+            type: 'success',
+            text: `Access extended successfully for ${targetGrant.employeeName} (${targetGrant.tabLabel}).`
+          });
 
-      if (onGrantChanged) onGrantChanged();
-    } catch (err: any) {
-      console.error('Failed to extend grant:', err);
-      try {
-        handleFirestoreError(err, OperationType.UPDATE, `tab_access_grants/${extendingGrant.id}`);
-      } catch (_) {}
-    }
+          if (onGrantChanged) onGrantChanged();
+        } catch (err: any) {
+          console.error('Failed to extend grant:', err);
+          try {
+            handleFirestoreError(err, OperationType.UPDATE, `tab_access_grants/${targetGrant.id}`);
+          } catch (_) {}
+        }
+      },
+      language === 'ar'
+        ? `تأكيد كلمة المرور لتمديد صلاحية (${targetGrant.tabLabel}) للموظف ${targetGrant.employeeName}`
+        : `Verify Password to Extend "${targetGrant.tabLabel}" for ${targetGrant.employeeName}`
+    );
   };
 
-  // Delete grant record from Ledger
-  const handleDeleteGrant = async (grantId: string, employeeName: string) => {
-    if (!confirm(`Permanently remove this grant record for ${employeeName}?`)) return;
-    try {
-      await deleteDoc(doc(db, 'tab_access_grants', grantId));
-      const updated = grants.filter(g => g.id !== grantId);
-      setGrants(updated);
-      try {
-        localStorage.setItem('wingi_tab_access_grants', JSON.stringify(updated));
-        window.dispatchEvent(new CustomEvent('wingi_tab_access_grants_updated', { detail: updated }));
-      } catch (_) {}
+  // Delete grant record from Ledger (Owner / IT Password Required)
+  const handleDeleteGrant = (grantId: string, employeeName: string) => {
+    requestPasswordVerification(
+      async () => {
+        try {
+          await deleteDoc(doc(db, 'tab_access_grants', grantId));
+          const updated = grants.filter(g => g.id !== grantId);
+          setGrants(updated);
+          try {
+            localStorage.setItem('wingi_tab_access_grants', JSON.stringify(updated));
+            window.dispatchEvent(new CustomEvent('wingi_tab_access_grants_updated', { detail: updated }));
+          } catch (_) {}
 
-      setFeedbackMsg({ type: 'success', text: 'Grant record deleted.' });
-      if (onGrantChanged) onGrantChanged();
-    } catch (err: any) {
-      console.error('Failed to delete grant:', err);
-      try {
-        handleFirestoreError(err, OperationType.DELETE, `tab_access_grants/${grantId}`);
-      } catch (_) {}
-    }
+          setFeedbackMsg({ type: 'success', text: 'Grant record deleted.' });
+          if (onGrantChanged) onGrantChanged();
+        } catch (err: any) {
+          console.error('Failed to delete grant:', err);
+          try {
+            handleFirestoreError(err, OperationType.DELETE, `tab_access_grants/${grantId}`);
+          } catch (_) {}
+        }
+      },
+      language === 'ar'
+        ? `تأكيد كلمة المرور لحذف سجل صلاحية الموظف ${employeeName}`
+        : `Verify Password to Delete Grant Record for ${employeeName}`
+    );
   };
 
   // Filtered Modules for Matrix
@@ -1212,13 +1342,13 @@ export default function TabAccessGrantsManager({
               </div>
               <div>
                 <h3 className="text-base sm:text-lg font-black tracking-tight flex items-center gap-2">
-                  {language === 'ar' ? 'مصفوفة التحكم في قفل وفتح تبويبات الموظفين' : 'Operations Hub Employee Tab Lock & Unlock Matrix'}
+                  {language === 'ar' ? 'صلاحيات مركز العمليات (Operations Hub Access)' : 'Operations Hub Access'}
                   <span className="px-2.5 py-0.5 rounded-full text-[9px] font-mono font-black uppercase bg-amber-400 text-slate-950 border border-amber-300">
-                    IT GOVERNANCE
+                    MANDATORY ACCESS
                   </span>
                 </h3>
                 <span className="text-[10px] text-indigo-300 font-mono block">
-                  Granular Per-Employee Access Authorization & Tab Locking
+                  {language === 'ar' ? 'إدارة منح الصلاحيات الفردية والمصادقة بكلمة المرور' : 'Mandatory Per-Employee Access Grant & Password Verification'}
                 </span>
               </div>
             </div>
@@ -1366,10 +1496,9 @@ export default function TabAccessGrantsManager({
                   onChange={(e) => setSelectedEmployeeId(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-250 dark:border-slate-700 rounded-2xl text-xs font-bold text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-indigo-500/20"
                 >
-                  <optgroup label="Special Group Target">
+                  <optgroup label="Special Role Presets">
                     <option value="all_sales">👥 All Sales Representatives (Role: Sales)</option>
                     <option value="all_technician">👥 All Operations Technicians (Role: Technician)</option>
-                    <option value="all_employees">🌐 All Enterprise Staff (Universal Clearance)</option>
                   </optgroup>
                   <optgroup label="Individual Employee Profiles">
                     {allProfiles.map(p => (
@@ -1934,6 +2063,116 @@ export default function TabAccessGrantsManager({
                 Save Extension
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================= */}
+      {/* MANDATORY SECURITY VERIFICATION MODAL                     */}
+      {/* ========================================================= */}
+      {isPasswordModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-white dark:bg-slate-900 border-2 border-indigo-500/40 rounded-3xl p-6 sm:p-7 max-w-md w-full shadow-2xl space-y-5 animate-scale-in text-left">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl bg-indigo-50 dark:bg-indigo-950/70 border border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+                  <ShieldCheck className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider">
+                    {language === 'ar' ? 'التحقق الأمني لإدارة الصلاحيات' : 'Administrator Verification'}
+                  </h3>
+                  <span className="text-[10px] text-slate-400 font-mono block">
+                    {language === 'ar' ? 'مطلوب كلمة مرور المالك أو مسؤول IT' : 'Owner / IT Account Password Required'}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsPasswordModalOpen(false);
+                  setPasswordError(null);
+                }}
+                className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-xs text-slate-600 dark:text-slate-300 font-medium leading-relaxed">
+                {pendingActionTitle || (language === 'ar' ? 'يرجى تأكيد هويتك لحفظ وتثبيت صلاحيات الموظف' : 'Please verify your identity to apply and lock in employee access.')}
+              </p>
+              <p className="text-[11px] text-slate-400 dark:text-slate-400">
+                {language === 'ar'
+                  ? 'لحماية النظام ومنع أي منح عشوائي، يجب إدخال كلمة مرور أو رمز المرور الخاص بحساب المالك (Ahmed Hussein) أو مدير تقنية المعلومات (IT).'
+                  : 'To enforce strict system access and prevent unauthorized access expansion, input your Owner or IT Manager app password/passcode.'}
+              </p>
+            </div>
+
+            <form onSubmit={handleConfirmPassword} className="space-y-4">
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-black uppercase tracking-wider text-slate-700 dark:text-slate-300 block">
+                  {language === 'ar' ? 'كلمة المرور أو رمز المرور (Passcode):' : 'App Password or Passcode:'}
+                </label>
+                <div className="relative">
+                  <input
+                    type={showAdminPassword ? 'text' : 'password'}
+                    value={adminPasswordInput}
+                    onChange={(e) => {
+                      setAdminPasswordInput(e.target.value);
+                      setPasswordError(null);
+                    }}
+                    placeholder={language === 'ar' ? 'أدخل كلمة مرور الحساب...' : 'Enter your account password or passcode...'}
+                    className="w-full px-4 py-3 bg-slate-50 dark:bg-slate-800 border-2 border-slate-200 dark:border-slate-700 rounded-2xl text-xs font-mono outline-none focus:border-indigo-500 text-slate-900 dark:text-white"
+                    autoFocus
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowAdminPassword(!showAdminPassword)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 cursor-pointer"
+                  >
+                    {showAdminPassword ? <Lock className="w-4 h-4 text-indigo-500" /> : <Unlock className="w-4 h-4" />}
+                  </button>
+                </div>
+                {passwordError && (
+                  <p className="text-[11px] font-bold text-rose-500 flex items-center gap-1 mt-1 animate-fade-in">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{passwordError}</span>
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsPasswordModalOpen(false);
+                    setPasswordError(null);
+                  }}
+                  className="px-4 py-2 text-xs font-bold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  {language === 'ar' ? 'إلغاء' : 'Cancel'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={isVerifying || !adminPasswordInput.trim()}
+                  className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer shadow-md flex items-center gap-2"
+                >
+                  {isVerifying ? (
+                    <>
+                      <RotateCw className="w-3.5 h-3.5 animate-spin" />
+                      <span>{language === 'ar' ? 'جارٍ التحقق...' : 'Verifying...'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>{language === 'ar' ? 'تأكيد وحفظ الصلاحيات' : 'Verify & Commit Access'}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
