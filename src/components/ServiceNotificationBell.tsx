@@ -186,7 +186,7 @@ export default function ServiceNotificationBell({
       subtitleAr: b.messageAr || b.message || 'إعلان تشغيلي',
       timestamp: b.timestamp || 'Active',
       priority: 'normal' as const,
-      targetTab: 'it_manager'
+      targetTab: 'messages'
     })),
     ...overdueBills.map(b => ({
       id: `bill_${b.id}`,

@@ -223,13 +223,26 @@ Extracted Generic Terms:
     category?: string;
     audience?: string; // 'all' | 'employees' | 'clients' | 'client' | 'role' | 'user'
     targetUserId?: string;
+    targetUserIds?: string[];
     excludeUserId?: string;
     clientId?: string;
     role?: string;
     url?: string;
     tag?: string;
   }) {
-    const { title, body, category = 'general', audience = 'all', targetUserId, excludeUserId, clientId, role, url = '/', tag } = options;
+    const {
+      title,
+      body,
+      category = 'general',
+      audience = 'all',
+      targetUserId,
+      targetUserIds,
+      excludeUserId,
+      clientId,
+      role,
+      url = '/',
+      tag
+    } = options;
     
     try {
       const dbClient = getClientDb();
@@ -252,7 +265,6 @@ Extracted Generic Terms:
         }
 
         // Validate cryptographic keys (p256dh and auth) required by RFC 8291 Web Push encryption
-        // Web Push standard requires p256dh key to be an uncompressed P-256 EC public key (65 bytes = 87-88 base64 chars)
         const keys = subscription.keys;
         if (!keys || !keys.p256dh || !keys.auth) {
           console.warn(`[Web Push] Subscription ${docSnap.id} missing keys. Cleaning up...`);
@@ -266,7 +278,7 @@ Extracted Generic Terms:
         try {
           const p256dhBuffer = Buffer.from(keys.p256dh, 'base64');
           if (p256dhBuffer.length !== 65) {
-            console.warn(`[Web Push] Subscription ${docSnap.id} has invalid p256dh key length (${p256dhBuffer.length} bytes, expected 65). Pruning corrupted subscription from database...`);
+            console.warn(`[Web Push] Subscription ${docSnap.id} has invalid p256dh key length (${p256dhBuffer.length} bytes, expected 65). Pruning...`);
             try {
               await getClientDeleteDoc(getClientDoc(dbClient, "push_subscriptions", docSnap.id));
             } catch (_) {}
@@ -283,36 +295,53 @@ Extracted Generic Terms:
         }
 
         // 0. Exclude sender if requested (prevent notifying the person who just wrote the message)
-        if (excludeUserId && (data.userId === excludeUserId || data.userName === excludeUserId)) {
-          return;
+        if (excludeUserId) {
+          if (data.userId === excludeUserId || data.userName === excludeUserId || (data.clientId && data.clientId === excludeUserId)) {
+            return;
+          }
         }
 
         // Apply Audience Filtering:
-        // 1. Specific Target User (e.g. direct message or specific assignee)
-        if (targetUserId) {
-          if (data.userId !== targetUserId && data.userName !== targetUserId) {
-            return;
-          }
+        // 1. Multiple target users / recipients (e.g. selected contacts or group members)
+        if (targetUserIds && Array.isArray(targetUserIds) && targetUserIds.length > 0) {
+          const match = targetUserIds.some((tid: string) => 
+            tid === data.userId || 
+            tid === data.clientId || 
+            tid === data.userName ||
+            tid === data.clientName ||
+            (data.userEmail && tid === data.userEmail)
+          );
+          if (!match) return;
         }
-        // 2. Specific Client
+        // 2. Specific Target User (e.g. direct message or single assignee)
+        else if (targetUserId) {
+          const isTarget = 
+            data.userId === targetUserId || 
+            data.clientId === targetUserId || 
+            data.userName === targetUserId ||
+            data.clientName === targetUserId ||
+            (data.userEmail && data.userEmail === targetUserId);
+          if (!isTarget) return;
+        }
+        // 3. Specific Client
         else if (audience === 'client' && clientId) {
-          if (data.clientId !== clientId && data.role !== 'client') {
+          if (data.clientId !== clientId && data.userId !== clientId && data.clientName !== clientId) {
             return;
           }
         }
-        // 3. All Clients
+        // 4. All Clients
         else if (audience === 'clients') {
           if (data.role !== 'client' && !data.clientId) {
             return;
           }
         }
-        // 4. All Employees / Staff
+        // 5. All Employees / Staff
         else if (audience === 'employees') {
           if (data.role === 'client') {
             return;
           }
         }
-        // 5. Specific Role
+        // 6. Specific Role
         else if (audience === 'role' && role) {
           if (data.role !== role) {
             return;
@@ -340,13 +369,29 @@ Extracted Generic Terms:
           );
           sentCount++;
         } catch (err: any) {
-          console.error(`Failed to send push to subscription ${docSnap.id}:`, err?.message || err);
           const errMsg = String(err?.message || err);
-          // If subscription is expired/unsubscribed (404/410) or has an invalid/corrupt key, remove it from Firestore
-          if (err.statusCode === 404 || err.statusCode === 410 || errMsg.includes('p256dh') || errMsg.includes('bytes long') || errMsg.includes('auth')) {
+          const errBody = typeof err?.body === 'string' ? err.body : JSON.stringify(err?.body || '');
+          console.warn(`[Web Push] Dispatch to subscription ${docSnap.id} status=${err?.statusCode || 'err'}:`, errMsg);
+
+          // If subscription is expired/unsubscribed (404/410), invalid credentials/hash mismatch (400/403), prune it from Firestore
+          const isStale = 
+            err.statusCode === 400 || 
+            err.statusCode === 403 || 
+            err.statusCode === 404 || 
+            err.statusCode === 410 || 
+            errMsg.includes('VapidPkHashMismatch') || 
+            errBody.includes('VapidPkHashMismatch') || 
+            errMsg.includes('VAPID credentials') || 
+            errBody.includes('VAPID credentials') || 
+            errMsg.includes('NotRegistered') || 
+            errBody.includes('NotRegistered') || 
+            errMsg.includes('p256dh') || 
+            errMsg.includes('auth');
+
+          if (isStale) {
             try {
               await getClientDeleteDoc(getClientDoc(dbClient, "push_subscriptions", docSnap.id));
-              console.log(`[Web Push] Removed invalid or expired push subscription: ${docSnap.id}`);
+              console.log(`[Web Push] Pruned invalid or expired push subscription: ${docSnap.id}`);
             } catch (deleteErr) {
               console.error(`[Web Push] Failed to delete expired subscription ${docSnap.id}:`, deleteErr);
             }
@@ -356,6 +401,11 @@ Extracted Generic Terms:
       });
 
       await Promise.all(promises);
+      if (snapshot.size === 0) {
+        console.log(`[Web Push] broadcastPushNotification: Registry is currently empty (waiting for devices to open app).`);
+      } else {
+        console.log(`[Web Push] broadcastPushNotification summary: sent=${sentCount}, failed/pruned=${failCount}, totalRegistered=${snapshot.size}`);
+      }
       return { sentCount, failCount, total: snapshot.size };
     } catch (err: any) {
       console.error("[Web Push] broadcastPushNotification Error:", err);
@@ -367,6 +417,11 @@ Extracted Generic Terms:
   app.post("/api/send-push", async (req, res) => {
     const {
       clientId,
+      targetUserId,
+      targetUserIds,
+      recipientId,
+      recipientIds,
+      excludeUserId,
       title,
       body,
       category = 'general',
@@ -381,6 +436,9 @@ Extracted Generic Terms:
       return res.status(400).json({ success: false, error: "Title and body are required." });
     }
 
+    const effectiveTargetUserId = targetUserId || recipientId;
+    const effectiveTargetUserIds = targetUserIds || recipientIds;
+
     try {
       // If a delay was requested (e.g. 5 seconds for background testing), wait before sending
       if (delaySeconds > 0 && typeof delaySeconds === 'number') {
@@ -393,6 +451,9 @@ Extracted Generic Terms:
               body,
               category,
               audience: clientId ? 'client' : audience,
+              targetUserId: effectiveTargetUserId,
+              targetUserIds: effectiveTargetUserIds,
+              excludeUserId,
               clientId,
               role,
               url,
@@ -418,16 +479,20 @@ Extracted Generic Terms:
         body,
         category,
         audience: clientId ? 'client' : audience,
+        targetUserId: effectiveTargetUserId,
+        targetUserIds: effectiveTargetUserIds,
+        excludeUserId,
         clientId,
         role,
         url,
         tag
       });
 
-      res.json({
+      return res.json({
         success: true,
         sentCount: result.sentCount,
         failCount: result.failCount,
+        total: result.total,
         message: `Notification dispatched to ${result.sentCount} active devices.`
       });
 
@@ -1778,8 +1843,8 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
           if (change.type === "added") {
             const msg = change.doc.data();
             console.log(`[Push Sync] New chat message detected from ${msg.senderName}: "${msg.content?.substring(0, 30)}"`);
-            if (msg.recipientId) {
-              // Direct message to specific colleague
+            if (msg.recipientId && msg.recipientId !== 'operations' && msg.recipientId !== 'general') {
+              // Direct message to specific colleague or client
               broadcastPushNotification({
                 title: `💬 ${msg.senderName || 'Team Member'} (Direct)`,
                 body: msg.content || (msg.mediaType ? '📷 Sent a photo' : 'Sent you a direct message.'),
@@ -1787,9 +1852,20 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
                 audience: 'user',
                 targetUserId: msg.recipientId,
                 excludeUserId: msg.senderId,
-                url: '/?tab=messages',
+                url: msg.channelId ? `/?tab=messages&dm=${msg.channelId}` : '/?tab=messages',
                 tag: `msg-${change.doc.id}`
               }).catch(e => console.error('[Push Sync] Direct Chat push error:', e));
+            } else if (msg.senderRole === 'client' || msg.recipientId === 'operations') {
+              // Client contacting operations team -> notify all staff/employees
+              broadcastPushNotification({
+                title: `💬 Client Message: ${msg.senderName || 'Client'}`,
+                body: msg.content || (msg.mediaType ? '📷 Sent a photo' : 'New client message received.'),
+                category: 'message',
+                audience: 'employees',
+                excludeUserId: msg.senderId,
+                url: `/?tab=messages&client=${msg.channelId || ''}`,
+                tag: `msg-${change.doc.id}`
+              }).catch(e => console.error('[Push Sync] Client Chat push error:', e));
             } else {
               // Group Channel message to team
               broadcastPushNotification({

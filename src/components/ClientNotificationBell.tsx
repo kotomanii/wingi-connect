@@ -1,23 +1,23 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { db, collection, onSnapshot, query, where } from '../firebase';
-import { Bell, Truck, FileCheck, CreditCard, Radio, AlertTriangle, CheckCircle2, ChevronRight, Check } from 'lucide-react';
+import { Bell, Truck, FileCheck, CreditCard, Radio, AlertTriangle, CheckCircle2, ChevronRight, Check, MessageSquare } from 'lucide-react';
 import { Client } from '../types';
 
 interface ClientNotificationBellProps {
   client: Client;
   language: 'en' | 'ar';
-  onNavigateTab: (tab: 'services' | 'billing' | 'report' | 'request' | 'feedback' | 'ai_assistant' | 'overview' | 'account') => void;
+  onNavigateTab: (tab: any) => void;
 }
 
 export interface NotificationItem {
   id: string;
-  type: 'dispatch' | 'certificate' | 'billing' | 'broadcast' | 'reschedule' | 'report';
+  type: 'dispatch' | 'certificate' | 'billing' | 'broadcast' | 'reschedule' | 'report' | 'message';
   title: string;
   titleAr: string;
   message: string;
   messageAr: string;
   timestamp: string;
-  targetTab: 'services' | 'billing' | 'report' | 'request';
+  targetTab: 'services' | 'billing' | 'report' | 'request' | 'messages' | 'overview';
   severity?: 'normal' | 'urgent' | 'success';
 }
 
@@ -173,9 +173,40 @@ export default function ClientNotificationBell({
           message: data.message || 'System update from Wingi Connect operations.',
           messageAr: data.messageAr || data.message || 'تنويه مهم من مركز عمليات وينجي كونيكت.',
           timestamp: data.timestamp || 'Active',
-          targetTab: 'services',
+          targetTab: 'messages',
           severity: data.priority === 'urgent' ? 'urgent' : 'normal'
         });
+      });
+      updateNotificationsList();
+    });
+
+    // 5. Real-Time Chat Messages from Support / Technicians
+    const unsubChat = onSnapshot(collection(db, 'chat_messages'), (snapshot) => {
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data() as any;
+        const isForThisClient = 
+          data.recipientId === client.id || 
+          data.recipientId === client.email || 
+          data.channelId === client.id ||
+          (data.recipientName && data.recipientName.toLowerCase() === (client.name || '').toLowerCase());
+
+        // Don't notify if sent by client themselves
+        if (data.senderId === client.id || data.senderId === client.email) return;
+
+        if (isForThisClient) {
+          const id = `chat_${docSnap.id}`;
+          notifMap.set(id, {
+            id,
+            type: 'message',
+            title: `Message from ${data.senderName || 'Operations Support'}`,
+            titleAr: `رسالة من ${data.senderName || 'فريق الدعم والعمليات'}`,
+            message: data.content || (data.mediaUrl ? 'Photo attachment' : 'New message received.'),
+            messageAr: data.content || (data.mediaUrl ? 'صورة مرفقة' : 'تم استلام رسالة جديدة.'),
+            timestamp: data.timestamp || 'Just now',
+            targetTab: 'messages',
+            severity: data.tag === 'urgent' ? 'urgent' : 'normal'
+          });
+        }
       });
       updateNotificationsList();
     });
@@ -185,6 +216,7 @@ export default function ClientNotificationBell({
       unsubLogs();
       unsubBills();
       unsubBroadcasts();
+      unsubChat();
     };
   }, [client?.id]);
 
@@ -300,6 +332,7 @@ export default function ClientNotificationBell({
                         {item.type === 'billing' && <CreditCard className="w-4 h-4" />}
                         {item.type === 'broadcast' && <Radio className="w-4 h-4" />}
                         {item.type === 'reschedule' && <AlertTriangle className="w-4 h-4" />}
+                        {item.type === 'message' && <MessageSquare className="w-4 h-4" />}
                       </div>
 
                       <div className="flex-1 min-w-0 space-y-1">

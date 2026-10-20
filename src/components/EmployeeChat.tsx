@@ -41,13 +41,14 @@ import {
   Award,
   Trash2,
   LogOut,
-  FolderPlus
+  FolderPlus,
+  Building2
 } from 'lucide-react';
 import { db, collection, onSnapshot, addDoc, setDoc, updateDoc, deleteDoc, doc, query, orderBy, limit } from '../firebase';
 import { EmployeeChatMessage, UserProfile, UserRole, Client, BroadcastRecord, ChatGroup } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
 import { compressImage } from '../utils/imageUtils';
-import { isPushSupported, getNotificationPermission, subscribeDeviceToPush } from '../utils/pushNotifications';
+import { isPushSupported, getNotificationPermission, subscribeDeviceToPush, dispatchPushForMessage, dispatchPushForBroadcast } from '../utils/pushNotifications';
 import BroadcastModal from './BroadcastModal';
 
 interface EmployeeChatProps {
@@ -138,11 +139,15 @@ export default function EmployeeChat({ currentUser, userProfiles, clients = [], 
   const { language, isRtl } = useLanguage();
   const isAr = language === 'ar';
 
+  const [mainViewMode, setMainViewMode] = useState<'chats' | 'announcements'>('chats');
   const [activeChannelId, setActiveChannelId] = useState<string>('general');
   const [selectedDmUser, setSelectedDmUser] = useState<UserProfile | null>(null);
+  const [selectedClient, setSelectedClient] = useState<Client | null>(null);
   const [selectedGroup, setSelectedGroup] = useState<ChatGroup | null>(null);
   const [chatGroups, setChatGroups] = useState<ChatGroup[]>([]);
-  const [sidebarFilterTab, setSidebarFilterTab] = useState<'all' | 'groups' | 'direct' | 'broadcasts'>('all');
+  const [broadcastsList, setBroadcastsList] = useState<BroadcastRecord[]>([]);
+  const [sidebarFilterTab, setSidebarFilterTab] = useState<'all' | 'clients' | 'direct' | 'groups' | 'channels'>('all');
+  const [announcementFilter, setAnnouncementFilter] = useState<'all' | 'urgent' | 'employees' | 'clients'>('all');
 
   const [messages, setMessages] = useState<EmployeeChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
@@ -229,8 +234,11 @@ export default function EmployeeChat({ currentUser, userProfiles, clients = [], 
     return list;
   }, [userProfiles]);
 
-  // Compute DM channel ID or Group channel ID deterministically
+  // Compute DM channel ID, Client ID, or Group channel ID deterministically
   const currentChannelKey = useMemo(() => {
+    if (selectedClient && selectedClient.id) {
+      return selectedClient.id;
+    }
     if (selectedGroup) {
       return `group_${selectedGroup.id}`;
     }
@@ -239,7 +247,7 @@ export default function EmployeeChat({ currentUser, userProfiles, clients = [], 
       return `dm_${ids[0]}_${ids[1]}`;
     }
     return activeChannelId;
-  }, [selectedGroup, selectedDmUser, activeChannelId, currentUser]);
+  }, [selectedClient, selectedGroup, selectedDmUser, activeChannelId, currentUser]);
 
   // 1. Real-time Firestore sync with local fallback for chat_messages
   useEffect(() => {
@@ -366,22 +374,28 @@ export default function EmployeeChat({ currentUser, userProfiles, clients = [], 
     return () => unsubscribe();
   }, [allEmployees]);
 
-  // 3. Listen to broadcasts to display the top active broadcast announcement banner
+  // 3. Listen to broadcasts to populate full broadcastsList and display active banner
   useEffect(() => {
-    const q = query(collection(db, 'broadcasts'), orderBy('timestamp', 'desc'), limit(10));
+    const q = query(collection(db, 'broadcasts'), orderBy('timestamp', 'desc'), limit(50));
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
-        if (!snapshot.empty) {
-          const latestDoc = snapshot.docs[0];
-          const data = { id: latestDoc.id, ...(latestDoc.data() as BroadcastRecord) };
-          // If broadcast is within last 48 hours, keep as active banner
-          const ageHours = (Date.now() - new Date(data.timestamp).getTime()) / (1000 * 60 * 60);
-          if (ageHours <= 48 && (data.audienceType === 'all_employees' || data.audienceType === 'selected_contacts')) {
-            setActiveBroadcastBanner(data);
+        const list: BroadcastRecord[] = [];
+        snapshot.forEach((docSnap) => {
+          list.push({ id: docSnap.id, ...(docSnap.data() as BroadcastRecord) });
+        });
+        setBroadcastsList(list);
+
+        if (list.length > 0) {
+          const latestDoc = list[0];
+          const ageHours = (Date.now() - new Date(latestDoc.timestamp).getTime()) / (1000 * 60 * 60);
+          if (ageHours <= 48 && (latestDoc.audienceType === 'all_employees' || latestDoc.audienceType === 'selected_contacts')) {
+            setActiveBroadcastBanner(latestDoc);
           } else {
             setActiveBroadcastBanner(null);
           }
+        } else {
+          setActiveBroadcastBanner(null);
         }
       },
       (err) => {
@@ -392,9 +406,23 @@ export default function EmployeeChat({ currentUser, userProfiles, clients = [], 
     return () => unsubscribe();
   }, []);
 
-  // Filter messages for current channel, DM or Group
+  // Filter messages for current channel, Client, DM or Group
   const channelMessages = useMemo(() => {
     return messages.filter((m) => {
+      if (selectedClient) {
+        const cId = selectedClient.id || '';
+        const cEmail = selectedClient.email || '';
+        const cName = (selectedClient.name || '').toLowerCase();
+        return (
+          m.channelId === cId ||
+          m.recipientId === cId ||
+          m.senderId === cId ||
+          m.recipientId === cEmail ||
+          m.senderId === cEmail ||
+          (m.recipientName && m.recipientName.toLowerCase() === cName) ||
+          (m.channelId && m.channelId.includes(cId))
+        );
+      }
       if (selectedGroup) {
         return m.channelId === currentChannelKey || m.groupId === selectedGroup.id;
       }
@@ -406,7 +434,7 @@ export default function EmployeeChat({ currentUser, userProfiles, clients = [], 
       }
       return m.channelId === activeChannelId;
     });
-  }, [messages, selectedGroup, selectedDmUser, currentChannelKey, activeChannelId]);
+  }, [messages, selectedClient, selectedGroup, selectedDmUser, currentChannelKey, activeChannelId]);
 
   // Filter by search query if present
   const displayedMessages = useMemo(() => {
@@ -474,6 +502,9 @@ export default function EmployeeChat({ currentUser, userProfiles, clients = [], 
 
     setIsSending(true);
 
+    const recipientId = selectedClient?.id || selectedDmUser?.id;
+    const recipientName = selectedClient?.name || selectedDmUser?.name;
+
     const newMsg: EmployeeChatMessage = {
       channelId: currentChannelKey,
       senderId: currentUser.id || currentUser.email || 'emp_user',
@@ -487,8 +518,8 @@ export default function EmployeeChat({ currentUser, userProfiles, clients = [], 
       mediaUrl: attachedImage || undefined,
       mediaType: attachedImage ? 'image' : undefined,
       mediaName: attachedImage ? `photo_${Date.now()}.jpg` : undefined,
-      recipientId: selectedDmUser?.id,
-      recipientName: selectedDmUser?.name,
+      recipientId,
+      recipientName,
       groupId: selectedGroup?.id,
       groupName: selectedGroup?.name
     };
@@ -509,6 +540,23 @@ export default function EmployeeChat({ currentUser, userProfiles, clients = [], 
 
     try {
       await addDoc(collection(db, 'chat_messages'), newMsg);
+
+      // Dispatch background push notification to wake offline devices even if app is closed
+      try {
+        await dispatchPushForMessage({
+          senderName: currentUser.name,
+          senderId: currentUser.id || currentUser.email,
+          content: text || (attachedImage ? 'Photo attached' : 'New message'),
+          recipientId,
+          recipientName,
+          channelId: currentChannelKey,
+          groupId: selectedGroup?.id,
+          groupName: selectedGroup?.name,
+          mediaType: attachedImage ? 'image' : undefined
+        });
+      } catch (pushErr) {
+        console.warn('Background push dispatch error:', pushErr);
+      }
 
       // If sending to a group, update group's last message
       if (selectedGroup) {
@@ -789,6 +837,40 @@ export default function EmployeeChat({ currentUser, userProfiles, clients = [], 
         </div>
       </div>
 
+      {/* Primary Mode Tabs: 💬 Chats vs 📢 Official Announcements */}
+      <div className="flex items-center bg-slate-950 px-3 py-1.5 border-b border-slate-800 gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={() => setMainViewMode('chats')}
+          className={`py-1.5 px-3 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer ${
+            mainViewMode === 'chats'
+              ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
+              : 'text-slate-400 hover:text-white hover:bg-slate-800'
+          }`}
+        >
+          <MessageSquare className="w-3.5 h-3.5" />
+          <span>{isAr ? 'المحادثات والرسائل' : 'Chats & Messages'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setMainViewMode('announcements')}
+          className={`py-1.5 px-3 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer relative ${
+            mainViewMode === 'announcements'
+              ? 'bg-amber-600 text-white shadow-md shadow-amber-600/30'
+              : 'text-slate-400 hover:text-white hover:bg-slate-800'
+          }`}
+        >
+          <Radio className="w-3.5 h-3.5 text-amber-300" />
+          <span>{isAr ? 'التعاميم الرسمية' : 'Official Announcements'}</span>
+          {broadcastsList.length > 0 && (
+            <span className="px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold bg-amber-500/20 text-amber-300">
+              {broadcastsList.length}
+            </span>
+          )}
+        </button>
+      </div>
+
       {/* Mobile Mode Switcher Bar */}
       <div className="sm:hidden flex items-center border-b border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950 p-1 gap-1 shrink-0">
         <button
@@ -830,12 +912,12 @@ export default function EmployeeChat({ currentUser, userProfiles, clients = [], 
             isSidebarOpen ? 'sm:w-64 md:w-72' : 'sm:hidden'
           } bg-slate-50 dark:bg-slate-950/70 border-r border-slate-200 dark:border-slate-800 flex-col shrink-0 overflow-y-auto animate-fade-in`}
         >
-          {/* Quick Filter Tabs (All, Groups, Direct, Broadcasts) */}
-          <div className="p-2 border-b border-slate-200 dark:border-slate-800/80 bg-slate-100/60 dark:bg-slate-900/60 flex items-center gap-1 text-[10px] font-black uppercase tracking-wider">
+          {/* Quick Filter Tabs (All, Clients, Direct, Groups, Channels) */}
+          <div className="p-2 border-b border-slate-200 dark:border-slate-800/80 bg-slate-100/60 dark:bg-slate-900/60 flex items-center gap-1 text-[10px] font-black uppercase tracking-wider overflow-x-auto no-scrollbar">
             <button
               type="button"
               onClick={() => setSidebarFilterTab('all')}
-              className={`flex-1 py-1 px-1.5 rounded-lg text-center transition cursor-pointer ${
+              className={`py-1 px-2 rounded-lg text-center transition cursor-pointer shrink-0 ${
                 sidebarFilterTab === 'all'
                   ? 'bg-indigo-600 text-white shadow-xs'
                   : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
@@ -845,8 +927,35 @@ export default function EmployeeChat({ currentUser, userProfiles, clients = [], 
             </button>
             <button
               type="button"
+              onClick={() => setSidebarFilterTab('clients')}
+              className={`py-1 px-2 rounded-lg text-center transition cursor-pointer flex items-center gap-1 shrink-0 ${
+                sidebarFilterTab === 'clients'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Building2 className="w-2.5 h-2.5" />
+              <span>{isAr ? 'العملاء' : 'Clients'}</span>
+              {clients.length > 0 && (
+                <span className="text-[9px] px-1 rounded-full bg-white/20">{clients.length}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarFilterTab('direct')}
+              className={`py-1 px-2 rounded-lg text-center transition cursor-pointer shrink-0 ${
+                sidebarFilterTab === 'direct'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <span>{isAr ? 'الفريق' : 'Team'}</span>
+              <span className="text-[9px] px-1 rounded-full bg-white/20">{allEmployees.length}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setSidebarFilterTab('groups')}
-              className={`flex-1 py-1 px-1.5 rounded-lg text-center transition cursor-pointer flex items-center justify-center gap-1 ${
+              className={`py-1 px-2 rounded-lg text-center transition cursor-pointer flex items-center justify-center gap-1 shrink-0 ${
                 sidebarFilterTab === 'groups'
                   ? 'bg-emerald-600 text-white shadow-xs'
                   : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
@@ -857,28 +966,79 @@ export default function EmployeeChat({ currentUser, userProfiles, clients = [], 
             </button>
             <button
               type="button"
-              onClick={() => setSidebarFilterTab('direct')}
-              className={`flex-1 py-1 px-1.5 rounded-lg text-center transition cursor-pointer ${
-                sidebarFilterTab === 'direct'
+              onClick={() => setSidebarFilterTab('channels')}
+              className={`py-1 px-2 rounded-lg text-center transition cursor-pointer shrink-0 ${
+                sidebarFilterTab === 'channels'
                   ? 'bg-indigo-600 text-white shadow-xs'
                   : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              {isAr ? 'خاص' : 'Direct'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setSidebarFilterTab('broadcasts')}
-              className={`flex-1 py-1 px-1.5 rounded-lg text-center transition cursor-pointer flex items-center justify-center gap-1 ${
-                sidebarFilterTab === 'broadcasts'
-                  ? 'bg-rose-600 text-white shadow-xs'
-                  : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <Radio className="w-2.5 h-2.5 text-amber-300" />
-              <span>{isAr ? 'بث' : 'Broadcasts'}</span>
+              {isAr ? 'القنوات' : 'Channels'}
             </button>
           </div>
+
+          {/* 0. CLIENT DIRECT CHATS SECTION */}
+          {(sidebarFilterTab === 'all' || sidebarFilterTab === 'clients') && clients.length > 0 && (
+            <div className="p-2.5 space-y-1">
+              <div className="flex items-center justify-between px-2 mb-1">
+                <span className="text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400 flex items-center gap-1">
+                  <Building2 className="w-3 h-3" />
+                  <span>{isAr ? 'محادثات العملاء المباشرة' : 'Client Conversations'}</span>
+                </span>
+                <span className="text-[9px] font-mono text-slate-400">
+                  {clients.length}
+                </span>
+              </div>
+
+              {clients.map((c) => {
+                const isSelected = selectedClient?.id === c.id;
+                const clientMessages = messages.filter(m => 
+                  m.channelId === c.id || 
+                  m.recipientId === c.id || 
+                  m.senderId === c.id
+                );
+                const lastMsg = clientMessages[clientMessages.length - 1];
+
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedClient(c);
+                      setSelectedDmUser(null);
+                      setSelectedGroup(null);
+                      setActiveChannelId('');
+                      setMobileView('chat');
+                    }}
+                    className={`w-full p-2.5 rounded-xl flex items-center gap-2.5 text-xs font-bold transition text-left cursor-pointer min-h-[44px] ${
+                      isSelected
+                        ? 'bg-indigo-600 text-white shadow-md font-black'
+                        : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80 border border-transparent'
+                    }`}
+                  >
+                    <div className={`w-8 h-8 rounded-xl flex items-center justify-center text-xs font-black text-white shrink-0 shadow-xs ${isSelected ? 'bg-indigo-800' : 'bg-gradient-to-tr from-emerald-600 to-indigo-600'}`}>
+                      {c.name.charAt(0).toUpperCase()}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate font-black text-xs">
+                          {isAr ? (c.nameAr || c.name) : c.name}
+                        </span>
+                        {lastMsg?.timestamp && (
+                          <span className={`text-[8.5px] font-mono shrink-0 ${isSelected ? 'text-indigo-200' : 'text-slate-400'}`}>
+                            {new Date(lastMsg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                          </span>
+                        )}
+                      </div>
+                      <p className={`text-[10px] truncate ${isSelected ? 'text-indigo-100 font-medium' : 'text-slate-400'}`}>
+                        {lastMsg?.content || (c.location || (isAr ? 'عميل نشط' : 'Active Client'))}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {/* 1. WHATSAPP-LIKE TEAM GROUPS SECTION */}
           {(sidebarFilterTab === 'all' || sidebarFilterTab === 'groups') && (
@@ -940,12 +1100,12 @@ export default function EmployeeChat({ currentUser, userProfiles, clients = [], 
           )}
 
           {/* 2. CHANNELS SECTION */}
-          {(sidebarFilterTab === 'all' || sidebarFilterTab === 'broadcasts') && (
+          {(sidebarFilterTab === 'all' || sidebarFilterTab === 'channels') && (
             <div className="p-2.5 space-y-1">
               <span className="px-2 text-[10px] font-black uppercase tracking-wider text-slate-400">
                 {isAr ? 'قنوات الرسائل والعمليات' : 'Message Channels'}
               </span>
-              {CHANNELS.filter(ch => sidebarFilterTab === 'all' || ch.id === 'broadcasts').map((ch) => {
+              {CHANNELS.map((ch) => {
                 const Icon = ch.icon;
                 const isActive = !selectedGroup && !selectedDmUser && activeChannelId === ch.id;
                 return (

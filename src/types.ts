@@ -124,7 +124,7 @@ export interface EmployeeChatMessage {
   channelId: string; // 'general' | 'operations' | 'management' | 'dm_${userId1}_${userId2}'
   senderId: string;
   senderName: string;
-  senderRole: UserRole;
+  senderRole: UserRole | 'client';
   senderAvatarColor?: string;
   senderPhoto?: string;
   content: string;

@@ -28,6 +28,7 @@ import { db, collection, addDoc, getDocs, onSnapshot, query, orderBy, limit, del
 import { UserProfile, Client, BroadcastRecord, EmployeeChatMessage } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
 import { compressImage } from '../utils/imageUtils';
+import { dispatchPushForBroadcast } from '../utils/pushNotifications';
 
 interface BroadcastModalProps {
   isOpen: boolean;
@@ -405,6 +406,19 @@ export default function BroadcastModal({
           const msgs = cachedMsgs ? JSON.parse(cachedMsgs) : [];
           localStorage.setItem('wingi_cached_chat_messages', JSON.stringify([...msgs, chatBroadcastMsg]));
         } catch (e) {}
+      }
+
+      // 3. Dispatch Background OS-level Device Push Notification (wakes offline devices)
+      try {
+        await dispatchPushForBroadcast({
+          title: title.trim(),
+          message: message.trim(),
+          priority,
+          audienceType,
+          recipientIds
+        });
+      } catch (pushErr) {
+        console.warn('Background push dispatch error:', pushErr);
       }
 
       // Play chime

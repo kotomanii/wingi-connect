@@ -25,7 +25,6 @@ import RouteScheduleOps from './components/RouteScheduleOps';
 import ServiceRequestModal from './components/ServiceRequestModal';
 import ServiceNotificationBell from './components/ServiceNotificationBell';
 import DevicePushModal from './components/DevicePushModal';
-import DeviceNotificationBanner from './components/DeviceNotificationBanner';
 import { cleanContractTerms } from './utils/contractUtils';
 import { useLanguage } from './utils/LanguageContext';
 import { Sparkles, Plus, AlertCircle, RefreshCw, Layers, Calendar as CalendarIcon, ClipboardList, CreditCard, Check, Shield, ShieldAlert, User, LogOut, Settings, ArrowLeft, Bell, ShoppingCart, MessageSquare, History, Camera, Sun, Moon, TrendingUp, Navigation, Route, Wrench, MoreVertical, MoreHorizontal, ChevronDown, Palette, Key, Split, Crown, Lock, Unlock } from 'lucide-react';
@@ -41,6 +40,7 @@ import EmployeeChat from './components/EmployeeChat';
 import EmployeeAwaitingAccessView from './components/EmployeeAwaitingAccessView';
 import AppTourModal, { isDeviceTourRemembered } from './components/AppTourModal';
 import { syncQueuedData, getQueuedConsumables, getQueuedServiceLogs } from './utils/OfflineSync';
+import { isPushSupported, subscribeDeviceToPush } from './utils/pushNotifications';
 
 const AVAILABLE_PROFILES: UserProfile[] = [
   {
@@ -752,6 +752,18 @@ export default function App() {
     window.addEventListener('navigate-home', handleHomeNav);
     return () => window.removeEventListener('navigate-home', handleHomeNav);
   }, []);
+
+  // Auto-subscribe staff device for background push notifications upon authentication
+  useEffect(() => {
+    if (isAuthenticated && currentUser && currentUser.id && isPushSupported()) {
+      subscribeDeviceToPush({
+        role: currentUser.role || 'technician',
+        userId: currentUser.id,
+        userName: currentUser.name,
+        userEmail: currentUser.email
+      }).catch(err => console.warn('[Staff App Push] Auto-subscription error:', err));
+    }
+  }, [isAuthenticated, currentUser?.id, currentUser?.name, currentUser?.role]);
 
   // Listen for dynamic URL changes to switch to Client Portal automatically if portal/client link opened
   useEffect(() => {
@@ -2440,13 +2452,6 @@ export default function App() {
           </div>
         </div>
       )}
-      {/* Persistent Device Lock Screen Push Notification Banner (Works Even When App/Browser Closed) */}
-      <DeviceNotificationBanner
-        language={language}
-        userRole={currentUser.role}
-        userName={currentUser.name}
-        userId={currentUser.id}
-      />
 
       {/* Upper Navigation banner */}
       <header className="sticky top-0 z-40 bg-white/85 dark:bg-slate-950/85 backdrop-blur-md border-b border-slate-200 dark:border-slate-850 px-3 sm:px-6 py-4 w-full transition-colors">

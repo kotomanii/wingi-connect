@@ -33,11 +33,13 @@ import {
   ChevronDown,
   Terminal,
   Cpu,
-  Copy
+  Copy,
+  History
 } from 'lucide-react';
 import ITQrScanTelemetry from './ITQrScanTelemetry';
 import ITClientActivityDesk from './ITClientActivityDesk';
 import TabAccessGrantsManager from './TabAccessGrantsManager';
+import ITActionsHistoryDesk from './ITActionsHistoryDesk';
 import { runVapidPushHandshakeDiagnostic, testDeviceBackgroundPush, VapidHandshakeDiagnosticResult } from '../utils/pushNotifications';
 
 interface ITManagerProps {
@@ -59,7 +61,7 @@ const AVATAR_COLORS = [
   'bg-violet-600'
 ];
 
-type ITActiveTab = 'tab_access_grants' | 'qr_scans' | 'client_activity' | 'directory' | 'pending' | 'presence' | 'broadcast' | 'custom_roles' | 'overview_list';
+type ITActiveTab = 'tab_access_grants' | 'actions_history' | 'qr_scans' | 'client_activity' | 'directory' | 'pending' | 'presence' | 'broadcast' | 'custom_roles' | 'overview_list';
 
 export default function ITManager({ profiles, currentUserId, currentUser, isLoading, onGrantChanged }: ITManagerProps) {
   const { theme } = useLanguage();
@@ -163,6 +165,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           clientId: broadcastClientId || undefined,
+          audience: broadcastClientId ? 'client' : 'all',
           title: broadcastTitle.trim(),
           body: broadcastBody.trim()
         })
@@ -592,6 +595,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
               <div className="flex flex-col gap-1">
                 {[
                   { id: 'tab_access_grants', label: 'Operations Hub Access', icon: Key, color: 'text-amber-500' },
+                  { id: 'actions_history', label: 'Actions History (Passcode Audit)', icon: History, color: 'text-purple-500' },
                   { id: 'qr_scans', label: 'QR Scans Telemetry', icon: QrCode, color: 'text-indigo-600' },
                   { id: 'client_activity', label: 'Client Session & Audits', icon: Activity, color: 'text-emerald-500' },
                   { id: 'directory', label: 'Active Team Directory', icon: UserCheck, color: 'text-slate-600' },
@@ -633,6 +637,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
         {[
           { id: 'tab_access_grants', label: 'Operations Hub Access', icon: Key, badge: 'KEY' },
+          { id: 'actions_history', label: 'Actions History', icon: History, badge: 'PASSCODE' },
           { id: 'qr_scans', label: 'QR Scans', icon: QrCode },
           { id: 'client_activity', label: 'Client Activity', icon: Activity },
           { id: 'directory', label: 'Team Directory', icon: UserCheck },
@@ -832,6 +837,11 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
           currentUser={currentUser}
           onGrantChanged={onGrantChanged}
         />
+      )}
+
+      {/* VIEW SUB TAB: ACTIONS HISTORY (PASSCODE AUDIT LEDGER) */}
+      {activeSubTab === 'actions_history' && (
+        <ITActionsHistoryDesk />
       )}
 
       {activeSubTab === 'overview_list' && (

@@ -1,9 +1,11 @@
 import { db, doc, setDoc } from '../firebase';
+import { UserRole } from '../types';
 
 export interface PushSubscriptionOptions {
-  role?: 'employee' | 'admin' | 'technician' | 'dispatcher' | 'accountant' | 'client';
+  role?: UserRole | 'client' | 'employee' | 'dispatcher' | string;
   userId?: string;
   userName?: string;
+  userEmail?: string;
   clientId?: string;
   clientName?: string;
 }
@@ -12,7 +14,12 @@ export interface SendPushPayload {
   title: string;
   body: string;
   category?: 'message' | 'alert' | 'broadcast' | 'incident' | 'billing' | 'general';
-  audience?: 'all' | 'employees' | 'clients' | 'client' | 'role';
+  audience?: 'all' | 'employees' | 'clients' | 'client' | 'role' | 'user' | 'selected';
+  targetUserId?: string;
+  targetUserIds?: string[];
+  recipientId?: string;
+  recipientIds?: string[];
+  excludeUserId?: string;
   clientId?: string;
   role?: string;
   url?: string;
@@ -180,15 +187,35 @@ export async function subscribeDeviceToPush(options: PushSubscriptionOptions = {
       throw new Error('VAPID public key was empty from server.');
     }
 
-    // 4. Subscribe to PushManager (auto-renew if missing or has corrupt keys)
+    // 4. Subscribe to PushManager (auto-renew if missing, corrupt, or VAPID key mismatch)
     const convertedVapidKey = urlBase64ToUint8Array(publicKey);
     let subscription = await registration.pushManager.getSubscription();
     
-    // Check if existing subscription has valid keys; if corrupt or missing, unsubscribe and re-subscribe cleanly
+    // Check if existing subscription has valid keys and matches current server VAPID key
     if (subscription) {
+      let isMismatch = false;
       const existingP256dh = subscription.getKey ? subscription.getKey('p256dh') : null;
       if (!existingP256dh || existingP256dh.byteLength !== 65) {
-        console.warn('[Push] Existing subscription has invalid or corrupted p256dh key. Unsubscribing and re-registering...');
+        isMismatch = true;
+      }
+      
+      // Validate that subscription was created using the current active VAPID key
+      if (subscription.options && subscription.options.applicationServerKey) {
+        const existingKeyArray = new Uint8Array(subscription.options.applicationServerKey);
+        if (existingKeyArray.length !== convertedVapidKey.length) {
+          isMismatch = true;
+        } else {
+          for (let i = 0; i < existingKeyArray.length; i++) {
+            if (existingKeyArray[i] !== convertedVapidKey[i]) {
+              isMismatch = true;
+              break;
+            }
+          }
+        }
+      }
+
+      if (isMismatch) {
+        console.warn('[Push] Existing subscription VAPID key mismatch or corrupt. Unsubscribing to re-register with current VAPID key...');
         try {
           await subscription.unsubscribe();
         } catch (_) {}
@@ -233,6 +260,7 @@ export async function subscribeDeviceToPush(options: PushSubscriptionOptions = {
       role,
       userId: options.userId || null,
       userName: options.userName || null,
+      userEmail: options.userEmail || null,
       clientId: options.clientId || null,
       clientName: options.clientName || null,
       userAgent: navigator.userAgent || 'unknown',
@@ -288,6 +316,96 @@ export async function sendSystemPushNotification(payload: SendPushPayload): Prom
       success: false,
       error: err?.message || 'Failed to dispatch push notification.'
     };
+  }
+}
+
+/**
+ * Dispatch an OS-level device notification for a chat message.
+ * Wakes recipient device even if app is closed.
+ */
+export async function dispatchPushForMessage(msg: {
+  senderName: string;
+  senderId?: string;
+  content: string;
+  recipientId?: string;
+  recipientName?: string;
+  channelId?: string;
+  groupId?: string;
+  groupName?: string;
+  mediaType?: string;
+}): Promise<void> {
+  try {
+    const textSnippet = msg.content || (msg.mediaType === 'image' ? '📷 Photo attached' : 'New message');
+    const title = msg.groupName 
+      ? `💬 [${msg.groupName}] ${msg.senderName}`
+      : `💬 Message from ${msg.senderName}`;
+
+    // Target specific recipient, group, or channel
+    const payload: SendPushPayload = {
+      title,
+      body: textSnippet.slice(0, 160),
+      category: 'message',
+      excludeUserId: msg.senderId,
+      url: msg.recipientId ? `/?tab=messages&dm=${msg.recipientId}` : `/?tab=messages`,
+      tag: `chat-${msg.recipientId || msg.channelId || 'dm'}-${Date.now()}`
+    };
+
+    if (msg.recipientId) {
+      payload.targetUserId = msg.recipientId;
+      payload.recipientId = msg.recipientId;
+      payload.audience = 'client'; // matches either client or employee ID
+    } else if (msg.channelId === 'clients') {
+      payload.audience = 'clients';
+    } else {
+      payload.audience = 'employees';
+    }
+
+    await sendSystemPushNotification(payload);
+  } catch (err) {
+    console.warn('[Push] Error dispatching message push:', err);
+  }
+}
+
+/**
+ * Dispatch an OS-level device notification for an official broadcast/announcement.
+ * Wakes all targeted devices on lock screen.
+ */
+export async function dispatchPushForBroadcast(broadcast: {
+  title: string;
+  message: string;
+  priority?: 'normal' | 'urgent' | 'announcement';
+  audienceType?: 'all_employees' | 'all_clients' | 'selected_contacts';
+  recipientIds?: string[];
+}): Promise<void> {
+  try {
+    const priorityEmoji = broadcast.priority === 'urgent' ? '🚨 URGENT: ' : '📢 ';
+    const title = `${priorityEmoji}${broadcast.title}`;
+    const body = (broadcast.message || 'New company announcement posted.').slice(0, 160);
+
+    let audience: 'all' | 'employees' | 'clients' | 'selected' = 'all';
+    let targetUserIds: string[] | undefined = undefined;
+
+    if (broadcast.audienceType === 'all_employees') {
+      audience = 'employees';
+    } else if (broadcast.audienceType === 'all_clients') {
+      audience = 'clients';
+    } else if (broadcast.audienceType === 'selected_contacts' && broadcast.recipientIds?.length) {
+      targetUserIds = broadcast.recipientIds;
+      audience = 'selected';
+    }
+
+    await sendSystemPushNotification({
+      title,
+      body,
+      category: 'broadcast',
+      audience: audience as any,
+      targetUserIds,
+      recipientIds: targetUserIds,
+      url: '/?tab=messages&section=announcements',
+      tag: `broadcast-${Date.now()}`
+    });
+  } catch (err) {
+    console.warn('[Push] Error dispatching broadcast push:', err);
   }
 }
 
@@ -403,15 +521,32 @@ export async function runVapidPushHandshakeDiagnostic(options: PushSubscriptionO
     let subscription = await activeReg.pushManager.getSubscription();
 
     if (subscription) {
+      let isMismatch = false;
       const testP256dh = subscription.getKey ? subscription.getKey('p256dh') : null;
       if (!testP256dh || testP256dh.byteLength !== 65) {
-        addLog('Existing active subscription had invalid key length. Unsubscribing and re-registering fresh token...');
+        isMismatch = true;
+      }
+      if (subscription.options && subscription.options.applicationServerKey) {
+        const existingKeyArray = new Uint8Array(subscription.options.applicationServerKey);
+        if (existingKeyArray.length !== applicationServerKey.length) {
+          isMismatch = true;
+        } else {
+          for (let i = 0; i < existingKeyArray.length; i++) {
+            if (existingKeyArray[i] !== applicationServerKey[i]) {
+              isMismatch = true;
+              break;
+            }
+          }
+        }
+      }
+      if (isMismatch) {
+        addLog('Existing active subscription had key length or VAPID key mismatch. Unsubscribing and re-registering fresh token...');
         try {
           await subscription.unsubscribe();
         } catch (_) {}
         subscription = null;
       } else {
-        addLog('Existing active Push Subscription found with verified 65-byte EC public key.');
+        addLog('Existing active Push Subscription found with verified 65-byte EC public key and matching VAPID credentials.');
       }
     }
 

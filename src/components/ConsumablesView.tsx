@@ -39,13 +39,19 @@ import {
   PackageCheck,
   PackageX,
   CheckCircle2,
-  ListFilter
+  ListFilter,
+  Edit3,
+  Lock,
+  Sparkles,
+  History
 } from 'lucide-react';
 import { db, OperationType, handleFirestoreError, collection, onSnapshot, addDoc, doc, deleteDoc, updateDoc } from '../firebase';
 import { useLanguage } from '../utils/LanguageContext';
 import { ConsumableExpense, UserProfile, InventoryItem } from '../types';
 import { getQueuedConsumables, saveQueuedConsumables } from '../utils/OfflineSync';
 import { canViewFinancials } from '../utils/roleUtils';
+import PasscodeVerificationModal from './PasscodeVerificationModal';
+import { logPasscodeAction } from '../utils/passcodeAuditLogger';
 
 interface ConsumablesViewProps {
   currentUser: UserProfile;
@@ -62,7 +68,8 @@ const CATEGORIES = [
   'Others'
 ] as const;
 
-const compressImage = (base64Str: string, maxDim = 800, quality = 0.6): Promise<string> => {
+// Upgraded high-resolution image compression (maxDim: 2560px, quality: 0.90) for razor-sharp invoice legibility
+const compressImage = (base64Str: string, maxDim = 2560, quality = 0.90): Promise<string> => {
   return new Promise((resolve) => {
     if (!base64Str || !base64Str.startsWith('data:image/')) {
       resolve(base64Str);
@@ -89,6 +96,8 @@ const compressImage = (base64Str: string, maxDim = 800, quality = 0.6): Promise<
       canvas.height = height;
       const ctx = canvas.getContext('2d');
       if (ctx) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(img, 0, 0, width, height);
         resolve(canvas.toDataURL('image/jpeg', quality));
       } else {
@@ -185,8 +194,40 @@ const DEFAULT_INVENTORY_SEED: Omit<InventoryItem, 'id'>[] = [
 export default function ConsumablesView({ currentUser, hasExtraAccess = false }: ConsumablesViewProps) {
   const { language, t, isRtl } = useLanguage();
   
-  // View Active Tab ('inventory' | 'purchases')
-  const [activeTab, setActiveTab] = useState<'inventory' | 'purchases'>('inventory');
+  // View Active Tab ('inventory' | 'purchases' | 'invoice_history')
+  const [activeTab, setActiveTab] = useState<'inventory' | 'purchases' | 'invoice_history'>('inventory');
+
+  // Passcode Security & Audit State for Edit, Delete & Download
+  const [passcodeModalOpen, setPasscodeModalOpen] = useState(false);
+  const [pendingAction, setPendingAction] = useState<{
+    type: 'edit' | 'delete' | 'download';
+    expense: ConsumableExpense;
+    updatedData?: Partial<ConsumableExpense>;
+  } | null>(null);
+
+  // Edit Invoice Modal State
+  const [editingExpense, setEditingExpense] = useState<ConsumableExpense | null>(null);
+  const [editProductName, setEditProductName] = useState('');
+  const [editVendor, setEditVendor] = useState('');
+  const [editTRN, setEditTRN] = useState('');
+  const [editCategory, setEditCategory] = useState<typeof CATEGORIES[number]>('Cleaning Supplies');
+  const [editQuantity, setEditQuantity] = useState(1);
+  const [editPrice, setEditPrice] = useState(0);
+  const [editTotalAmount, setEditTotalAmount] = useState(0);
+  const [editPurchaseDate, setEditPurchaseDate] = useState('');
+  const [editNotes, setEditNotes] = useState('');
+  const [editInvoiceFile, setEditInvoiceFile] = useState<string | null>(null);
+  const [editInvoiceFileName, setEditInvoiceFileName] = useState('');
+  const [editInvoiceFileType, setEditInvoiceFileType] = useState('');
+
+  // Registered Invoice History Archive Filters & Search
+  const [historySearch, setHistorySearch] = useState('');
+  const [historyCategoryFilter, setHistoryCategoryFilter] = useState('all');
+  const [historySortOrder, setHistorySortOrder] = useState<'newest' | 'oldest' | 'amount_desc' | 'amount_asc'>('newest');
+
+  // Native Camera Ref for Full HD/4K Sensor Capture
+  const nativeCameraInputRef = useRef<HTMLInputElement | null>(null);
+  const editNativeCameraInputRef = useRef<HTMLInputElement | null>(null);
 
   // Database states
   const [expenses, setExpenses] = useState<ConsumableExpense[]>([]);
@@ -541,9 +582,12 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
         console.warn("Failed to enumerate devices initially:", e);
       }
 
+      // Ultra-HD Camera Constraints for Crisp Macro Text & Receipt Numbers
       const constraints: any = {
         video: {
-          facingMode: 'environment',
+          facingMode: { ideal: 'environment' },
+          width: { ideal: 3840, min: 1920 },
+          height: { ideal: 2160, min: 1080 },
           focusMode: { ideal: 'continuous' }
         },
         audio: false
@@ -553,6 +597,8 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
       if (selectedCameraId && videoDevices.some(d => d.deviceId === selectedCameraId)) {
         constraints.video = {
           deviceId: { exact: selectedCameraId },
+          width: { ideal: 3840, min: 1920 },
+          height: { ideal: 2160, min: 1080 },
           focusMode: { ideal: 'continuous' }
         };
       }
@@ -561,9 +607,13 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
       try {
         stream = await navigator.mediaDevices.getUserMedia(constraints);
       } catch (e) {
-        // Fallback constraint if continuous autofocus is rejected or specific deviceId exact match fails
+        // Fallback constraint if 4K is not supported by device, fall back to Full HD/720p
         const fallbackConstraints: any = {
-          video: { facingMode: 'environment' },
+          video: { 
+            facingMode: 'environment',
+            width: { ideal: 1920, min: 1280 },
+            height: { ideal: 1080, min: 720 }
+          },
           audio: false
         };
         if (selectedCameraId && videoDevices.some(d => d.deviceId === selectedCameraId)) {
@@ -772,11 +822,10 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
       // Trigger full-screen visual flash
       setShowVisualFlash(true);
 
-      // Directly draw to a resized target canvas (max 800px) to bypass high-res intermediates and double-rendering.
-      // This is extremely memory efficient, blazing fast, and prevents iPhone Safari canvas memory limits or crashes.
-      const maxDim = 800;
-      let width = video.videoWidth || 640;
-      let height = video.videoHeight || 480;
+      // High-resolution canvas rendering (up to 2560px) with high-quality smoothing for crystal-clear receipts
+      const maxDim = 2560;
+      let width = video.videoWidth || 1920;
+      let height = video.videoHeight || 1080;
       
       if (width > maxDim || height > maxDim) {
         if (width > height) {
@@ -794,9 +843,11 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
       
       const ctx = canvas.getContext('2d');
       if (ctx) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(video, 0, 0, width, height);
-        // Direct compression to 0.6 quality
-        const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.60);
+        // Ultra-clear compression at 0.92 quality
+        const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.92);
         
         // Turn off torch if temporarily enabled
         if (tempTorchOn && track && typeof track.applyConstraints === 'function') {
@@ -825,6 +876,33 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
       setCameraError(language === 'ar' ? 'فشل التقاط الصورة.' : 'Failed to capture photo.');
       setShowVisualFlash(false);
     }
+  };
+
+  // Handle Native Phone Camera Capture (Direct from device's full 12MP/48MP sensor)
+  const handleNativeCameraCapture = async (e: React.ChangeEvent<HTMLInputElement>, isEditMode = false) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = async (event) => {
+      const base64 = event.target?.result as string;
+      if (base64) {
+        // High quality compress to max 2560px @ 0.92
+        const crispImg = await compressImage(base64, 2560, 0.92);
+        if (isEditMode) {
+          setEditInvoiceFile(crispImg);
+          setEditInvoiceFileName(file.name || `edit_photo_${Date.now()}.jpg`);
+          setEditInvoiceFileType('image/jpeg');
+        } else {
+          setInvoiceFile(crispImg);
+          setInvoiceFileName(file.name || `photo_${Date.now()}.jpg`);
+          setInvoiceFileType('image/jpeg');
+          runAiAnalysis(crispImg);
+        }
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = ''; // Reset input
   };
 
   // Handle File Drag / Drop & Selection
@@ -1107,16 +1185,191 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
     }
   };
 
-  // Delete Expense
-  const handleDeleteExpense = async (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (!window.confirm(language === 'ar' ? 'هل أنت متأكد من حذف هذا السجل الفاتورة نهائياً؟' : 'Are you sure you want to permanently delete this purchase record?')) return;
-    
-    try {
-      await deleteDoc(doc(db, 'consumables', id));
-    } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `consumables/${id}`);
+  // Start Edit on Expense / Registered Invoice
+  const startEditExpense = (exp: ConsumableExpense, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    setEditingExpense(exp);
+    setEditProductName(exp.productName);
+    setEditVendor(exp.vendor || '');
+    setEditTRN(exp.vendorTaxNumber || '');
+    setEditCategory((exp.category as any) || 'Cleaning Supplies');
+    setEditQuantity(exp.quantity || 1);
+    setEditPrice(exp.price || 0);
+    setEditTotalAmount(exp.totalAmount || 0);
+    setEditPurchaseDate(exp.purchaseDate || '');
+    setEditNotes(exp.notes || '');
+    setEditInvoiceFile(exp.invoiceFile || null);
+    setEditInvoiceFileName(exp.invoiceFileName || 'invoice.jpg');
+    setEditInvoiceFileType(exp.invoiceFileType || 'image/jpeg');
+  };
+
+  // Request Deletion of Expense / Registered Invoice (Passcode Protected)
+  const requestDeleteExpense = (exp: ConsumableExpense, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    setPendingAction({
+      type: 'delete',
+      expense: exp
+    });
+    setPasscodeModalOpen(true);
+  };
+
+  // Request Download of Registered Invoice (Passcode Protected)
+  const requestDownloadExpense = (exp: ConsumableExpense, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    if (!exp.invoiceFile) {
+      alert(language === 'ar' ? 'لا يوجد ملف فاتورة مرفق لهذا السجل.' : 'No invoice file is attached to this record.');
+      return;
     }
+    setPendingAction({
+      type: 'download',
+      expense: exp
+    });
+    setPasscodeModalOpen(true);
+  };
+
+  // Confirm Edit Submit (Triggers Passcode Modal)
+  const handleConfirmEditSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingExpense) return;
+
+    const calcTotal = editTotalAmount || parseFloat((editQuantity * editPrice).toFixed(2));
+    const updatedData: Partial<ConsumableExpense> = {
+      productName: editProductName.trim(),
+      vendor: editVendor.trim(),
+      vendorTaxNumber: editTRN.trim(),
+      category: editCategory,
+      quantity: editQuantity,
+      price: editPrice,
+      totalAmount: calcTotal,
+      purchaseDate: editPurchaseDate,
+      notes: editNotes.trim(),
+      invoiceFile: editInvoiceFile || editingExpense.invoiceFile,
+      invoiceFileName: editInvoiceFileName || editingExpense.invoiceFileName,
+      invoiceFileType: editInvoiceFileType || editingExpense.invoiceFileType
+    };
+
+    setPendingAction({
+      type: 'edit',
+      expense: editingExpense,
+      updatedData
+    });
+    setPasscodeModalOpen(true);
+  };
+
+  // Passcode Success Verification Handler (Executes Action & Logs to Audit)
+  const handlePasscodeSuccess = async (verifiedPasscode: string) => {
+    if (!pendingAction) return;
+
+    if (pendingAction.type === 'delete') {
+      const exp = pendingAction.expense;
+      try {
+        if (exp.id) {
+          await deleteDoc(doc(db, 'consumables', exp.id));
+        }
+        setExpenses(prev => prev.filter(item => item.id !== exp.id));
+
+        // Immutable permanent audit log to IT Admin Desk
+        await logPasscodeAction({
+          actionType: 'INVOICE_DELETE',
+          actionTitleEn: `Deleted Registered Invoice #${exp.id?.slice(0, 8)} (${exp.productName})`,
+          actionTitleAr: `حذف الفاتورة المسجلة #${exp.id?.slice(0, 8)} (${exp.productName})`,
+          entityType: 'expense_invoice',
+          entityId: exp.id || 'unknown',
+          invoiceNumber: exp.id?.slice(0, 8) || '',
+          vendorName: exp.vendor || exp.productName,
+          totalAmount: exp.totalAmount,
+          userId: currentUser.id,
+          userName: currentUser.name,
+          userRole: currentUser.role,
+          userEmail: currentUser.email,
+          verifiedPasscodeMasked: 'PIN Verified (●●●●)',
+          changeSummary: `Permanently deleted purchase invoice for "${exp.productName}" of amount ${exp.totalAmount.toFixed(2)} AED from vendor "${exp.vendor || 'N/A'}" on ${exp.purchaseDate}.`,
+          beforeSnapshot: exp
+        });
+
+        alert(
+          language === 'ar' 
+            ? 'تم حذف الفاتورة بنجاح وتوثيق العملية برمز المرور في سجل التدقيق.' 
+            : 'Invoice deleted successfully with passcode authorization recorded in audit log.'
+        );
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `consumables/${exp.id}`);
+      }
+    } else if (pendingAction.type === 'edit') {
+      const exp = pendingAction.expense;
+      const updated = pendingAction.updatedData;
+      if (!updated || !exp.id) return;
+
+      try {
+        await updateDoc(doc(db, 'consumables', exp.id), updated);
+        setExpenses(prev => prev.map(item => item.id === exp.id ? { ...item, ...updated } : item));
+
+        // Immutable permanent audit log to IT Admin Desk
+        await logPasscodeAction({
+          actionType: 'INVOICE_EDIT',
+          actionTitleEn: `Edited Registered Invoice #${exp.id?.slice(0, 8)} (${updated.productName || exp.productName})`,
+          actionTitleAr: `تعديل الفاتورة المسجلة #${exp.id?.slice(0, 8)} (${updated.productName || exp.productName})`,
+          entityType: 'expense_invoice',
+          entityId: exp.id,
+          invoiceNumber: exp.id?.slice(0, 8) || '',
+          vendorName: updated.vendor || exp.vendor,
+          totalAmount: updated.totalAmount,
+          userId: currentUser.id,
+          userName: currentUser.name,
+          userRole: currentUser.role,
+          userEmail: currentUser.email,
+          verifiedPasscodeMasked: 'PIN Verified (●●●●)',
+          changeSummary: `Edited purchase invoice fields. Total: ${exp.totalAmount} -> ${updated.totalAmount} AED, Vendor: "${exp.vendor}" -> "${updated.vendor}".`,
+          beforeSnapshot: exp,
+          afterSnapshot: { ...exp, ...updated }
+        });
+
+        setEditingExpense(null);
+        alert(
+          language === 'ar'
+            ? 'تم حفظ التعديلات بنجاح وتوثيق العملية برمز المرور في سجل التدقيق.'
+            : 'Invoice edited and saved successfully with passcode authorization recorded in audit log.'
+        );
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `consumables/${exp.id}`);
+      }
+    } else if (pendingAction.type === 'download') {
+      const exp = pendingAction.expense;
+      if (!exp.invoiceFile) return;
+
+      try {
+        const link = document.createElement('a');
+        link.href = exp.invoiceFile;
+        link.download = exp.invoiceFileName || `invoice_${exp.id?.slice(0, 8) || 'record'}.${exp.invoiceFileType?.includes('pdf') ? 'pdf' : 'jpg'}`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+
+        // Immutable permanent audit log to IT Admin Desk
+        await logPasscodeAction({
+          actionType: 'INVOICE_DOWNLOAD',
+          actionTitleEn: `Downloaded Invoice #${exp.id?.slice(0, 8)} (${exp.productName})`,
+          actionTitleAr: `تنزيل الفاتورة المسجلة #${exp.id?.slice(0, 8)} (${exp.productName})`,
+          entityType: 'expense_invoice',
+          entityId: exp.id || 'unknown',
+          invoiceNumber: exp.id?.slice(0, 8) || '',
+          vendorName: exp.vendor || exp.productName,
+          totalAmount: exp.totalAmount,
+          userId: currentUser.id,
+          userName: currentUser.name,
+          userRole: currentUser.role,
+          userEmail: currentUser.email,
+          verifiedPasscodeMasked: 'PIN Verified (●●●●)',
+          changeSummary: `Passcode authorized download of invoice file (${exp.invoiceFileName || 'invoice.jpg'}) for "${exp.productName}" totaling ${exp.totalAmount.toFixed(2)} AED.`,
+          beforeSnapshot: exp
+        });
+      } catch (err) {
+        console.error('Download error:', err);
+      }
+    }
+
+    setPendingAction(null);
+    setPasscodeModalOpen(false);
   };
 
   // Grouping by Month based on purchaseDate (YYYY-MM-DD)
@@ -1363,6 +1616,22 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
             <span>{language === 'ar' ? 'سجل المشتريات والفواتير' : 'Purchases & Expense Logs'}</span>
             <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-slate-200 text-slate-700">
               {filteredExpenses.length} {language === 'ar' ? 'سجل' : 'logs'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('invoice_history')}
+            className={`flex-1 py-3 px-5 rounded-xl font-extrabold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2.5 cursor-pointer ${
+              activeTab === 'invoice_history'
+                ? 'bg-white text-indigo-700 shadow-sm border border-indigo-100'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+            }`}
+          >
+            <History className="w-4 h-4 text-indigo-600" />
+            <span>{language === 'ar' ? 'أرشيف الفواتير المسجلة' : 'Registered Invoice History'}</span>
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-indigo-50 text-indigo-700 border border-indigo-200/60">
+              {filteredExpenses.length} {language === 'ar' ? 'فاتورة' : 'invoices'}
             </span>
           </button>
         </div>
@@ -1675,14 +1944,35 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
                     <div className="flex-grow border-t border-slate-200"></div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={startCamera}
-                    className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-[10px] font-black uppercase tracking-widest rounded-xl transition cursor-pointer shadow-md"
-                  >
-                    <Camera className="w-3.5 h-3.5 text-indigo-400" />
-                    {t('takePhoto')}
-                  </button>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <input 
+                      ref={nativeCameraInputRef}
+                      type="file" 
+                      accept="image/*" 
+                      capture="environment" 
+                      className="hidden" 
+                      onChange={(e) => handleNativeCameraCapture(e, false)} 
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() => nativeCameraInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-[10px] font-black uppercase tracking-widest rounded-xl transition cursor-pointer shadow-md active:scale-95"
+                      title={language === 'ar' ? 'التقاط صورة عالية الدقة بكاميرا الهاتف (4K/HD)' : 'High-Res Native Camera App (12-48MP)'}
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-amber-300 animate-pulse" />
+                      {language === 'ar' ? 'كاميرا الهاتف فائقة الدقة (HD)' : 'Ultra-HD Phone Camera'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={startCamera}
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-[10px] font-black uppercase tracking-widest rounded-xl transition cursor-pointer shadow-md active:scale-95"
+                    >
+                      <Camera className="w-3.5 h-3.5 text-indigo-400" />
+                      {t('takePhoto')}
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -2221,6 +2511,351 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
             </div>
           )}
         </div>
+      ) : activeTab === 'invoice_history' ? (
+        /* Registered Invoice History Archive Tab */
+        <div className="space-y-6">
+          {/* Top Banner Notice */}
+          <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-3xl p-6 text-white border border-indigo-900/50 shadow-xl relative overflow-hidden">
+            <div className="absolute top-0 right-0 w-80 h-80 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 relative z-10">
+              <div className="space-y-1.5">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">
+                  <Lock className="w-3.5 h-3.5 text-amber-300" />
+                  <span>{language === 'ar' ? 'أرشيف موثق ومحمي برمز المرور' : 'Passcode-Secured Invoice Archive'}</span>
+                </div>
+                <h3 className="text-xl md:text-2xl font-black tracking-tight text-white">
+                  {language === 'ar' ? 'أرشيف الفواتير المدخلة والمسجلة' : 'Registered Invoice History & Archive'}
+                </h3>
+                <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
+                  {language === 'ar'
+                    ? 'أرشيف زمني شامل لكافة فواتير المشتريات والمصروفات المسجلة. جميع عمليات (التعديل، الحذف، التنزيل) محمية ومقيدة برمز المرور السري ويتم تدوينها بشكل دائم في سجل تدقيق IT Desk.'
+                    : 'Complete chronological archive of all registered procurement and expense invoices. All actions (Edit, Delete, Download) strictly enforce 4-digit passcode verification and permanent IT audit logging.'}
+                </p>
+              </div>
+
+              {/* Security Shield Stats Badge */}
+              <div className="p-4 bg-white/5 border border-white/10 rounded-2xl flex items-center gap-3.5 backdrop-blur-sm shrink-0">
+                <div className="p-3 bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded-xl">
+                  <ShieldAlert className="w-6 h-6" />
+                </div>
+                <div className="text-left">
+                  <span className="block text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">
+                    {language === 'ar' ? 'حماية التدقيق' : 'Audit Clearance'}
+                  </span>
+                  <span className="block text-sm font-black text-emerald-400 font-mono">
+                    100% {language === 'ar' ? 'مشفر برمز المرور' : 'PIN Protected'}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Metrics Summary Strip */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-1">
+              <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 font-mono block">
+                {language === 'ar' ? 'إجمالي الفواتير المسجلة' : 'Total Registered Invoices'}
+              </span>
+              <p className="text-2xl font-black text-slate-900 font-mono">
+                {userAccessibleExpenses.length}
+              </p>
+              <span className="text-[10px] text-slate-400">
+                {language === 'ar' ? 'سجلات محفوظة في الأرشيف' : 'Archived purchase records'}
+              </span>
+            </div>
+
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-1">
+              <span className="text-[10px] font-black uppercase tracking-wider text-indigo-500 font-mono block">
+                {language === 'ar' ? 'إجمالي المبالغ المفَوْترة' : 'Cumulative Invoiced Spend'}
+              </span>
+              <p className="text-2xl font-black text-indigo-700 font-mono">
+                {userAccessibleExpenses.reduce((sum, e) => sum + e.totalAmount, 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-xs font-bold text-slate-500">AED</span>
+              </p>
+              <span className="text-[10px] text-slate-400">
+                {language === 'ar' ? 'شاملة ضريبة القيمة المضافة 5%' : 'Inclusive of 5% UAE VAT'}
+              </span>
+            </div>
+
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-1">
+              <span className="text-[10px] font-black uppercase tracking-wider text-emerald-600 font-mono block">
+                {language === 'ar' ? 'فواتير بمرفقات عالية الدقة' : 'High-Res Invoices Stored'}
+              </span>
+              <p className="text-2xl font-black text-emerald-700 font-mono">
+                {userAccessibleExpenses.filter(e => !!e.invoiceFile).length}
+              </p>
+              <span className="text-[10px] text-slate-400">
+                {language === 'ar' ? 'جاهزة للمعاينة والتنزيل الآمن' : 'Ready for secure download'}
+              </span>
+            </div>
+
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-1">
+              <span className="text-[10px] font-black uppercase tracking-wider text-purple-600 font-mono block">
+                {language === 'ar' ? 'متوسط قيمة الفاتورة' : 'Average Invoice Value'}
+              </span>
+              <p className="text-2xl font-black text-purple-700 font-mono">
+                {(userAccessibleExpenses.length > 0 ? (userAccessibleExpenses.reduce((sum, e) => sum + e.totalAmount, 0) / userAccessibleExpenses.length) : 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-xs font-bold text-slate-500">AED</span>
+              </p>
+              <span className="text-[10px] text-slate-400">
+                {language === 'ar' ? 'لكل عملية شراء مسجلة' : 'Per registered transaction'}
+              </span>
+            </div>
+          </div>
+
+          {/* Archive Search & Filter Bar */}
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 space-y-4">
+            <div className="flex flex-col md:flex-row items-center justify-between gap-3">
+              {/* Search */}
+              <div className="relative flex-1 w-full">
+                <Search className={`absolute ${isRtl ? 'right-3.5' : 'left-3.5'} top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400`} />
+                <input
+                  type="text"
+                  value={historySearch}
+                  onChange={(e) => setHistorySearch(e.target.value)}
+                  placeholder={language === 'ar' ? 'بحث برقم الفاتورة، اسم المورد، الصنف، اسم المسجل، أو TRN...' : 'Search by Invoice #, Vendor, Item, Submitter, or TRN...'}
+                  className={`w-full ${isRtl ? 'pr-10 pl-4' : 'pl-10 pr-4'} py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:bg-white focus:border-indigo-500 transition-all`}
+                />
+              </div>
+
+              {/* Category Filter */}
+              <div className="w-full md:w-52">
+                <select
+                  value={historyCategoryFilter}
+                  onChange={(e) => setHistoryCategoryFilter(e.target.value)}
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:bg-white focus:border-indigo-500 transition-all cursor-pointer"
+                >
+                  <option value="all">{language === 'ar' ? 'جميع الفئات التصنيفية' : 'All Categories'}</option>
+                  {CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>{cat}</option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Sort Order */}
+              <div className="w-full md:w-56">
+                <select
+                  value={historySortOrder}
+                  onChange={(e) => setHistorySortOrder(e.target.value as any)}
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:bg-white focus:border-indigo-500 transition-all cursor-pointer"
+                >
+                  <option value="newest">{language === 'ar' ? 'الأحدث تاريخاً أولاً' : 'Newest Purchase First'}</option>
+                  <option value="oldest">{language === 'ar' ? 'الأقدم تاريخاً أولاً' : 'Oldest Purchase First'}</option>
+                  <option value="amount_desc">{language === 'ar' ? 'الأعلى قيمة (AED)' : 'Highest Amount (AED)'}</option>
+                  <option value="amount_asc">{language === 'ar' ? 'الأقل قيمة (AED)' : 'Lowest Amount (AED)'}</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* Archived Invoices Chronological Cards */}
+          {userAccessibleExpenses.filter((expense) => {
+            const matchesSearch = 
+              expense.productName.toLowerCase().includes(historySearch.toLowerCase()) ||
+              (expense.vendor || '').toLowerCase().includes(historySearch.toLowerCase()) ||
+              (expense.vendorTaxNumber || '').toLowerCase().includes(historySearch.toLowerCase()) ||
+              (expense.id || '').toLowerCase().includes(historySearch.toLowerCase()) ||
+              expense.submittedBy.toLowerCase().includes(historySearch.toLowerCase());
+            const matchesCategory = historyCategoryFilter === 'all' || expense.category === historyCategoryFilter;
+            return matchesSearch && matchesCategory;
+          }).length === 0 ? (
+            <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center space-y-4 max-w-2xl mx-auto">
+              <History className="w-12 h-12 text-slate-300 mx-auto" />
+              <div className="space-y-1.5">
+                <p className="text-sm font-extrabold text-slate-800">
+                  {language === 'ar' ? 'لا توجد فواتير مسجلة مطابقة للبحث' : 'No Registered Invoices Found'}
+                </p>
+                <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+                  {language === 'ar'
+                    ? 'لم يتم العثور على أي فواتير مسجلة تطابق الفلاتر المحددة. يمكنك إضافة أول فاتورة باستخدام زر تسجيل المشتريات.'
+                    : 'No registered invoices matched your criteria. You can register a new invoice using "+ Log Consumable / Purchase".'}
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {userAccessibleExpenses
+                .filter((expense) => {
+                  const matchesSearch = 
+                    expense.productName.toLowerCase().includes(historySearch.toLowerCase()) ||
+                    (expense.vendor || '').toLowerCase().includes(historySearch.toLowerCase()) ||
+                    (expense.vendorTaxNumber || '').toLowerCase().includes(historySearch.toLowerCase()) ||
+                    (expense.id || '').toLowerCase().includes(historySearch.toLowerCase()) ||
+                    expense.submittedBy.toLowerCase().includes(historySearch.toLowerCase());
+                  const matchesCategory = historyCategoryFilter === 'all' || expense.category === historyCategoryFilter;
+                  return matchesSearch && matchesCategory;
+                })
+                .sort((a, b) => {
+                  if (historySortOrder === 'newest') return new Date(b.purchaseDate).getTime() - new Date(a.purchaseDate).getTime();
+                  if (historySortOrder === 'oldest') return new Date(a.purchaseDate).getTime() - new Date(b.purchaseDate).getTime();
+                  if (historySortOrder === 'amount_desc') return b.totalAmount - a.totalAmount;
+                  if (historySortOrder === 'amount_asc') return a.totalAmount - b.totalAmount;
+                  return 0;
+                })
+                .map((expense, index) => {
+                  const vatAmount = expense.totalAmount * (5 / 105); // Standard 5% inclusive VAT
+                  const subtotal = expense.totalAmount - vatAmount;
+                  return (
+                    <div
+                      key={expense.id || index}
+                      className="bg-white rounded-3xl border border-slate-200 hover:border-indigo-300 shadow-xs hover:shadow-md transition-all p-5 md:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-6 group"
+                    >
+                      {/* Left: Receipt Thumbnail + Core Metadata */}
+                      <div className="flex items-start gap-4">
+                        {/* Receipt Thumbnail Frame */}
+                        <div className="relative shrink-0 w-20 h-24 rounded-2xl border border-slate-200 overflow-hidden bg-slate-900 flex items-center justify-center group-hover:border-indigo-400 transition shadow-inner">
+                          {expense.invoiceFile && expense.invoiceFileType?.startsWith('image/') ? (
+                            <>
+                              <img
+                                src={expense.invoiceFile}
+                                alt={expense.productName}
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setActiveInvoice({
+                                  file: expense.invoiceFile,
+                                  name: expense.invoiceFileName || 'invoice.jpg',
+                                  type: expense.invoiceFileType || 'image/jpeg',
+                                  product: expense.productName
+                                })}
+                                className="absolute inset-0 bg-slate-950/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity text-white cursor-pointer"
+                                title={language === 'ar' ? 'معاينة بالحجم الكامل' : 'Zoom High-Res Receipt'}
+                              >
+                                <Eye className="w-5 h-5 text-indigo-300" />
+                              </button>
+                            </>
+                          ) : (
+                            <div className="p-3 text-center space-y-1">
+                              <FileText className="w-6 h-6 text-rose-400 mx-auto" />
+                              <span className="block text-[8px] font-black text-slate-300 uppercase tracking-widest font-mono">PDF</span>
+                            </div>
+                          )}
+                          <span className="absolute bottom-1 right-1 px-1 py-0.5 rounded bg-black/70 text-[7px] font-mono font-bold text-white uppercase">
+                            #{index + 1}
+                          </span>
+                        </div>
+
+                        {/* Title, Vendor, Date & Category */}
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-[9px] font-black uppercase tracking-wider px-2 py-0.5 bg-slate-100 border border-slate-200 text-slate-700 rounded-md">
+                              INV-{expense.id?.slice(0, 8).toUpperCase() || 'ARCHIVE'}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-100">
+                              {expense.category}
+                            </span>
+                          </div>
+
+                          <h4 className="text-sm md:text-base font-black text-slate-900 tracking-tight leading-snug">
+                            {expense.productName}
+                          </h4>
+
+                          <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
+                            {expense.vendor && (
+                              <span className="flex items-center gap-1.5 font-semibold text-slate-700">
+                                <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                <span>{expense.vendor}</span>
+                                {expense.vendorTaxNumber && (
+                                  <span className="text-[9px] font-mono font-bold text-slate-500 bg-slate-100 border border-slate-200 px-1.5 py-0.2 rounded">
+                                    TRN: {expense.vendorTaxNumber}
+                                  </span>
+                                )}
+                              </span>
+                            )}
+
+                            <span className="flex items-center gap-1 bg-amber-50 text-amber-900 border border-amber-200/80 px-2 py-0.5 rounded-lg font-mono text-[11px] font-black">
+                              <Calendar className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                              <span>{expense.purchaseDate}</span>
+                            </span>
+                          </div>
+
+                          {/* Submitter & Submissions timestamp */}
+                          <div className="flex items-center gap-2 pt-0.5">
+                            <div className="w-6 h-6 rounded-lg bg-slate-900 text-white font-black text-[9px] flex items-center justify-center font-mono">
+                              {expense.submittedBy.charAt(0)}
+                            </div>
+                            <span className="text-[11px] font-bold text-slate-700">
+                              {expense.submittedBy}
+                            </span>
+                            <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest font-mono">
+                              ({expense.submittedByRole})
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Right: Financials + Action Suite (Edit, Delete, Download, Inspect) */}
+                      <div className="flex flex-col sm:flex-row lg:flex-col items-start lg:items-end justify-between gap-4 border-t lg:border-t-0 pt-4 lg:pt-0 border-slate-150">
+                        {/* Financial Amounts Breakdown */}
+                        <div className="text-left lg:text-right space-y-0.5">
+                          <p className="text-[11px] text-slate-400 font-mono font-bold">
+                            {expense.quantity.toLocaleString('en-US')} × {expense.price.toFixed(2)} AED
+                          </p>
+                          <p className="text-xl font-black text-slate-900 font-mono leading-none tracking-tight">
+                            {expense.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-xs font-bold text-slate-500">AED</span>
+                          </p>
+                          <p className="text-[9px] font-mono text-slate-400 font-medium">
+                            {language === 'ar' ? 'الصافي:' : 'Sub:'} {subtotal.toFixed(2)} + {language === 'ar' ? 'ضريبة (5%):' : 'VAT:'} {vatAmount.toFixed(2)} AED
+                          </p>
+                        </div>
+
+                        {/* Passcode-Protected Actions Button Suite */}
+                        <div className="flex flex-wrap items-center gap-2">
+                          {/* 1. Inspect Full Receipt */}
+                          <button
+                            type="button"
+                            onClick={() => setActiveInvoice({
+                              file: expense.invoiceFile,
+                              name: expense.invoiceFileName || 'invoice.jpg',
+                              type: expense.invoiceFileType || 'image/jpeg',
+                              product: expense.productName
+                            })}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-200 text-slate-700 hover:text-indigo-700 rounded-xl text-xs font-bold uppercase tracking-wider transition cursor-pointer active:scale-95 shadow-xs"
+                            title={language === 'ar' ? 'معاينة الفاتورة الأصلية عالية الدقة' : 'Inspect Full-Res Receipt'}
+                          >
+                            <Eye className="w-3.5 h-3.5 text-indigo-600" />
+                            <span className="hidden sm:inline">{language === 'ar' ? 'معاينة' : 'Inspect'}</span>
+                          </button>
+
+                          {/* 2. Download Original Receipt (Passcode Protected) */}
+                          <button
+                            type="button"
+                            onClick={(e) => requestDownloadExpense(expense, e)}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold uppercase tracking-wider transition cursor-pointer active:scale-95 shadow-xs"
+                            title={language === 'ar' ? 'تنزيل الفاتورة الأصلية (يتطلب رمز المرور)' : 'Download Original Invoice (Requires Passcode)'}
+                          >
+                            <Download className="w-3.5 h-3.5 text-emerald-600" />
+                            <span className="hidden sm:inline">{language === 'ar' ? 'تنزيل' : 'Download'}</span>
+                          </button>
+
+                          {/* 3. Edit Invoice (Passcode Protected) */}
+                          <button
+                            type="button"
+                            onClick={(e) => startEditExpense(expense, e)}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 rounded-xl text-xs font-bold uppercase tracking-wider transition cursor-pointer active:scale-95 shadow-xs"
+                            title={language === 'ar' ? 'تعديل بيانات الفاتورة (يتطلب رمز المرور للحفظ)' : 'Edit Invoice (Requires Passcode to Save)'}
+                          >
+                            <Edit3 className="w-3.5 h-3.5 text-amber-600" />
+                            <span className="hidden sm:inline">{language === 'ar' ? 'تعديل' : 'Edit'}</span>
+                          </button>
+
+                          {/* 4. Delete Invoice (Passcode Protected) */}
+                          <button
+                            type="button"
+                            onClick={(e) => requestDeleteExpense(expense, e)}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 rounded-xl text-xs font-bold uppercase tracking-wider transition cursor-pointer active:scale-95 shadow-xs"
+                            title={language === 'ar' ? 'حذف الفاتورة نهائياً (يتطلب رمز المرور)' : 'Delete Invoice (Requires Passcode)'}
+                          >
+                            <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                            <span className="hidden sm:inline">{language === 'ar' ? 'حذف' : 'Delete'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          )}
+        </div>
       ) : (
         /* Expenses Ledger view & lists */
         <div className="space-y-6">
@@ -2500,7 +3135,8 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
                             </div>
 
                             {/* Action Buttons */}
-                            <div className="flex items-center gap-1 shrink-0" onClick={e => e.stopPropagation()}>
+                            <div className="flex items-center gap-1.5 shrink-0" onClick={e => e.stopPropagation()}>
+                              {/* Inspect Receipt */}
                               <button
                                 onClick={() => setActiveInvoice({
                                   file: expense.invoiceFile,
@@ -2508,18 +3144,40 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
                                   type: expense.invoiceFileType || 'image/jpeg',
                                   product: expense.productName
                                 })}
-                                className="p-2 bg-slate-100 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-200 text-slate-650 hover:text-indigo-700 rounded-xl transition"
+                                className="p-2 bg-slate-100 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-200 text-slate-650 hover:text-indigo-700 rounded-xl transition cursor-pointer"
                                 title={t('viewInvoice')}
                               >
                                 <Eye className="w-4 h-4" />
                               </button>
-                              
-                              {/* Only submitting user or owner/manager/it can delete */}
-                              {(currentUser.id === expense.submittedById || currentUser.role === 'owner' || currentUser.role === 'it') && (
+
+                              {/* Download Invoice (Passcode Protected) */}
+                              {expense.invoiceFile && (
                                 <button
-                                  onClick={(e) => handleDeleteExpense(expense.id!, e)}
-                                  className="p-2 bg-slate-100 hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-slate-650 hover:text-rose-700 rounded-xl transition"
-                                  title={language === 'ar' ? 'حذف السجل' : 'Delete Record'}
+                                  onClick={(e) => requestDownloadExpense(expense, e)}
+                                  className="p-2 bg-slate-100 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-200 text-slate-650 hover:text-emerald-700 rounded-xl transition cursor-pointer"
+                                  title={language === 'ar' ? 'تنزيل الفاتورة (يتطلب رمز المرور)' : 'Download Invoice (Requires Passcode)'}
+                                >
+                                  <Download className="w-4 h-4" />
+                                </button>
+                              )}
+
+                              {/* Edit Invoice (Passcode Protected) */}
+                              {(currentUser.id === expense.submittedById || currentUser.role === 'owner' || currentUser.role === 'it' || currentUser.role === 'manager') && (
+                                <button
+                                  onClick={(e) => startEditExpense(expense, e)}
+                                  className="p-2 bg-slate-100 hover:bg-amber-50 border border-slate-200 hover:border-amber-200 text-slate-650 hover:text-amber-700 rounded-xl transition cursor-pointer"
+                                  title={language === 'ar' ? 'تعديل الفاتورة (يتطلب رمز المرور)' : 'Edit Invoice (Requires Passcode)'}
+                                >
+                                  <Edit3 className="w-4 h-4" />
+                                </button>
+                              )}
+                              
+                              {/* Delete Invoice (Passcode Protected) */}
+                              {(currentUser.id === expense.submittedById || currentUser.role === 'owner' || currentUser.role === 'it' || currentUser.role === 'manager') && (
+                                <button
+                                  onClick={(e) => requestDeleteExpense(expense, e)}
+                                  className="p-2 bg-slate-100 hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-slate-650 hover:text-rose-700 rounded-xl transition cursor-pointer"
+                                  title={language === 'ar' ? 'حذف السجل (يتطلب رمز المرور)' : 'Delete Record (Requires Passcode)'}
                                 >
                                   <Trash2 className="w-4 h-4" />
                                 </button>
@@ -2933,6 +3591,382 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
           </div>
         </div>
       )}
+
+      {/* Edit Registered Invoice Modal */}
+      {editingExpense && (
+        <div className="fixed inset-0 z-[9990] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md overflow-y-auto no-print">
+          <div className="w-full max-w-2xl bg-white rounded-3xl border border-slate-200 shadow-2xl p-6 sm:p-8 space-y-6 my-8 text-left animate-fade-in" dir={isRtl ? 'rtl' : 'ltr'}>
+            {/* Header */}
+            <div className="flex items-center justify-between border-b border-slate-150 pb-4">
+              <div className="flex items-center gap-3">
+                <div className="p-3 bg-amber-500/10 text-amber-600 rounded-2xl border border-amber-500/20">
+                  <Edit3 className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-slate-900 uppercase tracking-wider flex items-center gap-2">
+                    {language === 'ar' ? 'تعديل الفاتورة المسجلة' : 'Edit Registered Invoice'}
+                    <span className="text-[10px] font-mono px-2 py-0.5 bg-slate-100 text-slate-600 rounded-lg">
+                      #{editingExpense.id?.slice(0, 8)}
+                    </span>
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    {language === 'ar' ? 'تتطلب أي تعديلات إدخال رمز المرور السري وتوثيق العملية في سجل التدقيق.' : 'All modifications require passcode authentication and are audited in IT Admin Desk.'}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setEditingExpense(null)}
+                className="p-2 text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-100 transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Passcode Security Banner */}
+            <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-2xl flex items-center gap-3 text-amber-900 text-xs">
+              <Lock className="w-5 h-5 text-amber-600 shrink-0" />
+              <span className="font-semibold text-[11px] leading-relaxed">
+                {language === 'ar'
+                  ? 'تنبيه أمني مشدد: يلزم إدخال رمز المرور السري الخاص بك (4 أرقام) لاعتماد هذا التعديل. إذا لم يتم إدخال الرمز الصحيح، سيتم إلغاء التعديل فوراً ولن يتم حفظ أي بيانات.'
+                  : 'Mandatory Passcode Verification: Your 4-digit PIN is required upon saving. If passcode confirmation fails or is cancelled, edits are completely discarded.'}
+              </span>
+            </div>
+
+            <form onSubmit={handleConfirmEditSubmit} className="space-y-4">
+              {/* Product Name */}
+              <div className="space-y-1.5">
+                <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                  {language === 'ar' ? 'اسم المستلزم أو المادة' : 'Product / Material Name'} <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editProductName}
+                  onChange={(e) => setEditProductName(e.target.value)}
+                  placeholder={language === 'ar' ? 'اسم المستلزم أو المادة' : 'Product / Material Name'}
+                  className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 focus:border-indigo-500 focus:bg-white rounded-xl text-xs font-medium focus:outline-none transition"
+                />
+              </div>
+
+              {/* Vendor & TRN */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                    {language === 'ar' ? 'اسم المورد / المتجر' : 'Vendor / Supplier'}
+                  </label>
+                  <input
+                    type="text"
+                    value={editVendor}
+                    onChange={(e) => setEditVendor(e.target.value)}
+                    placeholder="e.g. Al Ain Trading Co."
+                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 focus:border-indigo-500 focus:bg-white rounded-xl text-xs font-medium focus:outline-none transition"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                    {language === 'ar' ? 'الرقم الضريبي (TRN)' : 'Tax Number (TRN)'}
+                  </label>
+                  <input
+                    type="text"
+                    value={editTRN}
+                    onChange={(e) => setEditTRN(e.target.value)}
+                    placeholder="e.g. 100XXXXXXXXX003"
+                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 focus:border-indigo-500 focus:bg-white rounded-xl text-xs font-medium focus:outline-none transition font-mono"
+                  />
+                </div>
+              </div>
+
+              {/* Category & Purchase Date */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                    {language === 'ar' ? 'فئة الصنف' : 'Category'} <span className="text-rose-500">*</span>
+                  </label>
+                  <select
+                    value={editCategory}
+                    onChange={(e) => setEditCategory(e.target.value as any)}
+                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 focus:border-indigo-500 focus:bg-white rounded-xl text-xs font-semibold focus:outline-none transition"
+                  >
+                    {CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>{cat}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                    {language === 'ar' ? 'تاريخ الشراء' : 'Purchase Date'} <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={editPurchaseDate}
+                    onChange={(e) => setEditPurchaseDate(e.target.value)}
+                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 focus:border-indigo-500 focus:bg-white rounded-xl text-xs font-medium focus:outline-none transition font-mono"
+                  />
+                </div>
+              </div>
+
+              {/* Quantity, Unit Price, Total Amount */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                    {language === 'ar' ? 'الكمية' : 'Quantity'} <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="number"
+                    min="0.01"
+                    step="any"
+                    required
+                    value={editQuantity}
+                    onChange={(e) => {
+                      const q = parseFloat(e.target.value) || 0;
+                      setEditQuantity(q);
+                      setEditTotalAmount(parseFloat((q * editPrice).toFixed(2)));
+                    }}
+                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 focus:border-indigo-500 focus:bg-white rounded-xl text-xs font-medium focus:outline-none transition font-mono"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                    {language === 'ar' ? 'سعر الوحدة (درهم)' : 'Unit Price (AED)'} <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    required
+                    value={editPrice}
+                    onChange={(e) => {
+                      const p = parseFloat(e.target.value) || 0;
+                      setEditPrice(p);
+                      setEditTotalAmount(parseFloat((editQuantity * p).toFixed(2)));
+                    }}
+                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 focus:border-indigo-500 focus:bg-white rounded-xl text-xs font-medium focus:outline-none transition font-mono"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                    {language === 'ar' ? 'المبلغ الإجمالي (درهم)' : 'Total Amount (AED)'} <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    required
+                    value={editTotalAmount}
+                    onChange={(e) => setEditTotalAmount(parseFloat(e.target.value) || 0)}
+                    className="w-full px-4 py-2.5 bg-indigo-50/50 border border-indigo-200 focus:border-indigo-500 focus:bg-white rounded-xl text-xs font-black text-indigo-900 focus:outline-none transition font-mono"
+                  />
+                </div>
+              </div>
+
+              {/* Notes */}
+              <div className="space-y-1.5">
+                <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                  {language === 'ar' ? 'ملاحظات إضافية' : 'Notes / Remarks'}
+                </label>
+                <textarea
+                  rows={2}
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  placeholder={language === 'ar' ? 'ملاحظات إضافية حول التعديل...' : 'Additional notes regarding this invoice...'}
+                  className="w-full px-4 py-2 bg-slate-50 border border-slate-200 focus:border-indigo-500 focus:bg-white rounded-xl text-xs font-medium focus:outline-none transition"
+                />
+              </div>
+
+              {/* Invoice Attachment Preview & Replacement */}
+              <div className="space-y-2 pt-2 border-t border-slate-150">
+                <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                  {language === 'ar' ? 'مستند / صورة الفاتورة المرفقة' : 'Attached Invoice Document / Photo'}
+                </label>
+                
+                {editInvoiceFile ? (
+                  <div className="flex items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-2xl">
+                    <div className="flex items-center gap-3">
+                      {editInvoiceFileType.startsWith('image/') ? (
+                        <img src={editInvoiceFile} alt="preview" className="w-12 h-12 object-cover rounded-xl border border-slate-200" />
+                      ) : (
+                        <div className="w-12 h-12 bg-rose-50 text-rose-500 rounded-xl flex items-center justify-center font-bold text-xs border border-rose-100">
+                          PDF
+                        </div>
+                      )}
+                      <div>
+                        <p className="text-xs font-bold text-slate-800 truncate max-w-[200px]">
+                          {editInvoiceFileName || 'invoice_file'}
+                        </p>
+                        <span className="text-[9px] font-mono text-slate-400 uppercase">
+                          {editInvoiceFileType}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setActiveInvoice({
+                          file: editInvoiceFile,
+                          name: editInvoiceFileName || 'preview.jpg',
+                          type: editInvoiceFileType || 'image/jpeg',
+                          product: editProductName || 'Invoice'
+                        })}
+                        className="p-2 bg-white text-indigo-600 border border-slate-200 rounded-xl hover:bg-indigo-50 transition cursor-pointer"
+                        title={t('viewInvoice')}
+                      >
+                        <Eye className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditInvoiceFile(null);
+                          setEditInvoiceFileName('');
+                          setEditInvoiceFileType('');
+                        }}
+                        className="p-2 bg-white text-rose-500 border border-slate-200 rounded-xl hover:bg-rose-50 transition cursor-pointer"
+                        title={language === 'ar' ? 'إزالة المرفق' : 'Remove Attachment'}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-400 italic">
+                    {language === 'ar' ? 'لم يتم إرفاق ملف فاتورة بعد' : 'No invoice file attached'}
+                  </p>
+                )}
+
+                {/* Replacement Options (Native Camera + File Browser) */}
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <input
+                    ref={editNativeCameraInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    onChange={(e) => handleNativeCameraCapture(e, true)}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => editNativeCameraInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black uppercase tracking-wider rounded-xl transition cursor-pointer shadow-xs active:scale-95"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                    {language === 'ar' ? 'التقاط صورة جديدة بكاميرا الهاتف (HD)' : 'Take Photo with Phone Camera (HD)'}
+                  </button>
+
+                  <label className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[10px] font-black uppercase tracking-wider rounded-xl transition cursor-pointer shadow-xs">
+                    <UploadCloud className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>{language === 'ar' ? 'استبدال بملف من الجهاز' : 'Upload File / PDF'}</span>
+                    <input
+                      type="file"
+                      accept="image/*,application/pdf"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        if (file.type.startsWith('image/')) {
+                          const reader = new FileReader();
+                          reader.onload = async (ev) => {
+                            const b64 = ev.target?.result as string;
+                            if (b64) {
+                              const crisp = await compressImage(b64, 2560, 0.92);
+                              setEditInvoiceFile(crisp);
+                              setEditInvoiceFileName(file.name);
+                              setEditInvoiceFileType('image/jpeg');
+                            }
+                          };
+                          reader.readAsDataURL(file);
+                        } else {
+                          const reader = new FileReader();
+                          reader.onload = (ev) => {
+                            setEditInvoiceFile(ev.target?.result as string);
+                            setEditInvoiceFileName(file.name);
+                            setEditInvoiceFileType(file.type || 'application/pdf');
+                          };
+                          reader.readAsDataURL(file);
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {/* Actions Footer */}
+              <div className="pt-4 border-t border-slate-150 flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setEditingExpense(null)}
+                  className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs uppercase tracking-wider rounded-xl transition cursor-pointer"
+                >
+                  {language === 'ar' ? 'إلغاء' : 'Cancel'}
+                </button>
+
+                <button
+                  type="submit"
+                  className="px-6 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl shadow-md transition cursor-pointer flex items-center gap-2 active:scale-95"
+                >
+                  <Lock className="w-4 h-4" />
+                  <span>{language === 'ar' ? 'طلب تفويض الرمز وحفظ التعديلات' : 'Verify Passcode & Save'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Secure Passcode Verification Modal */}
+      <PasscodeVerificationModal
+        isOpen={passcodeModalOpen}
+        onClose={() => {
+          setPasscodeModalOpen(false);
+          setPendingAction(null);
+        }}
+        onSuccess={handlePasscodeSuccess}
+        actionTitleEn={
+          pendingAction?.type === 'delete'
+            ? 'Confirm Invoice Deletion'
+            : pendingAction?.type === 'edit'
+            ? 'Authorize Invoice Modifications'
+            : 'Authorize Invoice Download'
+        }
+        actionTitleAr={
+          pendingAction?.type === 'delete'
+            ? 'تأكيد حذف الفاتورة المسجلة'
+            : pendingAction?.type === 'edit'
+            ? 'تفويض حفظ تعديلات الفاتورة'
+            : 'تفويض تنزيل ملف الفاتورة'
+        }
+        actionSubtitleEn={
+          pendingAction?.type === 'delete'
+            ? `Permanent deletion of invoice #${pendingAction?.expense?.id?.slice(0, 8)} (${pendingAction?.expense?.productName}) requires passcode authorization.`
+            : pendingAction?.type === 'edit'
+            ? `Modifying invoice #${pendingAction?.expense?.id?.slice(0, 8)} (${pendingAction?.expense?.productName}) will update permanent financial records.`
+            : `Downloading official invoice #${pendingAction?.expense?.id?.slice(0, 8)} requires security clearance.`
+        }
+        actionSubtitleAr={
+          pendingAction?.type === 'delete'
+            ? `يتطلب الحذف النهائي للفاتورة #${pendingAction?.expense?.id?.slice(0, 8)} (${pendingAction?.expense?.productName}) إدخال رمز المرور السري.`
+            : pendingAction?.type === 'edit'
+            ? `تعديل بيانات الفاتورة #${pendingAction?.expense?.id?.slice(0, 8)} (${pendingAction?.expense?.productName}) سيحدث السجلات المالية للأبد.`
+            : `تنزيل الفاتورة #${pendingAction?.expense?.id?.slice(0, 8)} يتطلب التحقق الأمني من الرمز.`
+        }
+        targetDetailsEn={
+          pendingAction?.expense
+            ? `${pendingAction.expense.productName} • ${pendingAction.expense.totalAmount?.toFixed(2)} AED • ${pendingAction.expense.vendor || 'Vendor'}`
+            : undefined
+        }
+        targetDetailsAr={
+          pendingAction?.expense
+            ? `${pendingAction.expense.productName} • ${pendingAction.expense.totalAmount?.toFixed(2)} د.إ • ${pendingAction.expense.vendor || 'المورد'}`
+            : undefined
+        }
+        currentUser={currentUser}
+      />
 
     </div>
   );

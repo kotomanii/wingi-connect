@@ -1,6 +1,6 @@
 {
-  "summary": "Updated implementation plan ensuring the Skip button is designed as the most visually prominent and vibrant button in color on every tour card, alongside full bilingual spotlight walkthrough capabilities.",
-  "updatedAt": "2026-10-20T05:39:35.231957124Z",
+  "summary": "Updated implementation plan emphasizing end-to-end background device notifications when the app is closed, including PWA Web Push service worker wake-up, automatic subscription lifecycle for both employees and clients, server-side VAPID dispatch, and lock screen notification triggers.",
+  "updatedAt": "2026-10-20T07:27:07.172326991Z",
   "requestFeedback": true,
   "userFacing": true
 }

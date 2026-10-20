@@ -6,7 +6,6 @@ import ClientPortalSkeleton from './ClientPortalSkeleton';
 import ServiceMenuExporter from './ServiceMenuExporter';
 import { FranchiseOverviewDashboard } from './FranchiseOverviewDashboard';
 import TrustedClientsBanner from './TrustedClientsBanner';
-import DeviceNotificationBanner from './DeviceNotificationBanner';
 import ClientBalanceBar from './ClientBalanceBar';
 import { getFastClientLogs, saveFastClientLogs, getSyncMemoryLogs } from '../utils/portalFastStorage';
 import { calculateClientBalance, shouldSkipMonthlyInvoiceForClient } from '../utils/clientBalanceUtils';
@@ -89,6 +88,8 @@ import InstantQrVerificationModal from './InstantQrVerificationModal';
 import { recordClientActivity, updateClientPresenceSession, recordClientLogoutSession, recordPortalLoginAttempt } from '../utils/itAuditLogger';
 import { generatePortalToken, getPortalAccessKey, generateSecurePortalUrl, verifyClientAccessCandidate, verifyClientCredentials, matchClientIdentifier, matchClientPasscode, hashClientAuth } from '../utils/portalAuth';
 import AppTourModal, { isDeviceTourRemembered } from './AppTourModal';
+import ClientChatAndAnnouncements, { ClientFloatingChatBubble } from './ClientChatAndAnnouncements';
+import { isPushSupported, subscribeDeviceToPush } from '../utils/pushNotifications';
 
 // Safe date-only local parsing helper to prevent negative offset timezone shift bugs
 const parseLocalDate = (dateStr: string | null | undefined): Date => {
@@ -214,7 +215,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
   const [isFranchiseBranchChosen, setIsFranchiseBranchChosen] = useState<boolean>(true);
   const [branchSearchTerm, setBranchSearchTerm] = useState<string>('');
   const [searchError, setSearchError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'overview' | 'schedules' | 'certificates' | 'services' | 'billing' | 'account' | 'request' | 'feedback' | 'report' | 'ai_assistant'>('schedules');
+  const [activeTab, setActiveTab] = useState<'overview' | 'schedules' | 'certificates' | 'services' | 'billing' | 'account' | 'request' | 'feedback' | 'report' | 'ai_assistant' | 'messages'>('schedules');
   const [rememberMe, setRememberMe] = useState<boolean>(() => {
     return localStorage.getItem('wingi_portal_remember_me') !== 'false';
   });
@@ -232,6 +233,18 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
       return () => clearTimeout(timer);
     }
   }, [activeClient?.id]);
+
+  // Auto-enroll client device for background push notifications upon portal session
+  useEffect(() => {
+    if (activeClient && activeClient.id && isPushSupported()) {
+      subscribeDeviceToPush({
+        role: 'client',
+        clientId: activeClient.id,
+        clientName: activeClient.name,
+        userId: activeClient.id
+      }).catch(err => console.warn('[Client Portal Push] Auto-subscribe error:', err));
+    }
+  }, [activeClient?.id, activeClient?.name]);
 
   // Two-Way Authentication States: (1) Unique Direct Link / (2) Facility Identifier + Passcode
   const [clientIdentifierInput, setClientIdentifierInput] = useState<string>('');
@@ -601,7 +614,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
     return normalClass;
   };
 
-  const tabBtnClass = (tabName: 'overview' | 'services' | 'billing' | 'account' | 'request' | 'feedback' | 'report' | 'ai_assistant') => {
+  const tabBtnClass = (tabName: 'overview' | 'services' | 'billing' | 'account' | 'request' | 'feedback' | 'report' | 'ai_assistant' | 'messages') => {
     const isActive = activeTab === tabName;
     if (seniorMode) {
       return `px-5 py-4 text-xs md:text-sm uppercase tracking-wider font-black border-b-4 transition cursor-pointer shrink-0 ${
@@ -2875,14 +2888,6 @@ const contractChunkCache = new Map<string, string>();
       <div className="absolute top-[-20%] left-[-20%] w-[60%] h-[60%] bg-indigo-500/5 rounded-full blur-[160px] pointer-events-none"></div>
       <div className="absolute bottom-[-20%] right-[-20%] w-[60%] h-[60%] bg-purple-500/5 rounded-full blur-[160px] pointer-events-none"></div>
 
-      {/* Device Lock Screen Push Notification Banner for Clients */}
-      <DeviceNotificationBanner
-        language={language}
-        userRole="client"
-        clientId={activeClient?.id}
-        clientName={activeClient?.name}
-      />
-
       {/* Top Header Navigation */}
       <header className="border-b border-slate-250/60 dark:border-slate-850 bg-white/85 dark:bg-slate-950/85 backdrop-blur-md sticky top-0 z-40 shadow-sm">
         <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
@@ -3817,6 +3822,24 @@ const contractChunkCache = new Map<string, string>();
                             )}
                           </button>
 
+                          {/* List Item: Messages & Announcements */}
+                          <button
+                            onClick={() => { setActiveTab('messages'); setIsPortalNavOpen(false); }}
+                            className={`w-full p-2.5 rounded-xl text-xs font-bold transition flex items-center justify-between cursor-pointer ${
+                              activeTab === 'messages'
+                                ? 'bg-indigo-600 text-white shadow-sm font-black'
+                                : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-indigo-600 dark:text-indigo-400'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 truncate">
+                              <MessageSquare className={`w-4 h-4 shrink-0 ${activeTab === 'messages' ? 'text-amber-300' : 'text-indigo-600 dark:text-indigo-400'}`} />
+                              <span className="truncate">{language === 'ar' ? 'الرسائل والتعاميم الرسمية' : 'Messages & Announcements'}</span>
+                            </div>
+                            <span className="text-[8px] bg-rose-500 text-white px-2 py-0.5 rounded-full font-mono uppercase font-black tracking-widest shrink-0">
+                              CHAT
+                            </span>
+                          </button>
+
                           {/* List Item 6: Live Assistance */}
                           <button
                             onClick={() => { setActiveTab('ai_assistant'); setIsPortalNavOpen(false); }}
@@ -3901,6 +3924,7 @@ const contractChunkCache = new Map<string, string>();
                     {activeTab === 'request' && <span className="flex items-center gap-1.5 text-indigo-600 dark:text-indigo-400"><Wrench className="w-3.5 h-3.5"/> {language === 'ar' ? 'طلب خدمة جديدة' : 'Request Service'}</span>}
                     {activeTab === 'feedback' && <span className="flex items-center gap-1.5 text-amber-500"><Star className="w-3.5 h-3.5 fill-amber-400"/> {language === 'ar' ? 'التقييم والملاحظات' : 'Rate & Feedback'}</span>}
                     {activeTab === 'report' && <span className="flex items-center gap-1.5 text-rose-600 dark:text-rose-400"><AlertOctagon className="w-3.5 h-3.5 text-rose-500"/> {language === 'ar' ? 'الإبلاغ عن مشكلة' : 'Report Incident'}</span>}
+                    {activeTab === 'messages' && <span className="flex items-center gap-1.5 text-indigo-600 dark:text-indigo-400"><MessageSquare className="w-3.5 h-3.5 text-indigo-500"/> {language === 'ar' ? 'الرسائل والتعاميم الرسمية' : 'Messages & Announcements'}</span>}
                     {activeTab === 'ai_assistant' && <span className="flex items-center gap-1.5 text-indigo-600 dark:text-indigo-400"><Headphones className="w-3.5 h-3.5 text-indigo-500 animate-bounce"/> {language === 'ar' ? 'المساعد المباشر 24/7' : 'Live Assistance'}</span>}
                     {activeTab === 'billing' && <span className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400"><CreditCard className="w-3.5 h-3.5"/> {language === 'ar' ? 'الفوترة والمدفوعات' : 'Billing & Payments'}</span>}
                     {activeTab === 'overview' && <span className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300"><FileText className="w-3.5 h-3.5"/> {language === 'ar' ? 'بنود العقد (SLA)' : 'Contract Terms'}</span>}
@@ -3921,6 +3945,15 @@ const contractChunkCache = new Map<string, string>();
 
               {/* Quick Tab Jump Chips */}
               <div className="hidden lg:flex items-center gap-1.5">
+                <button
+                  type="button"
+                  data-tour="client-tab-messages"
+                  onClick={() => setActiveTab('messages')}
+                  className={`px-3 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer flex items-center gap-1 ${activeTab === 'messages' ? 'bg-indigo-600 text-white shadow-xs' : 'bg-slate-200/70 dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 hover:bg-slate-300'}`}
+                >
+                  <MessageSquare className="w-3 h-3" />
+                  <span>{language === 'ar' ? 'الرسائل والتعاميم' : 'Messages'}</span>
+                </button>
                 <button
                   type="button"
                   data-tour="client-tab-schedules"
@@ -6398,8 +6431,28 @@ const contractChunkCache = new Map<string, string>();
                   </div>
                 </div>
               )}
+
+              {/* LIVE OPERATIONS MESSAGES & OFFICIAL ANNOUNCEMENTS */}
+              {activeTab === 'messages' && (
+                <div className="space-y-4 animate-fade-in text-slate-800">
+                  <ClientChatAndAnnouncements
+                    client={activeClient}
+                    language={language}
+                    isFloating={false}
+                  />
+                </div>
+              )}
             </div>
           </div>
+        )}
+
+        {/* Persistent Floating Chat Bubble for Instant Communication */}
+        {activeClient && (
+          <ClientFloatingChatBubble
+            client={activeClient}
+            language={language}
+            onOpenFullTab={() => setActiveTab('messages')}
+          />
         )}
       </main>
 
