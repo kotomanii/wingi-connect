@@ -60,6 +60,7 @@ import {
   Factory,
   Flame
 } from 'lucide-react';
+import AppTourModal, { isDeviceTourRemembered } from './AppTourModal';
 
 interface HomePageProps {
   clients: Client[];
@@ -137,6 +138,10 @@ export default function HomePage({
 
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
   const [showServiceBrochureModal, setShowServiceBrochureModal] = useState(false);
+  const [isGuestTourOpen, setIsGuestTourOpen] = useState<boolean>(() => {
+    return !isDeviceTourRemembered('guest');
+  });
+  const [isGuestTourForceReplay, setIsGuestTourForceReplay] = useState<boolean>(false);
 
   // Clean up live tracking subscription on unmount
   useEffect(() => {
@@ -614,7 +619,7 @@ export default function HomePage({
           {/* Quick Controls & Nav */}
           <div className="flex items-center gap-2.5">
             {/* Language Switcher */}
-            <div className="flex items-center p-0.5 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
+            <div data-tour="guest-language-toggle" className="flex items-center p-0.5 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
               <button
                 type="button"
                 onClick={() => setLanguage('en')}
@@ -718,6 +723,7 @@ export default function HomePage({
           <div ref={heroCardsRef} className="pt-6 text-left max-w-3xl mx-auto space-y-3 sm:space-y-3.5">
             {/* 1. Client Portal Sign In Card */}
             <div 
+              data-tour="guest-client-portal"
               className="flex items-center justify-between bg-gradient-to-r from-emerald-500/10 via-teal-500/10 to-emerald-500/10 dark:from-emerald-950/40 dark:to-teal-950/40 border-2 border-emerald-500/40 hover:border-emerald-600 rounded-2xl px-5 py-4 transition cursor-pointer group shadow-lg active:scale-[0.99]" 
               onClick={onSelectClientPortal}
             >
@@ -743,6 +749,7 @@ export default function HomePage({
 
             {/* 2. Sign In as a Guest Card (Brand New Feature for Prospective Clients) */}
             <div 
+              data-tour="guest-explore-card"
               className="flex items-center justify-between bg-gradient-to-r from-purple-500/10 via-indigo-500/10 to-purple-500/10 dark:from-purple-950/40 dark:to-indigo-950/40 border-2 border-purple-500/40 hover:border-purple-600 rounded-2xl px-5 py-4 transition cursor-pointer group shadow-lg active:scale-[0.99]"
               onClick={() => {
                 setHomeToolTab('guest_explore');
@@ -771,6 +778,7 @@ export default function HomePage({
 
             {/* 3. Staff & Operations Portal Card */}
             <div 
+              data-tour="guest-employee-portal"
               className="flex items-center justify-between bg-slate-100 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 hover:border-cyan-500 rounded-2xl px-5 py-3.5 transition cursor-pointer group active:scale-[0.99]" 
               onClick={onSelectEmployeePortal}
             >
@@ -832,6 +840,7 @@ export default function HomePage({
               {/* Tab 1: Request a Service */}
               <button
                 type="button"
+                data-tour="guest-tab-request"
                 onClick={() => setHomeToolTab('request_service')}
                 className={`flex-1 min-w-[150px] py-2.5 px-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 ${
                   homeToolTab === 'request_service'
@@ -846,6 +855,7 @@ export default function HomePage({
               {/* Tab 2: Track Service Request */}
               <button
                 type="button"
+                data-tour="guest-tab-track"
                 onClick={() => setHomeToolTab('track_request')}
                 className={`flex-1 min-w-[150px] py-2.5 px-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 ${
                   homeToolTab === 'track_request'
@@ -860,6 +870,7 @@ export default function HomePage({
               {/* Tab 3: Sign in as Guest & Explore */}
               <button
                 type="button"
+                data-tour="guest-tab-explore"
                 onClick={() => setHomeToolTab('guest_explore')}
                 className={`flex-1 min-w-[150px] py-2.5 px-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 ${
                   homeToolTab === 'guest_explore'
@@ -1506,21 +1517,37 @@ export default function HomePage({
                     </p>
                   </div>
 
-                  {/* Test-Drive Portal Demo CTA */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (onSelectGuestMode) {
-                        onSelectGuestMode();
-                      } else {
-                        onSelectClientPortal();
-                      }
-                    }}
-                    className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-black text-xs uppercase tracking-wider transition cursor-pointer shadow-md flex items-center gap-2 self-start sm:self-auto shrink-0 active:scale-95"
-                  >
-                    <Eye className="w-4 h-4 text-amber-300" />
-                    <span>{isAr ? 'تجربة لوحة العميل الحية كضيف' : 'Launch Guest Demo Portal'}</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+                    {/* Replay Quick Tour */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsGuestTourForceReplay(true);
+                        setIsGuestTourOpen(true);
+                      }}
+                      className="px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700 font-bold text-xs uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 active:scale-95 shadow-xs"
+                      title={isAr ? 'إعادة تشغيل الجولة التعريفيّة على هذا الجهاز' : 'Replay quick tour on this device'}
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                      <span>{isAr ? 'الجولة التعريفيّة' : 'Quick Tour'}</span>
+                    </button>
+
+                    {/* Test-Drive Portal Demo CTA */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onSelectGuestMode) {
+                          onSelectGuestMode();
+                        } else {
+                          onSelectClientPortal();
+                        }
+                      }}
+                      className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-black text-xs uppercase tracking-wider transition cursor-pointer shadow-md flex items-center gap-2 shrink-0 active:scale-95"
+                    >
+                      <Eye className="w-4 h-4 text-amber-300" />
+                      <span>{isAr ? 'تجربة لوحة العميل الحية كضيف' : 'Launch Guest Demo Portal'}</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Guest Exploration Sub-Navigation */}
@@ -2229,6 +2256,18 @@ export default function HomePage({
       {showServiceBrochureModal && (
         <ServiceMenuExporter mode="view_only" onClose={() => setShowServiceBrochureModal(false)} />
       )}
+
+      {/* Interactive App Onboarding Tour for Guests */}
+      <AppTourModal
+        isOpen={isGuestTourOpen}
+        onClose={() => {
+          setIsGuestTourOpen(false);
+          setIsGuestTourForceReplay(false);
+        }}
+        role="guest"
+        language={isAr ? 'ar' : 'en'}
+        isForceReplay={isGuestTourForceReplay}
+      />
     </div>
   );
 }

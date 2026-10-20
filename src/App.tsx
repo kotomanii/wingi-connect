@@ -39,6 +39,7 @@ import OwnerPaymentScheduleDesk from './components/OwnerPaymentScheduleDesk';
 import PublicCertificateDocumentView from './components/PublicCertificateDocumentView';
 import EmployeeChat from './components/EmployeeChat';
 import EmployeeAwaitingAccessView from './components/EmployeeAwaitingAccessView';
+import AppTourModal, { isDeviceTourRemembered } from './components/AppTourModal';
 import { syncQueuedData, getQueuedConsumables, getQueuedServiceLogs } from './utils/OfflineSync';
 
 const AVAILABLE_PROFILES: UserProfile[] = [
@@ -643,6 +644,10 @@ export default function App() {
   }, [isOpsNavOpen]);
   const [isServiceRequestModalOpen, setIsServiceRequestModalOpen] = useState<boolean>(false);
   const [isDevicePushModalOpen, setIsDevicePushModalOpen] = useState<boolean>(false);
+  const [isTourModalOpen, setIsTourModalOpen] = useState<boolean>(() => {
+    return !isDeviceTourRemembered('employee');
+  });
+  const [isTourForceReplay, setIsTourForceReplay] = useState<boolean>(false);
   const [showTemplateWindowModal, setShowTemplateWindowModal] = useState<boolean>(false);
   const [whatsAppPreselectedClient, setWhatsAppPreselectedClient] = useState<Client | null>(null);
   const [whatsAppPreselectedTemplate, setWhatsAppPreselectedTemplate] = useState<'service_completed' | 'service_scheduled' | 'onboarding' | 'payment_reminder' | 'portal_instructions' | 'portal_direct_link' | 'feedback_request' | 'compliance_alert' | 'custom' | null>(null);
@@ -2579,25 +2584,28 @@ export default function App() {
             </div>
 
             {/* Real-time Client Service Request & Team Messages Notification Bell */}
-            <ServiceNotificationBell
-              onOpenRequestsTab={() => setActiveMainTab('route_schedule_ops')}
-              onOpenServiceRequestModal={() => setIsServiceRequestModalOpen(true)}
-              onOpenMessages={() => setIsFloatingChatOpen(true)}
-              onOpenDevicePushModal={() => setIsDevicePushModalOpen(true)}
-              onNavigateTab={(tab) => {
-                if (tab === 'messages' || tab === 'team_chat') {
-                  setIsFloatingChatOpen(true);
-                } else {
-                  setActiveMainTab(tab as any);
-                }
-              }}
-              language={language}
-              currentUser={currentUser}
-            />
+            <div data-tour="emp-notification-bell">
+              <ServiceNotificationBell
+                onOpenRequestsTab={() => setActiveMainTab('route_schedule_ops')}
+                onOpenServiceRequestModal={() => setIsServiceRequestModalOpen(true)}
+                onOpenMessages={() => setIsFloatingChatOpen(true)}
+                onOpenDevicePushModal={() => setIsDevicePushModalOpen(true)}
+                onNavigateTab={(tab) => {
+                  if (tab === 'messages' || tab === 'team_chat') {
+                    setIsFloatingChatOpen(true);
+                  } else {
+                    setActiveMainTab(tab as any);
+                  }
+                }}
+                language={language}
+                currentUser={currentUser}
+              />
+            </div>
 
             {/* Quick Messages Top Button with Live Notification Badge */}
             <button
               type="button"
+              data-tour="emp-quick-chat"
               onClick={() => setIsFloatingChatOpen(prev => !prev)}
               className={`relative inline-flex items-center justify-center p-2 sm:p-2.5 rounded-xl cursor-pointer transition border shadow-xs ${
                 isFloatingChatOpen || activeMainTab === 'messages' || activeMainTab === 'team_chat'
@@ -2625,6 +2633,7 @@ export default function App() {
 
             {/* Direct Settings Shortcut Button */}
             <button
+              data-tour="emp-settings-btn"
               onClick={() => setActiveMainTab('profile_settings')}
               className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 transition rounded-xl cursor-pointer text-[10px] font-bold uppercase tracking-wider shadow-sm border ${
                 activeMainTab === 'profile_settings'
@@ -2652,6 +2661,7 @@ export default function App() {
             {!showForm && activeMainTab === 'contracts' && (currentUser.role === 'owner' || currentUser.role === 'manager' || currentUser.role === 'sales') && (
               <button
                 id="add-new-client-trigger"
+                data-tour="emp-add-client"
                 onClick={handleAddNewClick}
                 className="inline-flex items-center gap-1.5 px-4.5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold uppercase tracking-widest rounded-xl shadow-md transition cursor-pointer"
               >
@@ -2667,7 +2677,7 @@ export default function App() {
       <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 py-6 space-y-6 flex flex-col items-center">
         <div className="w-full space-y-6">
         {/* Top-Left Three-Dots Operations Dashboard Navigation Bar */}
-        <div ref={opsTabsBarRef} className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-3.5 shadow-sm no-print scroll-mt-6">
+        <div ref={opsTabsBarRef} data-tour="emp-nav-tabs" className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-3.5 shadow-sm no-print scroll-mt-6">
           <div className="flex items-center gap-3">
             {/* Three Dots Dropdown Menu Button */}
             <div className="relative inline-block text-left">
@@ -3703,6 +3713,10 @@ export default function App() {
                     localStorage.setItem('wingi_current_user', JSON.stringify(updated));
                   }}
                   onShowSuccessAlert={(title, message) => showCustomAlert(title, message)}
+                  onReplayTour={() => {
+                    setIsTourForceReplay(true);
+                    setIsTourModalOpen(true);
+                  }}
                 />
               </div>
             )}
@@ -3760,6 +3774,18 @@ export default function App() {
         onClose={() => setIsServiceRequestModalOpen(false)}
         clients={clients}
         currentUser={currentUser}
+      />
+
+      {/* Interactive App Onboarding Tour for Employees */}
+      <AppTourModal
+        isOpen={isTourModalOpen}
+        onClose={() => {
+          setIsTourModalOpen(false);
+          setIsTourForceReplay(false);
+        }}
+        role="employee"
+        language={language}
+        isForceReplay={isTourForceReplay}
       />
 
       {/* Device Push Notifications Modal */}

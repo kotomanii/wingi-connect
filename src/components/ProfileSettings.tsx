@@ -33,6 +33,7 @@ interface ProfileSettingsProps {
   currentUser: UserProfile;
   onChangeCurrentUser: (updated: UserProfile) => void;
   onShowSuccessAlert: (title: string, message: string) => void;
+  onReplayTour?: () => void;
 }
 
 const PALETTE_COLORS = [
@@ -66,10 +67,13 @@ const PRESET_AVATARS = [
   },
 ];
 
+import { isDeviceTourRemembered, resetDeviceTourMemory } from './AppTourModal';
+
 export default function ProfileSettings({ 
   currentUser, 
   onChangeCurrentUser,
-  onShowSuccessAlert
+  onShowSuccessAlert,
+  onReplayTour
 }: ProfileSettingsProps) {
   const { language, setLanguage, theme, setTheme, t } = useLanguage();
   // Profile settings state
@@ -850,6 +854,52 @@ export default function ProfileSettings({
                 <span>{language === 'ar' ? 'حفظ إعدادات وتفضيلات التطبيق' : 'Save App Preferences'}</span>
               </button>
             </div>
+          </div>
+        </div>
+
+        {/* QUICK TOUR & DEVICE REMEMBERED WALKTHROUGH */}
+        <div className="bg-gradient-to-br from-indigo-950/40 via-slate-900 to-purple-950/40 rounded-2xl border border-indigo-500/40 p-5 shadow-sm space-y-4 text-xs">
+          <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3">
+            <div className="space-y-1">
+              <span className="text-[9px] font-mono font-bold uppercase tracking-widest text-indigo-400">
+                {language === 'ar' ? 'الجولة التعريفيّة وميزات التطبيق' : 'Onboarding Tour & Feature Guide'}
+              </span>
+              <h4 className="font-black text-white text-sm">
+                {language === 'ar' ? 'دليل استخدام النظام للجهاز الحالي' : 'App Quick Tour on this Device'}
+              </h4>
+            </div>
+            <div className="p-2 rounded-xl bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 shrink-0">
+              <Sparkles className="w-4 h-4 text-amber-300" />
+            </div>
+          </div>
+
+          <p className="text-[11px] text-slate-300 leading-relaxed">
+            {language === 'ar'
+              ? 'تم حفظ حالة تخطي أو إكمال الجولة التعريفيّة على هذا الجهاز تلقائياً حتى لا تظهر لك كإشعار مزعج في كل مرة. يمكنك في أي وقت إعادة تشغيلها للاطلاع على ميزات وأدوات النظام.'
+              : 'The tour is remembered on this browser/device so it never interrupts you automatically. You can replay the walkthrough anytime to review workflows and team tools.'}
+          </p>
+
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                if (onReplayTour) {
+                  onReplayTour();
+                } else {
+                  resetDeviceTourMemory('employee');
+                  window.location.reload();
+                }
+              }}
+              className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs uppercase tracking-wider transition cursor-pointer shadow-md flex items-center justify-center gap-2 active:scale-95"
+            >
+              <Eye className="w-3.5 h-3.5 text-amber-300" />
+              <span>{language === 'ar' ? 'إعادة تشغيل الجولة التعريفيّة' : 'Replay Quick Tour'}</span>
+            </button>
+
+            <span className="text-[10px] text-emerald-400 font-mono font-bold flex items-center justify-center gap-1 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 rounded-lg">
+              <Check className="w-3 h-3" />
+              <span>{language === 'ar' ? 'الجهاز محفوظ: لا إزعاج تلقائي' : 'Device Remembered: No Popups'}</span>
+            </span>
           </div>
         </div>
 
