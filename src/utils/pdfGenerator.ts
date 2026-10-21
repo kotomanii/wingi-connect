@@ -312,15 +312,15 @@ export function isMobileDevice(): boolean {
  * @param filename The desired filename for download (e.g. "Invoice_WNG-INV-1001.pdf")
  * @returns Promise<File | null> Returns the generated PDF file object if successful
  */
-export async function downloadElementAsPdf(elementId: string, filename: string): Promise<File | null> {
+export async function downloadElementAsPdf(elementOrId: string | HTMLElement, filename: string): Promise<File | null> {
   try {
-    const element = document.getElementById(elementId);
+    const element = typeof elementOrId === 'string' ? document.getElementById(elementOrId) : elementOrId;
     if (!element) {
-      console.error(`Element with ID "${elementId}" not found for PDF generation.`);
-      alert(`Could not find document element #${elementId} to generate PDF.`);
+      console.error(`Element not found for PDF generation:`, elementOrId);
       return null;
     }
 
+    const targetId = typeof elementOrId === 'string' ? elementOrId : (element.id || (element.id = 'pdf-export-target-' + Date.now()));
     const isSafariBrowser = isSafari();
 
     // Ensure all images are fully loaded and pre-converted to Base64 data URLs
@@ -381,9 +381,9 @@ export async function downloadElementAsPdf(elementId: string, filename: string):
       height: scrollHeight,
       imageTimeout: 15000,
       onclone: (clonedDoc: Document) => {
-        sanitizeOklchInDoc(clonedDoc, elementId);
+        sanitizeOklchInDoc(clonedDoc, targetId);
 
-        const clonedElem = clonedDoc.getElementById(elementId);
+        const clonedElem = clonedDoc.getElementById(targetId);
         if (clonedElem) {
           // Isolate clonedElem directly as the single top child of clonedDoc.body
           // to eliminate any modal overlays, backdrop padding, or parent scrolling offsets
@@ -433,7 +433,7 @@ export async function downloadElementAsPdf(elementId: string, filename: string):
         }
 
         // Map cloned images to pre-converted base64 data URLs
-        const clonedElemForImg = clonedDoc.getElementById(elementId) || clonedDoc.body;
+        const clonedElemForImg = clonedDoc.getElementById(targetId) || clonedDoc.body;
         const clonedImages = Array.from(clonedElemForImg.querySelectorAll('img'));
         clonedImages.forEach((clonedImg, idx) => {
           const origImg = origImages[idx];
@@ -580,8 +580,7 @@ export async function downloadElementAsPdf(elementId: string, filename: string):
     return pdfFile;
   } catch (error) {
     console.error('Error generating PDF:', error);
-    alert('PDF Generation Notice: Opening print window for direct export.');
-    window.print();
+    try { window.print(); } catch (_) {}
     return null;
   }
 }

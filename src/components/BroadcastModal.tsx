@@ -82,6 +82,7 @@ export default function BroadcastModal({
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [sendSuccess, setSendSuccess] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -314,13 +315,14 @@ export default function BroadcastModal({
 
   // Submit Broadcast
   const handleSendBroadcast = async () => {
+    setFormError(null);
     if (!title.trim() || !message.trim()) {
-      alert(isAr ? 'يرجى كتابة عنوان ونص الرسالة للبث' : 'Please provide both a broadcast title and message body.');
+      setFormError(isAr ? 'يرجى كتابة عنوان ونص الرسالة للبث' : 'Please provide both a broadcast title and message body.');
       return;
     }
 
     if (audienceType === 'selected_contacts' && selectedContactIds.size === 0) {
-      alert(isAr ? 'يرجى اختيار جهة اتصال واحدة على الأقل للبث' : 'Please select at least one contact to broadcast to.');
+      setFormError(isAr ? 'يرجى اختيار جهة اتصال واحدة على الأقل للبث' : 'Please select at least one contact to broadcast to.');
       return;
     }
 
@@ -339,7 +341,7 @@ export default function BroadcastModal({
         audienceType === 'all_employees' ? 'employees' :
         audienceType === 'all_clients' ? 'clients' : 'custom';
 
-      const broadcastRecord: BroadcastRecord = {
+      const rawBroadcastRecord: BroadcastRecord = {
         title: title.trim(),
         titleAr: title.trim(),
         message: message.trim(),
@@ -358,7 +360,10 @@ export default function BroadcastModal({
         status: 'delivered'
       };
 
-      // 1. Save to broadcasts collection (listened by ClientNotificationBell and ServiceNotificationBell)
+      // Prune undefined properties so Firestore addDoc never fails
+      const broadcastRecord: BroadcastRecord = JSON.parse(JSON.stringify(rawBroadcastRecord));
+
+      // 1. Save to broadcasts collection
       let savedRecord: BroadcastRecord = { ...broadcastRecord, id: `broad_${Date.now()}` };
       try {
         const docRef = await addDoc(collection(db, 'broadcasts'), broadcastRecord);
@@ -371,12 +376,18 @@ export default function BroadcastModal({
       try {
         const cached = localStorage.getItem('wingi_cached_broadcasts');
         const list = cached ? JSON.parse(cached) : [];
-        localStorage.setItem('wingi_cached_broadcasts', JSON.stringify([savedRecord, ...list]));
+        const updated = [savedRecord, ...list.filter((b: any) => b.id !== savedRecord.id)];
+        localStorage.setItem('wingi_cached_broadcasts', JSON.stringify(updated));
       } catch (e) {}
 
-      // 2. Also inject into chat_messages collection so it appears live in EmployeeChat immediately!
-      const chatBroadcastMsg: EmployeeChatMessage = {
-        channelId: audienceType === 'all_clients' ? 'management' : 'broadcasts',
+      // Dispatch global window event so EmployeeChat & ClientPortal instantly update
+      try {
+        window.dispatchEvent(new CustomEvent('wingi-new-broadcast', { detail: savedRecord }));
+      } catch (e) {}
+
+      // 2. Also inject into chat_messages collection so it appears live in chats immediately
+      const rawChatBroadcastMsg: EmployeeChatMessage = {
+        channelId: audienceType === 'all_clients' ? 'all_clients' : 'general',
         senderId: currentUser.id || currentUser.email || 'management',
         senderName: `📢 ${currentUser.name} (${currentUser.role?.toUpperCase() || 'MANAGEMENT'})`,
         senderRole: currentUser.role || 'manager',
@@ -392,13 +403,10 @@ export default function BroadcastModal({
         broadcastTitle: title.trim(),
         recipientIds
       };
+      const chatBroadcastMsg: EmployeeChatMessage = JSON.parse(JSON.stringify(rawChatBroadcastMsg));
 
       try {
         await addDoc(collection(db, 'chat_messages'), chatBroadcastMsg);
-        // Also inject into general if for employees
-        if (audienceType === 'all_employees') {
-          await addDoc(collection(db, 'chat_messages'), { ...chatBroadcastMsg, channelId: 'general' });
-        }
       } catch (err) {
         console.warn('Firestore chat_messages broadcast save error (stored locally):', err);
         try {
@@ -425,7 +433,7 @@ export default function BroadcastModal({
       playBroadcastChime();
 
       setSendSuccess(true);
-      setBroadcastHistory((prev) => [savedRecord, ...prev]);
+      setBroadcastHistory((prev) => [savedRecord, ...prev.filter(b => b.id !== savedRecord.id)]);
 
       if (onBroadcastSent) {
         onBroadcastSent(savedRecord);
@@ -438,11 +446,11 @@ export default function BroadcastModal({
         setAttachedImage(null);
         setSelectedContactIds(new Set());
         setActiveTab('history');
-      }, 1000);
+      }, 900);
 
     } catch (err) {
       console.error('Failed to send broadcast:', err);
-      alert(isAr ? 'حدث خطأ أثناء إرسال البث، يرجى التحقق من الاتصال' : 'Failed to send broadcast. Please check connection.');
+      setFormError(isAr ? 'حدث خطأ أثناء إرسال البث، تم حفظه محلياً' : 'Failed to send broadcast to cloud. Saved locally.');
     } finally {
       setIsSending(false);
     }
@@ -451,11 +459,18 @@ export default function BroadcastModal({
   // Delete broadcast record
   const handleDeleteBroadcast = async (broadcastId?: string) => {
     if (!broadcastId) return;
-    if (!confirm(isAr ? 'هل أنت متأكد من حذف هذا البث من السجل؟' : 'Are you sure you want to remove this broadcast from history?')) return;
-
     try {
       await deleteDoc(doc(db, 'broadcasts', broadcastId));
       setBroadcastHistory((prev) => prev.filter((b) => b.id !== broadcastId));
+      try {
+        const cached = localStorage.getItem('wingi_cached_broadcasts');
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          const filtered = parsed.filter((b: any) => b.id !== broadcastId);
+          localStorage.setItem('wingi_cached_broadcasts', JSON.stringify(filtered));
+        }
+      } catch (_) {}
+      window.dispatchEvent(new CustomEvent('wingi-new-broadcast'));
     } catch (err) {
       console.error('Delete broadcast error:', err);
     }
@@ -642,8 +657,7 @@ export default function BroadcastModal({
                               <img 
                                 src={item.mediaUrl} 
                                 alt="Attachment" 
-                                className="w-24 h-16 object-cover rounded-lg border border-slate-300 dark:border-slate-700 cursor-pointer hover:opacity-90 transition"
-                                onClick={() => window.open(item.mediaUrl, '_blank')}
+                                className="w-24 h-16 object-cover rounded-lg border border-slate-300 dark:border-slate-700"
                               />
                             </div>
                           )}
@@ -675,6 +689,12 @@ export default function BroadcastModal({
           ) : (
             /* Compose Broadcast Form */
             <div className="space-y-6">
+              {formError && (
+                <div className="p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-2 animate-fade-in">
+                  <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0" />
+                  <span>{formError}</span>
+                </div>
+              )}
               {/* Step 1: Target Audience Selection */}
               <div className="space-y-2.5">
                 <label className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-300 flex items-center justify-between">

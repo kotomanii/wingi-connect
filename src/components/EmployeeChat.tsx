@@ -2,120 +2,54 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { 
   MessageSquare, 
   Send, 
-  Paperclip, 
   Image as ImageIcon, 
-  Smile, 
   Search, 
   Users, 
-  Hash, 
   User as UserIcon, 
-  ShieldAlert, 
   Clock, 
   CheckCheck, 
   X, 
-  ChevronDown, 
-  Bell, 
   Volume2, 
   VolumeX, 
-  Sparkles, 
   AlertTriangle, 
   CheckCircle2, 
-  Truck, 
-  Maximize2, 
-  Minimize2,
-  PhoneCall,
-  RefreshCw,
-  Info,
-  PanelLeftClose,
-  PanelLeft,
-  ArrowLeft,
-  Smartphone,
+  PhoneCall, 
+  RefreshCw, 
+  PanelLeftClose, 
+  PanelLeft, 
+  ArrowLeft, 
+  Radio, 
+  Megaphone, 
+  Plus, 
+  Building2, 
+  ClipboardList, 
+  Calendar, 
+  ExternalLink,
+  ShieldCheck,
   Check,
-  Radio,
-  Megaphone,
-  Plus,
-  PlusCircle,
-  UsersRound,
-  UserCheck,
-  Shield,
-  Award,
-  Trash2,
-  LogOut,
-  FolderPlus,
-  Building2
+  Sparkles,
+  Maximize2,
+  Minimize2,
+  FolderOpen,
+  DollarSign
 } from 'lucide-react';
-import { db, collection, onSnapshot, addDoc, setDoc, updateDoc, deleteDoc, doc, query, orderBy, limit } from '../firebase';
-import { EmployeeChatMessage, UserProfile, UserRole, Client, BroadcastRecord, ChatGroup } from '../types';
+import { db, collection, onSnapshot, addDoc, doc, query, limit } from '../firebase';
+import { EmployeeChatMessage, UserProfile, Client, BroadcastRecord, ServiceLog, BillingRecord } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
 import { compressImage } from '../utils/imageUtils';
-import { isPushSupported, getNotificationPermission, subscribeDeviceToPush, dispatchPushForMessage, dispatchPushForBroadcast } from '../utils/pushNotifications';
+import { isPushSupported, getNotificationPermission, subscribeDeviceToPush, dispatchPushForMessage } from '../utils/pushNotifications';
 import BroadcastModal from './BroadcastModal';
+import ClientProfileModal from './ClientProfileModal';
 
 interface EmployeeChatProps {
   currentUser: UserProfile;
   userProfiles: UserProfile[];
   clients?: Client[];
+  serviceLogs?: ServiceLog[];
+  billingRecords?: BillingRecord[];
   isFloating?: boolean;
   onClose?: () => void;
 }
-
-interface ChannelDef {
-  id: string;
-  nameEn: string;
-  nameAr: string;
-  icon: any;
-  color: string;
-  descriptionEn: string;
-  descriptionAr: string;
-}
-
-const CHANNELS: ChannelDef[] = [
-  {
-    id: 'general',
-    nameEn: 'General Team',
-    nameAr: 'الفريق العام',
-    icon: Hash,
-    color: 'text-indigo-500 bg-indigo-50 dark:bg-indigo-950/50',
-    descriptionEn: 'Company-wide announcements & general communication',
-    descriptionAr: 'إعلانات وتواصل عام لجميع أفراد الشركة',
-  },
-  {
-    id: 'broadcasts',
-    nameEn: 'Broadcasts Hub',
-    nameAr: 'مركز البث والتعاميم',
-    icon: Radio,
-    color: 'text-rose-500 bg-rose-50 dark:bg-rose-950/50',
-    descriptionEn: 'Official management broadcasts & priority notices',
-    descriptionAr: 'التعاميم والبلاغات الرسمية المعتمدة من الإدارة والمالك',
-  },
-  {
-    id: 'operations',
-    nameEn: 'Field Operations',
-    nameAr: 'العمليات والميدان',
-    icon: Truck,
-    color: 'text-emerald-500 bg-emerald-50 dark:bg-emerald-950/50',
-    descriptionEn: 'Daily routes, grease trap cleans, fleet updates',
-    descriptionAr: 'مسارات العمل اليومية، تنظيف المصائد، حركة الأسطول',
-  },
-  {
-    id: 'management',
-    nameEn: 'Management & Finance',
-    nameAr: 'الإدارة والمالية',
-    icon: Users,
-    color: 'text-violet-500 bg-violet-50 dark:bg-violet-950/50',
-    descriptionEn: 'Contract approvals, payments, operational decisions',
-    descriptionAr: 'اعتمادات العقود والمدفوعات والقرارات التشغيلية',
-  },
-  {
-    id: 'urgent_alerts',
-    nameEn: 'Urgent & Damage Alerts',
-    nameAr: 'بلاغات الطوارئ والأعطال',
-    icon: AlertTriangle,
-    color: 'text-rose-500 bg-rose-50 dark:bg-rose-950/50',
-    descriptionEn: 'Critical field issues, trap damages, client emergencies',
-    descriptionAr: 'بلاغات الأعطال الحرجة، كسور المصائد، الحالات الطارئة',
-  },
-];
 
 const QUICK_TAGS = [
   { id: 'urgent', labelEn: '🚨 Urgent', labelAr: '🚨 طارئ', color: 'bg-rose-100 text-rose-800 border-rose-200 dark:bg-rose-950 dark:text-rose-300 dark:border-rose-800' },
@@ -124,54 +58,168 @@ const QUICK_TAGS = [
   { id: 'info', labelEn: 'ℹ️ Info', labelAr: 'ℹ️ معلومة', color: 'bg-indigo-100 text-indigo-800 border-indigo-200 dark:bg-indigo-950 dark:text-indigo-300 dark:border-indigo-800' },
 ];
 
-const MEMBER_COLORS = [
-  'text-emerald-500 dark:text-emerald-400',
-  'text-sky-500 dark:text-sky-400',
-  'text-purple-500 dark:text-purple-400',
-  'text-amber-500 dark:text-amber-400',
-  'text-rose-500 dark:text-rose-400',
-  'text-cyan-500 dark:text-cyan-400',
-  'text-pink-500 dark:text-pink-400',
-  'text-indigo-500 dark:text-indigo-400'
+const DEFAULT_OFFICIAL_ANNOUNCEMENTS: BroadcastRecord[] = [
+  {
+    id: 'broad_muni_1',
+    title: 'Urgent: Municipality Inspection Compliance & Digital Signatures',
+    titleAr: 'عاجل: معايير الامتثال البلدي والتواقيع الرقمية الفورية',
+    message: 'All field operations technicians must obtain digital signature and upload before/after photos with timestamps for all grease trap pumping manifests to guarantee municipal compliance.',
+    messageAr: 'إلى كافة الفرق الميدانية: التأكيد على توثيق التواقيع الرقمية للعملاء ورفع صور ما قبل وبعد الخدمة فوراً لضمان المطابقة البلدية الكاملة وتجنب أي مخالفات.',
+    priority: 'urgent',
+    audienceType: 'all_employees',
+    recipientTarget: 'employees',
+    senderId: 'operations_director',
+    senderName: 'Operations Director',
+    senderRole: 'manager',
+    timestamp: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
+    status: 'delivered'
+  },
+  {
+    id: 'broad_weather_2',
+    title: 'Field Safety Directive: Adverse Weather & Route Clearance',
+    titleAr: 'توجيه سلامة ميدانية: الأحوال الجوية وتأمين المسارات',
+    message: 'Tanker drivers are advised to maintain safe following distance, verify underground trap lid stability, and report waterlogged restaurant loading zones immediately to Dispatch.',
+    messageAr: 'يرجى من جميع سائقي الصهاريج والفرق الميدانية توخي الحيطة والالتزام بمسافات الأمان والتأكد من إحكام أغطية المصائد الأرضية وإبلاغ العمليات بأي عوائق.',
+    priority: 'announcement',
+    audienceType: 'all_employees',
+    recipientTarget: 'employees',
+    senderId: 'fleet_dispatch',
+    senderName: 'Fleet Operations',
+    senderRole: 'manager',
+    timestamp: new Date(Date.now() - 14 * 3600 * 1000).toISOString(),
+    status: 'delivered'
+  },
+  {
+    id: 'broad_client_3',
+    title: 'Monthly Grease Trap Maintenance & TRN Invoices Issued',
+    titleAr: 'إصدار فواتير الصيانة الدورية وكشوفات الحساب الضريبية (TRN)',
+    message: 'Periodic grease trap suction statements for this billing cycle have been generated. Commercial clients can download verified municipal compliance certificates directly from their secure portal.',
+    messageAr: 'تم تحديث فواتير وسندات صيانة مصائد الدهون الدورية للشهر الحالي، ويمكن لكافة العملاء تحميل شهادات الامتثال والتقارير المعتمدة عبر بوابتهم الخاصة.',
+    priority: 'normal',
+    audienceType: 'all_clients',
+    recipientTarget: 'clients',
+    senderId: 'finance_desk',
+    senderName: 'Wingi Finance Desk',
+    senderRole: 'accountant',
+    timestamp: new Date(Date.now() - 36 * 3600 * 1000).toISOString(),
+    status: 'delivered'
+  },
+  {
+    id: 'broad_emergency_4',
+    title: '24/7 Emergency Rapid Suction Unit On Standby',
+    titleAr: 'جاهزية طوارئ مصائد الدهون والتدخل السريع 24/7',
+    message: 'Rapid response vacuum suction units are stationed across central Al Ain and Dubai commercial zones for immediate grease overflow clearance.',
+    messageAr: 'صهاريج التدخل السريع وسحب فيضان مصائد الدهون المجهزة تعمل على مدار الساعة 24/7 في كافة القطاعات التجارية.',
+    priority: 'announcement',
+    audienceType: 'all_employees',
+    recipientTarget: 'employees',
+    senderId: 'central_dispatch',
+    senderName: 'Central Dispatch',
+    senderRole: 'dispatcher',
+    timestamp: new Date(Date.now() - 48 * 3600 * 1000).toISOString(),
+    status: 'delivered'
+  }
 ];
 
-export default function EmployeeChat({ currentUser, userProfiles, clients = [], isFloating = false, onClose }: EmployeeChatProps) {
-  const { language, isRtl } = useLanguage();
+export default function EmployeeChat({ 
+  currentUser, 
+  userProfiles, 
+  clients = [], 
+  serviceLogs = [],
+  billingRecords = [],
+  isFloating = false, 
+  onClose 
+}: EmployeeChatProps) {
+  const { language } = useLanguage();
   const isAr = language === 'ar';
 
-  const [mainViewMode, setMainViewMode] = useState<'chats' | 'announcements'>('chats');
-  const [activeChannelId, setActiveChannelId] = useState<string>('general');
-  const [selectedDmUser, setSelectedDmUser] = useState<UserProfile | null>(null);
-  const [selectedClient, setSelectedClient] = useState<Client | null>(null);
-  const [selectedGroup, setSelectedGroup] = useState<ChatGroup | null>(null);
-  const [chatGroups, setChatGroups] = useState<ChatGroup[]>([]);
-  const [broadcastsList, setBroadcastsList] = useState<BroadcastRecord[]>([]);
-  const [sidebarFilterTab, setSidebarFilterTab] = useState<'all' | 'clients' | 'direct' | 'groups' | 'channels'>('all');
-  const [announcementFilter, setAnnouncementFilter] = useState<'all' | 'urgent' | 'employees' | 'clients'>('all');
+  // 3 Primary Workspaces: 💬 Chats vs 📢 Official Announcements vs 📋 Full Clients & Contracts
+  const [mainViewMode, setMainViewMode] = useState<'chats' | 'announcements' | 'contracts'>('chats');
 
-  const [messages, setMessages] = useState<EmployeeChatMessage[]>([]);
+  // Active Chat State: Client OR 1-on-1 Colleague (NO ROOMS!)
+  const [selectedClient, setSelectedClient] = useState<Client | null>(null);
+  const [selectedDmUser, setSelectedDmUser] = useState<UserProfile | null>(null);
+
+  // Selected client for 360 Profile Modal
+  const [profileModalClient, setProfileModalClient] = useState<Client | null>(null);
+
+  // Lists & Data
+  const [broadcastsList, setBroadcastsList] = useState<BroadcastRecord[]>(() => {
+    try {
+      const cached = localStorage.getItem('wingi_cached_broadcasts');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (_) {}
+    return DEFAULT_OFFICIAL_ANNOUNCEMENTS;
+  });
+
+  const [messages, setMessages] = useState<EmployeeChatMessage[]>(() => {
+    try {
+      const cached = localStorage.getItem('wingi_cached_chat_messages');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (_) {}
+    return [];
+  });
+
+  // Search & Filtering State
+  const [sidebarSearchQuery, setSidebarSearchQuery] = useState('');
+  const [sidebarFilterTab, setSidebarFilterTab] = useState<'all' | 'clients' | 'active_contracts' | 'expired_contracts' | 'team'>('all');
+  const [announcementFilter, setAnnouncementFilter] = useState<'all' | 'urgent' | 'employees' | 'clients'>('all');
+  const [contractsSearchQuery, setContractsSearchQuery] = useState('');
+  const [contractsFilterStatus, setContractsFilterStatus] = useState<'all' | 'active' | 'expired'>('all');
+  const [contractsSortBy, setContractsSortBy] = useState<'name' | 'price' | 'date'>('name');
+  const [inChatSearchQuery, setInChatSearchQuery] = useState('');
+
+  // Composer State
   const [inputText, setInputText] = useState('');
   const [selectedTag, setSelectedTag] = useState<'urgent' | 'completed' | 'info' | 'en_route' | undefined>(undefined);
   const [attachedImage, setAttachedImage] = useState<string | null>(null);
   const [isSending, setIsSending] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [previewImage, setPreviewImage] = useState<string | null>(null);
+
+  // Modals & Layout
   const [isBroadcastModalOpen, setIsBroadcastModalOpen] = useState(false);
-
-  // Active Broadcast banner state
   const [activeBroadcastBanner, setActiveBroadcastBanner] = useState<BroadcastRecord | null>(null);
+  const [floatingWidth, setFloatingWidth] = useState<'half' | 'wide' | 'full'>('half');
+  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [mobileView, setMobileView] = useState<'list' | 'chat'>('list');
 
-  // Group creation modal state
-  const [isCreateGroupModalOpen, setIsCreateGroupModalOpen] = useState(false);
-  const [isGroupInfoModalOpen, setIsGroupInfoModalOpen] = useState(false);
-  const [newGroupName, setNewGroupName] = useState('');
-  const [newGroupNameAr, setNewGroupNameAr] = useState('');
-  const [newGroupEmoji, setNewGroupEmoji] = useState('🚛');
-  const [newGroupColor, setNewGroupColor] = useState('bg-indigo-600');
-  const [newGroupSelectedMembers, setNewGroupSelectedMembers] = useState<Set<string>>(new Set());
-  const [newGroupSearch, setNewGroupSearch] = useState('');
-  const [isSavingGroup, setIsSavingGroup] = useState(false);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Permission check for Manager, Owner, and IT Manager
+  // Frequency Label Helper
+  const getFrequencyLabel = (freq?: string) => {
+    if (!freq) return '—';
+    if (freq === '1' || freq === '30') return isAr ? 'شهرياً' : 'Monthly';
+    if (freq === '2' || freq === '14') return isAr ? 'كل أسبوعين' : 'Bi-Weekly';
+    if (freq === '4') return isAr ? '4 زيارات سنوياً' : '4 Visits/Year';
+    if (freq === '7') return isAr ? 'أسبوعياً' : 'Weekly';
+    return `${freq} ${isAr ? 'يوم' : 'days'}`;
+  };
+
+  // Derive unique team members
+  const allEmployees = useMemo(() => {
+    const list: UserProfile[] = [];
+    const seen = new Set<string>();
+    const addSafe = (u: UserProfile) => {
+      const key = (u.email || u.id || u.name).toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        list.push(u);
+      }
+    };
+    if (currentUser) addSafe(currentUser);
+    userProfiles.forEach(addSafe);
+    return list;
+  }, [currentUser, userProfiles]);
+
+  // Permission check for Broadcasting announcements
   const canBroadcast = useMemo(() => {
     if (!currentUser) return false;
     const role = (currentUser.role || '').toLowerCase();
@@ -188,225 +236,118 @@ export default function EmployeeChat({ currentUser, userProfiles, clients = [], 
     );
   }, [currentUser]);
 
-  const [searchQuery, setSearchQuery] = useState('');
-  const [previewImage, setPreviewImage] = useState<string | null>(null);
-  const [floatingWidth, setFloatingWidth] = useState<'half' | 'wide' | 'full'>('half');
-  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
-  const [mobileView, setMobileView] = useState<'rooms' | 'chat'>('chat');
-  const [pushPermission, setPushPermission] = useState<string>('default');
-  const [isPushActive, setIsPushActive] = useState<boolean>(false);
-
-  useEffect(() => {
-    if (isPushSupported()) {
-      const perm = getNotificationPermission();
-      setPushPermission(perm);
-      setIsPushActive(perm === 'granted');
-    }
-  }, []);
-
-  const handleTogglePush = async () => {
-    const res = await subscribeDeviceToPush({
-      role: currentUser.role as any,
-      userId: currentUser.id,
-      userName: currentUser.name
-    });
-    setPushPermission(res.permission);
-    setIsPushActive(res.success);
-  };
-
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  // Derive all active team members (deduping by email/id)
-  const allEmployees = useMemo(() => {
-    const list: UserProfile[] = [];
-    const seen = new Set<string>();
-
-    const addSafe = (u: UserProfile) => {
-      const key = (u.email || u.id || u.name).toLowerCase();
-      if (!seen.has(key)) {
-        seen.add(key);
-        list.push(u);
-      }
-    };
-
-    userProfiles.forEach(addSafe);
-    return list;
-  }, [userProfiles]);
-
-  // Compute DM channel ID, Client ID, or Group channel ID deterministically
+  // Compute conversation key deterministically (NO ROOMS: only Client or DM)
   const currentChannelKey = useMemo(() => {
     if (selectedClient && selectedClient.id) {
       return selectedClient.id;
-    }
-    if (selectedGroup) {
-      return `group_${selectedGroup.id}`;
     }
     if (selectedDmUser) {
       const ids = [currentUser.id || currentUser.email, selectedDmUser.id || selectedDmUser.email].sort();
       return `dm_${ids[0]}_${ids[1]}`;
     }
-    return activeChannelId;
-  }, [selectedClient, selectedGroup, selectedDmUser, activeChannelId, currentUser]);
+    return '';
+  }, [selectedClient, selectedDmUser, currentUser]);
 
-  // 1. Real-time Firestore sync with local fallback for chat_messages
+  // Set default selection to first client if none selected
+  useEffect(() => {
+    if (!selectedClient && !selectedDmUser) {
+      if (clients && clients.length > 0) {
+        setSelectedClient(clients[0]);
+      } else if (allEmployees.length > 1) {
+        const other = allEmployees.find(e => (e.id || e.email) !== (currentUser.id || currentUser.email));
+        if (other) setSelectedDmUser(other);
+      }
+    }
+  }, [clients, allEmployees]);
+
+  // Real-time Firestore sync for chat_messages
   useEffect(() => {
     const chatColl = collection(db, 'chat_messages');
-    const q = query(chatColl, orderBy('timestamp', 'asc'), limit(400));
+    const q = query(chatColl, limit(600));
 
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
         const list: EmployeeChatMessage[] = [];
-        snapshot.forEach((doc) => {
-          list.push({ id: doc.id, ...(doc.data() as EmployeeChatMessage) });
+        snapshot.forEach((docSnap) => {
+          list.push({ id: docSnap.id, ...(docSnap.data() as EmployeeChatMessage) });
         });
+        // Sort chronologically ascending
+        list.sort((a, b) => new Date(a.timestamp || 0).getTime() - new Date(b.timestamp || 0).getTime());
         setMessages(list);
         try {
           localStorage.setItem('wingi_cached_chat_messages', JSON.stringify(list));
-        } catch (e) {}
+        } catch (_) {}
       },
       (err) => {
-        console.warn('Firestore chat onSnapshot error (using local cache):', err);
-        const cached = localStorage.getItem('wingi_cached_chat_messages');
-        if (cached) {
-          try {
-            setMessages(JSON.parse(cached));
-          } catch (e) {}
-        }
+        console.warn('Firestore chat onSnapshot warning:', err);
       }
     );
 
     return () => unsubscribe();
   }, []);
 
-  // 2. Real-time Firestore sync for WhatsApp-like chat_groups
+  // Real-time Firestore sync for official broadcasts & custom events
   useEffect(() => {
-    const defaultSeedGroups: ChatGroup[] = [
-      {
-        id: 'ops_fleet_al_ain',
-        name: 'Al Ain Operations Fleet',
-        nameAr: 'أسطول العمليات الميدانية - العين',
-        description: 'Daily grease trap suction routes, tanker updates, and site dispatches',
-        avatarEmoji: '🚛',
-        avatarColor: 'bg-emerald-600',
-        createdBy: 'system',
-        createdByName: 'Operations Dispatch',
-        createdAt: new Date().toISOString(),
-        memberIds: allEmployees.map(e => e.id || e.email),
-        memberNames: allEmployees.map(e => e.name),
-        lastMessage: 'Ready for today\'s scheduled runs in Al Ain Industrial & Hili.',
-        lastMessageTime: new Date().toISOString(),
-        lastMessageSender: 'Operations Dispatch'
-      },
-      {
-        id: 'emergency_rapid_response',
-        name: 'Emergency & Rapid Response 24/7',
-        nameAr: 'الطوارئ والتدخل السريع 24/7',
-        description: 'Urgent trap blockages, overflow suction, and municipal emergency calls',
-        avatarEmoji: '🚨',
-        avatarColor: 'bg-rose-600',
-        createdBy: 'system',
-        createdByName: 'IT Dispatch',
-        createdAt: new Date().toISOString(),
-        memberIds: allEmployees.map(e => e.id || e.email),
-        memberNames: allEmployees.map(e => e.name),
-        lastMessage: 'Emergency standby active across all Al Ain sectors.',
-        lastMessageTime: new Date().toISOString(),
-        lastMessageSender: 'IT Dispatch'
-      },
-      {
-        id: 'management_quality_desk',
-        name: 'Management & Quality Desk',
-        nameAr: 'الإدارة وضبط الجودة والشهادات',
-        description: 'Contract reviews, municipal audit certificates, and manager approvals',
-        avatarEmoji: '📋',
-        avatarColor: 'bg-purple-600',
-        createdBy: 'system',
-        createdByName: 'Management',
-        createdAt: new Date().toISOString(),
-        memberIds: allEmployees.filter(e => ['owner', 'manager', 'it', 'it_manager', 'admin'].includes((e.role || '').toLowerCase())).map(e => e.id || e.email),
-        memberNames: allEmployees.filter(e => ['owner', 'manager', 'it', 'it_manager', 'admin'].includes((e.role || '').toLowerCase())).map(e => e.name),
-        lastMessage: 'All municipal compliance records synchronized.',
-        lastMessageTime: new Date().toISOString(),
-        lastMessageSender: 'Management'
-      }
-    ];
-
-    const groupsColl = collection(db, 'chat_groups');
-    const q = query(groupsColl, orderBy('createdAt', 'desc'));
-
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        if (!snapshot.empty) {
-          const list: ChatGroup[] = [];
-          snapshot.forEach((doc) => {
-            list.push({ id: doc.id, ...(doc.data() as ChatGroup) });
-          });
-          setChatGroups(list);
-          try {
-            localStorage.setItem('wingi_chat_groups', JSON.stringify(list));
-          } catch (e) {}
-        } else {
-          // If empty in Firestore, load seeds
-          setChatGroups(defaultSeedGroups);
-          try {
-            localStorage.setItem('wingi_chat_groups', JSON.stringify(defaultSeedGroups));
-          } catch (e) {}
-        }
-      },
-      (err) => {
-        console.warn('Firestore chat_groups error, loading local/seed:', err);
-        const cached = localStorage.getItem('wingi_chat_groups');
+    const handleBroadcastEvent = () => {
+      try {
+        const cached = localStorage.getItem('wingi_cached_broadcasts');
         if (cached) {
-          try {
-            setChatGroups(JSON.parse(cached));
-          } catch (e) {
-            setChatGroups(defaultSeedGroups);
+          const list = JSON.parse(cached);
+          if (Array.isArray(list) && list.length > 0) {
+            setBroadcastsList(list);
           }
-        } else {
-          setChatGroups(defaultSeedGroups);
         }
-      }
-    );
+      } catch (_) {}
+    };
 
-    return () => unsubscribe();
-  }, [allEmployees]);
+    window.addEventListener('wingi-new-broadcast', handleBroadcastEvent);
 
-  // 3. Listen to broadcasts to populate full broadcastsList and display active banner
-  useEffect(() => {
-    const q = query(collection(db, 'broadcasts'), orderBy('timestamp', 'desc'), limit(50));
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        const list: BroadcastRecord[] = [];
-        snapshot.forEach((docSnap) => {
-          list.push({ id: docSnap.id, ...(docSnap.data() as BroadcastRecord) });
-        });
-        setBroadcastsList(list);
+    let unsubscribe = () => {};
+    try {
+      const broadColl = collection(db, 'broadcasts');
+      unsubscribe = onSnapshot(
+        broadColl,
+        (snapshot) => {
+          if (!snapshot.empty) {
+            const list: BroadcastRecord[] = [];
+            snapshot.forEach((docSnap) => {
+              list.push({ id: docSnap.id, ...(docSnap.data() as BroadcastRecord) });
+            });
+            // Sort newest first
+            list.sort((a, b) => new Date(b.timestamp || b.createdAt || 0).getTime() - new Date(a.timestamp || a.createdAt || 0).getTime());
+            setBroadcastsList(list);
+            try {
+              localStorage.setItem('wingi_cached_broadcasts', JSON.stringify(list));
+            } catch (_) {}
 
-        if (list.length > 0) {
-          const latestDoc = list[0];
-          const ageHours = (Date.now() - new Date(latestDoc.timestamp).getTime()) / (1000 * 60 * 60);
-          if (ageHours <= 48 && (latestDoc.audienceType === 'all_employees' || latestDoc.audienceType === 'selected_contacts')) {
-            setActiveBroadcastBanner(latestDoc);
+            const latestDoc = list[0];
+            const ageHours = (Date.now() - new Date(latestDoc.timestamp).getTime()) / (1000 * 60 * 60);
+            if (ageHours <= 72 && (latestDoc.audienceType === 'all_employees' || latestDoc.audienceType === 'all_clients' || latestDoc.audienceType === 'selected_contacts')) {
+              setActiveBroadcastBanner(latestDoc);
+            } else {
+              setActiveBroadcastBanner(null);
+            }
           } else {
-            setActiveBroadcastBanner(null);
+            setBroadcastsList(DEFAULT_OFFICIAL_ANNOUNCEMENTS);
+            setActiveBroadcastBanner(DEFAULT_OFFICIAL_ANNOUNCEMENTS[0]);
           }
-        } else {
-          setActiveBroadcastBanner(null);
+        },
+        (err) => {
+          console.warn('Broadcast listener error in EmployeeChat (using fallback announcements):', err);
         }
-      },
-      (err) => {
-        console.warn('Broadcast listener error in EmployeeChat:', err);
-      }
-    );
+      );
+    } catch (e) {
+      console.warn('Failed to listen to broadcasts:', e);
+    }
 
-    return () => unsubscribe();
+    return () => {
+      unsubscribe();
+      window.removeEventListener('wingi-new-broadcast', handleBroadcastEvent);
+    };
   }, []);
 
-  // Filter messages for current channel, Client, DM or Group
+  // Filter messages for current active chat
   const channelMessages = useMemo(() => {
     return messages.filter((m) => {
       if (selectedClient) {
@@ -423,59 +364,26 @@ export default function EmployeeChat({ currentUser, userProfiles, clients = [], 
           (m.channelId && m.channelId.includes(cId))
         );
       }
-      if (selectedGroup) {
-        return m.channelId === currentChannelKey || m.groupId === selectedGroup.id;
-      }
       if (selectedDmUser) {
         return m.channelId === currentChannelKey;
       }
-      if (activeChannelId === 'broadcasts') {
-        return m.isBroadcast === true;
-      }
-      return m.channelId === activeChannelId;
+      return false;
     });
-  }, [messages, selectedClient, selectedGroup, selectedDmUser, currentChannelKey, activeChannelId]);
+  }, [messages, selectedClient, selectedDmUser, currentChannelKey]);
 
-  // Filter by search query if present
+  // Filter messages by in-chat search query if present
   const displayedMessages = useMemo(() => {
-    if (!searchQuery.trim()) return channelMessages;
-    const q = searchQuery.toLowerCase();
+    if (!inChatSearchQuery.trim()) return channelMessages;
+    const q = inChatSearchQuery.toLowerCase();
     return channelMessages.filter(
       (m) =>
         m.content.toLowerCase().includes(q) ||
         m.senderName.toLowerCase().includes(q) ||
         (m.tag && m.tag.toLowerCase().includes(q))
     );
-  }, [channelMessages, searchQuery]);
+  }, [channelMessages, inChatSearchQuery]);
 
-  // Auto-scroll to bottom on new messages
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [displayedMessages]);
-
-  // Handle Photo Attachment with compression
-  const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    if (file.size > 15 * 1024 * 1024) {
-      alert(isAr ? 'حجم الصورة كبير جداً، يرجى اختيار صورة أصغر من 15 ميجابايت' : 'Image is too large. Please select an image under 15MB');
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        const compressed = await compressImage(reader.result as string, 900, 0.65);
-        setAttachedImage(compressed);
-      } catch (err) {
-        setAttachedImage(reader.result as string);
-      }
-    };
-    reader.readAsDataURL(file);
-  };
-
-  // Play subtle chime on outgoing/incoming message
+  // Play audio chime for messages
   const playChime = () => {
     if (!soundEnabled) return;
     try {
@@ -483,18 +391,136 @@ export default function EmployeeChat({ currentUser, userProfiles, clients = [], 
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(587.33, ctx.currentTime); // D5
-      osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.1); // A5
+      osc.frequency.setValueAtTime(587.33, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.12);
       gain.gain.setValueAtTime(0.12, ctx.currentTime);
       gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.15);
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start();
       osc.stop(ctx.currentTime + 0.15);
-    } catch (e) {}
+    } catch (_) {}
   };
 
-  // Send Message (Direct, Channel, or WhatsApp Group)
+  // Scroll to bottom on new messages
+  useEffect(() => {
+    if (mainViewMode === 'chats') {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [channelMessages, mainViewMode]);
+
+  // TOP SEARCH & FILTER FOR CLIENTS IN SIDEBAR
+  const isSearchAll = useMemo(() => {
+    const q = sidebarSearchQuery.toLowerCase().trim();
+    return q === 'all' || q === 'الكل' || sidebarFilterTab === 'all';
+  }, [sidebarSearchQuery, sidebarFilterTab]);
+
+  const filteredClients = useMemo(() => {
+    if (!clients || clients.length === 0) return [];
+    let list = clients;
+
+    // Filter by contract status tab if selected
+    if (sidebarFilterTab === 'active_contracts') {
+      list = list.filter(c => c.status === 'active' && (!c.endDate || new Date(c.endDate) >= new Date(new Date().setHours(0,0,0,0))));
+    } else if (sidebarFilterTab === 'expired_contracts') {
+      list = list.filter(c => c.status === 'expired' || (c.endDate && new Date(c.endDate) < new Date(new Date().setHours(0,0,0,0))));
+    }
+
+    if (!sidebarSearchQuery.trim() || sidebarSearchQuery.trim().toLowerCase() === 'all' || sidebarSearchQuery.trim() === 'الكل') {
+      return list;
+    }
+
+    const q = sidebarSearchQuery.toLowerCase().trim();
+    return list.filter(c => 
+      (c.name && c.name.toLowerCase().includes(q)) ||
+      (c.nameAr && c.nameAr.toLowerCase().includes(q)) ||
+      (c.id && c.id.toLowerCase().includes(q)) ||
+      (c.clientUniqueCode && c.clientUniqueCode.toLowerCase().includes(q)) ||
+      (c.phone && c.phone.includes(q)) ||
+      (c.location && c.location.toLowerCase().includes(q)) ||
+      (c.branchName && c.branchName.toLowerCase().includes(q)) ||
+      (c.status && c.status.toLowerCase().includes(q))
+    );
+  }, [clients, sidebarSearchQuery, sidebarFilterTab]);
+
+  // Filter Team Members for Sidebar
+  const filteredEmployees = useMemo(() => {
+    const list = allEmployees.filter(e => (e.id || e.email) !== (currentUser.id || currentUser.email));
+    if (!sidebarSearchQuery.trim() || sidebarSearchQuery.trim().toLowerCase() === 'all' || sidebarSearchQuery.trim() === 'الكل') {
+      return list;
+    }
+    const q = sidebarSearchQuery.toLowerCase().trim();
+    return list.filter(e => 
+      (e.name && e.name.toLowerCase().includes(q)) ||
+      (e.email && e.email.toLowerCase().includes(q)) ||
+      (e.role && e.role.toLowerCase().includes(q))
+    );
+  }, [allEmployees, currentUser, sidebarSearchQuery]);
+
+  // Filter Announcements
+  const filteredAnnouncements = useMemo(() => {
+    let list = broadcastsList;
+    if (announcementFilter === 'urgent') {
+      list = list.filter(b => b.priority === 'urgent');
+    } else if (announcementFilter === 'employees') {
+      list = list.filter(b => b.audienceType === 'all_employees');
+    } else if (announcementFilter === 'clients') {
+      list = list.filter(b => b.audienceType === 'all_clients');
+    }
+    if (!inChatSearchQuery.trim()) return list;
+    const q = inChatSearchQuery.toLowerCase().trim();
+    return list.filter(b => 
+      (b.title && b.title.toLowerCase().includes(q)) ||
+      (b.titleAr && b.titleAr.toLowerCase().includes(q)) ||
+      (b.message && b.message.toLowerCase().includes(q)) ||
+      (b.senderName && b.senderName.toLowerCase().includes(q))
+    );
+  }, [broadcastsList, announcementFilter, inChatSearchQuery]);
+
+  // Filter Full Clients & Contracts List for Workspace 3
+  const filteredContractsList = useMemo(() => {
+    let list = [...(clients || [])];
+    if (contractsFilterStatus === 'active') {
+      list = list.filter(c => c.status === 'active' && (!c.endDate || new Date(c.endDate) >= new Date(new Date().setHours(0,0,0,0))));
+    } else if (contractsFilterStatus === 'expired') {
+      list = list.filter(c => c.status === 'expired' || (c.endDate && new Date(c.endDate) < new Date(new Date().setHours(0,0,0,0))));
+    }
+    if (contractsSearchQuery.trim()) {
+      const q = contractsSearchQuery.toLowerCase().trim();
+      list = list.filter(c => 
+        (c.name && c.name.toLowerCase().includes(q)) ||
+        (c.nameAr && c.nameAr.toLowerCase().includes(q)) ||
+        (c.id && c.id.toLowerCase().includes(q)) ||
+        (c.clientUniqueCode && c.clientUniqueCode.toLowerCase().includes(q)) ||
+        (c.phone && c.phone.includes(q)) ||
+        (c.location && c.location.toLowerCase().includes(q)) ||
+        (c.serviceType && c.serviceType.toLowerCase().includes(q))
+      );
+    }
+    // Sorting
+    if (contractsSortBy === 'name') {
+      list.sort((a, b) => a.name.localeCompare(b.name));
+    } else if (contractsSortBy === 'price') {
+      list.sort((a, b) => (Number(b.pricePerClean) || 0) - (Number(a.pricePerClean) || 0));
+    } else if (contractsSortBy === 'date') {
+      list.sort((a, b) => (a.endDate || '9999').localeCompare(b.endDate || '9999'));
+    }
+    return list;
+  }, [clients, contractsFilterStatus, contractsSearchQuery, contractsSortBy]);
+
+  // Financial calculations for Full Clients Registry
+  const contractsMetrics = useMemo(() => {
+    const total = clients.length;
+    const activeList = clients.filter(c => c.status === 'active' && (!c.endDate || new Date(c.endDate) >= new Date(new Date().setHours(0,0,0,0))));
+    const activeCount = activeList.length;
+    const expiredCount = total - activeCount;
+    const totalMonthlyValue = clients.reduce((sum, c) => sum + (Number(c.pricePerClean) || 0), 0);
+    const totalVat = Math.round(totalMonthlyValue * 0.05 * 100) / 100;
+    const grossTotal = Math.round((totalMonthlyValue + totalVat) * 100) / 100;
+    return { total, activeCount, expiredCount, totalMonthlyValue, totalVat, grossTotal };
+  }, [clients]);
+
+  // Send Message
   const handleSendMessage = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const text = inputText.trim();
@@ -505,7 +531,7 @@ export default function EmployeeChat({ currentUser, userProfiles, clients = [], 
     const recipientId = selectedClient?.id || selectedDmUser?.id;
     const recipientName = selectedClient?.name || selectedDmUser?.name;
 
-    const newMsg: EmployeeChatMessage = {
+    const rawMsg: EmployeeChatMessage = {
       channelId: currentChannelKey,
       senderId: currentUser.id || currentUser.email || 'emp_user',
       senderName: currentUser.name || 'Team Member',
@@ -519,20 +545,14 @@ export default function EmployeeChat({ currentUser, userProfiles, clients = [], 
       mediaType: attachedImage ? 'image' : undefined,
       mediaName: attachedImage ? `photo_${Date.now()}.jpg` : undefined,
       recipientId,
-      recipientName,
-      groupId: selectedGroup?.id,
-      groupName: selectedGroup?.name
+      recipientName
     };
 
-    // Optimistic local update with immediate local persistence
+    const newMsg: EmployeeChatMessage = JSON.parse(JSON.stringify(rawMsg));
+
+    // Optimistic UI update
     const optimisticMsg: EmployeeChatMessage = { ...newMsg, id: `local_${Date.now()}` };
-    setMessages((prev) => {
-      const next = [...prev, optimisticMsg];
-      try {
-        localStorage.setItem('wingi_cached_chat_messages', JSON.stringify(next));
-      } catch (e) {}
-      return next;
-    });
+    setMessages((prev) => [...prev, optimisticMsg]);
     playChime();
     setInputText('');
     setAttachedImage(null);
@@ -541,7 +561,7 @@ export default function EmployeeChat({ currentUser, userProfiles, clients = [], 
     try {
       await addDoc(collection(db, 'chat_messages'), newMsg);
 
-      // Dispatch background push notification to wake offline devices even if app is closed
+      // Dispatch background push notification to wake client / staff device even if app is closed
       try {
         await dispatchPushForMessage({
           senderName: currentUser.name,
@@ -550,1315 +570,816 @@ export default function EmployeeChat({ currentUser, userProfiles, clients = [], 
           recipientId,
           recipientName,
           channelId: currentChannelKey,
-          groupId: selectedGroup?.id,
-          groupName: selectedGroup?.name,
           mediaType: attachedImage ? 'image' : undefined
         });
       } catch (pushErr) {
-        console.warn('Background push dispatch error:', pushErr);
-      }
-
-      // If sending to a group, update group's last message
-      if (selectedGroup) {
-        try {
-          const groupRef = doc(db, 'chat_groups', selectedGroup.id);
-          await updateDoc(groupRef, {
-            lastMessage: text || (attachedImage ? (isAr ? '📷 صورة مرفقة' : '📷 Photo') : ''),
-            lastMessageTime: new Date().toISOString(),
-            lastMessageSender: currentUser.name
-          });
-        } catch (err) {
-          // Local fallback for group last message
-          setChatGroups(prev => prev.map(g => g.id === selectedGroup.id ? {
-            ...g,
-            lastMessage: text || (isAr ? '📷 صورة مرفقة' : '📷 Photo'),
-            lastMessageTime: new Date().toISOString(),
-            lastMessageSender: currentUser.name
-          } : g));
-        }
+        console.warn('Push dispatch warning:', pushErr);
       }
     } catch (err) {
-      console.warn('Direct Firestore write failed, stored locally:', err);
+      console.warn('Firestore write warning (stored locally):', err);
     } finally {
       setIsSending(false);
     }
   };
 
-  // Quick preset messages
-  const sendQuickReply = (text: string, tag?: 'urgent' | 'completed' | 'info' | 'en_route') => {
-    setInputText(text);
-    if (tag) setSelectedTag(tag);
-  };
-
-  // Create WhatsApp-like Team Group
-  const handleCreateGroup = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newGroupName.trim()) {
-      alert(isAr ? 'يرجى كتابة اسم المجموعة' : 'Please provide a group name.');
-      return;
-    }
-
-    setIsSavingGroup(true);
-    const groupId = `grp_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
-    const selectedMembersList = allEmployees.filter(e => newGroupSelectedMembers.has(e.id || e.email));
-    
-    // Always include current user in members
-    const memberIds = Array.from(new Set([
-      currentUser.id || currentUser.email,
-      ...selectedMembersList.map(m => m.id || m.email)
-    ]));
-    const memberNames = Array.from(new Set([
-      currentUser.name,
-      ...selectedMembersList.map(m => m.name)
-    ]));
-
-    const newGroup: ChatGroup = {
-      id: groupId,
-      name: newGroupName.trim(),
-      nameAr: newGroupNameAr.trim() || newGroupName.trim(),
-      description: isAr ? 'مجموعة تواصل ميداني رسمية' : 'Official operational field group',
-      avatarEmoji: newGroupEmoji || '💬',
-      avatarColor: newGroupColor || 'bg-indigo-600',
-      createdBy: currentUser.id || currentUser.email,
-      createdByName: currentUser.name,
-      createdAt: new Date().toISOString(),
-      memberIds,
-      memberNames,
-      lastMessage: isAr ? `أنشأ ${currentUser.name} هذه المجموعة` : `Group created by ${currentUser.name}`,
-      lastMessageTime: new Date().toISOString(),
-      lastMessageSender: currentUser.name
-    };
-
-    try {
-      await setDoc(doc(db, 'chat_groups', groupId), newGroup);
-      
-      // Inject welcome message in chat_messages
-      const welcomeMsg: EmployeeChatMessage = {
-        channelId: `group_${groupId}`,
-        senderId: currentUser.id || currentUser.email,
-        senderName: currentUser.name,
-        senderRole: currentUser.role,
-        senderAvatarColor: currentUser.avatarColor || 'bg-indigo-600',
-        content: `🎉 ${isAr ? 'مرحباً بالجميع! تم إنشاء هذه المجموعة للتنسيق والمتابعة الفورية.' : 'Welcome team! This WhatsApp group is active for instant coordination and updates.'}`,
-        timestamp: new Date().toISOString(),
-        groupId,
-        groupName: newGroup.name,
-        tag: 'info'
-      };
-      await addDoc(collection(db, 'chat_messages'), welcomeMsg);
-
-      // Local update
-      setChatGroups(prev => [newGroup, ...prev]);
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
       try {
-        localStorage.setItem('wingi_chat_groups', JSON.stringify([newGroup, ...chatGroups]));
-      } catch (err) {}
-
-      // Select newly created group
-      setSelectedGroup(newGroup);
-      setSelectedDmUser(null);
-      setIsCreateGroupModalOpen(false);
-      setNewGroupName('');
-      setNewGroupNameAr('');
-      setNewGroupSelectedMembers(new Set());
-      setMobileView('chat');
-    } catch (err) {
-      console.warn('Failed to save group to Firestore, saving locally:', err);
-      setChatGroups(prev => [newGroup, ...prev]);
-      setSelectedGroup(newGroup);
-      setSelectedDmUser(null);
-      setIsCreateGroupModalOpen(false);
-      setMobileView('chat');
-    } finally {
-      setIsSavingGroup(false);
-    }
+        const compressed = await compressImage(reader.result as string, 1000, 0.75);
+        setAttachedImage(compressed);
+      } catch {
+        setAttachedImage(reader.result as string);
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
-  // Member Color by Name Hash
-  const getSenderColor = (name: string) => {
-    let hash = 0;
-    for (let i = 0; i < name.length; i++) {
-      hash = name.charCodeAt(i) + ((hash << 5) - hash);
-    }
-    const idx = Math.abs(hash) % MEMBER_COLORS.length;
-    return MEMBER_COLORS[idx];
+  // Quick Canned Responses for fast coordination
+  const sendCannedResponse = (text: string) => {
+    setInputText(text);
   };
 
-  const renderInnerContent = () => (
-    <>
-      {/* Top Header Bar */}
-      <div className="px-3.5 sm:px-5 py-3 sm:py-3.5 bg-slate-900 dark:bg-slate-950 text-white flex items-center justify-between gap-2.5 sm:gap-3 border-b border-slate-800 shrink-0">
-        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-          {/* Mobile Back Button when in Chat View */}
-          {mobileView === 'chat' && (
-            <button
-              type="button"
-              onClick={() => setMobileView('rooms')}
-              className="sm:hidden p-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black flex items-center gap-1 shadow-sm active:scale-95 shrink-0 cursor-pointer"
-              title={isAr ? 'الرجوع للقنوات والمجموعات' : 'Back to Rooms & Groups'}
-            >
-              <ArrowLeft className="w-4 h-4 rtl:rotate-180" />
-              <span>{isAr ? 'المحادثات' : 'Chats'}</span>
-            </button>
-          )}
-
-          <div className="p-2 sm:p-2.5 rounded-2xl bg-indigo-600 text-white shadow-md shadow-indigo-900/40 shrink-0">
-            <MessageSquare className="w-4 h-4 sm:w-5 sm:h-5" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              <h3 className="text-sm sm:text-base font-black tracking-tight text-white truncate">
-                {isAr ? 'الرسائل والمجموعات' : 'Team Messages & WhatsApp Groups'}
-              </h3>
-              <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[8.5px] sm:text-[9px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shrink-0">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse mr-1" />
-                Live Sync
-              </span>
-            </div>
-            <p className="text-[10px] sm:text-[11px] text-slate-400 font-medium truncate">
-              {selectedGroup ? (
-                <span className="flex items-center gap-1">
-                  <span>{selectedGroup.avatarEmoji || '👥'}</span>
-                  <strong className="text-white">{isAr && selectedGroup.nameAr ? selectedGroup.nameAr : selectedGroup.name}</strong>
-                  <span className="text-indigo-400 font-bold">({selectedGroup.memberNames?.length || 2} {isAr ? 'أعضاء' : 'members'})</span>
-                </span>
-              ) : selectedDmUser ? (
-                isAr ? `محادثة خاصة: ${selectedDmUser.name}` : `Direct: ${selectedDmUser.name}`
-              ) : (
-                isAr ? (CHANNELS.find(c => c.id === activeChannelId)?.nameAr || 'القناة العامة') : (CHANNELS.find(c => c.id === activeChannelId)?.nameEn || 'General Team')
-              )}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* New WhatsApp Group Button */}
+  return (
+    <div
+      className={`flex flex-col bg-slate-100 dark:bg-slate-950 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xl overflow-hidden ${
+        isFloating
+          ? `fixed bottom-4 right-4 z-50 shadow-2xl ${
+              floatingWidth === 'full' 
+                ? 'w-[96vw] h-[92vh]' 
+                : floatingWidth === 'wide' 
+                ? 'w-[90vw] sm:w-[750px] h-[85vh]' 
+                : 'w-[92vw] sm:w-[500px] md:w-[620px] h-[78vh]'
+            }`
+          : 'w-full h-full'
+      }`}
+    >
+      {/* TOP HEADER: 3 PRIMARY WORKSPACES (CHATS | ANNOUNCEMENTS | FULL CLIENTS LIST) */}
+      <div className="bg-slate-950 text-white px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2 border-b border-slate-800 shrink-0">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          {/* TAB 1: 💬 CHATS & MESSAGES */}
           <button
             type="button"
-            onClick={() => setIsCreateGroupModalOpen(true)}
-            className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] sm:text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-md shadow-emerald-900/30 hover:scale-105 active:scale-95 transition cursor-pointer border border-emerald-400/40 shrink-0"
-            title={isAr ? 'إنشاء مجموعة عمل جديدة كواتساب' : 'Create new WhatsApp-style team group'}
+            onClick={() => setMainViewMode('chats')}
+            className={`py-1.5 px-3 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer shrink-0 ${
+              mainViewMode === 'chats'
+                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
+                : 'text-slate-400 hover:text-white hover:bg-slate-900'
+            }`}
           >
-            <UsersRound className="w-3.5 h-3.5 text-emerald-200" />
-            <span className="hidden xs:inline">
-              {isAr ? 'مجموعة جديدة' : 'New Group'}
-            </span>
+            <MessageSquare className="w-3.5 h-3.5" />
+            <span>{isAr ? 'المحادثات والرسائل' : 'Chats & Messages'}</span>
           </button>
 
-          {/* Broadcasting Feature for Manager, Owner, and IT Manager */}
+          {/* TAB 2: 📢 OFFICIAL ANNOUNCEMENTS */}
+          <button
+            type="button"
+            onClick={() => setMainViewMode('announcements')}
+            className={`py-1.5 px-3 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer relative shrink-0 ${
+              mainViewMode === 'announcements'
+                ? 'bg-amber-600 text-white shadow-md shadow-amber-600/30'
+                : 'text-slate-400 hover:text-white hover:bg-slate-900'
+            }`}
+          >
+            <Radio className="w-3.5 h-3.5 text-amber-300" />
+            <span>{isAr ? 'التعاميم الرسمية' : 'Official Announcements'}</span>
+            {broadcastsList.length > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold bg-amber-500/20 text-amber-300">
+                {broadcastsList.length}
+              </span>
+            )}
+          </button>
+
+          {/* TAB 3: 📋 FULL CLIENTS & CONTRACT STATUS LIST */}
+          <button
+            type="button"
+            onClick={() => setMainViewMode('contracts')}
+            className={`py-1.5 px-3 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer relative shrink-0 ${
+              mainViewMode === 'contracts'
+                ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/30'
+                : 'text-slate-400 hover:text-white hover:bg-slate-900'
+            }`}
+          >
+            <ClipboardList className="w-3.5 h-3.5 text-emerald-300" />
+            <span>{isAr ? 'سجل العملاء والعقود الشامل' : 'Full Clients & Contracts'}</span>
+            <span className="px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold bg-emerald-500/20 text-emerald-300">
+              {clients.length}
+            </span>
+          </button>
+        </div>
+
+        {/* Action icons (New Broadcast, Sound, Floating Controls) */}
+        <div className="flex items-center gap-1.5 shrink-0">
           {canBroadcast && (
             <button
               type="button"
               onClick={() => setIsBroadcastModalOpen(true)}
-              className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 via-rose-500 to-indigo-600 hover:from-amber-400 hover:to-indigo-500 text-white text-[11px] sm:text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-md shadow-rose-900/30 hover:scale-105 active:scale-95 transition cursor-pointer border border-rose-400/40 shrink-0"
-              title={isAr ? 'بث رسالة للموظفين، العملاء أو جهات محددة' : 'Broadcast to employees, clients, or selected contacts'}
+              className="px-2.5 py-1 rounded-xl bg-gradient-to-r from-amber-500 to-rose-600 hover:from-amber-400 hover:to-rose-500 text-white text-[10.5px] font-black uppercase tracking-wider flex items-center gap-1 shadow-sm cursor-pointer border border-rose-400/30"
+              title={isAr ? 'إرسال تعميم رسمي' : 'Send Official Announcement'}
             >
-              <Radio className="w-3.5 h-3.5 text-amber-200 animate-pulse" />
-              <span className="hidden xs:inline">
-                {isAr ? 'بث رسالة' : 'Broadcast'}
-              </span>
+              <Radio className="w-3 h-3 text-amber-200 animate-pulse" />
+              <span className="hidden sm:inline">{isAr ? 'تعميم جديد' : 'New Broadcast'}</span>
             </button>
           )}
 
-          {/* Quick Push Notification Indicator & Toggle */}
-          <button
-            type="button"
-            onClick={handleTogglePush}
-            className={`p-1.5 px-2 sm:px-2.5 rounded-xl text-[10px] sm:text-xs font-bold border transition flex items-center gap-1 cursor-pointer ${
-              isPushActive
-                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                : 'bg-amber-500/20 text-amber-300 border-amber-500/40 hover:bg-amber-500/30'
-            }`}
-            title={isPushActive ? (isAr ? 'إشعارات الهاتف مفعّلة في الخلفية' : 'Push notifications active') : (isAr ? 'انقر لتفعيل إشعارات الهاتف' : 'Enable device push')}
-          >
-            <Smartphone className="w-3.5 h-3.5 text-amber-300" />
-            <span className="hidden md:inline">
-              {isPushActive ? (isAr ? 'إشعارات الهاتف: مفعّلة' : 'Push: Active') : (isAr ? 'تفعيل الإشعارات' : 'Enable Push')}
-            </span>
-          </button>
-
-          {/* Sound Toggle */}
           <button
             type="button"
             onClick={() => setSoundEnabled(!soundEnabled)}
-            className={`p-1.5 sm:p-2 rounded-xl border transition cursor-pointer flex items-center justify-center ${
-              soundEnabled
-                ? 'bg-slate-800 border-slate-700 text-emerald-400 hover:bg-slate-750'
-                : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-white'
-            }`}
-            title={soundEnabled ? (isAr ? 'صوت التنبيهات مفعّل' : 'Message sounds active') : (isAr ? 'كتم الصوت' : 'Mute sounds')}
+            className="p-1.5 rounded-lg bg-slate-900 text-slate-400 hover:text-white transition cursor-pointer"
+            title={soundEnabled ? 'Mute' : 'Unmute'}
           >
-            {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+            {soundEnabled ? <Volume2 className="w-4 h-4 text-emerald-400" /> : <VolumeX className="w-4 h-4 text-slate-500" />}
           </button>
 
-          {/* Width Mode Toggle (Half 50%, Wide 75%, Full 100%) */}
           {isFloating && (
-            <button
-              type="button"
-              onClick={() => {
-                setFloatingWidth(prev => prev === 'half' ? 'wide' : prev === 'wide' ? 'full' : 'half');
-              }}
-              className="px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-750 transition cursor-pointer flex items-center gap-1.5 border border-slate-700 shadow-xs"
-              title={
-                floatingWidth === 'half' ? (isAr ? 'توسيع إلى 75%' : 'Expand to 75% width') :
-                floatingWidth === 'wide' ? (isAr ? 'تكبير لشاشة كاملة' : 'Maximize to full width') :
-                (isAr ? 'استعادة إلى نصف الشاشة' : 'Restore half screen')
-              }
-            >
-              {floatingWidth === 'full' ? (
-                <>
-                  <Minimize2 className="w-3.5 h-3.5 text-amber-400" />
-                  <span className="text-[10.5px] font-mono font-black text-amber-300">100%</span>
-                </>
-              ) : floatingWidth === 'wide' ? (
-                <>
-                  <Maximize2 className="w-3.5 h-3.5 text-indigo-400" />
-                  <span className="text-[10.5px] font-mono font-black text-indigo-300">75%</span>
-                </>
-              ) : (
-                <>
-                  <Maximize2 className="w-3.5 h-3.5 text-slate-400" />
-                  <span className="text-[10.5px] font-mono font-black text-slate-300">50%</span>
-                </>
-              )}
-            </button>
-          )}
-
-          {/* Close button if floating */}
-          {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1.5 sm:p-2 rounded-xl text-slate-400 hover:text-white bg-slate-800 hover:bg-rose-900/60 border border-slate-700 hover:border-rose-700 transition cursor-pointer"
-              title={isAr ? 'إغلاق نافذة الرسائل' : 'Close Messages'}
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setFloatingWidth(prev => prev === 'half' ? 'wide' : prev === 'wide' ? 'full' : 'half')}
+                className="p-1.5 rounded-lg bg-slate-900 text-slate-400 hover:text-white transition cursor-pointer hidden sm:block"
+                title="Resize"
+              >
+                {floatingWidth === 'full' ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-1.5 rounded-lg bg-slate-900 hover:bg-rose-950 text-slate-400 hover:text-white transition cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </>
           )}
         </div>
       </div>
 
-      {/* Primary Mode Tabs: 💬 Chats vs 📢 Official Announcements */}
-      <div className="flex items-center bg-slate-950 px-3 py-1.5 border-b border-slate-800 gap-2 shrink-0">
-        <button
-          type="button"
-          onClick={() => setMainViewMode('chats')}
-          className={`py-1.5 px-3 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer ${
-            mainViewMode === 'chats'
-              ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
-              : 'text-slate-400 hover:text-white hover:bg-slate-800'
-          }`}
-        >
-          <MessageSquare className="w-3.5 h-3.5" />
-          <span>{isAr ? 'المحادثات والرسائل' : 'Chats & Messages'}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setMainViewMode('announcements')}
-          className={`py-1.5 px-3 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer relative ${
-            mainViewMode === 'announcements'
-              ? 'bg-amber-600 text-white shadow-md shadow-amber-600/30'
-              : 'text-slate-400 hover:text-white hover:bg-slate-800'
-          }`}
-        >
-          <Radio className="w-3.5 h-3.5 text-amber-300" />
-          <span>{isAr ? 'التعاميم الرسمية' : 'Official Announcements'}</span>
-          {broadcastsList.length > 0 && (
-            <span className="px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold bg-amber-500/20 text-amber-300">
-              {broadcastsList.length}
-            </span>
-          )}
-        </button>
-      </div>
-
-      {/* Mobile Mode Switcher Bar */}
-      <div className="sm:hidden flex items-center border-b border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950 p-1 gap-1 shrink-0">
-        <button
-          type="button"
-          onClick={() => setMobileView('rooms')}
-          className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-black transition flex items-center justify-center gap-1.5 cursor-pointer ${
-            mobileView === 'rooms'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-          }`}
-        >
-          <Users className="w-3.5 h-3.5" />
-          <span>{isAr ? 'المجموعات والقنوات' : 'Rooms & Groups'}</span>
-          <span className="text-[10px] opacity-80 font-mono">({chatGroups.length + CHANNELS.length})</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setMobileView('chat')}
-          className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-black transition flex items-center justify-center gap-1.5 cursor-pointer ${
-            mobileView === 'chat'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-          }`}
-        >
-          <MessageSquare className="w-3.5 h-3.5" />
-          <span className="truncate">
-            {selectedGroup ? (isAr && selectedGroup.nameAr ? selectedGroup.nameAr : selectedGroup.name) : selectedDmUser ? selectedDmUser.name.split(' ')[0] : (isAr ? 'المحادثة' : 'Active Chat')}
-          </span>
-        </button>
-      </div>
-
-      {/* Main Workspace Layout */}
-      <div className="flex-1 flex overflow-hidden relative">
-        {/* Left Sidebar: Channels, Groups & Direct Messages */}
-        <div
-          className={`${
-            mobileView === 'rooms' ? 'flex w-full' : 'hidden'
-          } sm:flex ${
-            isSidebarOpen ? 'sm:w-64 md:w-72' : 'sm:hidden'
-          } bg-slate-50 dark:bg-slate-950/70 border-r border-slate-200 dark:border-slate-800 flex-col shrink-0 overflow-y-auto animate-fade-in`}
-        >
-          {/* Quick Filter Tabs (All, Clients, Direct, Groups, Channels) */}
-          <div className="p-2 border-b border-slate-200 dark:border-slate-800/80 bg-slate-100/60 dark:bg-slate-900/60 flex items-center gap-1 text-[10px] font-black uppercase tracking-wider overflow-x-auto no-scrollbar">
+      {/* WORKSPACE 1: 💬 CHATS & DIRECT MESSAGING (PURE CHATS - NO ROOMS!) */}
+      {mainViewMode === 'chats' && (
+        <div className="flex-1 flex overflow-hidden relative">
+          {/* Mobile switcher when on phone screen */}
+          <div className="sm:hidden absolute top-0 inset-x-0 z-20 flex items-center border-b border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950 p-1 gap-1">
             <button
               type="button"
-              onClick={() => setSidebarFilterTab('all')}
-              className={`py-1 px-2 rounded-lg text-center transition cursor-pointer shrink-0 ${
-                sidebarFilterTab === 'all'
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+              onClick={() => setMobileView('list')}
+              className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-black transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                mobileView === 'list' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 dark:text-slate-400'
               }`}
             >
-              {isAr ? 'الكل' : 'All'}
+              <Users className="w-3.5 h-3.5" />
+              <span>{isAr ? 'قائمة المحادثات' : 'Conversations'}</span>
             </button>
             <button
               type="button"
-              onClick={() => setSidebarFilterTab('clients')}
-              className={`py-1 px-2 rounded-lg text-center transition cursor-pointer flex items-center gap-1 shrink-0 ${
-                sidebarFilterTab === 'clients'
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+              onClick={() => setMobileView('chat')}
+              className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-black transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                mobileView === 'chat' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 dark:text-slate-400'
               }`}
             >
-              <Building2 className="w-2.5 h-2.5" />
-              <span>{isAr ? 'العملاء' : 'Clients'}</span>
-              {clients.length > 0 && (
-                <span className="text-[9px] px-1 rounded-full bg-white/20">{clients.length}</span>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setSidebarFilterTab('direct')}
-              className={`py-1 px-2 rounded-lg text-center transition cursor-pointer shrink-0 ${
-                sidebarFilterTab === 'direct'
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <span>{isAr ? 'الفريق' : 'Team'}</span>
-              <span className="text-[9px] px-1 rounded-full bg-white/20">{allEmployees.length}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSidebarFilterTab('groups')}
-              className={`py-1 px-2 rounded-lg text-center transition cursor-pointer flex items-center justify-center gap-1 shrink-0 ${
-                sidebarFilterTab === 'groups'
-                  ? 'bg-emerald-600 text-white shadow-xs'
-                  : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <span>{isAr ? 'مجموعات' : 'Groups'}</span>
-              <span className="text-[9px] px-1 rounded-full bg-emerald-500/20 text-emerald-300">{chatGroups.length}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSidebarFilterTab('channels')}
-              className={`py-1 px-2 rounded-lg text-center transition cursor-pointer shrink-0 ${
-                sidebarFilterTab === 'channels'
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              {isAr ? 'القنوات' : 'Channels'}
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span className="truncate">
+                {selectedClient ? selectedClient.name : selectedDmUser ? selectedDmUser.name : (isAr ? 'المحادثة' : 'Chat')}
+              </span>
             </button>
           </div>
 
-          {/* 0. CLIENT DIRECT CHATS SECTION */}
-          {(sidebarFilterTab === 'all' || sidebarFilterTab === 'clients') && clients.length > 0 && (
-            <div className="p-2.5 space-y-1">
-              <div className="flex items-center justify-between px-2 mb-1">
-                <span className="text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400 flex items-center gap-1">
-                  <Building2 className="w-3 h-3" />
-                  <span>{isAr ? 'محادثات العملاء المباشرة' : 'Client Conversations'}</span>
-                </span>
-                <span className="text-[9px] font-mono text-slate-400">
-                  {clients.length}
-                </span>
+          {/* LEFT SIDEBAR: PURE CHAT CONVERSATIONS LIST (NO ROOMS!) */}
+          <div
+            className={`${
+              mobileView === 'list' ? 'flex w-full pt-10 sm:pt-0' : 'hidden'
+            } sm:flex ${
+              isSidebarOpen ? 'sm:w-72 md:w-80 lg:w-92' : 'sm:hidden'
+            } bg-slate-50 dark:bg-slate-950/70 border-r border-slate-200 dark:border-slate-800 flex-col shrink-0 overflow-y-auto`}
+          >
+            {/* TOP SEARCH BAR (SEARCH CLIENTS, ALL, OR TEAM) */}
+            <div className="p-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 sticky top-0 z-10 space-y-2 shadow-2xs">
+              <div className="relative flex items-center">
+                <Search className="w-4 h-4 absolute left-3 text-slate-400 pointer-events-none" />
+                <input
+                  type="text"
+                  value={sidebarSearchQuery}
+                  onChange={(e) => setSidebarSearchQuery(e.target.value)}
+                  placeholder={isAr ? 'ابحث عن عميل بالاسم أو "ALL" للكل...' : 'Search client, contract, or type "ALL"...'}
+                  className="w-full pl-9 pr-8 py-2 text-xs rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-indigo-500 font-medium text-slate-900 dark:text-white"
+                />
+                {sidebarSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSidebarSearchQuery('')}
+                    className="absolute right-2.5 p-0.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
 
-              {clients.map((c) => {
-                const isSelected = selectedClient?.id === c.id;
-                const clientMessages = messages.filter(m => 
-                  m.channelId === c.id || 
-                  m.recipientId === c.id || 
-                  m.senderId === c.id
-                );
-                const lastMsg = clientMessages[clientMessages.length - 1];
-
-                return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedClient(c);
-                      setSelectedDmUser(null);
-                      setSelectedGroup(null);
-                      setActiveChannelId('');
-                      setMobileView('chat');
-                    }}
-                    className={`w-full p-2.5 rounded-xl flex items-center gap-2.5 text-xs font-bold transition text-left cursor-pointer min-h-[44px] ${
-                      isSelected
-                        ? 'bg-indigo-600 text-white shadow-md font-black'
-                        : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80 border border-transparent'
-                    }`}
-                  >
-                    <div className={`w-8 h-8 rounded-xl flex items-center justify-center text-xs font-black text-white shrink-0 shadow-xs ${isSelected ? 'bg-indigo-800' : 'bg-gradient-to-tr from-emerald-600 to-indigo-600'}`}>
-                      {c.name.charAt(0).toUpperCase()}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="truncate font-black text-xs">
-                          {isAr ? (c.nameAr || c.name) : c.name}
-                        </span>
-                        {lastMsg?.timestamp && (
-                          <span className={`text-[8.5px] font-mono shrink-0 ${isSelected ? 'text-indigo-200' : 'text-slate-400'}`}>
-                            {new Date(lastMsg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                          </span>
-                        )}
-                      </div>
-                      <p className={`text-[10px] truncate ${isSelected ? 'text-indigo-100 font-medium' : 'text-slate-400'}`}>
-                        {lastMsg?.content || (c.location || (isAr ? 'عميل نشط' : 'Active Client'))}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {/* 1. WHATSAPP-LIKE TEAM GROUPS SECTION */}
-          {(sidebarFilterTab === 'all' || sidebarFilterTab === 'groups') && (
-            <div className="p-2.5 space-y-1">
-              <div className="flex items-center justify-between px-2 mb-1">
-                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                  <UsersRound className="w-3 h-3" />
-                  <span>{isAr ? 'مجموعات العمل (واتساب)' : 'WhatsApp Team Groups'}</span>
-                </span>
+              {/* QUICK FILTER PILLS: ALL, CLIENTS, ACTIVE, EXPIRED, TEAM */}
+              <div className="flex items-center gap-1 text-[10px] font-black uppercase tracking-wider overflow-x-auto no-scrollbar pt-0.5">
                 <button
                   type="button"
-                  onClick={() => setIsCreateGroupModalOpen(true)}
-                  className="p-1 rounded-md text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950 text-[10px] font-black flex items-center gap-0.5 cursor-pointer"
-                  title={isAr ? 'إنشاء مجموعة جديدة' : 'Create Group'}
+                  onClick={() => {
+                    setSidebarFilterTab('all');
+                    setSidebarSearchQuery('');
+                  }}
+                  className={`py-1 px-2.5 rounded-lg text-center transition cursor-pointer shrink-0 ${
+                    sidebarFilterTab === 'all'
+                      ? 'bg-indigo-600 text-white shadow-xs font-black'
+                      : 'text-slate-500 hover:text-slate-900 dark:hover:text-white bg-slate-100 dark:bg-slate-800/60'
+                  }`}
                 >
-                  <Plus className="w-3 h-3" />
-                  <span>{isAr ? 'إنشاء' : 'New'}</span>
+                  {isAr ? 'الكل' : 'ALL'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSidebarFilterTab('clients')}
+                  className={`py-1 px-2.5 rounded-lg text-center transition cursor-pointer flex items-center gap-1 shrink-0 ${
+                    sidebarFilterTab === 'clients'
+                      ? 'bg-indigo-600 text-white shadow-xs font-black'
+                      : 'text-slate-500 hover:text-slate-900 dark:hover:text-white bg-slate-100 dark:bg-slate-800/60'
+                  }`}
+                >
+                  <Building2 className="w-2.5 h-2.5" />
+                  <span>{isAr ? 'العملاء' : 'Clients'}</span>
+                  {clients.length > 0 && (
+                    <span className="text-[9px] px-1 rounded-full bg-slate-200 dark:bg-slate-700 font-mono">
+                      {clients.length}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSidebarFilterTab('active_contracts')}
+                  className={`py-1 px-2 rounded-lg text-center transition cursor-pointer flex items-center gap-1 shrink-0 ${
+                    sidebarFilterTab === 'active_contracts'
+                      ? 'bg-emerald-600 text-white shadow-xs font-black'
+                      : 'text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100'
+                  }`}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  <span>{isAr ? 'سارية' : 'Active'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSidebarFilterTab('expired_contracts')}
+                  className={`py-1 px-2 rounded-lg text-center transition cursor-pointer flex items-center gap-1 shrink-0 ${
+                    sidebarFilterTab === 'expired_contracts'
+                      ? 'bg-rose-600 text-white shadow-xs font-black'
+                      : 'text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100'
+                  }`}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+                  <span>{isAr ? 'منتهية' : 'Expired'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSidebarFilterTab('team')}
+                  className={`py-1 px-2.5 rounded-lg text-center transition cursor-pointer flex items-center gap-1 shrink-0 ${
+                    sidebarFilterTab === 'team'
+                      ? 'bg-indigo-600 text-white shadow-xs font-black'
+                      : 'text-slate-500 hover:text-slate-900 dark:hover:text-white bg-slate-100 dark:bg-slate-800/60'
+                  }`}
+                >
+                  <UserIcon className="w-2.5 h-2.5" />
+                  <span>{isAr ? 'الفريق' : 'Team'}</span>
+                  <span className="text-[9px] px-1 rounded-full bg-slate-200 dark:bg-slate-700 font-mono">
+                    {filteredEmployees.length}
+                  </span>
                 </button>
               </div>
-
-              {chatGroups.map((grp) => {
-                const isActive = selectedGroup?.id === grp.id;
-                return (
-                  <button
-                    key={grp.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedGroup(grp);
-                      setSelectedDmUser(null);
-                      setActiveChannelId('');
-                      setMobileView('chat');
-                    }}
-                    className={`w-full p-2 rounded-xl flex items-center gap-2.5 text-xs font-bold transition text-left cursor-pointer min-h-[44px] ${
-                      isActive
-                        ? 'bg-emerald-600 text-white shadow-md shadow-emerald-900/30 font-black'
-                        : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80 border border-transparent hover:border-slate-200 dark:hover:border-slate-800'
-                    }`}
-                  >
-                    <div className={`w-8 h-8 rounded-xl flex items-center justify-center text-base shrink-0 shadow-xs ${grp.avatarColor || 'bg-emerald-700'} text-white`}>
-                      {grp.avatarEmoji || '👥'}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="truncate font-black text-xs">
-                          {isAr && grp.nameAr ? grp.nameAr : grp.name}
-                        </span>
-                        <span className={`text-[9px] font-mono shrink-0 ${isActive ? 'text-emerald-200' : 'text-slate-400'}`}>
-                          {grp.memberNames?.length || 2}p
-                        </span>
-                      </div>
-                      <p className={`text-[10px] truncate ${isActive ? 'text-emerald-100 font-medium' : 'text-slate-400'}`}>
-                        {grp.lastMessage || (isAr ? 'مجموعة نشطة' : 'Active group')}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })}
             </div>
-          )}
 
-          {/* 2. CHANNELS SECTION */}
-          {(sidebarFilterTab === 'all' || sidebarFilterTab === 'channels') && (
-            <div className="p-2.5 space-y-1">
-              <span className="px-2 text-[10px] font-black uppercase tracking-wider text-slate-400">
-                {isAr ? 'قنوات الرسائل والعمليات' : 'Message Channels'}
-              </span>
-              {CHANNELS.map((ch) => {
-                const Icon = ch.icon;
-                const isActive = !selectedGroup && !selectedDmUser && activeChannelId === ch.id;
-                return (
-                  <button
-                    key={ch.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedGroup(null);
-                      setSelectedDmUser(null);
-                      setActiveChannelId(ch.id);
-                      setMobileView('chat');
-                    }}
-                    className={`w-full p-2.5 sm:p-2 rounded-xl flex items-center gap-2 text-xs font-bold transition text-left cursor-pointer min-h-[44px] ${
-                      isActive
-                        ? ch.id === 'broadcasts'
-                          ? 'bg-gradient-to-r from-rose-600 to-amber-600 text-white shadow-md font-black'
-                          : 'bg-indigo-600 text-white shadow-sm shadow-indigo-600/30 font-black'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80'
-                    }`}
-                  >
-                    <div className={`p-1.5 rounded-lg shrink-0 ${isActive ? 'bg-black/20 text-white' : ch.color}`}>
-                      <Icon className="w-3.5 h-3.5" />
+            {/* CONVERSATION LIST (CLIENTS + TEAM ONLY) */}
+            <div className="p-2 space-y-3">
+              {/* SECTION: CLIENT CONVERSATIONS */}
+              {(sidebarFilterTab === 'all' || sidebarFilterTab === 'clients' || sidebarFilterTab === 'active_contracts' || sidebarFilterTab === 'expired_contracts') && (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between px-2 pt-1 pb-0.5">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400 flex items-center gap-1">
+                      <Building2 className="w-3 h-3" />
+                      <span>{isAr ? 'محادثات العملاء المباشرة' : 'Client Conversations'}</span>
+                    </span>
+                    <span className="text-[9px] font-mono text-slate-400">
+                      {filteredClients.length}
+                    </span>
+                  </div>
+
+                  {filteredClients.length === 0 ? (
+                    <div className="p-4 text-center text-xs text-slate-400 bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800">
+                      {isAr ? 'لا يوجد عملاء مطابقين للبحث' : 'No clients match your search'}
                     </div>
-                    <div className="flex-1 truncate">
-                      <div className="flex items-center justify-between">
-                        <span className="truncate font-semibold">{isAr ? ch.nameAr : ch.nameEn}</span>
-                        {ch.id === 'broadcasts' && (
-                          <span className="text-[8px] font-mono px-1 py-0.2 rounded-full bg-rose-500/20 text-rose-300 font-bold uppercase">
-                            HUB
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+                  ) : (
+                    filteredClients.map((c) => {
+                      const isSelected = selectedClient?.id === c.id;
+                      const clientMessages = messages.filter(m => 
+                        m.channelId === c.id || 
+                        m.recipientId === c.id || 
+                        m.senderId === c.id ||
+                        (c.id && m.channelId && m.channelId.includes(c.id))
+                      );
+                      const lastMsg = clientMessages[clientMessages.length - 1];
+                      const isContractActive = c.status === 'active' && (!c.endDate || new Date(c.endDate) >= new Date(new Date().setHours(0,0,0,0)));
 
-          <div className="h-px bg-slate-200 dark:bg-slate-800 mx-3 my-1" />
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedClient(c);
+                            setSelectedDmUser(null);
+                            setMobileView('chat');
+                          }}
+                          className={`w-full p-2.5 rounded-2xl flex items-center gap-2.5 transition text-left cursor-pointer border ${
+                            isSelected
+                              ? 'bg-indigo-600 text-white border-indigo-600 shadow-md font-bold'
+                              : 'bg-white dark:bg-slate-900/80 text-slate-700 dark:text-slate-300 hover:bg-slate-100/90 dark:hover:bg-slate-800 border-slate-200/80 dark:border-slate-800'
+                          }`}
+                        >
+                          {/* Avatar with Contract Indicator */}
+                          <div className="relative shrink-0">
+                            <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-xs font-black text-white shadow-xs ${
+                              isSelected 
+                                ? 'bg-indigo-800' 
+                                : isContractActive
+                                ? 'bg-gradient-to-tr from-emerald-600 to-indigo-600'
+                                : 'bg-gradient-to-tr from-amber-600 to-slate-600'
+                            }`}>
+                              {c.name.charAt(0).toUpperCase()}
+                            </div>
+                            <span className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 ${
+                              isSelected ? 'border-indigo-600' : 'border-white dark:border-slate-900'
+                            } ${isContractActive ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+                          </div>
 
-          {/* 3. DIRECT MESSAGES SECTION */}
-          {(sidebarFilterTab === 'all' || sidebarFilterTab === 'direct') && (
-            <div className="p-2.5 space-y-1 flex-1">
-              <div className="flex items-center justify-between px-2 mb-1">
-                <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                  {isAr ? 'رسائل مباشرة (1-على-1)' : 'Direct Messages'}
-                </span>
-                <span className="text-[9px] font-mono text-slate-400">
-                  {allEmployees.length}
-                </span>
-              </div>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="truncate font-black text-xs">
+                                {isAr ? (c.nameAr || c.name) : c.name}
+                              </span>
+                              {lastMsg?.timestamp && (
+                                <span className={`text-[8.5px] font-mono shrink-0 ${isSelected ? 'text-indigo-200' : 'text-slate-400'}`}>
+                                  {new Date(lastMsg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                </span>
+                              )}
+                            </div>
 
-              {allEmployees.map((emp) => {
-                const isSelected = !selectedGroup && (selectedDmUser?.id === emp.id || selectedDmUser?.email === emp.email);
-                const isSelf = emp.id === currentUser.id || emp.email === currentUser.email;
-                return (
-                  <button
-                    key={emp.id || emp.email}
-                    type="button"
-                    onClick={() => {
-                      setSelectedGroup(null);
-                      setSelectedDmUser(emp);
-                      setMobileView('chat');
-                    }}
-                    className={`w-full p-2 rounded-xl flex items-center gap-2 text-xs font-bold transition text-left cursor-pointer min-h-[44px] ${
-                      isSelected
-                        ? 'bg-indigo-600 text-white shadow-sm font-black'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80'
-                    }`}
-                  >
-                    <div className={`w-7 h-7 sm:w-6 sm:h-6 rounded-full flex items-center justify-center text-[11px] sm:text-[10px] font-black text-white shrink-0 shadow-2xs ${emp.avatarColor || 'bg-slate-600'}`}>
-                      {emp.name.charAt(0).toUpperCase()}
-                    </div>
-                    <div className="flex-1 truncate">
-                      <div className="flex items-center gap-1">
-                        <span className="truncate">{emp.name}</span>
-                        {isSelf && (
-                          <span className="text-[8px] opacity-75">({isAr ? 'أنت' : 'You'})</span>
-                        )}
-                      </div>
-                      <span className="text-[9px] font-mono opacity-70 block capitalize truncate">
-                        {emp.role}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+                            {/* Contract Status & Price Sub-row */}
+                            <div className="flex items-center gap-1.5 mt-0.5">
+                              <span className={`text-[9px] font-extrabold px-1.5 py-0.2 rounded ${
+                                isSelected 
+                                  ? 'bg-white/20 text-white' 
+                                  : isContractActive
+                                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                                  : 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
+                              }`}>
+                                {isContractActive ? (isAr ? 'عقد ساري' : 'Active') : (isAr ? 'منتهي' : 'Expired')}
+                              </span>
+                              {c.pricePerClean ? (
+                                <span className={`text-[9.5px] font-mono ${isSelected ? 'text-indigo-200' : 'text-slate-500 dark:text-slate-400'}`}>
+                                  {c.pricePerClean} AED • {getFrequencyLabel(c.frequency)}
+                                </span>
+                              ) : null}
+                            </div>
 
-          {/* Current User Info Card */}
-          <div className="p-2.5 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2 shrink-0">
-            <div className={`w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-black text-white shrink-0 ${currentUser.avatarColor || 'bg-indigo-600'}`}>
-              {currentUser.name.charAt(0).toUpperCase()}
-            </div>
-            <div className="flex-1 truncate">
-              <h5 className="text-[11px] font-black text-slate-800 dark:text-white truncate">
-                {currentUser.name}
-              </h5>
-              <span className="text-[9px] font-mono text-indigo-600 dark:text-indigo-400 font-bold uppercase truncate block">
-                {currentUser.role}
-              </span>
+                            {/* Last message or location */}
+                            <p className={`text-[10px] truncate mt-0.5 ${isSelected ? 'text-indigo-100' : 'text-slate-400'}`}>
+                              {lastMsg?.content || (c.location ? `📍 ${c.location}` : (isAr ? 'اضغط للمحادثة' : 'Tap to start chat'))}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+
+              {/* SECTION: DIRECT TEAM COLLEAGUES */}
+              {(sidebarFilterTab === 'all' || sidebarFilterTab === 'team') && (
+                <div className="space-y-1 pt-1">
+                  <div className="flex items-center justify-between px-2 mb-1">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                      <UserIcon className="w-3 h-3" />
+                      <span>{isAr ? 'محادثات الزملاء (1-على-1)' : 'Direct Team Chats'}</span>
+                    </span>
+                    <span className="text-[9px] font-mono text-slate-400">
+                      {filteredEmployees.length}
+                    </span>
+                  </div>
+
+                  {filteredEmployees.map((emp) => {
+                    const isSelected = selectedDmUser?.id === emp.id || selectedDmUser?.email === emp.email;
+                    const ids = [currentUser.id || currentUser.email, emp.id || emp.email].sort();
+                    const dmKey = `dm_${ids[0]}_${ids[1]}`;
+                    const dmMessages = messages.filter(m => m.channelId === dmKey);
+                    const lastMsg = dmMessages[dmMessages.length - 1];
+
+                    return (
+                      <button
+                        key={emp.id || emp.email}
+                        type="button"
+                        onClick={() => {
+                          setSelectedDmUser(emp);
+                          setSelectedClient(null);
+                          setMobileView('chat');
+                        }}
+                        className={`w-full p-2.5 rounded-2xl flex items-center gap-2.5 text-xs font-bold transition text-left cursor-pointer border ${
+                          isSelected
+                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-md font-black'
+                            : 'bg-white dark:bg-slate-900/80 text-slate-700 dark:text-slate-300 hover:bg-slate-100/90 dark:hover:bg-slate-800 border-slate-200/80 dark:border-slate-800'
+                        }`}
+                      >
+                        <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-xs font-black text-white shrink-0 shadow-xs ${emp.avatarColor || 'bg-indigo-600'}`}>
+                          {emp.name.charAt(0).toUpperCase()}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="truncate font-black text-xs">
+                              {emp.name}
+                            </span>
+                            <span className={`text-[9px] font-mono uppercase font-bold shrink-0 ${isSelected ? 'text-indigo-200' : 'text-slate-400'}`}>
+                              [{emp.role || 'Staff'}]
+                            </span>
+                          </div>
+                          <p className={`text-[10px] truncate ${isSelected ? 'text-indigo-100 font-medium' : 'text-slate-400'}`}>
+                            {lastMsg?.content || (isAr ? 'اضغط لبدء محادثة خاصة' : 'Tap to start direct chat')}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
-        </div>
 
-        {/* Right Pane: Message Feed & Input */}
-        <div
-          className={`${
-            mobileView === 'chat' ? 'flex' : 'hidden'
-          } sm:flex flex-1 flex-col bg-white dark:bg-slate-900 min-w-0 h-full`}
-        >
-          {/* Active Broadcast Announcement Banner (Top Highlight) */}
-          {activeBroadcastBanner && (
-            <div className="bg-gradient-to-r from-amber-500 via-rose-600 to-indigo-600 text-white px-3.5 py-2 flex items-center justify-between gap-2 shadow-md shrink-0 animate-fade-in">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="p-1 rounded-lg bg-black/20 shrink-0">
-                  <Megaphone className="w-3.5 h-3.5 text-amber-200 animate-bounce" />
-                </div>
-                <div className="min-w-0">
-                  <span className="text-[10px] font-black uppercase tracking-wider font-mono mr-1 text-amber-200">
-                    [{isAr ? 'إعلان بث رسمي' : 'OFFICIAL BROADCAST'}]:
-                  </span>
-                  <span className="text-xs font-black truncate">{activeBroadcastBanner.title}</span>
-                  <span className="text-[11px] text-white/80 ml-2 hidden md:inline truncate">— {activeBroadcastBanner.message}</span>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedGroup(null);
-                  setSelectedDmUser(null);
-                  setActiveChannelId('broadcasts');
-                }}
-                className="px-2.5 py-1 rounded-lg bg-black/40 hover:bg-black/60 text-white text-[10px] font-black uppercase tracking-wider shrink-0 transition cursor-pointer"
-              >
-                {isAr ? 'عرض الإعلان' : 'View Broadcast'}
-              </button>
-            </div>
-          )}
-
-          {/* Channel / Group Subheader & Search */}
-          <div className="px-3.5 py-2.5 bg-slate-50/90 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-2 min-w-0 flex-1">
-              {/* Mobile Back Button in subheader */}
-              <button
-                type="button"
-                onClick={() => setMobileView('rooms')}
-                className="sm:hidden p-1.5 px-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black flex items-center gap-1 shadow-sm active:scale-95 shrink-0 cursor-pointer"
-                title={isAr ? 'الرجوع للقنوات' : 'Back to Rooms'}
-              >
-                <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
-                <span>{isAr ? 'القوائم' : 'Rooms'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setIsSidebarOpen(prev => !prev)}
-                className="hidden sm:inline-flex p-1.5 px-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 text-xs font-bold items-center gap-1.5 hover:bg-indigo-100 cursor-pointer shrink-0"
-                title={isSidebarOpen ? (isAr ? 'إخفاء القنوات لتوسيع الدردشة' : 'Collapse rooms') : (isAr ? 'عرض القنوات والزملاء' : 'View rooms')}
-              >
-                {isSidebarOpen ? <PanelLeftClose className="w-3.5 h-3.5" /> : <PanelLeft className="w-3.5 h-3.5" />}
-                <span>{isSidebarOpen ? (isAr ? 'إخفاء' : 'Collapse') : (isAr ? 'القوائم' : 'Rooms')}</span>
-              </button>
-
-              {/* Group View Subheader */}
-              {selectedGroup ? (
+          {/* RIGHT CHAT AREA */}
+          <div
+            className={`${
+              mobileView === 'chat' ? 'flex w-full pt-10 sm:pt-0' : 'hidden'
+            } sm:flex flex-1 flex-col bg-white dark:bg-slate-900 min-w-0 h-full`}
+          >
+            {/* Active Announcement Banner if any */}
+            {activeBroadcastBanner && (
+              <div className="bg-gradient-to-r from-amber-500 via-rose-600 to-indigo-600 text-white px-3.5 py-2 flex items-center justify-between gap-2 shadow-md shrink-0 animate-fade-in">
                 <div className="flex items-center gap-2 min-w-0">
-                  <div className={`w-7 h-7 rounded-xl flex items-center justify-center text-sm shrink-0 shadow-xs ${selectedGroup.avatarColor || 'bg-emerald-600'} text-white`}>
-                    {selectedGroup.avatarEmoji || '👥'}
+                  <div className="p-1 rounded-lg bg-black/20 shrink-0">
+                    <Megaphone className="w-3.5 h-3.5 text-amber-200 animate-bounce" />
                   </div>
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs sm:text-sm font-black text-slate-900 dark:text-white truncate">
-                        {isAr && selectedGroup.nameAr ? selectedGroup.nameAr : selectedGroup.name}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setIsGroupInfoModalOpen(true)}
-                        className="p-1 rounded-md text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950 transition cursor-pointer"
-                        title={isAr ? 'تفاصيل المجموعة والأعضاء' : 'Group Info'}
-                      >
-                        <Info className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    <p className="text-[10px] text-slate-400 truncate max-w-xs sm:max-w-md">
-                      {selectedGroup.memberNames?.slice(0, 4).join(', ')} {selectedGroup.memberNames?.length > 4 ? `+${selectedGroup.memberNames.length - 4}` : ''}
-                    </p>
+                    <span className="text-[10px] font-black uppercase tracking-wider font-mono mr-1 text-amber-200">
+                      [{isAr ? 'تعميم رسمي' : 'OFFICIAL BROADCAST'}]:
+                    </span>
+                    <span className="text-xs font-black truncate">{activeBroadcastBanner.title}</span>
                   </div>
                 </div>
-              ) : selectedDmUser ? (
-                <div className="flex items-center gap-1.5 min-w-0 truncate">
-                  <div className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-black text-white shrink-0 shadow-2xs ${selectedDmUser.avatarColor || 'bg-indigo-600'}`}>
-                    {selectedDmUser.name.charAt(0).toUpperCase()}
-                  </div>
-                  <span className="text-xs font-black text-slate-900 dark:text-white truncate">
-                    {selectedDmUser.name}
-                  </span>
-                  <span className="text-[9px] font-mono text-slate-400 uppercase font-bold shrink-0 hidden sm:inline">
-                    [{selectedDmUser.role}]
-                  </span>
-                </div>
-              ) : (
-                <div className="flex items-center gap-1.5 min-w-0 truncate">
-                  <Hash className="w-4 h-4 text-indigo-600 shrink-0" />
-                  <span className="text-xs font-black text-slate-900 dark:text-white truncate">
-                    {isAr ? (CHANNELS.find(c => c.id === activeChannelId)?.nameAr) : (CHANNELS.find(c => c.id === activeChannelId)?.nameEn)}
-                  </span>
-                  <span className="text-[10px] text-slate-400 truncate hidden md:inline">
-                    — {isAr ? (CHANNELS.find(c => c.id === activeChannelId)?.descriptionAr) : (CHANNELS.find(c => c.id === activeChannelId)?.descriptionEn)}
-                  </span>
-                </div>
-              )}
-            </div>
-
-            {/* Quick in-channel Search */}
-            <div className="relative w-28 xs:w-36 sm:w-44 shrink-0">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={isAr ? 'بحث...' : 'Search...'}
-                className="w-full pl-8 pr-6 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-hidden focus:ring-1 focus:ring-indigo-500"
-              />
-              {searchQuery && (
                 <button
                   type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5 cursor-pointer"
+                  onClick={() => setMainViewMode('announcements')}
+                  className="px-2.5 py-1 rounded-lg bg-black/40 hover:bg-black/60 text-white text-[10px] font-black uppercase tracking-wider shrink-0 transition cursor-pointer"
                 >
-                  <X className="w-3 h-3" />
+                  {isAr ? 'عرض التعميم' : 'View'}
                 </button>
-              )}
-            </div>
-          </div>
-
-          {/* Messages Feed */}
-          <div className="flex-1 p-3.5 sm:p-4 overflow-y-auto space-y-3.5">
-            {displayedMessages.length === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-400 space-y-2">
-                <div className="p-4 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-400">
-                  <MessageSquare className="w-8 h-8" />
-                </div>
-                <h4 className="text-sm font-black text-slate-700 dark:text-slate-300">
-                  {selectedGroup 
-                    ? (isAr ? `لا توجد رسائل في مجموعة (${selectedGroup.nameAr || selectedGroup.name}) بعد` : `No messages in ${selectedGroup.name} yet`)
-                    : (isAr ? 'لا توجد رسائل هنا بعد' : 'No messages in this chat yet')}
-                </h4>
-                <p className="text-xs text-slate-500 max-w-xs">
-                  {isAr 
-                    ? 'ابدأ المحادثة مع زملائك في الفريق لمشاركة التحديثات والصور الميدانية.' 
-                    : 'Start the conversation with your team members to share field updates and photos.'}
-                </p>
-                {/* Suggested Starters */}
-                <div className="pt-3 flex flex-wrap justify-center gap-1.5 max-w-sm">
-                  <button
-                    type="button"
-                    onClick={() => sendQuickReply(isAr ? 'السلام عليكم فريق العمل، جاهز للميدان.' : 'Good morning team, ready for today\'s routes.', 'info')}
-                    className="px-2.5 py-1 text-[10px] font-bold rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950 text-slate-600 dark:text-slate-300 hover:text-indigo-600 transition cursor-pointer"
-                  >
-                    {isAr ? '👋 جاهز للميدان' : '👋 Ready for routes'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => sendQuickReply(isAr ? 'تم الانتهاء من تنظيف المصيدة وتسليم التقرير.' : 'Grease trap clean completed, report submitted.', 'completed')}
-                    className="px-2.5 py-1 text-[10px] font-bold rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-950 text-slate-600 dark:text-slate-300 hover:text-emerald-600 transition cursor-pointer"
-                  >
-                    {isAr ? '✅ تم إنجاز الخدمة' : '✅ Service completed'}
-                  </button>
-                </div>
               </div>
-            ) : (
-              displayedMessages.map((msg, idx) => {
-                const isMe = msg.senderId === (currentUser.id || currentUser.email) || msg.senderName === currentUser.name;
-                const timeStr = new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-                const senderColorClass = getSenderColor(msg.senderName);
+            )}
 
-                return (
-                  <div
-                    key={msg.id || idx}
-                    className={`flex items-start gap-2.5 ${isMe ? 'flex-row-reverse' : 'flex-row'}`}
-                  >
-                    {/* Avatar */}
-                    <div
-                      className={`w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-black text-white shrink-0 shadow-xs ${msg.senderAvatarColor || 'bg-slate-600'}`}
-                      title={`${msg.senderName} (${msg.senderRole})`}
-                    >
-                      {msg.senderName.charAt(0).toUpperCase()}
+            {/* CHAT HEADER: CLIENT OR TEAM MEMBER */}
+            <div className="px-3.5 py-2.5 bg-slate-50/90 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                {/* Mobile Back Button */}
+                <button
+                  type="button"
+                  onClick={() => setMobileView('list')}
+                  className="sm:hidden p-1.5 px-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black flex items-center gap-1 shadow-sm active:scale-95 shrink-0 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
+                  <span>{isAr ? 'المحادثات' : 'Chats'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsSidebarOpen(prev => !prev)}
+                  className="hidden sm:inline-flex p-1.5 px-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 text-xs font-bold items-center gap-1.5 hover:bg-indigo-100 cursor-pointer shrink-0"
+                >
+                  {isSidebarOpen ? <PanelLeftClose className="w-3.5 h-3.5" /> : <PanelLeft className="w-3.5 h-3.5" />}
+                  <span>{isSidebarOpen ? (isAr ? 'إخفاء' : 'Collapse') : (isAr ? 'المحادثات' : 'Chats')}</span>
+                </button>
+
+                {/* Selected Client Header with Full Financials & Contract Status */}
+                {selectedClient ? (
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-600 to-indigo-600 flex items-center justify-center text-xs font-black text-white shrink-0 shadow-xs">
+                      {selectedClient.name.charAt(0).toUpperCase()}
                     </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs sm:text-sm font-black text-slate-900 dark:text-white truncate">
+                          {isAr ? (selectedClient.nameAr || selectedClient.name) : selectedClient.name}
+                        </span>
+                        {/* Contract Status Badge */}
+                        <span className={`px-2 py-0.5 rounded-md text-[9px] font-black uppercase font-mono ${
+                          selectedClient.status === 'active' && (!selectedClient.endDate || new Date(selectedClient.endDate) >= new Date(new Date().setHours(0,0,0,0)))
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800'
+                            : 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300 border border-rose-300 dark:border-rose-800'
+                        }`}>
+                          {selectedClient.status === 'active' && (!selectedClient.endDate || new Date(selectedClient.endDate) >= new Date(new Date().setHours(0,0,0,0)))
+                            ? (isAr ? 'عقد ساري' : 'Active Contract')
+                            : (isAr ? 'منتهي / معلق' : 'Expired / Pending')}
+                        </span>
 
-                    {/* Bubble Content */}
-                    <div className={`max-w-[85%] sm:max-w-[75%] space-y-1 ${isMe ? 'items-end' : 'items-start'}`}>
-                      {/* Sender Meta */}
-                      <div className={`flex items-center gap-1.5 text-[10px] ${isMe ? 'flex-row-reverse' : 'flex-row'}`}>
-                        <span className={`font-black ${isMe ? 'text-indigo-600 dark:text-indigo-400' : senderColorClass}`}>
-                          {isMe ? (isAr ? 'أنت' : 'You') : msg.senderName}
-                        </span>
-                        <span className="font-mono text-[9px] px-1 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 uppercase font-semibold">
-                          {msg.senderRole}
-                        </span>
-                        <span className="text-slate-400 text-[9px] font-mono">
-                          {timeStr}
-                        </span>
-                        {isMe && (
-                          <CheckCheck className="w-3.5 h-3.5 text-sky-400" />
+                        {selectedClient.startDate && selectedClient.endDate && (
+                          <span className="hidden md:inline-block text-[9px] font-mono text-slate-400">
+                            ({selectedClient.startDate} → {selectedClient.endDate})
+                          </span>
                         )}
                       </div>
-
-                      {/* Special Broadcast Card vs Standard Chat Bubble */}
-                      {msg.isBroadcast ? (
-                        <div className="p-4 rounded-2xl shadow-lg border-2 border-amber-500/80 bg-gradient-to-br from-amber-500/10 via-rose-500/10 to-indigo-950/80 backdrop-blur-md space-y-2.5 max-w-lg">
-                          <div className="flex items-center justify-between gap-2 border-b border-amber-500/30 pb-2">
-                            <div className="flex items-center gap-2">
-                              <div className="p-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-rose-600 text-white shadow-xs">
-                                <Radio className="w-3.5 h-3.5 animate-pulse" />
-                              </div>
-                              <span className="text-[10.5px] font-black uppercase tracking-wider text-amber-400 font-mono">
-                                {isAr ? '📢 بث رسمي من الإدارة' : '📢 OFFICIAL MANAGEMENT BROADCAST'}
-                              </span>
-                            </div>
-                            <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full ${
-                              msg.broadcastPriority === 'urgent'
-                                ? 'bg-rose-500 text-white animate-pulse'
-                                : 'bg-indigo-600 text-white'
-                            }`}>
-                              {msg.broadcastPriority || 'ANNOUNCEMENT'}
+                      <div className="flex items-center gap-2 text-[10.5px] text-slate-500 font-medium truncate">
+                        <span className="font-mono">ID: {selectedClient.id}</span>
+                        {selectedClient.pricePerClean ? (
+                          <>
+                            <span>•</span>
+                            <span className="font-bold text-slate-700 dark:text-slate-300 font-mono">
+                              {selectedClient.pricePerClean} AED (+5% VAT = {Math.round(selectedClient.pricePerClean * 1.05)} AED)
                             </span>
-                          </div>
-
-                          {msg.broadcastTitle && (
-                            <h4 className="text-sm font-black text-slate-900 dark:text-white">
-                              {msg.broadcastTitle}
-                            </h4>
-                          )}
-
-                          <p className="text-xs leading-relaxed font-medium whitespace-pre-wrap select-text text-slate-800 dark:text-slate-100">
-                            {msg.content.replace(/^\*\*\[BROADCAST.*?\]\*\*\n\n/, '')}
-                          </p>
-
-                          {msg.mediaUrl && (
-                            <div className="pt-1">
-                              <img
-                                src={msg.mediaUrl}
-                                alt="Attachment"
-                                onClick={() => setPreviewImage(msg.mediaUrl || null)}
-                                className="rounded-xl max-h-56 object-cover border border-amber-400/40 hover:opacity-95 transition cursor-pointer shadow-md"
-                              />
-                            </div>
-                          )}
-
-                          <div className="flex items-center justify-between pt-1 border-t border-slate-700/40 text-[9px] text-slate-400 font-mono">
-                            <span>
-                              {isAr ? 'الجمهور المستهدف:' : 'Audience:'}{' '}
-                              {msg.broadcastAudience === 'all_employees' ? (isAr ? 'كافة الموظفين' : 'All Staff') :
-                               msg.broadcastAudience === 'all_clients' ? (isAr ? 'كافة العملاء' : 'All Clients') :
-                               (isAr ? 'جهات محددة' : 'Selected Contacts')}
+                            <span>•</span>
+                            <span className="font-semibold text-indigo-600 dark:text-indigo-400">
+                              {getFrequencyLabel(selectedClient.frequency)}
                             </span>
-                            <span>{timeStr}</span>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className={`p-3 rounded-2xl shadow-xs space-y-1.5 ${
-                          isMe
-                            ? 'bg-indigo-600 text-white rounded-tr-xs'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 rounded-tl-xs'
-                        }`}>
-                          {/* Status Tag Pill if present */}
-                          {msg.tag && (
-                            <div>
-                              <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider border ${
-                                msg.tag === 'urgent'
-                                  ? 'bg-rose-500/20 text-rose-100 border-rose-300'
-                                  : msg.tag === 'completed'
-                                  ? 'bg-emerald-500/20 text-emerald-100 border-emerald-300'
-                                  : msg.tag === 'en_route'
-                                  ? 'bg-sky-500/20 text-sky-100 border-sky-300'
-                                  : 'bg-indigo-500/20 text-indigo-100 border-indigo-300'
-                              }`}>
-                                {QUICK_TAGS.find(t => t.id === msg.tag)?.labelEn || msg.tag}
-                              </span>
-                            </div>
-                          )}
-
-                          {/* Text Message */}
-                          {msg.content && (
-                            <p className="text-xs leading-relaxed font-medium whitespace-pre-wrap select-text">
-                              {msg.content}
-                            </p>
-                          )}
-
-                          {/* Media Attachment */}
-                          {msg.mediaUrl && (
-                            <div className="pt-1">
-                              <img
-                                src={msg.mediaUrl}
-                                alt="Attachment"
-                                onClick={() => setPreviewImage(msg.mediaUrl || null)}
-                                className="rounded-xl max-h-48 object-cover border border-white/20 hover:opacity-95 transition cursor-pointer shadow-sm"
-                              />
-                              <span className="text-[9px] opacity-75 block mt-0.5">
-                                {isAr ? 'اضغط لتكبير الصورة' : 'Click to enlarge'}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      )}
+                          </>
+                        ) : null}
+                        {selectedClient.phone && (
+                          <>
+                            <span>•</span>
+                            <a href={`tel:${selectedClient.phone}`} className="hover:text-indigo-600 font-mono flex items-center gap-1 text-slate-600 dark:text-slate-400">
+                              <PhoneCall className="w-2.5 h-2.5 text-emerald-500" />
+                              <span>{selectedClient.phone}</span>
+                            </a>
+                          </>
+                        )}
+                      </div>
                     </div>
                   </div>
-                );
-              })
-            )}
-            <div ref={messagesEndRef} />
-          </div>
-
-          {/* Quick Reply Bar */}
-          <div className="px-3 py-1.5 bg-slate-50 dark:bg-slate-950/40 border-t border-slate-200 dark:border-slate-800 flex items-center gap-1.5 overflow-x-auto shrink-0">
-            <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider shrink-0">
-              {isAr ? 'ردود سريعة:' : 'Quick:'}
-            </span>
-            {[
-              { text: isAr ? 'في الطريق للموقع 📍' : 'On my way to location 📍', tag: 'en_route' as const },
-              { text: isAr ? 'تم الانتهاء ورفع التقرير ✅' : 'Completed & report submitted ✅', tag: 'completed' as const },
-              { text: isAr ? 'يوجد انسداد / عطل طارئ 🚨' : 'Emergency blockage / damage 🚨', tag: 'urgent' as const },
-              { text: isAr ? 'تم استلام الدفعة 💰' : 'Payment received 💰', tag: 'info' as const },
-            ].map((q, i) => (
-              <button
-                key={i}
-                type="button"
-                onClick={() => sendQuickReply(q.text, q.tag)}
-                className="px-2 py-0.5 text-[10px] font-bold rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-indigo-50 dark:hover:bg-indigo-950 hover:text-indigo-600 transition shrink-0 cursor-pointer"
-              >
-                {q.text}
-              </button>
-            ))}
-          </div>
-
-          {/* Attached Image Preview */}
-          {attachedImage && (
-            <div className="p-2.5 bg-indigo-50/70 dark:bg-indigo-950/40 border-t border-indigo-200 dark:border-indigo-800 flex items-center justify-between gap-2 shrink-0 animate-fade-in">
-              <div className="flex items-center gap-2">
-                <img src={attachedImage} alt="Preview" className="w-10 h-10 rounded-lg object-cover border border-indigo-300" />
-                <span className="text-xs font-bold text-indigo-900 dark:text-indigo-200">
-                  {isAr ? 'صورة مرفقة جاهزة للإرسال' : 'Photo attachment ready to send'}
-                </span>
+                ) : selectedDmUser ? (
+                  <div className="flex items-center gap-2 min-w-0 truncate">
+                    <div className={`w-8 h-8 rounded-xl flex items-center justify-center text-xs font-black text-white shrink-0 shadow-xs ${selectedDmUser.avatarColor || 'bg-indigo-600'}`}>
+                      {selectedDmUser.name.charAt(0).toUpperCase()}
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-xs sm:text-sm font-black text-slate-900 dark:text-white truncate block">
+                        {selectedDmUser.name}
+                      </span>
+                      <span className="text-[10px] font-mono text-slate-400 uppercase font-bold">
+                        [{selectedDmUser.role || 'Team Member'}] • {selectedDmUser.email || ''}
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-xs font-bold text-slate-400">
+                    {isAr ? 'اختر محادثة من القائمة للبدء' : 'Select a conversation from the sidebar'}
+                  </div>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={() => setAttachedImage(null)}
-                className="p-1 rounded-lg text-rose-600 hover:bg-rose-100 transition cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          )}
 
-          {/* Input & Action Bar */}
-          <form 
-            onSubmit={handleSendMessage} 
-            data-chat-form="true"
-            id="employee-chat-form"
-            className="p-3 sm:p-3.5 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 shrink-0 space-y-2.5 relative z-20"
-          >
-            {/* Tag Selection Row */}
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar shrink-0">
-              <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider shrink-0">
-                {isAr ? 'وسم الرسالة:' : 'Tag:'}
-              </span>
-              {QUICK_TAGS.map((t) => {
-                const isSelected = selectedTag === t.id;
-                return (
+              {/* Action Buttons: 360 Client File & In-chat search input */}
+              <div className="flex items-center gap-1.5 shrink-0">
+                {selectedClient && (
                   <button
-                    key={t.id}
                     type="button"
-                    onClick={() => setSelectedTag(isSelected ? undefined : (t.id as any))}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition border cursor-pointer shrink-0 active:scale-95 flex items-center gap-1 ${
-                      isSelected
-                        ? t.color + ' ring-2 ring-indigo-500 shadow-xs'
-                        : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100'
-                    }`}
+                    onClick={() => setProfileModalClient(selectedClient)}
+                    className="p-1.5 px-2 rounded-xl bg-slate-100 hover:bg-indigo-50 dark:bg-slate-800 dark:hover:bg-indigo-950 text-indigo-600 dark:text-indigo-400 border border-slate-200 dark:border-slate-700 text-xs font-black flex items-center gap-1 cursor-pointer transition"
+                    title={isAr ? 'فتح ملف العميل الشامل والعقد' : 'Open 360° Profile & Contract'}
                   >
-                    {isAr ? t.labelAr : t.labelEn}
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    <span className="hidden md:inline">{isAr ? 'ملف العميل 360°' : 'Client 360°'}</span>
                   </button>
-                );
-              })}
-            </div>
+                )}
 
-            {/* Input Row */}
-            <div className="flex items-center gap-2">
-              {/* Photo Upload Button */}
-              <input
-                type="file"
-                ref={fileInputRef}
-                onChange={handlePhotoSelect}
-                accept="image/*"
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="p-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950 transition cursor-pointer shrink-0 active:scale-95 border border-slate-200 dark:border-slate-700 min-w-[44px] min-h-[44px] flex items-center justify-center"
-                title={isAr ? 'إرفاق صورة ميدانية' : 'Attach field photo'}
-              >
-                <ImageIcon className="w-4 h-4" />
-              </button>
-
-              {/* Text Input */}
-              <input
-                type="text"
-                value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
-                placeholder={
-                  selectedGroup
-                    ? (isAr ? `اكتب رسالة إلى مجموعة (${selectedGroup.nameAr || selectedGroup.name})...` : `Message ${selectedGroup.name}...`)
-                    : selectedDmUser
-                    ? (isAr ? `رسالة خاصة إلى ${selectedDmUser.name}...` : `Direct message to ${selectedDmUser.name}...`)
-                    : (isAr ? 'اكتب رسالتك لزملائك هنا... (اضغط Enter للإرسال)' : 'Type your message to the team... (Press Enter to send)')
-                }
-                className="flex-1 px-4 py-2.5 text-xs sm:text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-indigo-500 shadow-inner"
-              />
-
-              {/* Send Button */}
-              <button
-                type="submit"
-                id="chat-send-btn"
-                disabled={isSending || (!inputText.trim() && !attachedImage)}
-                className="p-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold transition shadow-md shadow-indigo-600/30 cursor-pointer shrink-0 flex items-center justify-center active:scale-95 relative z-30 min-w-[46px] min-h-[46px]"
-                title={isAr ? 'إرسال' : 'Send'}
-              >
-                <Send className="w-4 h-4" />
-              </button>
-            </div>
-          </form>
-        </div>
-      </div>
-
-      {/* Lightbox Modal for Photo Preview */}
-      {previewImage && (
-        <div 
-          onClick={() => setPreviewImage(null)}
-          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4 backdrop-blur-xs cursor-pointer animate-fade-in"
-        >
-          <div className="relative max-w-2xl max-h-[85vh] bg-slate-900 p-2 rounded-2xl border border-slate-700">
-            <img src={previewImage} alt="Enlarged" className="max-w-full max-h-[80vh] rounded-xl object-contain" />
-            <button
-              type="button"
-              onClick={() => setPreviewImage(null)}
-              className="absolute top-4 right-4 p-2 rounded-full bg-black/70 text-white hover:bg-black transition cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Broadcast Transmission Modal */}
-      <BroadcastModal
-        isOpen={isBroadcastModalOpen}
-        onClose={() => setIsBroadcastModalOpen(false)}
-        currentUser={currentUser}
-        userProfiles={userProfiles}
-        clients={clients}
-        onBroadcastSent={() => {
-          setActiveChannelId('broadcasts');
-          setSelectedGroup(null);
-          setSelectedDmUser(null);
-        }}
-      />
-
-      {/* CREATE NEW WHATSAPP GROUP MODAL */}
-      {isCreateGroupModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 animate-fade-in">
-          <div 
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col max-h-[90vh] animate-scale-up"
-            dir={isRtl ? 'rtl' : 'ltr'}
-          >
-            {/* Modal Header */}
-            <div className="p-4 sm:p-5 bg-gradient-to-r from-emerald-600 to-teal-700 text-white flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl bg-white/20 text-white">
-                  <UsersRound className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-black">
-                    {isAr ? 'إنشاء مجموعة واتساب للعمليات' : 'Create Team WhatsApp Group'}
-                  </h3>
-                  <p className="text-xs text-emerald-100">
-                    {isAr ? 'اجمع زملاء الفريق في محادثة جماعية واحدة للتنسيق المباشر' : 'Group team members for live operational messaging'}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsCreateGroupModalOpen(false)}
-                className="p-1.5 rounded-xl bg-black/20 hover:bg-black/40 text-white transition cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Modal Body */}
-            <form onSubmit={handleCreateGroup} className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
-              {/* Group Name & Icon */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-black uppercase text-slate-700 dark:text-slate-300">
-                  {isAr ? 'اسم المجموعة:' : 'Group Name:'}
-                </label>
-                <div className="flex items-center gap-2">
-                  <select
-                    value={newGroupEmoji}
-                    onChange={(e) => setNewGroupEmoji(e.target.value)}
-                    className="p-2.5 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-lg outline-none cursor-pointer"
-                  >
-                    <option value="🚛">🚛</option>
-                    <option value="🚨">🚨</option>
-                    <option value="🛢️">🛢️</option>
-                    <option value="🔧">🔧</option>
-                    <option value="⚡">⚡</option>
-                    <option value="📋">📋</option>
-                    <option value="💬">💬</option>
-                    <option value="👥">👥</option>
-                  </select>
-                  <input
-                    type="text"
-                    required
-                    value={newGroupName}
-                    onChange={(e) => setNewGroupName(e.target.value)}
-                    placeholder={isAr ? 'مثال: فريق طوارئ العين، مسار الشفط 3...' : 'e.g. Al Ain Tanker Fleet 2'}
-                    className="flex-1 px-3.5 py-2.5 text-xs sm:text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500 font-bold"
-                  />
-                </div>
-              </div>
-
-              {/* Color Theme Selector */}
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                  {isAr ? 'لون شارة المجموعة:' : 'Group Badge Color:'}
-                </label>
-                <div className="flex items-center gap-2">
-                  {[
-                    { bg: 'bg-emerald-600', name: 'Emerald' },
-                    { bg: 'bg-indigo-600', name: 'Indigo' },
-                    { bg: 'bg-purple-600', name: 'Purple' },
-                    { bg: 'bg-rose-600', name: 'Rose' },
-                    { bg: 'bg-amber-600', name: 'Amber' },
-                    { bg: 'bg-cyan-600', name: 'Cyan' },
-                  ].map((c) => (
-                    <button
-                      key={c.bg}
-                      type="button"
-                      onClick={() => setNewGroupColor(c.bg)}
-                      className={`w-7 h-7 rounded-full ${c.bg} transition cursor-pointer border-2 ${
-                        newGroupColor === c.bg ? 'border-white ring-2 ring-emerald-500 scale-110' : 'border-transparent'
-                      }`}
-                    />
-                  ))}
-                </div>
-              </div>
-
-              {/* Members Selection Checklist */}
-              <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-black uppercase text-slate-700 dark:text-slate-300">
-                    {isAr ? 'إضافة أعضاء الفريق للمجموعة:' : 'Add Team Members:'}
-                  </label>
-                  <span className="text-[11px] font-mono font-bold text-emerald-600">
-                    {newGroupSelectedMembers.size} {isAr ? 'محدد' : 'selected'}
-                  </span>
-                </div>
-
-                {/* Member Search Bar */}
-                <div className="relative">
+                <div className="relative w-28 sm:w-40 shrink-0">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
-                    value={newGroupSearch}
-                    onChange={(e) => setNewGroupSearch(e.target.value)}
-                    placeholder={isAr ? 'بحث عن زميل...' : 'Search employee...'}
-                    className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl"
+                    value={inChatSearchQuery}
+                    onChange={(e) => setInChatSearchQuery(e.target.value)}
+                    placeholder={isAr ? 'بحث في الرسائل...' : 'Search chat...'}
+                    className="w-full pl-8 pr-6 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none"
                   />
-                </div>
-
-                <div className="max-h-48 overflow-y-auto space-y-1 border border-slate-200 dark:border-slate-800 rounded-xl p-2 bg-slate-50/50 dark:bg-slate-950/30">
-                  {allEmployees
-                    .filter(e => !newGroupSearch.trim() || e.name.toLowerCase().includes(newGroupSearch.toLowerCase()))
-                    .map((emp) => {
-                      const empKey = emp.id || emp.email;
-                      const isChecked = newGroupSelectedMembers.has(empKey);
-                      const isSelf = emp.id === currentUser.id || emp.email === currentUser.email;
-
-                      return (
-                        <label
-                          key={empKey}
-                          className="flex items-center justify-between p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition select-none"
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <div className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0 ${emp.avatarColor || 'bg-slate-600'}`}>
-                              {emp.name.charAt(0)}
-                            </div>
-                            <div className="truncate">
-                              <span className="text-xs font-bold block truncate text-slate-900 dark:text-white">
-                                {emp.name} {isSelf && <span className="text-[9px] text-emerald-600">({isAr ? 'أنت' : 'You'})</span>}
-                              </span>
-                              <span className="text-[9px] text-slate-400 font-mono block uppercase">
-                                {emp.role}
-                              </span>
-                            </div>
-                          </div>
-                          <input
-                            type="checkbox"
-                            checked={isChecked || isSelf}
-                            disabled={isSelf}
-                            onChange={() => {
-                              if (isSelf) return;
-                              setNewGroupSelectedMembers(prev => {
-                                const next = new Set(prev);
-                                if (next.has(empKey)) next.delete(empKey);
-                                else next.add(empKey);
-                                return next;
-                              });
-                            }}
-                            className="rounded text-emerald-600 focus:ring-emerald-500 w-4 h-4 cursor-pointer"
-                          />
-                        </label>
-                      );
-                    })}
+                  {inChatSearchQuery && (
+                    <button onClick={() => setInChatSearchQuery('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
                 </div>
               </div>
+            </div>
 
-              {/* Submit Buttons */}
-              <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-200 dark:border-slate-800">
+            {/* MESSAGES FEED */}
+            <div className="flex-1 p-3.5 sm:p-4 overflow-y-auto space-y-3.5 bg-slate-50/50 dark:bg-slate-900/50">
+              {displayedMessages.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-400 space-y-2">
+                  <div className="p-4 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-400">
+                    <MessageSquare className="w-8 h-8" />
+                  </div>
+                  <h4 className="text-sm font-black text-slate-700 dark:text-slate-300">
+                    {selectedClient 
+                      ? (isAr ? `محادثة مع (${selectedClient.nameAr || selectedClient.name})` : `Conversation with ${selectedClient.name}`)
+                      : (isAr ? 'لا توجد رسائل سابقة هنا' : 'No messages in this chat yet')}
+                  </h4>
+                  <p className="text-xs text-slate-400 max-w-sm">
+                    {selectedClient
+                      ? (isAr ? 'يمكنك إرسال التحديثات الميدانية والصور وتأكيدات الصيانة مباشرة للعميل.' : 'Send route updates, service confirmations, and photos directly.')
+                      : (isAr ? 'ابدأ بكتابة رسالة أو إرفاق صورة بالأسفل.' : 'Start the conversation below.')}
+                  </p>
+                </div>
+              ) : (
+                displayedMessages.map((msg, index) => {
+                  const isMe = msg.senderId === (currentUser.id || currentUser.email);
+                  const isClient = msg.senderRole === 'client';
+                  const tagInfo = QUICK_TAGS.find(t => t.id === msg.tag);
+
+                  return (
+                    <div
+                      key={msg.id || index}
+                      className={`flex flex-col ${isMe ? 'items-end' : 'items-start'} space-y-1 animate-fade-in`}
+                    >
+                      {/* Sender Info for incoming messages */}
+                      {!isMe && (
+                        <div className="flex items-center gap-1.5 px-1">
+                          <span className={`text-[10px] font-black uppercase tracking-wider ${isClient ? 'text-emerald-600 dark:text-emerald-400' : 'text-indigo-600 dark:text-indigo-400'}`}>
+                            {msg.senderName}
+                          </span>
+                          <span className="text-[9px] font-mono text-slate-400">
+                            [{isClient ? (isAr ? 'عميل' : 'Client') : (msg.senderRole || 'Staff')}]
+                          </span>
+                        </div>
+                      )}
+
+                      {/* Message Bubble */}
+                      <div
+                        className={`max-w-[85%] sm:max-w-[70%] rounded-2xl p-3 shadow-2xs space-y-2 ${
+                          isMe
+                            ? 'bg-indigo-600 text-white rounded-tr-xs'
+                            : isClient
+                            ? 'bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-slate-800 dark:text-slate-100 rounded-tl-xs'
+                            : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-tl-xs'
+                        }`}
+                      >
+                        {/* Quick Tag Badge */}
+                        {tagInfo && (
+                          <span className={`inline-block text-[9.5px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md border ${tagInfo.color}`}>
+                            {isAr ? tagInfo.labelAr : tagInfo.labelEn}
+                          </span>
+                        )}
+
+                        {/* Image Attachment */}
+                        {msg.mediaUrl && (
+                          <div className="rounded-xl overflow-hidden border border-black/10">
+                            <img
+                              src={msg.mediaUrl}
+                              alt="Attached"
+                              className="w-full max-h-60 object-cover cursor-pointer hover:opacity-95 transition"
+                              onClick={() => setPreviewImage(msg.mediaUrl || null)}
+                            />
+                          </div>
+                        )}
+
+                        {/* Text Content */}
+                        {msg.content && (
+                          <p className="text-xs sm:text-sm whitespace-pre-wrap leading-relaxed font-medium">
+                            {msg.content}
+                          </p>
+                        )}
+
+                        {/* Timestamp & Delivery status */}
+                        <div className={`flex items-center justify-end gap-1 text-[9px] font-mono ${isMe ? 'text-indigo-200' : 'text-slate-400'}`}>
+                          <span>
+                            {msg.timestamp ? new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
+                          </span>
+                          {isMe && <CheckCheck className="w-3 h-3 text-indigo-200" />}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+              <div ref={messagesEndRef} />
+            </div>
+
+            {/* QUICK CANNED REPLIES CHIPS FOR CLIENTS */}
+            {selectedClient && (
+              <div className="px-3 py-1.5 bg-slate-100 dark:bg-slate-950/80 border-t border-slate-200 dark:border-slate-800 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+                <span className="text-[9.5px] font-bold text-slate-400 shrink-0 uppercase tracking-wider">
+                  {isAr ? 'ردود سريعة:' : 'Quick:'}
+                </span>
                 <button
                   type="button"
-                  onClick={() => setIsCreateGroupModalOpen(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  onClick={() => sendCannedResponse(isAr ? '📍 فريق العمليات الميداني في الطريق إلى موقعكم الآن.' : '📍 Our field suction unit is currently en route to your site.')}
+                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 hover:bg-sky-50 dark:hover:bg-sky-950 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-[10px] font-bold shrink-0 cursor-pointer"
                 >
-                  {isAr ? 'إلغاء' : 'Cancel'}
+                  📍 {isAr ? 'في الطريق إليكم' : 'En Route'}
                 </button>
                 <button
-                  type="submit"
-                  disabled={isSavingGroup || !newGroupName.trim()}
-                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-black text-xs uppercase tracking-wider transition cursor-pointer shadow-md flex items-center gap-1.5"
+                  type="button"
+                  onClick={() => sendCannedResponse(isAr ? '✅ تم إنجاز صيانة وسحب مصيدة الدهون بنجاح وتوثيق التقرير في البوابة.' : '✅ Grease trap maintenance successfully completed. Report logged in portal.')}
+                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-950 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-[10px] font-bold shrink-0 cursor-pointer"
                 >
-                  {isSavingGroup ? (
-                    <>
-                      <Clock className="w-3.5 h-3.5 animate-spin" />
-                      <span>{isAr ? 'جاري الإنشاء...' : 'Creating...'}</span>
-                    </>
+                  ✅ {isAr ? 'تم إنجاز الخدمة' : 'Completed'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => sendCannedResponse(isAr ? '📋 يرجى تأكيد موعد الزيارة الدورية القادمة المجدولة لمصيدة الدهون.' : '📋 Please confirm your availability for the next scheduled periodic service.')}
+                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-[10px] font-bold shrink-0 cursor-pointer"
+                >
+                  📋 {isAr ? 'تأكيد الموعد' : 'Confirm Visit'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => sendCannedResponse(isAr ? '💳 تم رفع الفاتورة الشهرية وكشف الحساب عبر بوابتكم الخاصة.' : '💳 Periodic maintenance invoice and TRN statement uploaded to your portal.')}
+                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 hover:bg-amber-50 dark:hover:bg-amber-950 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-[10px] font-bold shrink-0 cursor-pointer"
+                >
+                  💳 {isAr ? 'فاتورة الصيانة' : 'Invoice Ready'}
+                </button>
+              </div>
+            )}
+
+            {/* COMPOSER BAR */}
+            <form onSubmit={handleSendMessage} className="p-3 bg-white dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 space-y-2 shrink-0">
+              {/* Attached Image Preview */}
+              {attachedImage && (
+                <div className="relative inline-block">
+                  <img src={attachedImage} alt="Attached Preview" className="w-16 h-16 object-cover rounded-xl border border-slate-300 dark:border-slate-700" />
+                  <button
+                    type="button"
+                    onClick={() => setAttachedImage(null)}
+                    className="absolute -top-1.5 -right-1.5 p-0.5 rounded-full bg-rose-600 text-white cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              )}
+
+              {/* Tag selector chips */}
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                {QUICK_TAGS.map((tag) => {
+                  const isSelected = selectedTag === tag.id;
+                  return (
+                    <button
+                      key={tag.id}
+                      type="button"
+                      onClick={() => setSelectedTag(isSelected ? undefined : tag.id as any)}
+                      className={`px-2 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider border transition cursor-pointer shrink-0 ${
+                        isSelected ? tag.color + ' ring-2 ring-indigo-500' : 'bg-slate-100 dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      {isAr ? tag.labelAr : tag.labelEn}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Input row */}
+              <div className="flex items-center gap-2">
+                <input
+                  type="file"
+                  accept="image/*"
+                  ref={fileInputRef}
+                  onChange={handleImageUpload}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-600 dark:text-slate-300 transition cursor-pointer shrink-0"
+                  title="Attach Photo"
+                >
+                  <ImageIcon className="w-4 h-4" />
+                </button>
+
+                <input
+                  type="text"
+                  value={inputText}
+                  onChange={(e) => setInputText(e.target.value)}
+                  placeholder={
+                    selectedClient 
+                      ? (isAr ? `اكتب رسالة إلى (${selectedClient.nameAr || selectedClient.name})...` : `Message ${selectedClient.name}...`)
+                      : (isAr ? 'اكتب رسالة...' : 'Type your message...')
+                  }
+                  className="flex-1 px-4 py-2 text-xs sm:text-sm bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 font-medium"
+                />
+
+                <button
+                  type="submit"
+                  disabled={isSending || (!inputText.trim() && !attachedImage)}
+                  className="p-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl transition text-xs font-black flex items-center gap-1.5 cursor-pointer shrink-0 shadow-sm"
+                >
+                  {isSending ? (
+                    <RefreshCw className="w-4 h-4 animate-spin" />
                   ) : (
                     <>
-                      <Check className="w-3.5 h-3.5" />
-                      <span>{isAr ? 'إنشاء المجموعة وبدء الدردشة' : 'Create & Start Chat'}</span>
+                      <span>{isAr ? 'إرسال' : 'Send'}</span>
+                      <Send className="w-3.5 h-3.5 rtl:rotate-180" />
                     </>
                   )}
                 </button>
@@ -1868,114 +1389,520 @@ export default function EmployeeChat({ currentUser, userProfiles, clients = [], 
         </div>
       )}
 
-      {/* GROUP INFO MODAL */}
-      {isGroupInfoModalOpen && selectedGroup && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 animate-fade-in">
-          <div 
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-md shadow-2xl overflow-hidden flex flex-col max-h-[85vh] animate-scale-up"
-            dir={isRtl ? 'rtl' : 'ltr'}
-          >
-            <div className="p-5 bg-gradient-to-r from-emerald-600 to-teal-700 text-white flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-3">
-                <div className={`w-10 h-10 rounded-2xl flex items-center justify-center text-xl shadow-md ${selectedGroup.avatarColor || 'bg-emerald-800'}`}>
-                  {selectedGroup.avatarEmoji || '👥'}
+      {/* WORKSPACE 2: 📢 OFFICIAL ANNOUNCEMENTS FEED */}
+      {mainViewMode === 'announcements' && (
+        <div className="flex-1 flex flex-col bg-slate-50 dark:bg-slate-900 overflow-y-auto">
+          {/* Announcements Header */}
+          <div className="p-4 sm:p-5 bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
+            <div>
+              <div className="flex items-center gap-2">
+                <div className="p-2 rounded-xl bg-amber-500/10 text-amber-500">
+                  <Radio className="w-5 h-5 animate-pulse" />
                 </div>
-                <div>
-                  <h3 className="text-base font-black">
-                    {isAr && selectedGroup.nameAr ? selectedGroup.nameAr : selectedGroup.name}
-                  </h3>
-                  <p className="text-xs text-emerald-100">
-                    {selectedGroup.memberNames?.length || 2} {isAr ? 'أعضاء مشاركون' : 'participants'}
-                  </p>
-                </div>
+                <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
+                  {isAr ? 'التعاميم والإعلانات الرسمية المعتمدة' : 'Official Operations Bulletins & Announcements'}
+                </h3>
               </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                {isAr 
+                  ? 'البلاغات الإدارية المعتمدة، التوجيهات التشغيلية، وبلاغات الطوارئ العامة لكافة الموظفين والعملاء.'
+                  : 'Official management notices, operational directives, and priority alerts dispatched across all active devices.'}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {canBroadcast && (
+                <button
+                  type="button"
+                  onClick={() => setIsBroadcastModalOpen(true)}
+                  className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-500 via-rose-500 to-indigo-600 hover:from-amber-400 hover:to-indigo-500 text-white text-xs font-black uppercase tracking-wider flex items-center gap-2 shadow-md shadow-rose-900/20 transition cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{isAr ? 'إرسال تعميم جديد' : 'New Announcement'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Filter chips & Search */}
+          <div className="p-3 sm:px-5 bg-slate-100/60 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
               <button
                 type="button"
-                onClick={() => setIsGroupInfoModalOpen(false)}
-                className="p-1.5 rounded-xl bg-black/20 hover:bg-black/40 text-white transition cursor-pointer"
+                onClick={() => setAnnouncementFilter('all')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  announcementFilter === 'all'
+                    ? 'bg-amber-600 text-white shadow-xs font-black'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800'
+                }`}
               >
-                <X className="w-4 h-4" />
+                {isAr ? 'جميع التعاميم' : 'All Announcements'} ({broadcastsList.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setAnnouncementFilter('urgent')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                  announcementFilter === 'urgent'
+                    ? 'bg-rose-600 text-white shadow-xs font-black'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800'
+                }`}
+              >
+                <span>🚨 {isAr ? 'عاجل وهام' : 'Urgent Only'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAnnouncementFilter('employees')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                  announcementFilter === 'employees'
+                    ? 'bg-indigo-600 text-white shadow-xs font-black'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800'
+                }`}
+              >
+                <span>👥 {isAr ? 'فريق العمل' : 'For Team'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAnnouncementFilter('clients')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                  announcementFilter === 'clients'
+                    ? 'bg-emerald-600 text-white shadow-xs font-black'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800'
+                }`}
+              >
+                <span>🏢 {isAr ? 'العملاء' : 'For Clients'}</span>
               </button>
             </div>
 
-            <div className="p-5 space-y-4 overflow-y-auto flex-1">
-              <div className="space-y-1">
-                <span className="text-[10px] font-mono text-slate-400 uppercase font-black">
-                  {isAr ? 'وصف المجموعة:' : 'Group Description:'}
-                </span>
-                <p className="text-xs text-slate-700 dark:text-slate-300 font-medium">
-                  {selectedGroup.description || (isAr ? 'مجموعة تواصل وتنسيق ميداني' : 'Operational communication group')}
-                </p>
-              </div>
+            <div className="relative w-full sm:w-56">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={inChatSearchQuery}
+                onChange={(e) => setInChatSearchQuery(e.target.value)}
+                placeholder={isAr ? 'بحث في التعاميم...' : 'Search announcements...'}
+                className="w-full pl-8 pr-7 py-1.5 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none"
+              />
+              {inChatSearchQuery && (
+                <button onClick={() => setInChatSearchQuery('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          </div>
 
-              <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-                <span className="text-xs font-black uppercase text-slate-700 dark:text-slate-300 block">
-                  {isAr ? 'قائمة الأعضاء المشاركين:' : 'Group Participants:'}
-                </span>
+          {/* Announcements Cards Stream */}
+          <div className="p-4 sm:p-6 space-y-4 max-w-5xl mx-auto w-full">
+            {filteredAnnouncements.map((broad) => {
+              const isUrgent = broad.priority === 'urgent';
+              return (
+                <div
+                  key={broad.id}
+                  className={`bg-white dark:bg-slate-950 rounded-2xl border p-4 sm:p-5 shadow-xs transition hover:shadow-md space-y-3 ${
+                    isUrgent 
+                      ? 'border-rose-300 dark:border-rose-900/60 ring-1 ring-rose-500/20' 
+                      : 'border-slate-200 dark:border-slate-800'
+                  }`}
+                >
+                  {/* Top Meta Bar */}
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <span className={`px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase font-mono ${
+                        isUrgent 
+                          ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300' 
+                          : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                      }`}>
+                        {isUrgent ? (isAr ? '🚨 عاجل وهام' : '🚨 URGENT ALERT') : (isAr ? '📢 بلاغ رسمي' : '📢 OFFICIAL BULLETIN')}
+                      </span>
 
-                <div className="space-y-1.5 max-h-56 overflow-y-auto">
-                  {selectedGroup.memberNames?.map((name, i) => (
-                    <div key={i} className="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60">
-                      <div className="flex items-center gap-2">
-                        <div className={`w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-black text-white ${MEMBER_COLORS[i % MEMBER_COLORS.length].replace('text-', 'bg-').split(' ')[0]}`}>
-                          {name.charAt(0)}
-                        </div>
-                        <span className="text-xs font-bold text-slate-900 dark:text-white">
-                          {name} {name === currentUser.name && <span className="text-[9px] text-emerald-500 font-mono">({isAr ? 'أنت' : 'You'})</span>}
-                        </span>
-                      </div>
-                      <span className="text-[9px] font-mono uppercase bg-slate-200 dark:bg-slate-700 px-1.5 py-0.5 rounded text-slate-600 dark:text-slate-300">
-                        Active
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                        {broad.audienceType === 'all_employees' 
+                          ? (isAr ? '👥 لكافة الموظفين' : 'For Team') 
+                          : broad.audienceType === 'all_clients'
+                          ? (isAr ? '🏢 لكافة العملاء' : 'For Clients')
+                          : (isAr ? '🎯 جهات اتصال محددة' : 'Custom Recipients')}
                       </span>
                     </div>
-                  ))}
+
+                    <div className="flex items-center gap-2 text-xs text-slate-400 font-mono">
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>{new Date(broad.timestamp || broad.createdAt || Date.now()).toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                    </div>
+                  </div>
+
+                  {/* Title & Message */}
+                  <div>
+                    <h4 className="text-sm sm:text-base font-black text-slate-900 dark:text-white">
+                      {isAr ? (broad.titleAr || broad.title) : broad.title}
+                    </h4>
+                    <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-2 leading-relaxed whitespace-pre-line font-medium">
+                      {isAr ? (broad.messageAr || broad.message) : broad.message}
+                    </p>
+
+                    {broad.mediaUrl && (
+                      <div className="mt-3">
+                        <img
+                          src={broad.mediaUrl}
+                          alt="Attachment"
+                          className="max-h-72 rounded-xl object-cover border border-slate-200 dark:border-slate-800"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Footer */}
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-850 flex items-center justify-between text-xs text-slate-500">
+                    <div className="flex items-center gap-1.5 font-medium">
+                      <span className="text-slate-400">{isAr ? 'المرسل:' : 'By:'}</span>
+                      <span className="font-bold text-slate-800 dark:text-slate-200">{broad.senderName || 'Management'}</span>
+                      {broad.senderRole && (
+                        <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 uppercase font-bold">
+                          {broad.senderRole}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] text-emerald-600 font-bold flex items-center gap-1">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                        <span>{isAr ? 'معتمد رسمياً' : 'Verified'}</span>
+                      </span>
+                    </div>
+                  </div>
                 </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* WORKSPACE 3: 📋 FULL CLIENTS & CONTRACT STATUS LIST */}
+      {mainViewMode === 'contracts' && (
+        <div className="flex-1 flex flex-col bg-slate-50 dark:bg-slate-900 overflow-y-auto">
+          {/* Header */}
+          <div className="p-4 sm:p-5 bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
+            <div>
+              <div className="flex items-center gap-2">
+                <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                  <ClipboardList className="w-5 h-5" />
+                </div>
+                <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
+                  {isAr ? 'سجل العملاء والعقود الشامل (مع الحالة والأسعار والضريبة)' : 'Full Clients & Contract Status Directory'}
+                </h3>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                {isAr
+                  ? 'قائمة شاملة بجميع المنشآت والمتعاقدين مع تفاصيل العقود: الحالة (ساري / منتهي)، السعر، ضريبة 5% (VAT)، الإجمالي، دورية التنظيف، وتواريخ بداية ونهاية العقد.'
+                  : 'Complete contractor directory with real-time contract status (Active/Expired), price, 5% VAT, total, frequency, and start/end dates.'}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 font-mono text-xs font-black">
+                {filteredContractsList.length} {isAr ? 'منشأة' : 'Clients'}
+              </span>
+            </div>
+          </div>
+
+          {/* Metric KPI Cards */}
+          <div className="p-4 sm:px-6 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 shrink-0 bg-slate-100/40 dark:bg-slate-900/40 border-b border-slate-200 dark:border-slate-800">
+            <div className="p-3 bg-white dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+              <span className="text-[10px] font-black uppercase text-slate-400 block">{isAr ? 'إجمالي العملاء' : 'Total Clients'}</span>
+              <span className="text-lg font-black text-slate-900 dark:text-white font-mono">{contractsMetrics.total}</span>
+            </div>
+
+            <div className="p-3 bg-white dark:bg-slate-950 rounded-xl border border-emerald-200 dark:border-emerald-900 shadow-2xs">
+              <span className="text-[10px] font-black uppercase text-emerald-600 block">{isAr ? 'عقود سارية (نشطة)' : 'Active Contracts'}</span>
+              <span className="text-lg font-black text-emerald-700 dark:text-emerald-400 font-mono">
+                {contractsMetrics.activeCount} <span className="text-[10px] font-normal">({contractsMetrics.total > 0 ? Math.round((contractsMetrics.activeCount / contractsMetrics.total) * 100) : 0}%)</span>
+              </span>
+            </div>
+
+            <div className="p-3 bg-white dark:bg-slate-950 rounded-xl border border-rose-200 dark:border-rose-900 shadow-2xs">
+              <span className="text-[10px] font-black uppercase text-rose-600 block">{isAr ? 'عقود منتهية / معلقة' : 'Expired / Pending'}</span>
+              <span className="text-lg font-black text-rose-700 dark:text-rose-400 font-mono">{contractsMetrics.expiredCount}</span>
+            </div>
+
+            <div className="p-3 bg-white dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+              <span className="text-[10px] font-black uppercase text-slate-400 block">{isAr ? 'قيمة العقود الشهرية' : 'Monthly Base'}</span>
+              <span className="text-base font-black text-slate-900 dark:text-white font-mono">{contractsMetrics.totalMonthlyValue.toLocaleString()} <span className="text-[9px]">AED</span></span>
+            </div>
+
+            <div className="p-3 bg-white dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+              <span className="text-[10px] font-black uppercase text-slate-400 block">{isAr ? 'ضريبة القيمة المضافة 5%' : 'VAT 5%'}</span>
+              <span className="text-base font-black text-slate-700 dark:text-slate-300 font-mono">{contractsMetrics.totalVat.toLocaleString()} <span className="text-[9px]">AED</span></span>
+            </div>
+
+            <div className="p-3 bg-white dark:bg-slate-950 rounded-xl border border-indigo-200 dark:border-indigo-900 shadow-2xs">
+              <span className="text-[10px] font-black uppercase text-indigo-600 block">{isAr ? 'الإجمالي مع الضريبة' : 'Gross Total'}</span>
+              <span className="text-base font-black text-indigo-600 dark:text-indigo-400 font-mono">{contractsMetrics.grossTotal.toLocaleString()} <span className="text-[9px]">AED</span></span>
+            </div>
+          </div>
+
+          {/* Filters Bar */}
+          <div className="p-3 sm:px-6 bg-slate-100/60 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              <button
+                type="button"
+                onClick={() => setContractsFilterStatus('all')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  contractsFilterStatus === 'all'
+                    ? 'bg-indigo-600 text-white shadow-xs font-black'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800'
+                }`}
+              >
+                {isAr ? 'جميع العقود' : 'All Contracts'} ({clients.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setContractsFilterStatus('active')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                  contractsFilterStatus === 'active'
+                    ? 'bg-emerald-600 text-white shadow-xs font-black'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800'
+                }`}
+              >
+                <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                <span>{isAr ? 'العقود السارية (نشطة)' : 'Active Contracts Only'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setContractsFilterStatus('expired')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                  contractsFilterStatus === 'expired'
+                    ? 'bg-rose-600 text-white shadow-xs font-black'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800'
+                }`}
+              >
+                <span className="w-2 h-2 rounded-full bg-rose-400" />
+                <span>{isAr ? 'المنتهية / للتجديد' : 'Expired / Due for Renewal'}</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <div className="relative w-full sm:w-64">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={contractsSearchQuery}
+                  onChange={(e) => setContractsSearchQuery(e.target.value)}
+                  placeholder={isAr ? 'بحث بالاسم، الكود، الهاتف...' : 'Search name, code, phone...'}
+                  className="w-full pl-8 pr-7 py-1.5 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none"
+                />
+                {contractsSearchQuery && (
+                  <button onClick={() => setContractsSearchQuery('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
               </div>
 
-              <div className="pt-2 text-[10px] text-slate-400 font-mono flex items-center justify-between">
-                <span>{isAr ? 'تم الإنشاء بواسطة:' : 'Created by:'} {selectedGroup.createdByName || 'Dispatch'}</span>
-                <span>{new Date(selectedGroup.createdAt).toLocaleDateString()}</span>
-              </div>
+              <select
+                value={contractsSortBy}
+                onChange={(e) => setContractsSortBy(e.target.value as any)}
+                className="py-1.5 px-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200"
+              >
+                <option value="name">{isAr ? 'ترتيب: بالاسم' : 'Sort: Name'}</option>
+                <option value="price">{isAr ? 'ترتيب: بالسعر الأعلى' : 'Sort: Highest Price'}</option>
+                <option value="date">{isAr ? 'ترتيب: بتاريخ الانتهاء' : 'Sort: Expiry Date'}</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Full Table */}
+          <div className="p-4 sm:p-6 overflow-x-auto">
+            <div className="bg-white dark:bg-slate-950 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 font-mono">
+                    <th className="py-3 px-4">{isAr ? 'المنشأة والرمز' : 'Client Name & ID'}</th>
+                    <th className="py-3 px-4">{isAr ? 'حالة العقد' : 'Contract Status'}</th>
+                    <th className="py-3 px-4 text-right">{isAr ? 'السعر (AED)' : 'Price (AED)'}</th>
+                    <th className="py-3 px-4 text-right">{isAr ? 'الضريبة 5% (VAT)' : 'Tax (5% VAT)'}</th>
+                    <th className="py-3 px-4 text-right">{isAr ? 'الإجمالي مع الضريبة' : 'Total Price'}</th>
+                    <th className="py-3 px-4">{isAr ? 'دورية التنظيف' : 'Frequency'}</th>
+                    <th className="py-3 px-4">{isAr ? 'تاريخ بداية العقد' : 'Start Date'}</th>
+                    <th className="py-3 px-4">{isAr ? 'تاريخ نهاية العقد' : 'End Date'}</th>
+                    <th className="py-3 px-4 text-right">{isAr ? 'إجراء' : 'Action'}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-850">
+                  {filteredContractsList.map((client) => {
+                    const price = Number(client.pricePerClean) || 0;
+                    const tax = Math.round(price * 0.05 * 100) / 100;
+                    const total = Math.round((price + tax) * 100) / 100;
+                    const isContractActive = client.status === 'active' && (!client.endDate || new Date(client.endDate) >= new Date(new Date().setHours(0,0,0,0)));
+
+                    return (
+                      <tr key={client.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-900/60 transition-colors">
+                        <td className="py-3.5 px-4">
+                          <div className="flex flex-col">
+                            <span className="font-extrabold text-slate-900 dark:text-white text-xs sm:text-sm">
+                              {client.name}
+                            </span>
+                            {client.nameAr && (
+                              <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                                {client.nameAr}
+                              </span>
+                            )}
+                            <div className="flex items-center gap-1.5 mt-0.5 font-mono text-[9.5px] text-slate-400">
+                              <span>ID: {client.id}</span>
+                              {client.clientUniqueCode && <span>• Code: {client.clientUniqueCode}</span>}
+                              {client.branchName && <span>• {client.branchName}</span>}
+                              {client.phone && <span>• {client.phone}</span>}
+                            </div>
+                          </div>
+                        </td>
+
+                        {/* Contract Status (Active or Not) */}
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border shadow-2xs ${
+                            isContractActive
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300'
+                              : client.status === 'expired' || (client.endDate && new Date(client.endDate) < new Date())
+                              ? 'bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-950 dark:text-rose-300'
+                              : 'bg-amber-50 text-amber-700 border-amber-300 dark:bg-amber-950 dark:text-amber-300'
+                          }`}>
+                            <span className={`w-1.5 h-1.5 rounded-full ${isContractActive ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
+                            <span>
+                              {isContractActive
+                                ? (isAr ? 'عقد ساري (نشط)' : 'Contract Active')
+                                : client.status === 'expired' || (client.endDate && new Date(client.endDate) < new Date())
+                                ? (isAr ? 'عقد منتهي' : 'Contract Expired')
+                                : (isAr ? 'معلق / للتجديد' : 'Pending')}
+                            </span>
+                          </span>
+                        </td>
+
+                        {/* Price */}
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap font-extrabold text-slate-900 dark:text-white font-mono">
+                          {price.toLocaleString()} <span className="text-[10px] text-slate-400 font-normal">AED</span>
+                        </td>
+
+                        {/* Tax (5% VAT) */}
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap font-mono text-slate-600 dark:text-slate-400">
+                          <span className="bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700">
+                            {tax.toFixed(2)} AED
+                          </span>
+                        </td>
+
+                        {/* Total Price Incl. Tax */}
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap font-mono font-black text-indigo-600 dark:text-indigo-400">
+                          <span className="bg-indigo-50 dark:bg-indigo-950/80 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800">
+                            {total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED
+                          </span>
+                        </td>
+
+                        {/* Frequency */}
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <span className="font-bold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2 py-1 rounded-md text-[11px]">
+                            {getFrequencyLabel(client.frequency)}
+                          </span>
+                        </td>
+
+                        {/* Contract Start Date */}
+                        <td className="py-3.5 px-4 whitespace-nowrap font-mono text-slate-700 dark:text-slate-300">
+                          {client.startDate || <span className="text-slate-300 italic">—</span>}
+                        </td>
+
+                        {/* Contract End Date */}
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <span className={`font-mono ${
+                            client.endDate && new Date(client.endDate) < new Date()
+                              ? 'text-rose-600 dark:text-rose-400 font-black'
+                              : 'text-slate-700 dark:text-slate-300'
+                          }`}>
+                            {client.endDate || <span className="text-slate-300 italic">Open-Ended</span>}
+                          </span>
+                        </td>
+
+                        {/* Action Buttons: Chat Now, Call, 360 Profile */}
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedClient(client);
+                                setSelectedDmUser(null);
+                                setMainViewMode('chats');
+                                setMobileView('chat');
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer transition shadow-2xs"
+                              title={isAr ? 'محادثة فورية مع العميل' : 'Chat with Client'}
+                            >
+                              <MessageSquare className="w-3 h-3" />
+                              <span>{isAr ? 'محادثة' : 'Chat'}</span>
+                            </button>
+
+                            {client.phone && (
+                              <a
+                                href={`tel:${client.phone}`}
+                                className="p-1 rounded-lg bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 transition"
+                                title="Call Client"
+                              >
+                                <PhoneCall className="w-3.5 h-3.5" />
+                              </a>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => setProfileModalClient(client)}
+                              className="p-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 transition cursor-pointer"
+                              title={isAr ? 'فتح ملف العميل والعقد 360°' : 'Client 360° Profile'}
+                            >
+                              <FolderOpen className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
       )}
-    </>
-  );
 
-  if (isFloating) {
-    const widthClass = 
-      floatingWidth === 'full' 
-        ? 'w-full' 
-        : floatingWidth === 'wide' 
-        ? 'w-full sm:w-[85vw] md:w-[80vw] lg:w-[75vw] max-w-full' 
-        : 'w-full sm:w-[580px] md:w-[640px] lg:w-[700px] xl:w-1/2 max-w-full';
+      {/* Broadcast Creation Modal */}
+      <BroadcastModal
+        isOpen={isBroadcastModalOpen}
+        onClose={() => setIsBroadcastModalOpen(false)}
+        currentUser={currentUser}
+        userProfiles={userProfiles}
+        clients={clients}
+        onBroadcastSent={(b) => {
+          setBroadcastsList((prev) => [b, ...prev.filter(x => x.id !== b.id)]);
+        }}
+      />
 
-    return (
-      <div 
-        className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex justify-end rtl:justify-start animate-fade-in"
-        onClick={onClose}
-        data-chat-window="true"
-        id="employee-chat-workspace"
-      >
-        <div 
-          className={`h-full flex flex-col bg-white dark:bg-slate-900 shadow-2xl border-l rtl:border-l-0 rtl:border-r border-slate-200 dark:border-slate-800 overflow-hidden transition-all duration-300 ${widthClass}`}
-          onClick={(e) => e.stopPropagation()}
-          data-chat-window="true"
+      {/* 360 Client Profile Modal */}
+      {profileModalClient && (
+        <ClientProfileModal
+          client={profileModalClient}
+          serviceLogs={serviceLogs}
+          billingRecords={billingRecords}
+          currentUser={currentUser}
+          isOpen={true}
+          onClose={() => setProfileModalClient(null)}
+        />
+      )}
+
+      {/* Fullscreen Image Preview */}
+      {previewImage && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4 backdrop-blur-xs cursor-pointer"
+          onClick={() => setPreviewImage(null)}
         >
-          {renderInnerContent()}
+          <div className="relative max-w-4xl max-h-[90vh]">
+            <img src={previewImage} alt="Fullscreen Preview" className="max-w-full max-h-[85vh] object-contain rounded-2xl shadow-2xl" />
+            <button
+              onClick={() => setPreviewImage(null)}
+              className="absolute top-2 right-2 p-2 bg-black/60 hover:bg-black text-white rounded-full transition"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
-      </div>
-    );
-  }
-
-  return (
-    <div 
-      className="w-full h-full flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl transition-all duration-200"
-      data-chat-window="true"
-      id="employee-chat-workspace"
-    >
-      {renderInnerContent()}
+      )}
     </div>
   );
 }

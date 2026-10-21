@@ -51,7 +51,8 @@ import {
   Percent, 
   Eye, 
   Sparkles, 
-  Printer 
+  Printer,
+  Download 
 } from 'lucide-react';
 
 // Pipeline Stages in Order
@@ -547,16 +548,29 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
               : 'Track restaurant leads, generate instant PDF SLA quotes, schedule automated follow-ups, and audit client profitability.'}
           </p>
         </div>
-        <button
-          onClick={() => {
-            resetLeadForm();
-            setShowAddLeadModal(true);
-          }}
-          className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition shadow-sm cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          <span>{isAr ? 'إضافة عميل محتمل' : 'New Sales Lead'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'leads' } }));
+            }}
+            className="flex items-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-black uppercase tracking-wider transition shadow-sm cursor-pointer border border-slate-700"
+            title={isAr ? 'تصدير دليل العملاء المحتملين (Excel / PDF)' : 'Export Leads Directory (Excel / PDF)'}
+          >
+            <Download className="w-4 h-4 text-amber-400" />
+            <span>{isAr ? 'تصدير الفرص (Excel / PDF)' : 'Export Leads'}</span>
+          </button>
+          <button
+            onClick={() => {
+              resetLeadForm();
+              setShowAddLeadModal(true);
+            }}
+            className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition shadow-sm cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{isAr ? 'إضافة عميل محتمل' : 'New Sales Lead'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Navigation Sub-Tabs */}

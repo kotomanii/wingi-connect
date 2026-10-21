@@ -1027,6 +1027,20 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
             <span>{isAr ? 'مزامنة / تحديث' : 'Sync / Refresh'}</span>
           </button>
 
+          {/* Official UAE VAT 201 & Tax Invoices Export Button */}
+          <button
+            type="button"
+            onClick={() => {
+              window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'invoices_monthly' } }));
+            }}
+            className="px-3.5 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-black rounded-xl text-[10px] uppercase tracking-wider transition flex items-center justify-center gap-1.5 shadow-sm cursor-pointer border border-emerald-400/30"
+            title={isAr ? 'تصدير إقرارات وفواتير ضريبة القيمة المضافة UAE VAT 201' : 'Official UAE VAT 201 Tax Invoices & Reports Export'}
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>{isAr ? 'تصدير ضريبي معتمد (UAE VAT Export)' : 'UAE VAT 201 Export'}</span>
+            <span className="text-[8px] px-1 py-0.2 rounded bg-black/25 font-mono font-black">FTA</span>
+          </button>
+
           {/* Quick Actions Dropdown Toggle */}
           <div className="relative">
             <button
@@ -1046,6 +1060,22 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
 
             {/* Dropdown Menu List */}
             <div id="accounting-actions-dropdown" className="hidden absolute right-0 mt-2 w-64 bg-white border border-slate-200 rounded-2xl shadow-xl z-50 p-2 space-y-1 animate-fade-in">
+              <button
+                type="button"
+                onClick={() => {
+                  window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'invoices_history' } }));
+                  document.getElementById('accounting-actions-dropdown')?.classList.add('hidden');
+                }}
+                className="w-full text-start px-3 py-2.5 hover:bg-emerald-50 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-2.5 transition cursor-pointer border-b border-slate-100"
+              >
+                <div className="p-1.5 bg-emerald-100 text-emerald-800 rounded-lg">
+                  <Download className="w-4 h-4" />
+                </div>
+                <div>
+                  <span className="block text-[11px] font-black text-emerald-900">{isAr ? 'تصدير ضريبة القيمة المضافة UAE VAT 201' : 'UAE VAT 201 Tax Invoices Export'}</span>
+                  <span className="block text-[9px] text-slate-500 font-normal">{isAr ? 'تنزيل Excel / PDF / CSV جاهز لبرامج المحاسبة' : 'Download Excel / PDF / Accounting CSV'}</span>
+                </div>
+              </button>
               <button
                 type="button"
                 onClick={() => {

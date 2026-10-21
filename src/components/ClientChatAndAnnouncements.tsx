@@ -162,37 +162,71 @@ export default function ClientChatAndAnnouncements({
 
   // 2. Listen to official company announcements (broadcasts)
   useEffect(() => {
-    const broadColl = collection(db, 'broadcasts');
-    const q = query(broadColl, orderBy('timestamp', 'desc'), limit(50));
-
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const list: BroadcastRecord[] = [];
-      snapshot.forEach((docSnap) => {
-        const data = { id: docSnap.id, ...(docSnap.data() as BroadcastRecord) };
-
-        // Exclude staff-only broadcasts
-        if (data.audienceType === 'all_employees') return;
-
-        // If selected contacts, ensure client is in recipient list
-        if (data.audienceType === 'selected_contacts') {
-          const ids = data.recipientIds || [];
-          const names = data.recipientNames || [];
-          const isTarget = 
-            ids.includes(client.id || '') || 
-            ids.includes(client.email || '') || 
-            names.includes(client.name || '');
-          if (!isTarget) return;
+    const handleBroadcastEvent = () => {
+      try {
+        const cached = localStorage.getItem('wingi_cached_broadcasts');
+        if (cached) {
+          const list = JSON.parse(cached);
+          if (Array.isArray(list)) {
+            const clientList = list.filter((b: BroadcastRecord) => {
+              if (b.audienceType === 'all_employees') return false;
+              if (b.audienceType === 'selected_contacts') {
+                const ids = b.recipientIds || [];
+                const names = b.recipientNames || [];
+                return ids.includes(client.id || '') || ids.includes(client.email || '') || names.includes(client.name || '');
+              }
+              return true;
+            });
+            setAnnouncements(clientList);
+          }
         }
+      } catch (_) {}
+    };
 
-        list.push(data);
+    window.addEventListener('wingi-new-broadcast', handleBroadcastEvent);
+
+    // Initial load from cache
+    handleBroadcastEvent();
+
+    let unsubscribe = () => {};
+    try {
+      const broadColl = collection(db, 'broadcasts');
+      unsubscribe = onSnapshot(broadColl, (snapshot) => {
+        const list: BroadcastRecord[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = { id: docSnap.id, ...(docSnap.data() as BroadcastRecord) };
+
+          // Exclude staff-only broadcasts
+          if (data.audienceType === 'all_employees') return;
+
+          // If selected contacts, ensure client is in recipient list
+          if (data.audienceType === 'selected_contacts') {
+            const ids = data.recipientIds || [];
+            const names = data.recipientNames || [];
+            const isTarget = 
+              ids.includes(client.id || '') || 
+              ids.includes(client.email || '') || 
+              names.includes(client.name || '');
+            if (!isTarget) return;
+          }
+
+          list.push(data);
+        });
+
+        // Safely sort newest first in memory
+        list.sort((a, b) => new Date(b.timestamp || b.createdAt || 0).getTime() - new Date(a.timestamp || a.createdAt || 0).getTime());
+        setAnnouncements(list);
+      }, (err) => {
+        console.warn('Client announcements listener warning:', err);
       });
+    } catch (e) {
+      console.warn('Failed to listen to broadcasts:', e);
+    }
 
-      setAnnouncements(list);
-    }, (err) => {
-      console.warn('Client announcements listener warning:', err);
-    });
-
-    return () => unsubscribe();
+    return () => {
+      unsubscribe();
+      window.removeEventListener('wingi-new-broadcast', handleBroadcastEvent);
+    };
   }, [client.id, client.email, client.name]);
 
   // Scroll to bottom on new messages

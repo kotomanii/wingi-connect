@@ -684,6 +684,17 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
             {t.systemStatus}
           </span>
           <button
+            type="button"
+            onClick={() => {
+              window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'archive' } }));
+            }}
+            className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition cursor-pointer select-none flex items-center gap-2 shadow-sm border border-indigo-400/40"
+            title={isRtl ? 'تصدير أرشيف الامتثال وسجلات النظافة (Excel / PDF)' : 'Export Compliance Archive & Cleanings (Excel / PDF)'}
+          >
+            <Download className="w-4 h-4 text-white" />
+            <span>{isRtl ? 'تصدير شامل (Excel / PDF)' : 'Export Archive (Excel / PDF)'}</span>
+          </button>
+          <button
             onClick={handleExportCSV}
             disabled={archiveTab === 'logs' ? processedLogs.length === 0 : processedBills.length === 0}
             className="px-4 py-2 bg-slate-900 hover:bg-slate-850 text-white border border-slate-800 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition cursor-pointer select-none flex items-center gap-2 shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"

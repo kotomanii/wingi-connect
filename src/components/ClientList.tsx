@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Client, CleaningFrequency, ServiceType, ContractStatus, ServiceLog, BillingRecord, UserProfile } from '../types';
-import { Search, Phone, MapPin, Calendar, Clock, Edit3, Trash2, Filter, AlertCircle, Sparkles, Check, Info, FileText, MessageSquare, LayoutGrid, Grid, List, Building, Link as LinkIcon, Copy, ExternalLink, ShieldCheck, FolderOpen, Lock, Key } from 'lucide-react';
+import { Search, Phone, MapPin, Calendar, Clock, Edit3, Trash2, Filter, AlertCircle, Sparkles, Check, Info, FileText, MessageSquare, LayoutGrid, Grid, List, Building, Link as LinkIcon, Copy, ExternalLink, ShieldCheck, FolderOpen, Lock, Key, Download, FileSpreadsheet } from 'lucide-react';
 import { getActualMostRecentVisit } from '../utils/visitHistory';
 import { useLanguage } from '../utils/LanguageContext';
 import { canViewFinancials } from '../utils/roleUtils';
@@ -24,7 +24,7 @@ interface ClientListProps {
   initialViewMode?: 'detailed' | 'grid' | 'list' | 'a7_cards';
 }
 
-export default function ClientList({ clients, serviceLogs = [], billingRecords = [], currentUser, onEdit, onDelete, isLoading, userRole = 'owner', onSendWhatsApp, initialViewMode = 'detailed' }: ClientListProps) {
+export default function ClientList({ clients, serviceLogs = [], billingRecords = [], currentUser, onEdit, onDelete, isLoading, userRole = 'owner', onSendWhatsApp, initialViewMode = 'list' }: ClientListProps) {
   const { language } = useLanguage();
   const isAr = language === 'ar';
 
@@ -321,6 +321,17 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
               >
                 <Key className="w-3.5 h-3.5" />
                 <span>{isAr ? 'بطاقات A7' : 'A7 Cards'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'clients' } }));
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition cursor-pointer select-none"
+                title={isAr ? 'تصدير قائمة العملاء (Excel / PDF)' : 'Export Clients List (Excel / PDF)'}
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{isAr ? 'تصدير (Excel / PDF)' : 'Export Clients'}</span>
               </button>
             </div>
           </div>
@@ -1079,24 +1090,37 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50/80 border-b border-slate-200 text-[10px] font-black uppercase tracking-wider text-slate-500 font-mono">
-                  <th className="py-3 px-4">Client Registry & ID</th>
-                  <th className="py-3 px-4">Arabic Name</th>
-                  <th className="py-3 px-4">Service & Cleans</th>
-                  <th className="py-3 px-4">Contact & Location</th>
-                  <th className="py-3 px-4 min-w-[210px]">{isAr ? 'شريط الرصيد ونظام الفوترة' : 'Pending Balance & Terms'}</th>
+                  <th className="py-3 px-4">Client & ID</th>
                   <th className="py-3 px-4">Contract Status</th>
+                  <th className="py-3 px-4 text-right">Price (AED)</th>
+                  <th className="py-3 px-4 text-right">Tax (5% VAT)</th>
+                  <th className="py-3 px-4 text-right">Total Price</th>
+                  <th className="py-3 px-4">Frequency</th>
+                  <th className="py-3 px-4">Start Date</th>
+                  <th className="py-3 px-4">End Date</th>
+                  <th className="py-3 px-4 min-w-[170px]">{isAr ? 'شريط الرصيد' : 'Balance'}</th>
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
                 {sortedClients.map((client) => {
                   const health = client.endDate ? getContractHealth(client.endDate, client.status) : null;
+                  const price = Number(client.pricePerClean) || 0;
+                  const tax = Math.round(price * 0.05 * 100) / 100;
+                  const totalPrice = Math.round((price + tax) * 100) / 100;
+                  const isContractActive = client.status === 'active' && (!client.endDate || new Date(client.endDate) >= new Date(new Date().setHours(0,0,0,0)));
+
                   return (
                     <tr key={client.id} className="hover:bg-slate-50/80 transition-colors">
                       {/* Client Name & ID */}
                       <td className="py-3.5 px-4">
                         <div className="flex flex-col">
                           <span className="font-extrabold text-slate-800 text-sm">{client.name}</span>
+                          {client.nameAr && (
+                            <span className="text-[11px] font-bold text-emerald-800">
+                              {client.nameAr}
+                            </span>
+                          )}
                           <div className="flex items-center gap-1.5 mt-0.5 font-mono text-[10px]">
                             <span className="bg-slate-100 text-slate-700 font-bold px-1.5 py-0.5 rounded border border-slate-200">
                               ID: {client.id}
@@ -1114,70 +1138,24 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                         </div>
                       </td>
 
-                      {/* Arabic Sub-Name */}
-                      <td className="py-3.5 px-4 font-medium">
-                        {client.nameAr ? (
-                          <span className="text-xs font-bold text-emerald-800 bg-emerald-50 px-2 py-1 rounded-md border border-emerald-200/80">
-                            {client.nameAr}
-                          </span>
-                        ) : (
-                          <span className="text-slate-300 italic text-[11px]">—</span>
-                        )}
-                      </td>
-
-                      {/* Service & Cleans */}
-                      <td className="py-3.5 px-4">
+                      {/* Contract Status (Active or Not) */}
+                      <td className="py-3.5 px-4 whitespace-nowrap">
                         <div className="flex flex-col gap-1">
-                          <span className="font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded text-[11px] w-fit">
-                            {getServiceLabel(client.serviceType)}
-                          </span>
-                          <span className="text-slate-500 text-[10.5px] font-medium">
-                            {getFrequencyLabel(client.frequency)}
-                          </span>
-                        </div>
-                      </td>
-
-                      {/* Contact & Location */}
-                      <td className="py-3.5 px-4 max-w-xs">
-                        <div className="flex flex-col gap-1">
-                          <div className="flex items-center gap-2">
-                            <a href={`tel:${client.phone}`} className="font-bold text-slate-800 hover:text-indigo-600 hover:underline">
-                              {client.phone}
-                            </a>
-                            {onSendWhatsApp && (
-                              <button
-                                type="button"
-                                onClick={() => onSendWhatsApp(client, 'onboarding')}
-                                className="p-1 bg-emerald-50 text-emerald-600 hover:bg-emerald-100 border border-emerald-100 rounded transition cursor-pointer"
-                                title="Send WhatsApp Welcome Note"
-                              >
-                                <MessageSquare className="w-3 h-3" />
-                              </button>
-                            )}
-                          </div>
-                          <span className="text-[11px] text-slate-500 truncate block" title={client.location}>
-                            {client.location}
-                          </span>
-                        </div>
-                      </td>
-
-                      {/* Balance & Payment terms Bar */}
-                      <td className="py-3.5 px-4 min-w-[210px]">
-                        <div className="flex flex-col gap-1">
-                          <ClientBalanceBar
-                            client={client}
-                            serviceLogs={serviceLogs}
-                            billingRecords={billingRecords}
-                            variant="compact"
-                          />
-                        </div>
-                      </td>
-
-                      {/* Contract Status & Health */}
-                      <td className="py-3.5 px-4">
-                        <div className="flex flex-col gap-1">
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border w-fit ${getStatusBadge(client.status)}`}>
-                            {client.status}
+                          <span className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border w-fit flex items-center gap-1 shadow-2xs ${
+                            isContractActive 
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300' 
+                              : client.status === 'expired' || (client.endDate && new Date(client.endDate) < new Date())
+                              ? 'bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-950 dark:text-rose-300'
+                              : 'bg-amber-50 text-amber-700 border-amber-300 dark:bg-amber-950 dark:text-amber-300'
+                          }`}>
+                            <span className={`w-1.5 h-1.5 rounded-full ${isContractActive ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
+                            <span>
+                              {isContractActive 
+                                ? (isAr ? 'عقد ساري (نشط)' : 'Contract Active') 
+                                : client.status === 'expired' || (client.endDate && new Date(client.endDate) < new Date())
+                                ? (isAr ? 'عقد منتهي' : 'Contract Expired')
+                                : (isAr ? 'معلق / قيد المراجعة' : client.status || 'Pending')}
+                            </span>
                           </span>
                           {health && (
                             <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-bold border w-fit ${health.color}`}>
@@ -1185,10 +1163,61 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                               {health.label}
                             </span>
                           )}
-                          <span className="text-[10px] text-slate-400">
-                            {client.duration === 'No Contract' ? 'Open-Ended' : `${client.startDate || ''} ~ ${client.endDate || ''}`}
-                          </span>
                         </div>
+                      </td>
+
+                      {/* Price (AED) */}
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                        <span className="font-extrabold text-slate-900 text-xs">
+                          {price.toLocaleString()} <span className="text-[10px] font-normal text-slate-400">AED</span>
+                        </span>
+                      </td>
+
+                      {/* Tax (5% VAT) */}
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                        <span className="font-mono text-xs text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
+                          {tax.toFixed(2)} <span className="text-[9px] text-slate-400">AED</span>
+                        </span>
+                      </td>
+
+                      {/* Total Price Incl. Tax */}
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                        <span className="font-black text-indigo-700 text-xs bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
+                          {totalPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED
+                        </span>
+                      </td>
+
+                      {/* Frequency */}
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <span className="font-bold text-slate-700 bg-slate-100 px-2 py-1 rounded-md text-[11px]">
+                          {getFrequencyLabel(client.frequency)}
+                        </span>
+                      </td>
+
+                      {/* Contract Start Date */}
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <span className="font-mono text-xs font-semibold text-slate-700">
+                          {client.startDate || <span className="text-slate-300 italic">—</span>}
+                        </span>
+                      </td>
+
+                      {/* Contract End Date */}
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <span className={`font-mono text-xs font-semibold ${
+                          client.endDate && new Date(client.endDate) < new Date() ? 'text-rose-600 font-bold' : 'text-slate-700'
+                        }`}>
+                          {client.endDate || <span className="text-slate-300 italic">Open-Ended</span>}
+                        </span>
+                      </td>
+
+                      {/* Balance Bar */}
+                      <td className="py-3.5 px-4 min-w-[170px]">
+                        <ClientBalanceBar
+                          client={client}
+                          serviceLogs={serviceLogs}
+                          billingRecords={billingRecords}
+                          variant="compact"
+                        />
                       </td>
 
                       {/* Actions */}

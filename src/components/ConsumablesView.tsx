@@ -1550,7 +1550,22 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
           </p>
         </div>
 
-        <div className="shrink-0 relative z-10">
+        <div className="shrink-0 relative z-10 flex flex-wrap items-center gap-2">
+          {!showForm && (
+            <button
+              type="button"
+              onClick={() => {
+                const targetTab = activeTab === 'inventory' ? 'inventory' : activeTab === 'invoice_history' ? 'invoices_history' : 'expenses';
+                window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: targetTab } }));
+              }}
+              className="inline-flex items-center justify-center gap-2 px-4 py-3.5 bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-600 hover:from-emerald-700 hover:to-indigo-700 text-white font-black text-xs uppercase tracking-wider rounded-2xl shadow-lg active:scale-95 transition-all cursor-pointer border border-emerald-400/30"
+              title={language === 'ar' ? 'تصدير التقارير الضريبية المعتمدة لبرامج المحاسبة (UAE VAT Export)' : 'Export Official UAE VAT Reports & Excel / PDF'}
+            >
+              <Download className="w-4 h-4" />
+              <span>{language === 'ar' ? 'تصدير ضريبي معتمد (UAE VAT Export)' : 'UAE VAT 201 Export'}</span>
+              <span className="text-[9px] px-1.5 py-0.5 rounded bg-black/25 font-mono font-black">FTA</span>
+            </button>
+          )}
           {!showForm ? (
             <button
               onClick={() => setShowForm(true)}

@@ -4,7 +4,7 @@ import { Client, OffDay, ServiceLog, ServiceRequest, ServiceRequestStatus, UserP
 import CalendarView from './CalendarView';
 import TripView from './TripView';
 import LogisticsManager from './LogisticsManager';
-import { Route, Calendar as CalendarIcon, Wrench, Layers, Plus, CheckCircle2, CheckCircle, MapPin, Phone, User, MessageSquare, AlertCircle, Sparkles, Filter, RefreshCw, CalendarOff } from 'lucide-react';
+import { Route, Calendar as CalendarIcon, Wrench, Layers, Plus, CheckCircle2, CheckCircle, MapPin, Phone, User, MessageSquare, AlertCircle, Sparkles, Filter, RefreshCw, CalendarOff, Download } from 'lucide-react';
 
 interface RouteScheduleOpsProps {
   clients: Client[];
@@ -100,6 +100,18 @@ export default function RouteScheduleOps({
 
         {/* Action Controls */}
         <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'schedule' } }));
+            }}
+            className="px-4 py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-2xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-lg active:scale-95 border border-indigo-400/40"
+            title={language === 'ar' ? 'تصدير الجدول الشهري بالكامل (Excel / PDF)' : 'Export Full Monthly Schedule (Excel / PDF)'}
+          >
+            <Download className="w-4 h-4" />
+            <span>{language === 'ar' ? 'تصدير الجدول (Excel / PDF)' : 'Export Schedule'}</span>
+          </button>
+
           <button
             onClick={onOpenServiceRequestModal}
             className="px-5 py-3 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-2xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-lg active:scale-95"
