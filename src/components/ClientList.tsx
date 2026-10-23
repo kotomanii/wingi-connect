@@ -160,10 +160,10 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
     }
   };
 
-  const getFrequencyLabel = (freq: CleaningFrequency) => {
-    const num = parseInt(freq, 10);
+  const getFrequencyLabel = (freq: CleaningFrequency | string) => {
+    const num = parseInt(String(freq), 10);
     if (!isNaN(num)) {
-      return isAr ? `${num} تنظيف / شهر` : `${num} ${num === 1 ? 'Clean' : 'Cleans'} / Month`;
+      return isAr ? `${num} مرات / شهر` : `${num} ${num === 1 ? 'time' : 'times'} / month`;
     }
     return freq;
   };
@@ -723,12 +723,25 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                       <Clock className="w-3.5 h-3.5 mr-1.5 text-sky-500" />
                       {getFrequencyLabel(client.frequency)}
                     </span>
-                    {canViewFinancials(userRole) && (
-                      <span className="inline-flex items-center text-xs font-semibold bg-emerald-50 text-emerald-700 px-2.5 py-1 rounded-lg ml-auto">
-                        <span className="text-[10px] font-bold text-emerald-600 mr-1 select-none">د.إ</span>
-                        {client.pricePerClean}<span className="text-[10px] text-emerald-500 font-normal">/clean</span>
-                      </span>
-                    )}
+                    {canViewFinancials(userRole) && (() => {
+                      const fTimes = parseInt(String(client.frequency), 10) || 1;
+                      const pClean = Number(client.pricePerClean) || 0;
+                      const mBase = pClean * fTimes;
+                      const mTax = Math.round(mBase * 0.05 * 100) / 100;
+                      const mTotal = Math.round((mBase + mTax) * 100) / 100;
+                      return (
+                        <div className="flex flex-col items-end ml-auto">
+                          <span className="inline-flex items-center text-xs font-black bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-lg border border-indigo-100">
+                            <span className="text-[10px] font-bold text-indigo-500 mr-1 select-none">{isAr ? 'الإجمالي:' : 'Total:'}</span>
+                            {mTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED
+                            <span className="text-[9px] text-indigo-400 font-normal ml-1">({isAr ? 'شامل الضريبة 5%' : 'incl. 5% VAT'})</span>
+                          </span>
+                          <span className="text-[10px] text-slate-500 font-mono mt-0.5">
+                            {pClean} AED × {fTimes} {isAr ? 'مرات' : 'times'} = {mBase} AED
+                          </span>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Dynamic Pending Balance Bar (Prepaid Deductions & Postpaid Accruals) */}
@@ -979,17 +992,27 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                       <span className="font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded text-[11px]">
                         {getServiceLabel(client.serviceType)}
                       </span>
-                      {canViewFinancials(userRole) && (
-                        <span className="font-black text-slate-800 text-xs">
-                          <span className="text-[10px] text-emerald-600 mr-0.5">AED</span>
-                          {client.pricePerClean}
-                          <span className="text-[9px] font-normal text-slate-400">/clean</span>
-                        </span>
-                      )}
+                      {canViewFinancials(userRole) && (() => {
+                        const fTimes = parseInt(String(client.frequency), 10) || 1;
+                        const pClean = Number(client.pricePerClean) || 0;
+                        const mBase = pClean * fTimes;
+                        const mTax = Math.round(mBase * 0.05 * 100) / 100;
+                        const mTotal = Math.round((mBase + mTax) * 100) / 100;
+                        return (
+                          <div className="text-right">
+                            <span className="font-black text-indigo-700 text-xs">
+                              {mTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED
+                            </span>
+                            <span className="block text-[8.5px] text-slate-400 font-mono">
+                              ({pClean} × {fTimes} + 5% VAT)
+                            </span>
+                          </div>
+                        );
+                      })()}
                     </div>
                     <div className="flex items-center justify-between text-[10px] text-slate-500 font-medium">
-                      <span>{getFrequencyLabel(client.frequency)}</span>
-                      <span className="capitalize">{client.paymentTiming || 'prepaid'}</span>
+                      <span className="font-bold text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded">{getFrequencyLabel(client.frequency)}</span>
+                      <span className="capitalize text-slate-400">{client.paymentTiming || 'prepaid'}</span>
                     </div>
                     {/* Grid view compact balance bar */}
                     <div className="pt-1 border-t border-slate-100/80">
@@ -1092,10 +1115,11 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                 <tr className="bg-slate-50/80 border-b border-slate-200 text-[10px] font-black uppercase tracking-wider text-slate-500 font-mono">
                   <th className="py-3 px-4">Client & ID</th>
                   <th className="py-3 px-4">Contract Status</th>
-                  <th className="py-3 px-4 text-right">Price (AED)</th>
-                  <th className="py-3 px-4 text-right">Tax (5% VAT)</th>
-                  <th className="py-3 px-4 text-right">Total Price</th>
-                  <th className="py-3 px-4">Frequency</th>
+                  <th className="py-3 px-4 text-right">{isAr ? 'سعر التنظيف' : 'Price/Clean'}</th>
+                  <th className="py-3 px-4">{isAr ? 'التكرار' : 'Frequency'}</th>
+                  <th className="py-3 px-4 text-right">{isAr ? 'المجموع الشهري' : 'Monthly Base'}</th>
+                  <th className="py-3 px-4 text-right">{isAr ? 'ضريبة (5%)' : 'Tax (5% VAT)'}</th>
+                  <th className="py-3 px-4 text-right">{isAr ? 'السعر الإجمالي' : 'Total Price'}</th>
                   <th className="py-3 px-4">Start Date</th>
                   <th className="py-3 px-4">End Date</th>
                   <th className="py-3 px-4 min-w-[170px]">{isAr ? 'شريط الرصيد' : 'Balance'}</th>
@@ -1106,8 +1130,11 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                 {sortedClients.map((client) => {
                   const health = client.endDate ? getContractHealth(client.endDate, client.status) : null;
                   const price = Number(client.pricePerClean) || 0;
-                  const tax = Math.round(price * 0.05 * 100) / 100;
-                  const totalPrice = Math.round((price + tax) * 100) / 100;
+                  const freqTimes = parseInt(String(client.frequency), 10) || 1;
+                  // The total price is price multiplied by frequency plus 5% VAT
+                  const monthlyBase = Math.round(price * freqTimes * 100) / 100;
+                  const tax = Math.round(monthlyBase * 0.05 * 100) / 100;
+                  const totalPrice = Math.round((monthlyBase + tax) * 100) / 100;
                   const isContractActive = client.status === 'active' && (!client.endDate || new Date(client.endDate) >= new Date(new Date().setHours(0,0,0,0)));
 
                   return (
@@ -1166,10 +1193,24 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                         </div>
                       </td>
 
-                      {/* Price (AED) */}
+                      {/* Price Per Clean (AED) */}
                       <td className="py-3.5 px-4 text-right whitespace-nowrap">
                         <span className="font-extrabold text-slate-900 text-xs">
                           {price.toLocaleString()} <span className="text-[10px] font-normal text-slate-400">AED</span>
+                        </span>
+                      </td>
+
+                      {/* Frequency in times/month */}
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <span className="font-bold text-indigo-700 bg-indigo-50 border border-indigo-100 px-2.5 py-1 rounded-md text-[11px] font-mono">
+                          {freqTimes} {isAr ? 'مرات / شهر' : freqTimes === 1 ? 'time/month' : 'times/month'}
+                        </span>
+                      </td>
+
+                      {/* Monthly Subtotal Excl. VAT (Price * Frequency) */}
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                        <span className="font-bold text-slate-800 text-xs">
+                          {monthlyBase.toLocaleString()} <span className="text-[9px] text-slate-400">AED</span>
                         </span>
                       </td>
 
@@ -1180,17 +1221,10 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                         </span>
                       </td>
 
-                      {/* Total Price Incl. Tax */}
+                      {/* Total Price Incl. Tax (Price * Frequency + 5% VAT) */}
                       <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                        <span className="font-black text-indigo-700 text-xs bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
+                        <span className="font-black text-emerald-700 text-xs bg-emerald-50 px-2.5 py-1 rounded-md border border-emerald-200 shadow-2xs">
                           {totalPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED
-                        </span>
-                      </td>
-
-                      {/* Frequency */}
-                      <td className="py-3.5 px-4 whitespace-nowrap">
-                        <span className="font-bold text-slate-700 bg-slate-100 px-2 py-1 rounded-md text-[11px]">
-                          {getFrequencyLabel(client.frequency)}
                         </span>
                       </td>
 

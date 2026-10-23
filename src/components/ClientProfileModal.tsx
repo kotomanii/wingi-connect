@@ -1,14 +1,17 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Client, ServiceLog, BillingRecord, UserProfile, ServiceType, CleaningFrequency, ContractStatus, BillingStatus, ServiceLogStatus } from '../types';
-import { db, doc, updateDoc, deleteDoc, addDoc, collection, getDocs } from '../firebase';
+import { Client, ServiceLog, BillingRecord, UserProfile, ServiceType, CleaningFrequency, ContractStatus, BillingStatus, ServiceLogStatus, ExtraService } from '../types';
+import { db, doc, updateDoc, deleteDoc, addDoc, collection, getDocs, onSnapshot } from '../firebase';
 import { useLanguage } from '../utils/LanguageContext';
 import { generateSecurePortalUrl } from '../utils/portalAuth';
+import { WINGI_COMPANY_INFO } from '../utils/exportEngine';
+import { formatInvoiceRef } from '../utils/invoiceUtils';
 import { 
   X, Check, AlertCircle, Trash2, Edit3, Plus, CreditCard, ClipboardList, 
   Sparkles, Calendar, Clock, Phone, MapPin, Building, ShieldCheck, ShieldAlert, 
   Copy, ExternalLink, MessageSquare, DollarSign, CheckCircle2, RefreshCw, 
   ArrowRight, FileText, ChevronRight, AlertTriangle, Printer, Layers, Info,
-  Camera, Image, User, CheckSquare, Maximize2, Minimize2, Minus, ChevronUp
+  Camera, Image, User, CheckSquare, Maximize2, Minimize2, Minus, ChevronUp,
+  Receipt, Share2, Tag, Calculator, CheckCircle
 } from 'lucide-react';
 import ClientBalanceBar from './ClientBalanceBar';
 import RecordUpfrontPaymentModal from './RecordUpfrontPaymentModal';
@@ -45,7 +48,7 @@ export default function ClientProfileModal({
   const userRole = (currentUser.role || '').toLowerCase();
   const isAuthorizedRole = ['owner', 'manager', 'it', 'admin'].includes(userRole);
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'billing' | 'services' | 'edit_profile'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'extra_services' | 'billing' | 'services' | 'edit_profile'>('overview');
   const [isFullScreen, setIsFullScreen] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -212,10 +215,45 @@ export default function ClientProfileModal({
   const [newLogAfterImg, setNewLogAfterImg] = useState('');
 
   // Edit Client Profile Form State
-  const [editFormData, setEditFormData] = useState<Client>({ ...client });
+  const initialMonthlyBase = client.monthlyAmountExclTax || Math.round((client.pricePerClean || 150) * (parseInt(String(client.frequency), 10) || 1) * 100) / 100;
+  const [editFormData, setEditFormData] = useState<Client>({ ...client, monthlyAmountExclTax: initialMonthlyBase });
   useEffect(() => {
-    setEditFormData({ ...client });
+    const mBase = client.monthlyAmountExclTax || Math.round((client.pricePerClean || 150) * (parseInt(String(client.frequency), 10) || 1) * 100) / 100;
+    setEditFormData({ ...client, monthlyAmountExclTax: mBase });
   }, [client]);
+
+  // Extra Services & Ad-hoc Invoicing State
+  const [extraServices, setExtraServices] = useState<ExtraService[]>([]);
+  const [showAddExtraModal, setShowAddExtraModal] = useState(false);
+  const [extraServiceName, setExtraServiceName] = useState('Emergency Grease Trap Suction');
+  const [extraServiceCustomName, setExtraServiceCustomName] = useState('');
+  const [extraServiceDate, setExtraServiceDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [extraServiceTime, setExtraServiceTime] = useState('10:00');
+  const [extraServicePriceExclTax, setExtraServicePriceExclTax] = useState<number>(350);
+  const [extraServiceNotes, setExtraServiceNotes] = useState('');
+  const [issueInvoiceImmediately, setIssueInvoiceImmediately] = useState(true);
+  const [extraToDelete, setExtraToDelete] = useState<ExtraService | null>(null);
+  const [selectedExtraInvoiceToPrint, setSelectedExtraInvoiceToPrint] = useState<{ extra: ExtraService; invoice?: BillingRecord } | null>(null);
+
+  useEffect(() => {
+    if (!client.id) return;
+    try {
+      const unsub = onSnapshot(collection(db, 'extra_services'), (snap: any) => {
+        const list: ExtraService[] = [];
+        snap.forEach((docItem: any) => {
+          const data = docItem.data();
+          if (data.clientId === client.id) {
+            list.push({ id: docItem.id, ...data });
+          }
+        });
+        list.sort((a, b) => new Date(b.date || b.createdAt || '').getTime() - new Date(a.date || a.createdAt || '').getTime());
+        setExtraServices(list);
+      });
+      return () => unsub();
+    } catch (e) {
+      console.warn('Could not subscribe to extra_services:', e);
+    }
+  }, [client.id]);
 
   // Helper notice display
   const showNotice = (text: string, type: 'success' | 'error' | 'info' = 'success') => {
@@ -519,6 +557,7 @@ export default function ClientProfileModal({
         endDate: editFormData.endDate,
         duration: editFormData.duration,
         pricePerClean: Number(editFormData.pricePerClean) || 0,
+        monthlyAmountExclTax: Number(editFormData.monthlyAmountExclTax) || 0,
         status: editFormData.status,
         paymentTiming: editFormData.paymentTiming || 'postpaid',
         paymentType: editFormData.paymentType || 'monthly',
@@ -543,6 +582,177 @@ export default function ClientProfileModal({
     } finally {
       setIsProcessing(false);
     }
+  };
+
+  // ADD EXTRA SERVICE & ISSUE EXTRA TAX INVOICE
+  const handleCreateExtraService = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAuthorizedRole || !client.id) return;
+    setIsProcessing(true);
+    try {
+      const finalServiceName = extraServiceName === 'Custom' 
+        ? (extraServiceCustomName.trim() || 'Extra Service') 
+        : extraServiceName;
+      const netPrice = Number(extraServicePriceExclTax) || 0;
+      const vat = Math.round(netPrice * 0.05 * 100) / 100;
+      const total = Math.round((netPrice + vat) * 100) / 100;
+
+      const extraData: any = {
+        clientId: client.id,
+        clientName: client.name,
+        serviceName: finalServiceName,
+        date: extraServiceDate,
+        time: extraServiceTime,
+        priceExclTax: netPrice,
+        vatRate: 0.05,
+        vatAmount: vat,
+        totalPrice: total,
+        notes: extraServiceNotes,
+        status: issueInvoiceImmediately ? 'invoiced' : 'pending',
+        invoiceIssued: issueInvoiceImmediately,
+        createdAt: new Date().toISOString(),
+        createdBy: currentUser.name
+      };
+
+      const extraRef = await addDoc(collection(db, 'extra_services'), extraData);
+
+      if (issueInvoiceImmediately) {
+        const billingColl = collection(db, 'billing_records');
+        const invoiceRef = await addDoc(billingColl, {
+          clientId: client.id,
+          clientName: client.name,
+          billingPeriod: `Extra: ${finalServiceName} (${extraServiceDate})`,
+          netAmountExclTax: netPrice,
+          vatAmount: vat,
+          amountDue: total,
+          amountPaid: 0,
+          dueDate: extraServiceDate,
+          status: 'unpaid' as BillingStatus,
+          paymentType: client.paymentTiming || 'postpaid',
+          paysVat: true,
+          isExtraServiceInvoice: true,
+          extraServiceName: finalServiceName,
+          extraServiceDate: extraServiceDate,
+          extraServiceTime: extraServiceTime,
+          extraServiceId: extraRef.id,
+          notes: `Extra Service Tax Invoice: ${finalServiceName} on ${extraServiceDate} ${extraServiceTime}. Base: ${netPrice} AED + 5% VAT (${vat} AED) = ${total} AED.${extraServiceNotes ? ' ' + extraServiceNotes : ''}`,
+          createdAt: new Date().toISOString()
+        });
+
+        await updateDoc(doc(db, 'extra_services', extraRef.id), {
+          invoiceId: invoiceRef.id
+        });
+      }
+
+      showNotice(
+        isAr 
+          ? `تم حفظ الخدمة الإضافية (${finalServiceName}) وإصدار الفاتورة الضريبية الرسمية بنجاح!` 
+          : `Extra service "${finalServiceName}" recorded and UAE VAT Tax Invoice issued!`,
+        'success'
+      );
+      setShowAddExtraModal(false);
+      setExtraServiceNotes('');
+      setExtraServiceCustomName('');
+    } catch (err: any) {
+      console.error('Failed to create extra service:', err);
+      showNotice(err.message || 'Failed to save extra service', 'error');
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  // ISSUE INVOICE FOR EXISTING EXTRA SERVICE
+  const handleIssueInvoiceForExistingExtra = async (extra: ExtraService) => {
+    if (!isAuthorizedRole || !client.id || !extra.id) return;
+    setIsProcessing(true);
+    try {
+      const netPrice = Number(extra.priceExclTax) || 0;
+      const vat = Number(extra.vatAmount) || Math.round(netPrice * 0.05 * 100) / 100;
+      const total = Number(extra.totalPrice) || Math.round((netPrice + vat) * 100) / 100;
+
+      const billingColl = collection(db, 'billing_records');
+      const invoiceRef = await addDoc(billingColl, {
+        clientId: client.id,
+        clientName: client.name,
+        billingPeriod: `Extra: ${extra.serviceName} (${extra.date})`,
+        netAmountExclTax: netPrice,
+        vatAmount: vat,
+        amountDue: total,
+        amountPaid: 0,
+        dueDate: extra.date,
+        status: 'unpaid' as BillingStatus,
+        paymentType: client.paymentTiming || 'postpaid',
+        paysVat: true,
+        isExtraServiceInvoice: true,
+        extraServiceName: extra.serviceName,
+        extraServiceDate: extra.date,
+        extraServiceTime: extra.time,
+        extraServiceId: extra.id,
+        notes: `Extra Service Tax Invoice: ${extra.serviceName} on ${extra.date} ${extra.time || ''}. Base: ${netPrice} AED + 5% VAT (${vat} AED) = ${total} AED.${extra.notes ? ' ' + extra.notes : ''}`,
+        createdAt: new Date().toISOString()
+      });
+
+      await updateDoc(doc(db, 'extra_services', extra.id), {
+        invoiceId: invoiceRef.id,
+        invoiceIssued: true,
+        status: 'invoiced'
+      });
+
+      showNotice(
+        isAr ? 'تم إصدار الفاتورة الضريبية للخدمة الإضافية بنجاح!' : 'Tax invoice generated successfully for extra service!',
+        'success'
+      );
+    } catch (err: any) {
+      console.error('Failed to issue invoice for extra service:', err);
+      showNotice(err.message || 'Failed to issue invoice', 'error');
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  // DELETE EXTRA SERVICE
+  const handleDeleteExtraService = async (extra: ExtraService) => {
+    if (!isAuthorizedRole || !extra.id) return;
+    setIsProcessing(true);
+    try {
+      await deleteDoc(doc(db, 'extra_services', extra.id));
+      if (extra.invoiceId) {
+        try {
+          await deleteDoc(doc(db, 'billing_records', extra.invoiceId));
+        } catch (_) {}
+      }
+      showNotice(isAr ? 'تم حذف الخدمة الإضافية وفاتورتها بنجاح' : 'Extra service and its invoice deleted', 'success');
+      setExtraToDelete(null);
+    } catch (err: any) {
+      console.error('Failed to delete extra service:', err);
+      showNotice(err.message || 'Delete failed', 'error');
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  // WHATSAPP SHARE EXTRA TAX INVOICE
+  const handleShareExtraInvoiceWhatsApp = (extra: ExtraService, invoice?: BillingRecord) => {
+    const refCode = formatInvoiceRef(invoice || { createdAt: extra.date, id: extra.id });
+    const cleanPhone = (client.phone || '').replace(/[^0-9]/g, '');
+    const phoneToUse = cleanPhone.startsWith('0') ? '971' + cleanPhone.slice(1) : (cleanPhone.startsWith('971') ? cleanPhone : '971' + cleanPhone);
+    const msg = `*${WINGI_COMPANY_INFO.nameEn}*\n` +
+      `TRN: ${WINGI_COMPANY_INFO.trn}\n` +
+      `---------------------------------\n` +
+      `*TAX INVOICE / فاتورة ضريبية*\n` +
+      `*Invoice No:* ${refCode}\n` +
+      `*Client:* ${client.name}\n` +
+      `*Extra Service:* ${extra.serviceName}\n` +
+      `*Date & Time:* ${extra.date} ${extra.time || ''}\n` +
+      `---------------------------------\n` +
+      `*Base Amount (Excl. Tax):* ${extra.priceExclTax} AED\n` +
+      `*UAE 5% VAT:* ${extra.vatAmount} AED\n` +
+      `*Total Due (Incl. VAT):* ${extra.totalPrice} AED\n` +
+      `*Status:* ${(invoice?.status || extra.status || 'unpaid').toUpperCase()}\n` +
+      `---------------------------------\n` +
+      `View your client portal & compliance documents:\n${portalDirectUrl}`;
+    const url = `https://wa.me/${phoneToUse}?text=${encodeURIComponent(msg)}`;
+    window.open(url, '_blank');
   };
 
   // EXECUTE DELETE ENTIRE CLIENT PROFILE
@@ -756,6 +966,16 @@ export default function ClientProfileModal({
                 <span>{isAr ? 'دفع فاتورة هذا الشهر فوراً' : "Mark This Month's Invoice Paid"}</span>
               </button>
 
+              {/* Quick Add Extra Service */}
+              <button
+                type="button"
+                onClick={() => { setActiveTab('extra_services'); setShowAddExtraModal(true); }}
+                className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer shadow-md"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-slate-950" />
+                <span>{isAr ? '+ إضافة خدمة وفاتورة إضافية' : '+ Add Extra Service & Invoice'}</span>
+              </button>
+
               {/* Quick Add Service Log */}
               <button
                 type="button"
@@ -861,6 +1081,22 @@ export default function ClientProfileModal({
           >
             <Layers className="w-4 h-4" />
             <span>{isAr ? 'الملف التعريفي والعقد' : 'Profile & Contract'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('extra_services')}
+            className={`px-4 py-2.5 font-bold text-xs sm:text-sm rounded-t-xl transition-all cursor-pointer flex items-center gap-2 border-b-2 whitespace-nowrap ${
+              activeTab === 'extra_services'
+                ? 'border-amber-500 text-amber-600 dark:text-amber-400 bg-white dark:bg-slate-900'
+                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+            }`}
+          >
+            <Sparkles className="w-4 h-4 text-amber-500" />
+            <span>{isAr ? 'الخدمات الإضافية وفواتيرها' : 'Extra Services & Invoices'}</span>
+            <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 font-mono font-black">
+              {extraServices.length}
+            </span>
           </button>
 
           <button
@@ -994,8 +1230,10 @@ export default function ClientProfileModal({
                   </div>
 
                   <div>
-                    <span className="text-slate-400 font-bold block">{isAr ? 'معدل التكرار' : 'Frequency'}</span>
-                    <span className="font-bold text-slate-800 dark:text-slate-200 mt-0.5 block">{client.frequency} {isAr ? 'تنظيف / شهر' : 'cleans/month'}</span>
+                    <span className="text-slate-400 font-bold block">{isAr ? 'معدل التكرار المتفق عليه' : 'Agreed Frequency'}</span>
+                    <span className="font-bold text-slate-800 dark:text-slate-200 mt-0.5 block">
+                      {parseInt(String(client.frequency), 10) || 1} {isAr ? 'مرات / شهر' : (parseInt(String(client.frequency), 10) || 1) === 1 ? 'time/month' : 'times/month'}
+                    </span>
                   </div>
 
                   <div>
@@ -1005,7 +1243,30 @@ export default function ClientProfileModal({
 
                   <div>
                     <span className="text-slate-400 font-bold block">{isAr ? 'سعر التنظيف الواحد' : 'Price Per Clean'}</span>
-                    <span className="font-bold text-emerald-600 dark:text-emerald-400 mt-0.5 block">{client.pricePerClean} AED</span>
+                    <span className="font-bold text-emerald-600 dark:text-emerald-400 mt-0.5 block">
+                      {client.pricePerClean} AED <span className="text-[10px] text-slate-400 font-normal">({isAr ? 'بدون ضريبة' : 'Excl. Tax'})</span>
+                    </span>
+                  </div>
+
+                  <div className="bg-indigo-50/70 dark:bg-indigo-950/40 p-2.5 rounded-xl border border-indigo-100 dark:border-indigo-900/50">
+                    <span className="text-indigo-900 dark:text-indigo-300 font-bold block text-[11px]">{isAr ? 'المبلغ الشهري الإجمالي (بدون ضريبة)' : 'Full Monthly Base (Tax Excl.)'}</span>
+                    <span className="font-black text-indigo-700 dark:text-indigo-300 text-sm mt-0.5 block font-mono">
+                      {(client.monthlyAmountExclTax ? Number(client.monthlyAmountExclTax) : ((client.pricePerClean || 0) * (parseInt(String(client.frequency), 10) || 1))).toLocaleString()} AED
+                    </span>
+                  </div>
+
+                  <div className="bg-amber-50/70 dark:bg-amber-950/40 p-2.5 rounded-xl border border-amber-100 dark:border-amber-900/50">
+                    <span className="text-amber-900 dark:text-amber-300 font-bold block text-[11px]">{isAr ? 'ضريبة القيمة المضافة الإماراتية 5%' : 'UAE 5% VAT'}</span>
+                    <span className="font-black text-amber-700 dark:text-amber-400 text-sm mt-0.5 block font-mono">
+                      +{Math.round((client.monthlyAmountExclTax ? Number(client.monthlyAmountExclTax) : ((client.pricePerClean || 0) * (parseInt(String(client.frequency), 10) || 1))) * 0.05 * 100) / 100} AED
+                    </span>
+                  </div>
+
+                  <div className="bg-emerald-50/70 dark:bg-emerald-950/40 p-2.5 rounded-xl border border-emerald-100 dark:border-emerald-900/50">
+                    <span className="text-emerald-900 dark:text-emerald-300 font-black block text-[11px]">{isAr ? 'إجمالي السعر الشهري (شامل الضريبة)' : 'Total Monthly Price (Incl. VAT)'}</span>
+                    <span className="font-black text-emerald-600 dark:text-emerald-400 text-sm mt-0.5 block font-mono">
+                      {(Math.round((client.monthlyAmountExclTax ? Number(client.monthlyAmountExclTax) : ((client.pricePerClean || 0) * (parseInt(String(client.frequency), 10) || 1))) * 1.05 * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED
+                    </span>
                   </div>
 
                   <div>
@@ -1049,6 +1310,16 @@ export default function ClientProfileModal({
                   </div>
                 </div>
 
+                {/* Price & Frequency Calculation Formula Banner */}
+                <div className="p-3 bg-slate-100 dark:bg-slate-800/80 rounded-xl border border-slate-200 dark:border-slate-700 text-[11px] font-mono flex items-center justify-between flex-wrap gap-2 text-slate-600 dark:text-slate-300">
+                  <span>
+                    Formula: (Price Per Clean {client.pricePerClean} AED × {parseInt(String(client.frequency), 10) || 1} times/month) + 5% UAE VAT = <strong className="text-emerald-600 dark:text-emerald-400">{(Math.round((client.monthlyAmountExclTax ? Number(client.monthlyAmountExclTax) : ((client.pricePerClean || 0) * (parseInt(String(client.frequency), 10) || 1))) * 1.05 * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED / Month</strong>
+                  </span>
+                  <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
+                    {WINGI_COMPANY_INFO.nameEn}
+                  </span>
+                </div>
+
                 {client.notes && (
                   <div className="pt-3 border-t border-slate-100 dark:border-slate-800 text-xs">
                     <span className="text-slate-400 font-bold block mb-1">{isAr ? 'ملاحظات العقد:' : 'Contract Notes:'}</span>
@@ -1064,6 +1335,293 @@ export default function ClientProfileModal({
                     <p className="p-3 bg-indigo-50/50 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900 rounded-xl text-slate-700 dark:text-slate-300 whitespace-pre-line leading-relaxed">
                       {client.contractTerms}
                     </p>
+                  </div>
+                )}
+              </div>
+
+              {/* OUT-OF-CONTRACT EXTRA SERVICES CALLOUT CARD */}
+              <div className="p-5 bg-gradient-to-r from-amber-500/10 via-slate-900 to-indigo-950 text-white rounded-2xl border border-amber-500/30 shadow-md">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <Sparkles className="w-5 h-5 text-amber-400" />
+                      <h4 className="text-sm font-black uppercase tracking-wider text-amber-300">
+                        {isAr ? 'نظام الخدمات الإضافية والفوترة المستقلة (خارج العقد)' : 'Extra Out-of-Contract Services & Invoicing'}
+                      </h4>
+                      <span className="bg-amber-400 text-slate-950 text-[10px] font-black px-2 py-0.5 rounded-full font-mono">
+                        {extraServices.length} {isAr ? 'خدمات مسجلة' : 'Recorded'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
+                      {isAr
+                        ? 'إذا رغب العميل في طلب تنظيف إضافي، شفط طارئ، تسليك خطوط، أو صيانة خارج التكرار والمبلغ المتفق عليه في العقد، يمكنك تسجيل بيانات الخدمة (التاريخ، الوقت، السعر، واسم الخدمة) وإصدار فاتورة ضريبية رسمية مستقلة فوراً.'
+                        : 'If the client requests extra services outside the agreed frequency and contract amount, record service details (Date, Time, Price, Service Name) and issue a dedicated UAE VAT Tax Invoice instantly.'}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {isAuthorizedRole && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('extra_services');
+                          setShowAddExtraModal(true);
+                        }}
+                        className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs rounded-xl transition flex items-center gap-1.5 cursor-pointer shadow-lg"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>{isAr ? '+ إضافة خدمة وفاتورة' : '+ Add Extra Service'}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('extra_services')}
+                      className="px-3.5 py-2 bg-white/10 hover:bg-white/20 text-white text-xs font-bold rounded-xl transition cursor-pointer"
+                    >
+                      {isAr ? 'عرض الكل' : 'View All'} ({extraServices.length})
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 1.5: EXTRA SERVICES & AD-HOC TAX INVOICING */}
+          {activeTab === 'extra_services' && (
+            <div className="space-y-6">
+              {/* Header & Quick Add */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-5 h-5 text-amber-500" />
+                    <h3 className="text-sm font-black uppercase tracking-wider text-slate-800 dark:text-slate-200">
+                      {isAr ? 'سجل الخدمات الإضافية والفواتير الضريبية المستقلة' : 'Extra Services & Ad-Hoc Tax Invoices'}
+                    </h3>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                    {isAr
+                      ? 'خدمات خارج نطاق العقد الدوري (شفط طارئ، تسليك بالضغط العالي، تنظيف إضافي). تحتسب بمبلغ مستقل مع 5% ضريبة وتصدر لها فاتورة ضريبية فورية.'
+                      : 'Out-of-contract extra services (emergency suction, line jetting, descaling). Billed separately with 5% UAE VAT and instant tax invoices.'}
+                  </p>
+                </div>
+
+                {isAuthorizedRole && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAddExtraModal(true)}
+                    className="px-4 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer shadow-md self-start sm:self-auto"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>{isAr ? 'إضافة خدمة إضافية جديدة' : 'Add New Extra Service'}</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Extra Services Financial Summary Chips */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block font-mono">
+                    {isAr ? 'عدد الخدمات الإضافية' : 'Extra Services Count'}
+                  </span>
+                  <span className="text-lg font-black text-slate-900 dark:text-white mt-1 block">
+                    {extraServices.length}
+                  </span>
+                </div>
+
+                <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-indigo-500 block font-mono">
+                    {isAr ? 'المبلغ الأساسي (بدون ضريبة)' : 'Net Amount (Excl. Tax)'}
+                  </span>
+                  <span className="text-lg font-black text-indigo-600 dark:text-indigo-400 mt-1 block font-mono">
+                    {extraServices.reduce((sum, x) => sum + (Number(x.priceExclTax) || 0), 0).toLocaleString()} <span className="text-xs font-normal text-slate-400">AED</span>
+                  </span>
+                </div>
+
+                <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-amber-500 block font-mono">
+                    {isAr ? 'ضريبة القيمة المضافة (5%)' : 'UAE 5% VAT Total'}
+                  </span>
+                  <span className="text-lg font-black text-amber-600 dark:text-amber-400 mt-1 block font-mono">
+                    +{extraServices.reduce((sum, x) => sum + (Number(x.vatAmount) || 0), 0).toFixed(2)} <span className="text-xs font-normal text-slate-400">AED</span>
+                  </span>
+                </div>
+
+                <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-emerald-500 block font-mono">
+                    {isAr ? 'إجمالي الفواتير الصادرة' : 'Total Gross Invoiced'}
+                  </span>
+                  <span className="text-lg font-black text-emerald-600 dark:text-emerald-400 mt-1 block font-mono">
+                    {extraServices.reduce((sum, x) => sum + (Number(x.totalPrice) || 0), 0).toLocaleString()} <span className="text-xs font-normal text-slate-400">AED</span>
+                  </span>
+                </div>
+              </div>
+
+              {/* Extra Services List */}
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs">
+                {extraServices.length === 0 ? (
+                  <div className="p-12 text-center text-slate-400 space-y-3">
+                    <Sparkles className="w-12 h-12 mx-auto text-amber-400/60" />
+                    <p className="text-sm font-bold text-slate-700 dark:text-slate-300">
+                      {isAr ? 'لا توجد خدمات إضافية مسجلة لهذا العميل حتى الآن' : 'No extra services recorded for this client yet.'}
+                    </p>
+                    <p className="text-xs text-slate-400 max-w-md mx-auto">
+                      {isAr
+                        ? 'عندما يطلب العميل خدمة إضافية خارج العقد (شفط طوارئ، تسليك مجاري، تنظيف خارج التكرار)، انقر على الزر أدناه لإدخال التاريخ والوقت والسعر وإصدار الفاتورة فوراً.'
+                        : 'When the client requests an extra visit or emergency cleaning outside their contract, click below to record date, time, price and generate a tax invoice.'}
+                    </p>
+                    {isAuthorizedRole && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAddExtraModal(true)}
+                        className="mt-2 px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-black transition cursor-pointer shadow-sm inline-flex items-center gap-1.5"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>{isAr ? 'إضافة خدمة إضافية الآن' : 'Add Extra Service Now'}</span>
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-[10px] font-black uppercase tracking-wider text-slate-400 font-mono">
+                          <th className="py-3.5 px-4">{isAr ? 'اسم الخدمة' : 'Service Name'}</th>
+                          <th className="py-3.5 px-4">{isAr ? 'التاريخ والوقت' : 'Date & Time'}</th>
+                          <th className="py-3.5 px-4">{isAr ? 'السعر (بدون ضريبة)' : 'Price (Excl. Tax)'}</th>
+                          <th className="py-3.5 px-4">{isAr ? 'الضريبة 5%' : '5% VAT'}</th>
+                          <th className="py-3.5 px-4">{isAr ? 'الإجمالي (AED)' : 'Total (AED)'}</th>
+                          <th className="py-3.5 px-4">{isAr ? 'حالة الفاتورة' : 'Invoice Status'}</th>
+                          <th className="py-3.5 px-4 text-right">{isAr ? 'الإجراءات والفاتورة' : 'Actions & Invoice'}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {extraServices.map((extra) => {
+                          const linkedInvoice = clientBilling.find(b => b.id === extra.invoiceId || b.extraServiceId === extra.id);
+                          const isPaid = linkedInvoice?.status === 'paid' || extra.status === 'paid';
+                          return (
+                            <tr key={extra.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition">
+                              <td className="py-3 px-4 font-bold text-slate-800 dark:text-slate-200">
+                                <div className="flex items-center gap-2">
+                                  <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+                                  <span className="font-extrabold">{extra.serviceName}</span>
+                                </div>
+                                {extra.notes && (
+                                  <p className="text-[11px] text-slate-400 font-normal italic mt-0.5 line-clamp-1">
+                                    &ldquo;{extra.notes}&rdquo;
+                                  </p>
+                                )}
+                              </td>
+
+                              <td className="py-3 px-4 text-slate-600 dark:text-slate-300 font-mono text-[11px]">
+                                <div className="font-bold flex items-center gap-1">
+                                  <Calendar className="w-3 h-3 text-slate-400" />
+                                  <span>{extra.date}</span>
+                                </div>
+                                {extra.time && (
+                                  <div className="text-slate-400 flex items-center gap-1 mt-0.5">
+                                    <Clock className="w-3 h-3" />
+                                    <span>{extra.time}</span>
+                                  </div>
+                                )}
+                              </td>
+
+                              <td className="py-3 px-4 font-black font-mono text-indigo-600 dark:text-indigo-400">
+                                {extra.priceExclTax} AED
+                              </td>
+
+                              <td className="py-3 px-4 font-bold font-mono text-amber-600 dark:text-amber-400">
+                                +{extra.vatAmount} AED
+                              </td>
+
+                              <td className="py-3 px-4 font-black font-mono text-emerald-600 dark:text-emerald-400 text-sm">
+                                {extra.totalPrice} AED
+                              </td>
+
+                              <td className="py-3 px-4">
+                                {extra.invoiceIssued || linkedInvoice ? (
+                                  <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border ${
+                                    isPaid
+                                      ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                                      : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                                  }`}>
+                                    {isPaid ? (isAr ? 'مدفوعة' : 'PAID') : (isAr ? 'مفوترة - بانتظار السداد' : 'INVOICED')}
+                                  </span>
+                                ) : (
+                                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-500 border border-slate-200 dark:border-slate-700">
+                                    {isAr ? 'غير مفوترة' : 'NOT INVOICED'}
+                                  </span>
+                                )}
+                              </td>
+
+                              <td className="py-3 px-4 text-right">
+                                <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                                  {/* Print / View Official UAE Tax Invoice */}
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedExtraInvoiceToPrint({ extra, invoice: linkedInvoice })}
+                                    className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 rounded-lg text-[11px] font-bold transition flex items-center gap-1 cursor-pointer border border-indigo-200 dark:border-indigo-800"
+                                    title="View & Print Official UAE Tax Invoice"
+                                  >
+                                    <Printer className="w-3.5 h-3.5" />
+                                    <span>{isAr ? 'الفاتورة الضريبية' : 'Tax Invoice'}</span>
+                                  </button>
+
+                                  {/* Share via WhatsApp */}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleShareExtraInvoiceWhatsApp(extra, linkedInvoice)}
+                                    className="p-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg transition cursor-pointer border border-emerald-200"
+                                    title="Send WhatsApp Tax Invoice"
+                                  >
+                                    <MessageSquare className="w-3.5 h-3.5" />
+                                  </button>
+
+                                  {/* Issue invoice if not yet issued */}
+                                  {!extra.invoiceIssued && !linkedInvoice && isAuthorizedRole && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleIssueInvoiceForExistingExtra(extra)}
+                                      className="px-2 py-1 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg text-[11px] font-black transition cursor-pointer shadow-xs"
+                                      title="Issue UAE Tax Invoice"
+                                    >
+                                      {isAr ? 'إصدار فاتورة' : 'Issue Invoice'}
+                                    </button>
+                                  )}
+
+                                  {/* Toggle Paid / Unpaid */}
+                                  {linkedInvoice && isAuthorizedRole && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleInvoiceStatus(linkedInvoice)}
+                                      className={`p-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer border ${
+                                        isPaid
+                                          ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
+                                          : 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-600'
+                                      }`}
+                                      title={isPaid ? 'Mark as Unpaid' : 'Mark as Paid'}
+                                    >
+                                      <CheckCircle className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+
+                                  {/* Delete */}
+                                  {isAuthorizedRole && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setExtraToDelete(extra)}
+                                      className="p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950 rounded-lg transition cursor-pointer"
+                                      title="Delete Extra Service"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   </div>
                 )}
               </div>
@@ -1590,34 +2148,95 @@ export default function ClientProfileModal({
                   </select>
                 </div>
 
-                {/* Frequency */}
+                {/* Agreed Frequency in Times */}
                 <div>
-                  <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">{isAr ? 'معدل التكرار' : 'Cleaning Frequency'}</label>
+                  <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                    {isAr ? 'معدل التكرار (مرات / شهر)' : 'Agreed Frequency (Times / Month)'}
+                  </label>
                   <select
                     value={editFormData.frequency}
-                    onChange={(e) => setEditFormData({ ...editFormData, frequency: e.target.value })}
+                    onChange={(e) => {
+                      const newFreq = e.target.value;
+                      const fTimes = parseInt(String(newFreq), 10) || 1;
+                      const currentMonthly = Number(editFormData.monthlyAmountExclTax) || 0;
+                      if (currentMonthly > 0) {
+                        setEditFormData({
+                          ...editFormData,
+                          frequency: newFreq,
+                          pricePerClean: Math.round((currentMonthly / fTimes) * 100) / 100
+                        });
+                      } else {
+                        const ppc = Number(editFormData.pricePerClean) || 150;
+                        setEditFormData({
+                          ...editFormData,
+                          frequency: newFreq,
+                          monthlyAmountExclTax: Math.round(ppc * fTimes * 100) / 100
+                        });
+                      }
+                    }}
                     className="w-full p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold"
                   >
-                    <option value="1">1 {isAr ? 'تنظيف / شهر' : 'clean/month'}</option>
-                    <option value="2">2 {isAr ? 'تنظيف / شهر' : 'cleans/month'}</option>
-                    <option value="3">3 {isAr ? 'تنظيف / شهر' : 'cleans/month'}</option>
-                    <option value="4">4 {isAr ? 'تنظيف / شهر' : 'cleans/month'}</option>
-                    <option value="5">5 {isAr ? 'تنظيف / شهر' : 'cleans/month'}</option>
-                    <option value="6">6 {isAr ? 'تنظيف / شهر' : 'cleans/month'}</option>
-                    <option value="8">8 {isAr ? 'تنظيف / شهر' : 'cleans/month'}</option>
-                    <option value="10">10 {isAr ? 'تنظيف / شهر' : 'cleans/month'}</option>
+                    <option value="1">1 {isAr ? 'مرة واحدة / شهر' : 'time/month (1 Time)'}</option>
+                    <option value="2">2 {isAr ? 'مرتان / شهر' : 'times/month (2 Times)'}</option>
+                    <option value="3">3 {isAr ? '٣ مرات / شهر' : 'times/month (3 Times)'}</option>
+                    <option value="4">4 {isAr ? '٤ مرات / شهر' : 'times/month (4 Times)'}</option>
+                    <option value="5">5 {isAr ? '٥ مرات / شهر' : 'times/month (5 Times)'}</option>
+                    <option value="6">6 {isAr ? '٦ مرات / شهر' : 'times/month (6 Times)'}</option>
+                    <option value="8">8 {isAr ? '٨ مرات / شهر' : 'times/month (8 Times)'}</option>
+                    <option value="10">10 {isAr ? '١٠ مرات / شهر' : 'times/month (10 Times)'}</option>
+                    <option value="14">14 {isAr ? '١٤ مرة / شهر' : 'times/month (14 Times)'}</option>
+                    <option value="30">30 {isAr ? '٣٠ مرة / شهر (يومياً)' : 'times/month (Daily)'}</option>
                   </select>
+                </div>
+
+                {/* Full Monthly Amount (Tax Excluded) */}
+                <div>
+                  <label className="font-bold text-indigo-700 dark:text-indigo-400 block mb-1">
+                    {isAr ? 'المبلغ الشهري الإجمالي (بدون ضريبة)' : 'Full Monthly Amount (Tax Excluded)'}
+                  </label>
+                  <div className="relative">
+                    <span className="absolute inset-y-0 left-0 flex items-center pl-3 text-indigo-600 font-black text-xs select-none">
+                      AED
+                    </span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={editFormData.monthlyAmountExclTax ?? Math.round((editFormData.pricePerClean || 150) * (parseInt(String(editFormData.frequency), 10) || 1) * 100) / 100}
+                      onChange={(e) => {
+                        const val = Number(e.target.value) || 0;
+                        const fTimes = parseInt(String(editFormData.frequency), 10) || 1;
+                        setEditFormData({
+                          ...editFormData,
+                          monthlyAmountExclTax: val,
+                          pricePerClean: Math.round((val / fTimes) * 100) / 100
+                        });
+                      }}
+                      required
+                      className="w-full pl-11 pr-2.5 py-2.5 bg-indigo-50/50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-xl font-mono font-black text-indigo-950 dark:text-indigo-200 text-sm"
+                    />
+                  </div>
                 </div>
 
                 {/* Price Per Clean */}
                 <div>
-                  <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">{isAr ? 'سعر التنظيف (AED)' : 'Price Per Clean (AED)'}</label>
+                  <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                    {isAr ? 'سعر التنظيف الواحد (بدون ضريبة)' : 'Price Per Clean (Tax Excluded)'}
+                  </label>
                   <input
                     type="number"
                     min="0"
                     step="any"
                     value={editFormData.pricePerClean}
-                    onChange={(e) => setEditFormData({ ...editFormData, pricePerClean: Number(e.target.value) })}
+                    onChange={(e) => {
+                      const val = Number(e.target.value) || 0;
+                      const fTimes = parseInt(String(editFormData.frequency), 10) || 1;
+                      setEditFormData({
+                        ...editFormData,
+                        pricePerClean: val,
+                        monthlyAmountExclTax: Math.round(val * fTimes * 100) / 100
+                      });
+                    }}
                     required
                     className="w-full p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-emerald-600"
                   />
@@ -1719,6 +2338,48 @@ export default function ClientProfileModal({
                   />
                 </div>
               </div>
+
+              {/* Live UAE 5% VAT Calculation Breakdown in Edit Form */}
+              {(() => {
+                const fTimes = parseInt(String(editFormData.frequency), 10) || 1;
+                const mBase = Number(editFormData.monthlyAmountExclTax) || Math.round((Number(editFormData.pricePerClean) || 150) * fTimes * 100) / 100;
+                const vat = Math.round(mBase * 0.05 * 100) / 100;
+                const total = Math.round((mBase + vat) * 100) / 100;
+                const cleanPrice = Math.round((mBase / fTimes) * 100) / 100;
+                return (
+                  <div className="p-4 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-2xl border border-indigo-500/30 shadow-md">
+                    <div className="flex items-center justify-between border-b border-white/10 pb-2.5 mb-3 flex-wrap gap-2">
+                      <span className="text-[10.5px] font-mono font-bold uppercase tracking-wider text-indigo-300">
+                        {isAr ? '⚡ احتساب ضريبة القيمة المضافة الإماراتية 5% (UAE FTA VAT)' : '⚡ Official UAE 5% VAT System Calculation'}
+                      </span>
+                      <span className="text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 px-2 py-0.5 rounded-full font-mono font-bold">
+                        {fTimes} {isAr ? 'مرات / شهر' : fTimes === 1 ? 'time/month' : 'times/month'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                      <div>
+                        <span className="text-[10px] text-slate-400 block">{isAr ? 'المبلغ الشهري الأساسي' : 'Monthly Base (Excl. Tax)'}</span>
+                        <span className="text-sm font-bold font-mono text-white">{mBase.toLocaleString()} AED</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-amber-400 block">{isAr ? 'ضريبة القيمة المضافة (5%)' : 'UAE 5% VAT Amount'}</span>
+                        <span className="text-sm font-bold font-mono text-amber-300">+{vat.toFixed(2)} AED</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-emerald-400 block">{isAr ? 'إجمالي السعر الشهري' : 'Total Price (Incl. VAT)'}</span>
+                        <span className="text-sm font-black font-mono text-emerald-400">{total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-indigo-300 block">{isAr ? 'سعر التنظيف الواحد' : 'Price Per Clean'}</span>
+                        <span className="text-sm font-bold font-mono text-indigo-200">{cleanPrice.toLocaleString()} AED</span>
+                      </div>
+                    </div>
+                    <p className="text-[10px] text-slate-400 mt-2.5 pt-2 border-t border-white/10 font-mono">
+                      Formula: ({cleanPrice} AED × {fTimes} times) + 5% VAT ({vat} AED) = <strong className="text-emerald-300">{total} AED / month</strong>
+                    </p>
+                  </div>
+                );
+              })()}
 
               {/* Notes */}
               <div>
@@ -1970,6 +2631,428 @@ export default function ClientProfileModal({
             showNotice(isAr ? 'تم تسجيل الدفعة المقدمة بنجاح!' : 'Advance payment recorded successfully!', 'success');
           }}
         />
+      )}
+
+      {/* MODAL 1: ADD EXTRA SERVICE & ISSUE EXTRA TAX INVOICE */}
+      {showAddExtraModal && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-xs animate-fade-in font-sans overflow-y-auto">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 sm:p-6 max-w-xl w-full shadow-2xl space-y-4 my-8">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl bg-amber-500/20 text-amber-500 flex items-center justify-center">
+                  <Sparkles className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-slate-900 dark:text-white text-base">
+                    {isAr ? 'إضافة خدمة إضافية خارج العقد' : 'Add Out-of-Contract Extra Service'}
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    {isAr ? 'العميل:' : 'Client:'} <strong className="text-slate-700 dark:text-slate-200">{client.name}</strong>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddExtraModal(false)}
+                className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl text-slate-400 hover:text-slate-600 transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* PRESET CHIPS */}
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">
+                {isAr ? 'اختر خدمة سريعة أو حدد مخصص:' : 'Quick Service Presets:'}
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { name: 'Emergency Grease Trap Suction', nameAr: 'شفط طوارئ لمصيدة الشحوم', price: 350 },
+                  { name: 'Drainage Line High-Pressure Jetting', nameAr: 'تسليك خطوط الصرف بالضغط العالي', price: 450 },
+                  { name: 'Chemical Descaling & Pipe Degreasing', nameAr: 'إزالة التكلسات والشحوم الكيميائية', price: 400 },
+                  { name: 'Manhole & Gully Trap Cleaning', nameAr: 'تنظيف المناهل ومصائد المياه الخارجية', price: 300 },
+                  { name: 'Extra Out-of-Contract Visit', nameAr: 'زيارة وتنظيف إضافي خارج العقد', price: client.pricePerClean || 250 },
+                  { name: 'Custom', nameAr: 'خدمة مخصصة أخرى', price: 300 }
+                ].map((preset) => {
+                  const isSelected = extraServiceName === preset.name;
+                  return (
+                    <button
+                      key={preset.name}
+                      type="button"
+                      onClick={() => {
+                        setExtraServiceName(preset.name);
+                        setExtraServicePriceExclTax(preset.price);
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition border cursor-pointer ${
+                        isSelected
+                          ? 'bg-amber-500 text-slate-950 border-amber-600 shadow-xs'
+                          : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {isAr ? preset.nameAr : preset.name} ({preset.price} AED)
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <form onSubmit={handleCreateExtraService} className="space-y-4">
+              {extraServiceName === 'Custom' && (
+                <div>
+                  <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1 text-xs">
+                    {isAr ? 'اسم الخدمة المخصصة' : 'Custom Service Name'} <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder={isAr ? 'مثال: شفط مصيدة إضافية في الطابق السفلي' : 'e.g. Basement Sub-Trap Emergency Pumping'}
+                    value={extraServiceCustomName}
+                    onChange={(e) => setExtraServiceCustomName(e.target.value)}
+                    className="w-full p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold"
+                  />
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                {/* Date */}
+                <div>
+                  <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                    {isAr ? 'تاريخ الخدمة' : 'Service Date'} <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={extraServiceDate}
+                    onChange={(e) => setExtraServiceDate(e.target.value)}
+                    className="w-full p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-medium"
+                  />
+                </div>
+
+                {/* Time */}
+                <div>
+                  <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                    {isAr ? 'وقت الخدمة' : 'Service Time'}
+                  </label>
+                  <input
+                    type="time"
+                    value={extraServiceTime}
+                    onChange={(e) => setExtraServiceTime(e.target.value)}
+                    className="w-full p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-medium"
+                  />
+                </div>
+
+                {/* Price Excl Tax */}
+                <div>
+                  <label className="font-bold text-indigo-700 dark:text-indigo-400 block mb-1">
+                    {isAr ? 'السعر (بدون ضريبة)' : 'Price (Excl. Tax)'} <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <span className="absolute inset-y-0 left-0 flex items-center pl-3 text-indigo-600 font-bold text-xs select-none">
+                      AED
+                    </span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      required
+                      value={extraServicePriceExclTax}
+                      onChange={(e) => setExtraServicePriceExclTax(Number(e.target.value) || 0)}
+                      className="w-full pl-11 pr-2.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-indigo-200 dark:border-indigo-800 rounded-xl font-mono font-black text-indigo-600 dark:text-indigo-400"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* UAE 5% VAT Calculation Live Card */}
+              {(() => {
+                const net = Number(extraServicePriceExclTax) || 0;
+                const vat = Math.round(net * 0.05 * 100) / 100;
+                const total = Math.round((net + vat) * 100) / 100;
+                return (
+                  <div className="p-3.5 bg-slate-900 text-white rounded-2xl border border-amber-500/40 shadow-sm">
+                    <div className="text-[10px] font-mono text-amber-300 font-bold uppercase tracking-wider mb-2 flex items-center justify-between">
+                      <span>{isAr ? 'احتساب الفاتورة الضريبية الرسمية (UAE FTA VAT)' : 'Official UAE VAT Tax Invoice Calculation'}</span>
+                      <span className="text-emerald-400 font-black">{WINGI_COMPANY_INFO.trn}</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 text-xs text-center">
+                      <div className="bg-white/5 p-2 rounded-xl">
+                        <span className="text-[10px] text-slate-400 block">{isAr ? 'الصافي' : 'Base Net'}</span>
+                        <span className="font-bold font-mono text-white">{net} AED</span>
+                      </div>
+                      <div className="bg-amber-500/10 p-2 rounded-xl border border-amber-500/20">
+                        <span className="text-[10px] text-amber-300 block">{isAr ? 'الضريبة (5%)' : '5% VAT'}</span>
+                        <span className="font-bold font-mono text-amber-300">+{vat.toFixed(2)} AED</span>
+                      </div>
+                      <div className="bg-emerald-500/15 p-2 rounded-xl border border-emerald-500/25">
+                        <span className="text-[10px] text-emerald-300 block">{isAr ? 'الإجمالي المطلوب' : 'Total Payable'}</span>
+                        <span className="font-black font-mono text-emerald-400 text-sm">{total.toFixed(2)} AED</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Notes */}
+              <div>
+                <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1 text-xs">
+                  {isAr ? 'تفاصيل وملاحظات الخدمة الإضافية' : 'Service Description / Technician Notes'}
+                </label>
+                <textarea
+                  rows={2}
+                  value={extraServiceNotes}
+                  onChange={(e) => setExtraServiceNotes(e.target.value)}
+                  placeholder={isAr ? 'مثال: تم طلب شفط طارئ بعد امتلاء المصيدة المفاجئ، وتم إرسال الصهريج في تمام العاشرة صباحاً...' : 'Reason for out-of-contract service, technician remarks...'}
+                  className="w-full p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs"
+                />
+              </div>
+
+              {/* Issue Invoice Checkbox */}
+              <label className="flex items-center gap-2.5 p-3 bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-xl cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={issueInvoiceImmediately}
+                  onChange={(e) => setIssueInvoiceImmediately(e.target.checked)}
+                  className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 accent-indigo-600 cursor-pointer"
+                />
+                <span className="text-xs font-bold text-indigo-950 dark:text-indigo-200">
+                  {isAr ? 'إصدار فاتورة ضريبية رسمية فوراً وإدراجها في سجل الفواتير والمحاسبة' : 'Issue official UAE Tax Invoice immediately and register in billing history'}
+                </span>
+              </label>
+
+              {/* Action buttons */}
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowAddExtraModal(false)}
+                  className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  {isAr ? 'إلغاء' : 'Cancel'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={isProcessing}
+                  className="px-5 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer shadow-md disabled:opacity-50 flex items-center gap-1.5"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>{isProcessing ? (isAr ? 'جارٍ الحفظ...' : 'Saving...') : (isAr ? 'حفظ الخدمة وإصدار الفاتورة' : 'Save & Issue Invoice')}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 2: PRINTABLE & SHAREABLE OFFICIAL UAE VAT TAX INVOICE */}
+      {selectedExtraInvoiceToPrint && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-xs animate-fade-in font-sans overflow-y-auto">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl max-w-2xl w-full shadow-2xl overflow-hidden my-6">
+            
+            {/* Top Toolbar */}
+            <div className="p-4 bg-slate-900 text-white flex items-center justify-between border-b border-white/10">
+              <div className="flex items-center gap-2">
+                <Receipt className="w-5 h-5 text-amber-400" />
+                <span className="font-extrabold text-sm">{isAr ? 'معاينة الفاتورة الضريبية الرسمية' : 'Official UAE VAT Tax Invoice'}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleShareExtraInvoiceWhatsApp(selectedExtraInvoiceToPrint.extra, selectedExtraInvoiceToPrint.invoice)}
+                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer"
+                  title="WhatsApp"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>WhatsApp</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer"
+                  title="Print"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'طباعة / PDF' : 'Print / PDF'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedExtraInvoiceToPrint(null)}
+                  className="p-1.5 hover:bg-white/20 rounded-xl transition cursor-pointer text-slate-300 hover:text-white"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Printable Document Body */}
+            <div id="extra-tax-invoice-printable" className="p-6 sm:p-8 space-y-6 text-slate-900 dark:text-slate-100 bg-white dark:bg-slate-900 text-xs">
+              
+              {/* Header */}
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
+                <div>
+                  <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-white uppercase tracking-tight">
+                    {WINGI_COMPANY_INFO.nameEn}
+                  </h1>
+                  <h2 className="text-xs font-bold text-emerald-600 dark:text-emerald-400 mt-0.5" dir="rtl">
+                    {WINGI_COMPANY_INFO.nameAr}
+                  </h2>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    {WINGI_COMPANY_INFO.addressEn} • {WINGI_COMPANY_INFO.phone}
+                  </p>
+                  <p className="text-[11px] font-mono font-black text-indigo-700 dark:text-indigo-400 mt-1">
+                    TRN: {WINGI_COMPANY_INFO.trn}
+                  </p>
+                </div>
+
+                <div className="text-right sm:text-right space-y-1">
+                  <span className="inline-block px-3 py-1 bg-amber-500 text-slate-950 font-black rounded-lg text-xs uppercase tracking-wider">
+                    TAX INVOICE / فاتورة ضريبية
+                  </span>
+                  <div className="font-mono text-slate-500 text-[11px] pt-1">
+                    Invoice Ref: <strong className="text-slate-900 dark:text-white">{formatInvoiceRef(selectedExtraInvoiceToPrint.invoice || { createdAt: selectedExtraInvoiceToPrint.extra.date, id: selectedExtraInvoiceToPrint.extra.id })}</strong>
+                  </div>
+                  <div className="font-mono text-slate-500 text-[11px]">
+                    Supply Date: <strong className="text-slate-900 dark:text-white">{selectedExtraInvoiceToPrint.extra.date} {selectedExtraInvoiceToPrint.extra.time || ''}</strong>
+                  </div>
+                </div>
+              </div>
+
+              {/* Bill To */}
+              <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-800">
+                <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block font-mono mb-1">
+                  {isAr ? 'بيانات العميل (المستلم):' : 'Billed To (Customer Details):'}
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <span className="text-slate-400 block text-[10px]">{isAr ? 'الاسم التجاري' : 'Client Name'}</span>
+                    <strong className="text-slate-900 dark:text-white text-sm">{client.name}</strong>
+                    {client.nameAr && <span className="block text-emerald-600 font-bold">{client.nameAr}</span>}
+                    {client.branchName && <span className="block text-slate-500 text-[11px]">Branch: {client.branchName}</span>}
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-[10px]">{isAr ? 'العنوان ورقم الهاتف' : 'Location & Phone'}</span>
+                    <span className="text-slate-700 dark:text-slate-300 block">{client.location}</span>
+                    <span className="text-indigo-600 font-mono font-bold block">{client.phone}</span>
+                    <span className="text-slate-500 text-[10px] block font-mono">
+                      Client TRN: {client.vatNumber || (isAr ? 'غير مسجل ضريبياً (مستهلك)' : 'Non-VAT Consumer')}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Items Table */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-800 text-[10px] font-black uppercase text-slate-500 font-mono">
+                      <th className="py-3 px-3.5">#</th>
+                      <th className="py-3 px-3.5">{isAr ? 'بيان الخدمة' : 'Service Description'}</th>
+                      <th className="py-3 px-3.5 text-right">{isAr ? 'المبلغ بدون ضريبة' : 'Price (Excl. VAT)'}</th>
+                      <th className="py-3 px-3.5 text-right">{isAr ? 'الضريبة 5%' : '5% VAT'}</th>
+                      <th className="py-3 px-3.5 text-right">{isAr ? 'الإجمالي (AED)' : 'Gross (AED)'}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    <tr>
+                      <td className="py-3 px-3.5 font-mono text-slate-400">1</td>
+                      <td className="py-3 px-3.5">
+                        <strong className="text-slate-900 dark:text-white block">{selectedExtraInvoiceToPrint.extra.serviceName}</strong>
+                        {selectedExtraInvoiceToPrint.extra.notes && (
+                          <span className="text-slate-500 text-[11px] block mt-0.5 italic">
+                            {selectedExtraInvoiceToPrint.extra.notes}
+                          </span>
+                        )}
+                        <span className="text-[10px] text-amber-600 dark:text-amber-400 font-bold block mt-0.5">
+                          {isAr ? 'خدمة إضافية خارج العقد الدوري المعتمد' : 'Out-of-contract extra service request'}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3.5 text-right font-mono font-bold text-slate-800 dark:text-slate-200">
+                        {selectedExtraInvoiceToPrint.extra.priceExclTax.toFixed(2)} AED
+                      </td>
+                      <td className="py-3 px-3.5 text-right font-mono font-bold text-amber-600">
+                        +{selectedExtraInvoiceToPrint.extra.vatAmount.toFixed(2)} AED
+                      </td>
+                      <td className="py-3 px-3.5 text-right font-mono font-black text-emerald-600 text-sm">
+                        {selectedExtraInvoiceToPrint.extra.totalPrice.toFixed(2)} AED
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Totals Summary */}
+              <div className="flex justify-end">
+                <div className="w-full sm:w-72 bg-slate-50 dark:bg-slate-800/60 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
+                  <div className="flex justify-between text-slate-600 dark:text-slate-400">
+                    <span>{isAr ? 'المجموع الخاضع للضريبة:' : 'Subtotal (Excl. VAT):'}</span>
+                    <span className="font-mono font-bold text-slate-900 dark:text-white">{selectedExtraInvoiceToPrint.extra.priceExclTax.toFixed(2)} AED</span>
+                  </div>
+                  <div className="flex justify-between text-amber-600 font-bold">
+                    <span>{isAr ? 'ضريبة القيمة المضافة 5%:' : 'UAE 5% VAT:'}</span>
+                    <span className="font-mono">+{selectedExtraInvoiceToPrint.extra.vatAmount.toFixed(2)} AED</span>
+                  </div>
+                  <div className="flex justify-between text-emerald-600 font-black text-sm pt-2 border-t border-slate-200 dark:border-slate-700">
+                    <span>{isAr ? 'صافي المبلغ المستحق:' : 'Total Payable (Gross):'}</span>
+                    <span className="font-mono">{selectedExtraInvoiceToPrint.extra.totalPrice.toFixed(2)} AED</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* FTA Compliance Declaration */}
+              <div className="p-3 bg-slate-100 dark:bg-slate-800 rounded-xl text-[10px] text-slate-500 space-y-1 border border-slate-200 dark:border-slate-700">
+                <p>
+                  <strong>UAE VAT Compliance:</strong> This Tax Invoice is issued pursuant to UAE Federal Decree-Law No. (8) of 2017 on Value Added Tax and cabinet decisions.
+                </p>
+                <p>
+                  <strong>{WINGI_COMPANY_INFO.nameEn}</strong> • TRN: {WINGI_COMPANY_INFO.trn}
+                </p>
+              </div>
+
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 3: CONFIRM DELETE EXTRA SERVICE */}
+      {extraToDelete && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-fade-in font-sans">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-extrabold text-slate-900 dark:text-white text-base">
+                  {isAr ? 'حذف الخدمة الإضافية؟' : 'Delete Extra Service?'}
+                </h3>
+                <p className="text-xs text-slate-400">
+                  {isAr ? 'تأكيد حذف الخدمة الإضافية وفاتورتها المرتبطة:' : 'Confirm deleting extra service:'} <strong className="text-slate-800 dark:text-slate-200">{extraToDelete.serviceName}</strong> ({extraToDelete.totalPrice} AED)
+                </p>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-500 bg-slate-50 dark:bg-slate-800/60 p-3 rounded-xl border border-slate-200/60 dark:border-slate-700">
+              {isAr ? 'سيتم حذف سجل الخدمة الإضافية وإلغاء الفاتورة الضريبية المرتبطة بها تلقائياً.' : 'This will remove the extra service record and its linked tax invoice.'}
+            </p>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setExtraToDelete(null)}
+                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                {isAr ? 'إلغاء' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={isProcessing}
+                onClick={() => handleDeleteExtraService(extraToDelete)}
+                className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-black transition cursor-pointer shadow-md disabled:opacity-50 flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{isProcessing ? (isAr ? 'جارٍ الحذف...' : 'Deleting...') : (isAr ? 'تأكيد الحذف' : 'Yes, Delete')}</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
     </div>

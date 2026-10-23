@@ -45,16 +45,16 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
   const isAr = language === 'ar';
 
   const FREQUENCY_OPTIONS: { value: CleaningFrequency; label: string }[] = [
-    { value: '1', label: isAr ? '١ تنظيف / شهر' : '1 Clean / Month' },
-    { value: '2', label: isAr ? '٢ تنظيف / شهر' : '2 Cleans / Month' },
-    { value: '3', label: isAr ? '٣ تنظيف / شهر' : '3 Cleans / Month' },
-    { value: '4', label: isAr ? '٤ تنظيف / شهر' : '4 Cleans / Month' },
-    { value: '5', label: isAr ? '٥ تنظيف / شهر' : '5 Cleans / Month' },
-    { value: '6', label: isAr ? '٦ تنظيف / شهر' : '6 Cleans / Month' },
-    { value: '7', label: isAr ? '٧ تنظيف / شهر' : '7 Cleans / Month' },
-    { value: '8', label: isAr ? '٨ تنظيف / شهر' : '8 Cleans / Month' },
-    { value: '9', label: isAr ? '٩ تنظيف / شهر' : '9 Cleans / Month' },
-    { value: '10', label: isAr ? '١٠ تنظيف / شهر' : '10 Cleans / Month' },
+    { value: '1', label: isAr ? '١ مرة / شهر (1 Time / Month)' : '1 Time / Month' },
+    { value: '2', label: isAr ? '٢ مرة / شهر (2 Times / Month)' : '2 Times / Month' },
+    { value: '3', label: isAr ? '٣ مرات / شهر (3 Times / Month)' : '3 Times / Month' },
+    { value: '4', label: isAr ? '٤ مرات / شهر (4 Times / Month)' : '4 Times / Month' },
+    { value: '5', label: isAr ? '٥ مرات / شهر (5 Times / Month)' : '5 Times / Month' },
+    { value: '6', label: isAr ? '٦ مرات / شهر (6 Times / Month)' : '6 Times / Month' },
+    { value: '7', label: isAr ? '٧ مرات / شهر (7 Times / Month)' : '7 Times / Month' },
+    { value: '8', label: isAr ? '٨ مرات / شهر (8 Times / Month)' : '8 Times / Month' },
+    { value: '9', label: isAr ? '٩ مرات / شهر (9 Times / Month)' : '9 Times / Month' },
+    { value: '10', label: isAr ? '١٠ مرات / شهر (10 Times / Month)' : '10 Times / Month' },
   ];
 
   const SERVICE_OPTIONS: { value: ServiceType; label: string; defaultPrice: number }[] = [
@@ -86,6 +86,7 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [pricePerClean, setPricePerClean] = useState<number>(150);
+  const [monthlyAmountExclTax, setMonthlyAmountExclTax] = useState<number>(150);
   const [status, setStatus] = useState<ContractStatus>('active');
   const [mostRecentVisit, setMostRecentVisit] = useState('');
   const [notes, setNotes] = useState('');
@@ -164,7 +165,10 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
       setDuration(initialClient.duration || '3 Months');
       setStartDate(initialClient.startDate || '');
       setEndDate(initialClient.endDate || '');
-      setPricePerClean(initialClient.pricePerClean ?? 150);
+      const initialFreq = parseInt(String(initialClient.frequency || '1'), 10) || 1;
+      const initialPrice = initialClient.pricePerClean ?? 150;
+      setPricePerClean(initialPrice);
+      setMonthlyAmountExclTax(initialClient.monthlyAmountExclTax || Math.round(initialPrice * initialFreq * 100) / 100);
       setStatus(initialClient.status || 'active');
       setMostRecentVisit(initialClient.mostRecentVisit || '');
       setNotes(initialClient.notes || '');
@@ -230,6 +234,7 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
       setEndDate(d.toISOString().split('T')[0]);
       
       setPricePerClean(150);
+      setMonthlyAmountExclTax(150);
       setStatus('active');
       setNotes('');
       setPaymentTiming('prepaid');
@@ -581,6 +586,7 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
       startDate: finalStartDate,
       endDate: finalEndDate,
       pricePerClean: Number(pricePerClean) || 0,
+      monthlyAmountExclTax: Number(monthlyAmountExclTax) || ((Number(pricePerClean) || 0) * (parseInt(String(frequency), 10) || 1)),
       status: finalStatus,
       mostRecentVisit,
       notes: notes.trim(),
@@ -897,15 +903,25 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
             </select>
           </div>
 
+          {/* Frequency in Times */}
           <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
-              {isAr ? 'تكرار التنظيف' : 'Cleaning Frequency'} <span className="text-rose-500">*</span>
+            <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
+              {isAr ? 'معدل التكرار (عدد المرات / شهر)' : 'Agreed Frequency (Times / Month)'} <span className="text-rose-500">*</span>
             </label>
             <select
               id="client-frequency-select"
-              className="w-full px-3 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/15 focus:border-indigo-600 transition text-sm text-slate-800"
+              className="w-full px-3 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/15 focus:border-indigo-600 transition text-sm text-slate-800 font-bold"
               value={frequency}
-              onChange={(e) => setFrequency(e.target.value as CleaningFrequency)}
+              onChange={(e) => {
+                const newFreq = e.target.value as CleaningFrequency;
+                setFrequency(newFreq);
+                const fTimes = parseInt(String(newFreq), 10) || 1;
+                if (monthlyAmountExclTax > 0) {
+                  setPricePerClean(Math.round((monthlyAmountExclTax / fTimes) * 100) / 100);
+                } else if (pricePerClean > 0) {
+                  setMonthlyAmountExclTax(Math.round(pricePerClean * fTimes * 100) / 100);
+                }
+              }}
             >
               {FREQUENCY_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -915,33 +931,77 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
             </select>
           </div>
 
+          {/* Full Monthly Amount (Tax Excluded) */}
           <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
-              {isAr ? 'سعر الخدمة الواحدة (درهم - شامل الضريبة)' : 'Price Per Clean (AED - Tax Included)'} <span className="text-rose-500">*</span>
+            <label className="block text-xs font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-400 mb-2">
+              {isAr ? 'المبلغ الشهري الإجمالي (غير شامل الضريبة)' : 'Full Monthly Amount (Tax Excluded)'} <span className="text-rose-500">*</span>
             </label>
             <div className="relative">
-              <span className="absolute inset-y-0 left-0 flex items-center pl-3.5 text-slate-500 font-bold text-xs select-none">
-                د.إ
+              <span className="absolute inset-y-0 left-0 flex items-center pl-3.5 text-indigo-600 font-black text-xs select-none">
+                AED
               </span>
               <input
-                id="client-price-input"
+                id="client-monthly-amount-input"
                 type="number"
                 min="0"
+                step="any"
                 required
-                className="w-full pl-12 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/15 focus:border-indigo-600 transition text-sm font-mono font-bold text-slate-800"
-                value={pricePerClean}
-                onChange={(e) => setPricePerClean(Number(e.target.value) || 0)}
+                className="w-full pl-12 pr-4 py-3 bg-indigo-50/40 border border-indigo-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/20 focus:border-indigo-600 transition text-sm font-mono font-black text-indigo-950"
+                value={monthlyAmountExclTax}
+                onChange={(e) => {
+                  const val = Number(e.target.value) || 0;
+                  setMonthlyAmountExclTax(val);
+                  const fTimes = parseInt(String(frequency), 10) || 1;
+                  setPricePerClean(Math.round((val / fTimes) * 100) / 100);
+                }}
               />
             </div>
-            {pricePerClean > 0 && (
-              <p className="text-[10.5px] text-indigo-600 dark:text-indigo-400 font-mono mt-1 font-semibold">
-                {isAr 
-                  ? `الأصل: ${(Math.round((pricePerClean / 1.05) * 100) / 100).toFixed(2)} د.إ + الضريبة (5%): ${(Math.round((pricePerClean - (pricePerClean / 1.05)) * 100) / 100).toFixed(2)} د.إ = الإجمالي: ${pricePerClean} د.إ`
-                  : `Original: ${(Math.round((pricePerClean / 1.05) * 100) / 100).toFixed(2)} AED + 5% Tax: ${(Math.round((pricePerClean - (pricePerClean / 1.05)) * 100) / 100).toFixed(2)} AED = Total: ${pricePerClean} AED`}
-              </p>
-            )}
+            <p className="text-[10px] text-slate-400 mt-1">
+              {isAr ? 'أدخل إجمالي قيمة العقد الشهري وسيقوم النظام باحتساب الضريبة وسعر الخدمة تلقائياً' : 'Input agreed monthly base contract value to auto-calculate UAE 5% VAT'}
+            </p>
           </div>
         </div>
+
+        {/* Live Tax & Price Breakdown Box */}
+        {monthlyAmountExclTax > 0 && (() => {
+          const fTimes = parseInt(String(frequency), 10) || 1;
+          const vat = Math.round(monthlyAmountExclTax * 0.05 * 100) / 100;
+          const totalMonthly = Math.round((monthlyAmountExclTax + vat) * 100) / 100;
+          const cleanPrice = Math.round((monthlyAmountExclTax / fTimes) * 100) / 100;
+          return (
+            <div className="p-4 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-2xl border border-indigo-500/30 shadow-md">
+              <div className="flex items-center justify-between border-b border-white/10 pb-2.5 mb-3 flex-wrap gap-2">
+                <span className="text-[10.5px] font-mono font-bold uppercase tracking-wider text-indigo-300">
+                  {isAr ? '⚡ احتساب ضريبة القيمة المضافة الإماراتية 5% (UAE FTA VAT)' : '⚡ Official UAE 5% VAT System Calculation'}
+                </span>
+                <span className="text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 px-2 py-0.5 rounded-full font-mono font-bold">
+                  {fTimes} {isAr ? 'مرات / شهر' : fTimes === 1 ? 'time/month' : 'times/month'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div>
+                  <span className="text-[10px] text-slate-400 block">{isAr ? 'المبلغ الشهري الأساسي' : 'Monthly Base (Excl. Tax)'}</span>
+                  <span className="text-sm font-bold font-mono text-white">{monthlyAmountExclTax.toLocaleString()} AED</span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-amber-400 block">{isAr ? 'ضريبة القيمة المضافة (5%)' : 'UAE 5% VAT Amount'}</span>
+                  <span className="text-sm font-bold font-mono text-amber-300">+{vat.toFixed(2)} AED</span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-emerald-400 block">{isAr ? 'إجمالي السعر الشهري' : 'Total Price (Incl. VAT)'}</span>
+                  <span className="text-sm font-black font-mono text-emerald-400">{totalMonthly.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED</span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-indigo-300 block">{isAr ? 'سعر التنظيف الواحد' : 'Price Per Clean'}</span>
+                  <span className="text-sm font-bold font-mono text-indigo-200">{cleanPrice.toLocaleString()} AED</span>
+                </div>
+              </div>
+              <p className="text-[10px] text-slate-400 mt-2.5 pt-2 border-t border-white/10 font-mono">
+                Formula: ({cleanPrice} AED × {fTimes} times) + 5% VAT ({vat} AED) = <strong className="text-emerald-300">{totalMonthly} AED / month</strong>
+              </p>
+            </div>
+          );
+        })()}
 
         {/* Row 4: Contract configuration */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">

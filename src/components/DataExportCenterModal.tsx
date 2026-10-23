@@ -1079,9 +1079,10 @@ export default function DataExportCenterModal({
                       <th className="py-2.5 px-3">Service Type</th>
                       <th className="py-2.5 px-3">Frequency</th>
                       <th className="py-2.5 px-3">Contract Status</th>
-                      <th className="py-2.5 px-3 text-right">Price (AED)</th>
+                      <th className="py-2.5 px-3 text-right">Price/Clean</th>
+                      <th className="py-2.5 px-3 text-right">Monthly Base</th>
                       <th className="py-2.5 px-3 text-right">5% VAT</th>
-                      <th className="py-2.5 px-3 text-right">Total (AED)</th>
+                      <th className="py-2.5 px-3 text-right">Total Monthly</th>
                       <th className="py-2.5 px-3">Start Date</th>
                       <th className="py-2.5 px-3">End Date</th>
                     </tr>
@@ -1089,8 +1090,10 @@ export default function DataExportCenterModal({
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {(isExportingPdf || showAllRows ? filteredClients : filteredClients.slice(0, 25)).map((c) => {
                       const price = Number(c.pricePerClean) || 0;
-                      const vat = Math.round(price * 0.05 * 100) / 100;
-                      const total = Math.round((price + vat) * 100) / 100;
+                      const freqTimes = parseInt(String(c.frequency), 10) || 1;
+                      const monthlyBase = Math.round(price * freqTimes * 100) / 100;
+                      const vat = Math.round(monthlyBase * 0.05 * 100) / 100;
+                      const total = Math.round((monthlyBase + vat) * 100) / 100;
                       return (
                         <tr key={c.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
                           <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-white">
@@ -1100,7 +1103,7 @@ export default function DataExportCenterModal({
                           </td>
                           <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">{c.location}</td>
                           <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300 font-semibold">{c.serviceType || 'GTC'}</td>
-                          <td className="py-2.5 px-3 font-mono">{c.frequency} days</td>
+                          <td className="py-2.5 px-3 font-mono font-bold text-indigo-600">{freqTimes} times/month</td>
                           <td className="py-2.5 px-3">
                             <span className={`px-2 py-0.5 rounded text-[9px] font-black uppercase ${
                               c.status === 'active' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
@@ -1108,9 +1111,10 @@ export default function DataExportCenterModal({
                               {c.status}
                             </span>
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono font-bold">{price}</td>
-                          <td className="py-2.5 px-3 text-right font-mono text-slate-500">{vat}</td>
-                          <td className="py-2.5 px-3 text-right font-mono font-black text-indigo-600">{total}</td>
+                          <td className="py-2.5 px-3 text-right font-mono font-semibold">{price.toLocaleString()}</td>
+                          <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-800 dark:text-slate-200">{monthlyBase.toLocaleString()}</td>
+                          <td className="py-2.5 px-3 text-right font-mono text-slate-500">{vat.toFixed(2)}</td>
+                          <td className="py-2.5 px-3 text-right font-mono font-black text-indigo-600">{total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                           <td className="py-2.5 px-3 font-mono text-slate-500">{c.startDate || '—'}</td>
                           <td className="py-2.5 px-3 font-mono text-slate-500">{c.endDate || '—'}</td>
                         </tr>
@@ -1445,7 +1449,7 @@ export default function DataExportCenterModal({
           </div>
 
           <div className="font-mono text-[11px] text-slate-400">
-            WINGI L.L.C • TRN: {WINGI_COMPANY_INFO.trn}
+            {WINGI_COMPANY_INFO.nameEn} • TRN: {WINGI_COMPANY_INFO.trn}
           </div>
         </div>
       </div>

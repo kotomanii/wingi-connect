@@ -2,8 +2,8 @@ import * as XLSX from 'xlsx';
 import { Client, ServiceLog, BillingRecord, Lead, InventoryItem, ConsumableExpense } from '../types';
 
 export const WINGI_COMPANY_INFO = {
-  nameEn: 'WINGI L.L.C - GREASE TRAP CLEANING & MAINTENANCE',
-  nameAr: 'شركة وينجي ذ.م.م - صيانة وسحب مصائد الدهون والخطوط',
+  nameEn: 'WINGI FOR GREASE TRAPS CLEANING & WATES REMOVAL L.L.C - S.P.C',
+  nameAr: 'شركة وينجي لتنظيف مصائد الدهون والتخلص من المخلفات ذ.م.م - ش.ش.و',
   trn: '100456789000003', // UAE Federal Tax Authority 15-digit TRN
   addressEn: 'Al Ain Industrial & Commercial Zone, Abu Dhabi Emirate, UAE',
   addressAr: 'المنطقة الصناعية والتجارية، العين، إمارة أبوظبي، الإمارات العربية المتحدة',
@@ -41,7 +41,9 @@ export function generateClientsExcel(clients: Client[], filterDescription = 'All
     'Contract Status',
     'Contract Start Date',
     'Contract End Date',
-    'Price Per Service (AED)',
+    'Price Per Service Excl. VAT (AED)',
+    'Monthly Subtotal Excl. VAT (AED)',
+    'Tax Treatment',
     'VAT Applicable',
     'Client TRN (VAT Number)',
     '5% VAT Amount (AED)',
@@ -53,10 +55,29 @@ export function generateClientsExcel(clients: Client[], filterDescription = 'All
   ];
 
   const rows = clients.map((c) => {
-    const price = Number(c.pricePerClean) || 0;
+    const freqTimes = parseInt(String(c.frequency), 10) || 1;
+    const taxType = c.monthlyAmountTaxType || 'tax_excluded';
     const paysVat = c.paysVat !== false;
-    const vat = paysVat ? Math.round(price * 0.05 * 100) / 100 : 0;
-    const total = Math.round((price + vat) * 100) / 100;
+
+    let monthlyBase = 0;
+    let vat = 0;
+    let totalMonthly = 0;
+    let price = Number(c.pricePerClean) || 0;
+
+    if (taxType === 'tax_included') {
+      const typedTotal = Number(c.monthlyAmountTyped) || Number(c.monthlyAmountInclTax) || Math.round(price * freqTimes * 1.05 * 100) / 100;
+      totalMonthly = Math.round(typedTotal * 100) / 100;
+      monthlyBase = Math.round((totalMonthly / 1.05) * 100) / 100;
+      vat = paysVat ? Math.round((totalMonthly - monthlyBase) * 100) / 100 : 0;
+      price = Math.round((monthlyBase / freqTimes) * 100) / 100;
+    } else {
+      // tax_excluded
+      const typedBase = Number(c.monthlyAmountTyped) || Number(c.monthlyAmountExclTax) || Math.round(price * freqTimes * 100) / 100;
+      monthlyBase = Math.round(typedBase * 100) / 100;
+      vat = paysVat ? Math.round(monthlyBase * 0.05 * 100) / 100 : 0;
+      totalMonthly = Math.round((monthlyBase + vat) * 100) / 100;
+      price = Math.round((monthlyBase / freqTimes) * 100) / 100;
+    }
 
     return [
       c.id || '',
@@ -69,15 +90,17 @@ export function generateClientsExcel(clients: Client[], filterDescription = 'All
       c.branchName || '',
       c.serviceType || 'GTC',
       c.trapCapacity ? `${c.trapCapacity} Gal` : 'Standard',
-      c.frequency || '1',
+      `${freqTimes}/month`,
       c.status || 'active',
       c.startDate || '',
       c.endDate || '',
       price,
+      monthlyBase,
+      taxType === 'tax_included' ? 'TAX INCLUDED (شامل الضريبة 5%)' : 'TAX EXCLUDED (غير شامل الضريبة)',
       paysVat ? 'YES (5%)' : 'EXEMPT',
       c.vatNumber || (paysVat ? 'Standard Registered' : 'Non-VAT'),
       vat,
-      total,
+      totalMonthly,
       c.paymentTiming || 'postpaid',
       c.paymentType || 'monthly',
       c.passcode || '',
@@ -86,15 +109,17 @@ export function generateClientsExcel(clients: Client[], filterDescription = 'All
   });
 
   // Summary Row
-  const totalBase = clients.reduce((acc, c) => acc + (Number(c.pricePerClean) || 0), 0);
-  const totalVat = Math.round(totalBase * 0.05 * 100) / 100;
-  const totalGross = Math.round((totalBase + totalVat) * 100) / 100;
+  const totalBase = Math.round(rows.reduce((acc, r) => acc + (Number(r[15]) || 0), 0) * 100) / 100;
+  const totalVat = Math.round(rows.reduce((acc, r) => acc + (Number(r[19]) || 0), 0) * 100) / 100;
+  const totalGross = Math.round(rows.reduce((acc, r) => acc + (Number(r[20]) || 0), 0) * 100) / 100;
 
   const summaryRow = [
     'TOTALS',
     `${clients.length} Clients`,
     '', '', '', '', '', '', '', '', '', '', '', '',
+    '',
     totalBase,
+    '',
     '',
     '',
     totalVat,
@@ -103,7 +128,7 @@ export function generateClientsExcel(clients: Client[], filterDescription = 'All
   ];
 
   const metadata = [
-    ['WINGI L.L.C - OFFICIAL COMMERCIAL CLIENTS REGISTRY'],
+    ['WINGI FOR GREASE TRAPS CLEANING & WATES REMOVAL L.L.C - S.P.C - OFFICIAL COMMERCIAL CLIENTS REGISTRY'],
     [`Filter Scope: ${filterDescription}`],
     [`Generated Date: ${new Date().toISOString().split('T')[0]}`],
     [`Supplier TRN: ${WINGI_COMPANY_INFO.trn}`],
@@ -182,7 +207,7 @@ export function generateScheduleExcel(items: ScheduleExportItem[], monthLabel = 
   ]);
 
   const metadata = [
-    ['WINGI L.L.C - OPERATIONS ROUTE & VISIT SCHEDULE'],
+    ['WINGI FOR GREASE TRAPS CLEANING & WATES REMOVAL L.L.C - S.P.C - OPERATIONS ROUTE & VISIT SCHEDULE'],
     [`Schedule Period: ${monthLabel}`],
     [`Total Scheduled Runs: ${items.length}`],
     [`Export Timestamp: ${new Date().toISOString()}`],
@@ -259,7 +284,7 @@ export function generateComplianceArchiveExcel(logs: ServiceLog[], clients: Clie
   });
 
   const metadata = [
-    ['WINGI L.L.C - MUNICIPAL GREASE TRAP COMPLIANCE ARCHIVE & AUDIT TRAIL'],
+    ['WINGI FOR GREASE TRAPS CLEANING & WATES REMOVAL L.L.C - S.P.C - MUNICIPAL GREASE TRAP COMPLIANCE ARCHIVE & AUDIT TRAIL'],
     [`Scope: ${filterDescription}`],
     [`Total Completed Manifests: ${logs.filter(l => l.status === 'done').length}`],
     [`Generated: ${new Date().toISOString().split('T')[0]}`],
@@ -326,7 +351,7 @@ export function generateLeadsExcel(leads: Lead[], filterDescription = 'All Leads
   ];
 
   const metadata = [
-    ['WINGI L.L.C - COMMERCIAL SALES PIPELINE & LEAD DIRECTORY'],
+    ['WINGI FOR GREASE TRAPS CLEANING & WATES REMOVAL L.L.C - S.P.C - COMMERCIAL SALES PIPELINE & LEAD DIRECTORY'],
     [`Filter Scope: ${filterDescription}`],
     [`Total Pipeline Value: ${totalValue.toLocaleString()} AED`],
     [`Export Date: ${new Date().toISOString().split('T')[0]}`],
@@ -425,7 +450,7 @@ export function generateInventoryVatExcel(items: InventoryItem[], filterDescript
   ];
 
   const metadata = [
-    ['WINGI L.L.C - UAE FTA COMPLIANT INVENTORY & JOB STOCK AUDIT REPORT'],
+    ['WINGI FOR GREASE TRAPS CLEANING & WATES REMOVAL L.L.C - S.P.C - UAE FTA COMPLIANT INVENTORY & JOB STOCK AUDIT REPORT'],
     [`Taxpayer: ${WINGI_COMPANY_INFO.nameEn} • TRN: ${WINGI_COMPANY_INFO.trn}`],
     [`Reporting Standard: UAE Federal Decree-Law No. (8) of 2017 on Value Added Tax`],
     [`Report Scope: ${filterDescription}`],
@@ -525,7 +550,7 @@ export function generateExpensesVatExcel(expenses: ConsumableExpense[], filterDe
   ];
 
   const metadata = [
-    ['WINGI L.L.C - UAE FTA VALUE ADDED TAX (VAT) PURCHASE & EXPENSE SCHEDULE'],
+    ['WINGI FOR GREASE TRAPS CLEANING & WATES REMOVAL L.L.C - S.P.C - UAE FTA VALUE ADDED TAX (VAT) PURCHASE & EXPENSE SCHEDULE'],
     [`Taxable Person: ${WINGI_COMPANY_INFO.nameEn} (${WINGI_COMPANY_INFO.nameAr})`],
     [`Supplier TRN: ${WINGI_COMPANY_INFO.trn}`],
     [`Reporting Framework: UAE Federal Tax Authority (FTA) Standard Audit File - Expenses (FAF)`],
@@ -647,7 +672,7 @@ export function generateInvoiceHistoryVatExcel(records: BillingRecord[], clients
   ];
 
   const metadata = [
-    ['WINGI L.L.C - UAE FTA VALUE ADDED TAX (VAT) REGISTERED INVOICE HISTORY'],
+    ['WINGI FOR GREASE TRAPS CLEANING & WATES REMOVAL L.L.C - S.P.C - UAE FTA VALUE ADDED TAX (VAT) REGISTERED INVOICE HISTORY'],
     [`Taxable Supplier: ${WINGI_COMPANY_INFO.nameEn} • TRN: ${WINGI_COMPANY_INFO.trn}`],
     [`Reporting Standard: UAE Cabinet Decision No. (52) of 2017 & FTA Tax Invoice Rules`],
     [`Filing Standard: Direct Import Compatible with FTA Portal, Zoho Books, QuickBooks UAE`],

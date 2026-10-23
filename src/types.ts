@@ -71,8 +71,12 @@ export interface Client {
   lastPaymentCoveredMonths?: number; // Number of months paid for upfront (e.g. 2, 3, 6, 12 months)
   paidThroughDate?: string; // YYYY-MM-DD end of the covered prepaid duration
   lastPaymentMethod?: string; // 'bank_transfer' | 'cheque' | 'cash' | 'card'
-  lastPaymentReference?: string; // Cheque number, bank reference, transaction id
+  lastPaymentReference?: string; // Receipt / Cheque / Transfer reference number
   isPrepaidUpfront?: boolean; // If currently within an active prepaid upfront period
+  monthlyAmountExclTax?: number; // Full monthly agreed amount before 5% UAE VAT
+  monthlyAmountInclTax?: number; // Full monthly agreed amount including 5% UAE VAT
+  monthlyAmountTyped?: number; // Exact amount entered by the user
+  monthlyAmountTaxType?: 'tax_excluded' | 'tax_included'; // Specifies whether the typed amount includes or excludes UAE VAT
 }
 
 export type ServiceLogStatus = 'done' | 'cancelled' | 'rescheduled';
@@ -246,6 +250,33 @@ export interface BillingRecord {
   issuerSignerName?: string;
   issuerSignedAt?: string;
   signatureType?: 'digital' | 'physical'; // User preference for invoice
+
+  // Extra Service Invoicing (Out-of-contract ad-hoc services)
+  isExtraServiceInvoice?: boolean;
+  extraServiceName?: string;
+  extraServiceDate?: string;
+  extraServiceTime?: string;
+  extraServiceId?: string;
+  netAmountExclTax?: number;
+}
+
+export interface ExtraService {
+  id?: string;
+  clientId: string;
+  clientName: string;
+  serviceName: string; // e.g. "Emergency Suction", "Drainage Line Jetting & Descaling"
+  date: string; // YYYY-MM-DD
+  time?: string; // HH:mm
+  priceExclTax: number; // AED (Tax excluded)
+  vatRate?: number; // 0.05
+  vatAmount: number; // AED (Calculated 5% tax)
+  totalPrice: number; // AED (Price + 5% VAT)
+  notes?: string;
+  invoiceId?: string; // Linked BillingRecord ID
+  invoiceIssued?: boolean;
+  status: 'pending' | 'invoiced' | 'paid' | 'completed';
+  createdAt?: string; // ISO string
+  createdBy?: string;
 }
 
 export type UserRole = 'owner' | 'manager' | 'accountant' | 'technician' | 'it' | 'admin' | 'sales' | 'operator';
