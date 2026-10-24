@@ -163,7 +163,7 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
   const getFrequencyLabel = (freq: CleaningFrequency | string) => {
     const num = parseInt(String(freq), 10);
     if (!isNaN(num)) {
-      return isAr ? `${num} مرات / شهر` : `${num} ${num === 1 ? 'time' : 'times'} / month`;
+      return `${num}/month`;
     }
     return freq;
   };
@@ -724,20 +724,37 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                       {getFrequencyLabel(client.frequency)}
                     </span>
                     {canViewFinancials(userRole) && (() => {
+                      const isTaxIncluded = client.monthlyAmountTaxType === 'tax_included';
                       const fTimes = parseInt(String(client.frequency), 10) || 1;
-                      const pClean = Number(client.pricePerClean) || 0;
-                      const mBase = pClean * fTimes;
-                      const mTax = Math.round(mBase * 0.05 * 100) / 100;
-                      const mTotal = Math.round((mBase + mTax) * 100) / 100;
+                      let mBase = 0;
+                      let mTax = 0;
+                      let mTotal = 0;
+
+                      if (isTaxIncluded) {
+                        const grossMonthly = client.monthlyAmountTyped ?? (client.monthlyAmountInclTax || ((Number(client.pricePerClean) || 0) * fTimes * 1.05));
+                        mTotal = Math.round(grossMonthly * 100) / 100;
+                        mBase = Math.round((mTotal / 1.05) * 100) / 100;
+                        mTax = Math.round((mTotal - mBase) * 100) / 100;
+                      } else {
+                        const baseVal = client.monthlyAmountTyped ?? (client.monthlyAmountExclTax || ((Number(client.pricePerClean) || 0) * fTimes));
+                        mBase = Math.round(baseVal * 100) / 100;
+                        mTax = Math.round(mBase * 0.05 * 100) / 100;
+                        mTotal = Math.round((mBase + mTax) * 100) / 100;
+                      }
+                      const pClean = fTimes > 0 ? Math.round((mBase / fTimes) * 100) / 100 : (Number(client.pricePerClean) || 0);
+
                       return (
                         <div className="flex flex-col items-end ml-auto">
-                          <span className="inline-flex items-center text-xs font-black bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-lg border border-indigo-100">
+                          <span className="inline-flex items-center text-xs font-black bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-lg border border-indigo-100 font-mono">
                             <span className="text-[10px] font-bold text-indigo-500 mr-1 select-none">{isAr ? 'الإجمالي:' : 'Total:'}</span>
                             {mTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED
                             <span className="text-[9px] text-indigo-400 font-normal ml-1">({isAr ? 'شامل الضريبة 5%' : 'incl. 5% VAT'})</span>
                           </span>
-                          <span className="text-[10px] text-slate-500 font-mono mt-0.5">
-                            {pClean} AED × {fTimes} {isAr ? 'مرات' : 'times'} = {mBase} AED
+                          <span className="text-[10px] text-slate-500 font-mono mt-0.5 flex items-center gap-1">
+                            <span>{pClean} AED × {fTimes}/month = {mBase} AED</span>
+                            <span className={`px-1 rounded text-[8px] font-extrabold uppercase ${isTaxIncluded ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'}`}>
+                              {isTaxIncluded ? 'Incl. Tax' : 'Excl. Tax'}
+                            </span>
                           </span>
                         </div>
                       );

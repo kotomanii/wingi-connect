@@ -87,6 +87,8 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
   const [endDate, setEndDate] = useState('');
   const [pricePerClean, setPricePerClean] = useState<number>(150);
   const [monthlyAmountExclTax, setMonthlyAmountExclTax] = useState<number>(150);
+  const [monthlyAmountTyped, setMonthlyAmountTyped] = useState<number>(150);
+  const [monthlyAmountTaxType, setMonthlyAmountTaxType] = useState<'tax_excluded' | 'tax_included'>('tax_excluded');
   const [status, setStatus] = useState<ContractStatus>('active');
   const [mostRecentVisit, setMostRecentVisit] = useState('');
   const [notes, setNotes] = useState('');
@@ -168,7 +170,10 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
       const initialFreq = parseInt(String(initialClient.frequency || '1'), 10) || 1;
       const initialPrice = initialClient.pricePerClean ?? 150;
       setPricePerClean(initialPrice);
-      setMonthlyAmountExclTax(initialClient.monthlyAmountExclTax || Math.round(initialPrice * initialFreq * 100) / 100);
+      const mBase = initialClient.monthlyAmountExclTax || Math.round(initialPrice * initialFreq * 100) / 100;
+      setMonthlyAmountExclTax(mBase);
+      setMonthlyAmountTaxType(initialClient.monthlyAmountTaxType || 'tax_excluded');
+      setMonthlyAmountTyped(initialClient.monthlyAmountTyped ?? (initialClient.monthlyAmountTaxType === 'tax_included' ? (initialClient.monthlyAmountInclTax || Math.round(mBase * 1.05 * 100) / 100) : mBase));
       setStatus(initialClient.status || 'active');
       setMostRecentVisit(initialClient.mostRecentVisit || '');
       setNotes(initialClient.notes || '');
@@ -572,6 +577,21 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
           return start.toISOString().split('T')[0];
         })());
 
+    const isTaxIncluded = monthlyAmountTaxType === 'tax_included';
+    const fTimes = parseInt(String(frequency), 10) || 1;
+    const typedVal = Number(monthlyAmountTyped) || 0;
+
+    let computedBase = 0;
+    let computedTotal = 0;
+    if (isTaxIncluded) {
+      computedTotal = typedVal;
+      computedBase = Math.round((typedVal / 1.05) * 100) / 100;
+    } else {
+      computedBase = typedVal;
+      computedTotal = Math.round((typedVal * 1.05) * 100) / 100;
+    }
+    const computedCleanPrice = fTimes > 0 ? Math.round((computedBase / fTimes) * 100) / 100 : 0;
+
     await onSubmit({
       name: name.trim(),
       nameAr: nameAr.trim() || undefined,
@@ -585,8 +605,11 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
       duration,
       startDate: finalStartDate,
       endDate: finalEndDate,
-      pricePerClean: Number(pricePerClean) || 0,
-      monthlyAmountExclTax: Number(monthlyAmountExclTax) || ((Number(pricePerClean) || 0) * (parseInt(String(frequency), 10) || 1)),
+      pricePerClean: computedCleanPrice,
+      monthlyAmountTaxType,
+      monthlyAmountTyped: typedVal,
+      monthlyAmountExclTax: computedBase,
+      monthlyAmountInclTax: computedTotal,
       status: finalStatus,
       mostRecentVisit,
       notes: notes.trim(),
@@ -931,11 +954,38 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
             </select>
           </div>
 
-          {/* Full Monthly Amount (Tax Excluded) */}
-          <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-400 mb-2">
-              {isAr ? 'المبلغ الشهري الإجمالي (غير شامل الضريبة)' : 'Full Monthly Amount (Tax Excluded)'} <span className="text-rose-500">*</span>
-            </label>
+          {/* Full Monthly Amount & Tax Included Toggle */}
+          <div className="bg-indigo-50/50 p-3.5 rounded-2xl border border-indigo-100 space-y-2">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <label className="block text-xs font-bold uppercase tracking-wider text-indigo-950">
+                {isAr ? 'المبلغ الشهري الإجمالي المكتوب' : 'Full Monthly Amount Typed'} <span className="text-rose-500">*</span>
+              </label>
+              <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-indigo-200 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setMonthlyAmountTaxType('tax_excluded')}
+                  className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                    monthlyAmountTaxType !== 'tax_included'
+                      ? 'bg-indigo-600 text-white font-black shadow-xs'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  {isAr ? 'غير شامل الضريبة (Excl. Tax)' : 'Not Including Tax'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMonthlyAmountTaxType('tax_included')}
+                  className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                    monthlyAmountTaxType === 'tax_included'
+                      ? 'bg-amber-500 text-slate-950 font-black shadow-xs'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  {isAr ? 'شامل الضريبة 5% (Incl. Tax)' : 'Including Tax 5%'}
+                </button>
+              </div>
+            </div>
+
             <div className="relative">
               <span className="absolute inset-y-0 left-0 flex items-center pl-3.5 text-indigo-600 font-black text-xs select-none">
                 AED
@@ -946,28 +996,38 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
                 min="0"
                 step="any"
                 required
-                className="w-full pl-12 pr-4 py-3 bg-indigo-50/40 border border-indigo-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/20 focus:border-indigo-600 transition text-sm font-mono font-black text-indigo-950"
-                value={monthlyAmountExclTax}
-                onChange={(e) => {
-                  const val = Number(e.target.value) || 0;
-                  setMonthlyAmountExclTax(val);
-                  const fTimes = parseInt(String(frequency), 10) || 1;
-                  setPricePerClean(Math.round((val / fTimes) * 100) / 100);
-                }}
+                className="w-full pl-12 pr-4 py-2.5 bg-white border border-indigo-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/20 focus:border-indigo-600 transition text-base font-mono font-black text-indigo-950"
+                value={monthlyAmountTyped}
+                onChange={(e) => setMonthlyAmountTyped(Number(e.target.value) || 0)}
               />
             </div>
-            <p className="text-[10px] text-slate-400 mt-1">
-              {isAr ? 'أدخل إجمالي قيمة العقد الشهري وسيقوم النظام باحتساب الضريبة وسعر الخدمة تلقائياً' : 'Input agreed monthly base contract value to auto-calculate UAE 5% VAT'}
+            <p className="text-[10.5px] text-slate-500 font-medium">
+              {monthlyAmountTaxType === 'tax_included'
+                ? (isAr ? 'المبلغ المكتوب يتضمن ضريبة القيمة المضافة 5%. سيقوم النظام بحساب الصافي والتقارير تلقائياً.' : 'The typed amount INCLUDES 5% VAT. Reports and tax filings will automatically compute base net.')
+                : (isAr ? 'المبلغ المكتوب هو الصافي بدون ضريبة. سيتم إضافة 5% ضريبة فوق المبلغ في التقارير والفواتير.' : 'The typed amount EXCLUDES 5% VAT. 5% VAT will be calculated on top for reports and tax invoices.')}
             </p>
           </div>
         </div>
 
         {/* Live Tax & Price Breakdown Box */}
-        {monthlyAmountExclTax > 0 && (() => {
+        {monthlyAmountTyped > 0 && (() => {
           const fTimes = parseInt(String(frequency), 10) || 1;
-          const vat = Math.round(monthlyAmountExclTax * 0.05 * 100) / 100;
-          const totalMonthly = Math.round((monthlyAmountExclTax + vat) * 100) / 100;
-          const cleanPrice = Math.round((monthlyAmountExclTax / fTimes) * 100) / 100;
+          const isTaxIncl = monthlyAmountTaxType === 'tax_included';
+          let mBase = 0;
+          let vat = 0;
+          let total = 0;
+
+          if (isTaxIncl) {
+            total = monthlyAmountTyped;
+            mBase = Math.round((monthlyAmountTyped / 1.05) * 100) / 100;
+            vat = Math.round((total - mBase) * 100) / 100;
+          } else {
+            mBase = monthlyAmountTyped;
+            vat = Math.round(mBase * 0.05 * 100) / 100;
+            total = Math.round((mBase + vat) * 100) / 100;
+          }
+          const cleanPrice = fTimes > 0 ? Math.round((mBase / fTimes) * 100) / 100 : 0;
+
           return (
             <div className="p-4 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-2xl border border-indigo-500/30 shadow-md">
               <div className="flex items-center justify-between border-b border-white/10 pb-2.5 mb-3 flex-wrap gap-2">
@@ -975,13 +1035,13 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
                   {isAr ? '⚡ احتساب ضريبة القيمة المضافة الإماراتية 5% (UAE FTA VAT)' : '⚡ Official UAE 5% VAT System Calculation'}
                 </span>
                 <span className="text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 px-2 py-0.5 rounded-full font-mono font-bold">
-                  {fTimes} {isAr ? 'مرات / شهر' : fTimes === 1 ? 'time/month' : 'times/month'}
+                  {fTimes}/month
                 </span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                 <div>
                   <span className="text-[10px] text-slate-400 block">{isAr ? 'المبلغ الشهري الأساسي' : 'Monthly Base (Excl. Tax)'}</span>
-                  <span className="text-sm font-bold font-mono text-white">{monthlyAmountExclTax.toLocaleString()} AED</span>
+                  <span className="text-sm font-bold font-mono text-white">{mBase.toLocaleString()} AED</span>
                 </div>
                 <div>
                   <span className="text-[10px] text-amber-400 block">{isAr ? 'ضريبة القيمة المضافة (5%)' : 'UAE 5% VAT Amount'}</span>
@@ -989,7 +1049,7 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
                 </div>
                 <div>
                   <span className="text-[10px] text-emerald-400 block">{isAr ? 'إجمالي السعر الشهري' : 'Total Price (Incl. VAT)'}</span>
-                  <span className="text-sm font-black font-mono text-emerald-400">{totalMonthly.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED</span>
+                  <span className="text-sm font-black font-mono text-emerald-400">{total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED</span>
                 </div>
                 <div>
                   <span className="text-[10px] text-indigo-300 block">{isAr ? 'سعر التنظيف الواحد' : 'Price Per Clean'}</span>
@@ -997,7 +1057,7 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
                 </div>
               </div>
               <p className="text-[10px] text-slate-400 mt-2.5 pt-2 border-t border-white/10 font-mono">
-                Formula: ({cleanPrice} AED × {fTimes} times) + 5% VAT ({vat} AED) = <strong className="text-emerald-300">{totalMonthly} AED / month</strong>
+                Tax Treatment: <strong className="text-amber-300">{isTaxIncl ? 'TAX INCLUDED (شامل الضريبة)' : 'TAX EXCLUDED (غير شامل الضريبة)'}</strong> • Formula: ({cleanPrice} AED × {fTimes}/month) + 5% VAT ({vat} AED) = <strong className="text-emerald-300">{total} AED / month</strong>
               </p>
             </div>
           );

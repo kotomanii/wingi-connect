@@ -25,6 +25,8 @@ import {
   CheckCircle2, 
   RefreshCw 
 } from 'lucide-react';
+// @ts-ignore
+import companyLogo from '../assets/images/regenerated_image_1784377830483.jpg';
 import { db, collection, onSnapshot } from '../firebase';
 import { Client, ServiceLog, BillingRecord, OffDay, Lead, InventoryItem, ConsumableExpense, UserProfile } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
@@ -529,23 +531,22 @@ export default function DataExportCenterModal({
       >
         {/* TOP BAR WITH BRANDING & VAT CLEARANCE */}
         <div className="px-5 py-4 bg-gradient-to-r from-slate-950 via-indigo-950 to-slate-900 text-white flex items-center justify-between border-b border-indigo-900/40 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-2xl bg-gradient-to-br from-indigo-500 to-emerald-600 text-white shadow-lg shadow-emerald-900/30">
-              <Download className="w-5 h-5 animate-pulse" />
+          <div className="flex items-center gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-white p-1 border border-slate-700 shrink-0 overflow-hidden shadow-md flex items-center justify-center">
+              <img src={companyLogo} alt="Wingi Logo" className="w-full h-full object-contain" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-base sm:text-lg font-black tracking-tight text-white">
-                  {isAr ? 'مركز تصدير التقارير والإقرارات الضريبية المعتمدة' : 'Official Reports & UAE VAT Filing Export Center'}
+                  {WINGI_COMPANY_INFO.nameEn}
                 </h2>
                 <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
                   FTA VAT201 READY
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400 font-medium">
-                {isAr 
-                  ? 'تصدير بصيغتي PDF و Excel معتمدة لبرامج الإقرار الضريبي (Zoho, QuickBooks, Tally) دون الحاجة لأي تعديل'
-                  : 'Download compliant PDF & Excel (.xlsx) files formatted for instant UAE VAT filing software import'}
+              <p className="text-[11px] text-emerald-400 font-bold flex items-center gap-1.5 mt-0.5">
+                <span>{isAr ? 'مركز تصدير التقارير والإقرارات الضريبية الرسمية' : 'Official Reports & UAE VAT Filing Export Center'}</span>
+                <span className="text-slate-400 font-mono">• TRN: {WINGI_COMPANY_INFO.trn}</span>
               </p>
             </div>
           </div>
@@ -1043,9 +1044,7 @@ export default function DataExportCenterModal({
             {/* Executive Letterhead for PDF Rendering */}
             <div className="pb-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 flex-wrap">
               <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-xl bg-slate-950 flex items-center justify-center text-amber-400 font-black text-xl border border-amber-400/40 shadow-xs">
-                  W
-                </div>
+                <img src={companyLogo} alt="Wingi Logo" className="w-14 h-14 object-contain rounded-xl border border-slate-200 dark:border-slate-700 bg-white p-1 shrink-0 shadow-xs" />
                 <div>
                   <h3 className="text-base font-black text-slate-950 dark:text-white uppercase tracking-tight">
                     {WINGI_COMPANY_INFO.nameEn}
@@ -1078,6 +1077,7 @@ export default function DataExportCenterModal({
                       <th className="py-2.5 px-3">Location</th>
                       <th className="py-2.5 px-3">Service Type</th>
                       <th className="py-2.5 px-3">Frequency</th>
+                      <th className="py-2.5 px-3">Tax Treatment</th>
                       <th className="py-2.5 px-3">Contract Status</th>
                       <th className="py-2.5 px-3 text-right">Price/Clean</th>
                       <th className="py-2.5 px-3 text-right">Monthly Base</th>
@@ -1089,11 +1089,25 @@ export default function DataExportCenterModal({
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {(isExportingPdf || showAllRows ? filteredClients : filteredClients.slice(0, 25)).map((c) => {
-                      const price = Number(c.pricePerClean) || 0;
+                      const isTaxIncluded = c.monthlyAmountTaxType === 'tax_included';
                       const freqTimes = parseInt(String(c.frequency), 10) || 1;
-                      const monthlyBase = Math.round(price * freqTimes * 100) / 100;
-                      const vat = Math.round(monthlyBase * 0.05 * 100) / 100;
-                      const total = Math.round((monthlyBase + vat) * 100) / 100;
+                      let monthlyBase = 0;
+                      let vat = 0;
+                      let total = 0;
+
+                      if (isTaxIncluded) {
+                        const grossMonthly = c.monthlyAmountTyped ?? (c.monthlyAmountInclTax || ((Number(c.pricePerClean) || 0) * freqTimes * 1.05));
+                        total = Math.round(grossMonthly * 100) / 100;
+                        monthlyBase = Math.round((total / 1.05) * 100) / 100;
+                        vat = Math.round((total - monthlyBase) * 100) / 100;
+                      } else {
+                        const baseVal = c.monthlyAmountTyped ?? (c.monthlyAmountExclTax || ((Number(c.pricePerClean) || 0) * freqTimes));
+                        monthlyBase = Math.round(baseVal * 100) / 100;
+                        vat = Math.round(monthlyBase * 0.05 * 100) / 100;
+                        total = Math.round((monthlyBase + vat) * 100) / 100;
+                      }
+                      const price = freqTimes > 0 ? Math.round((monthlyBase / freqTimes) * 100) / 100 : (Number(c.pricePerClean) || 0);
+
                       return (
                         <tr key={c.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
                           <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-white">
@@ -1103,7 +1117,14 @@ export default function DataExportCenterModal({
                           </td>
                           <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">{c.location}</td>
                           <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300 font-semibold">{c.serviceType || 'GTC'}</td>
-                          <td className="py-2.5 px-3 font-mono font-bold text-indigo-600">{freqTimes} times/month</td>
+                          <td className="py-2.5 px-3 font-mono font-bold text-indigo-600">{freqTimes}/month</td>
+                          <td className="py-2.5 px-3">
+                            <span className={`px-2 py-0.5 rounded text-[9px] font-black uppercase whitespace-nowrap ${
+                              isTaxIncluded ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-blue-100 text-blue-800 border border-blue-300'
+                            }`}>
+                              {isTaxIncluded ? 'Incl. Tax (شامل)' : 'Excl. Tax (غير شامل)'}
+                            </span>
+                          </td>
                           <td className="py-2.5 px-3">
                             <span className={`px-2 py-0.5 rounded text-[9px] font-black uppercase ${
                               c.status === 'active' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
