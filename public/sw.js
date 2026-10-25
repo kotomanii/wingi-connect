@@ -1,10 +1,130 @@
-// Wingi Connect Background Push Notification Service Worker
+// Wingi Connect Progressive Web App & Push Notification Service Worker
+const CACHE_NAME = 'wingi-offline-cache-v2';
+const STATIC_PRECACHE = [
+  '/',
+  '/index.html',
+  '/manifest.json',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/icon.svg'
+];
+
+// Precache essential application shell assets during install
 self.addEventListener('install', (event) => {
-  self.skipWaiting();
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => {
+      return cache.addAll(STATIC_PRECACHE).catch((err) => {
+        console.warn('[SW] Pre-caching partial assets:', err);
+      });
+    }).then(() => self.skipWaiting())
+  );
 });
 
+// Clean up stale caches during activation
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    caches.keys().then((keys) => {
+      return Promise.all(
+        keys.map((key) => {
+          if (key !== CACHE_NAME) {
+            return caches.delete(key);
+          }
+        })
+      );
+    }).then(() => self.clients.claim())
+  );
+});
+
+// Offline Fetch Handler: Enables technician to open the app with 0 internet
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  const url = new URL(request.url);
+
+  // Skip non-GET requests and external API calls (e.g. Firebase, Google Maps) from caching
+  if (request.method !== 'GET') return;
+  if (url.origin !== self.location.origin && !url.hostname.includes('gstatic') && !url.hostname.includes('googleapis')) {
+    return;
+  }
+
+  // 1. Navigation requests (Opening the app, refreshing the page)
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          // If online, update cache with latest HTML
+          if (response && response.status === 200) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+          }
+          return response;
+        })
+        .catch(async () => {
+          // If offline, serve cached index.html so the technician can launch the app with NO internet
+          const cached = await caches.match(request);
+          if (cached) return cached;
+          const fallback = await caches.match('/index.html');
+          if (fallback) return fallback;
+          return caches.match('/');
+        })
+    );
+    return;
+  }
+
+  // 2. Static application bundle assets (JS, CSS, icons, fonts)
+  if (
+    request.destination === 'script' ||
+    request.destination === 'style' ||
+    request.destination === 'image' ||
+    request.destination === 'font' ||
+    url.pathname.endsWith('.js') ||
+    url.pathname.endsWith('.css') ||
+    url.pathname.endsWith('.png') ||
+    url.pathname.endsWith('.svg')
+  ) {
+    event.respondWith(
+      caches.match(request).then((cachedResponse) => {
+        if (cachedResponse) {
+          // Return cached version immediately, fetch updated in background if online
+          fetch(request)
+            .then((networkResponse) => {
+              if (networkResponse && networkResponse.status === 200) {
+                caches.open(CACHE_NAME).then((cache) => cache.put(request, networkResponse));
+              }
+            })
+            .catch(() => {});
+          return cachedResponse;
+        }
+
+        // Not yet in cache, fetch and store
+        return fetch(request)
+          .then((networkResponse) => {
+            if (networkResponse && networkResponse.status === 200) {
+              const clone = networkResponse.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+            }
+            return networkResponse;
+          })
+          .catch(() => {
+            // Fail gracefully if asset cannot be fetched offline
+            return new Response('', { status: 408, statusText: 'Offline' });
+          });
+      })
+    );
+    return;
+  }
+
+  // 3. Default network-first with cache fallback
+  event.respondWith(
+    fetch(request)
+      .then((networkResponse) => {
+        if (networkResponse && networkResponse.status === 200) {
+          const clone = networkResponse.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+        }
+        return networkResponse;
+      })
+      .catch(() => caches.match(request))
+  );
 });
 
 // Listen for incoming Web Push events from server (even when browser / web app is closed)
