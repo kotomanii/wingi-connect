@@ -23,7 +23,8 @@ import {
   Layers, 
   ArrowRight, 
   CheckCircle2, 
-  RefreshCw 
+  RefreshCw,
+  MessageCircle 
 } from 'lucide-react';
 // @ts-ignore
 import companyLogo from '../assets/images/regenerated_image_1784377830483.jpg';
@@ -46,8 +47,12 @@ import {
   generateUaeVatExpensesCsv,
   generateUaeVatInvoicesCsv,
   generateUaeVatStockCsv,
+  generateAgedReceivablesExcel,
+  AgedReceivableItem,
   ScheduleExportItem 
 } from '../utils/exportEngine';
+import { generateFafCsv, generateFafXml, downloadFafFile } from '../utils/ftaAuditGenerator';
+import { calculateAgedReceivables, ClientAgingBucket, generateWhatsAppDebtDemandNotice } from '../utils/clientBalanceUtils';
 
 export type ExportReportType = 
   | 'clients' 
@@ -57,7 +62,9 @@ export type ExportReportType =
   | 'inventory' 
   | 'expenses' 
   | 'invoices_history' 
-  | 'invoices_monthly';
+  | 'invoices_monthly'
+  | 'aged_receivables'
+  | 'fta_faf';
 
 interface DataExportCenterModalProps {
   isOpen: boolean;
@@ -424,6 +431,41 @@ export default function DataExportCenterModal({
     return list;
   }, [billingRecords, invoicesScopeMode, selectedInvoiceMonth, invoicesStatusFilter]);
 
+  // 9. Aged Receivables (30 / 60 / 90+ Days)
+  const [agedRiskFilter, setAgedRiskFilter] = useState<'all' | 'current' | '31-60' | '61-90' | '90+'>('all');
+  const [agedSearchText, setAgedSearchText] = useState('');
+
+  const agedReceivablesData = useMemo(() => {
+    return calculateAgedReceivables(clients, billingRecords);
+  }, [clients, billingRecords]);
+
+  const filteredAgedItems = useMemo(() => {
+    return agedReceivablesData.items.filter((item) => {
+      if (agedRiskFilter !== 'all' && item.riskTier !== agedRiskFilter) return false;
+      if (agedSearchText.trim()) {
+        const q = agedSearchText.toLowerCase();
+        const match =
+          item.client.name.toLowerCase().includes(q) ||
+          (item.client.nameAr && item.client.nameAr.toLowerCase().includes(q)) ||
+          item.client.phone.includes(q) ||
+          (item.client.location && item.client.location.toLowerCase().includes(q));
+        if (!match) return false;
+      }
+      return true;
+    });
+  }, [agedReceivablesData, agedRiskFilter, agedSearchText]);
+
+  // 10. FTA Tax Audit File (FAF v1.0.0)
+  const [fafQuarter, setFafQuarter] = useState<'Q1' | 'Q2' | 'Q3' | 'Q4' | 'year_2026'>('year_2026');
+
+  const fafPeriod = useMemo(() => {
+    if (fafQuarter === 'Q1') return { startDate: '2026-01-01', endDate: '2026-03-31', taxPeriodName: 'Q1 2026 (Jan - Mar)' };
+    if (fafQuarter === 'Q2') return { startDate: '2026-04-01', endDate: '2026-06-30', taxPeriodName: 'Q2 2026 (Apr - Jun)' };
+    if (fafQuarter === 'Q3') return { startDate: '2026-07-01', endDate: '2026-09-30', taxPeriodName: 'Q3 2026 (Jul - Sep)' };
+    if (fafQuarter === 'Q4') return { startDate: '2026-10-01', endDate: '2026-12-31', taxPeriodName: 'Q4 2026 (Oct - Dec)' };
+    return { startDate: '2026-01-01', endDate: '2026-12-31', taxPeriodName: 'Full Tax Year 2026' };
+  }, [fafQuarter]);
+
   // ---------------------------------------------------------
   // METRICS CALCULATIONS FOR TOP KPIS
   // ---------------------------------------------------------
@@ -447,8 +489,17 @@ export default function DataExportCenterModal({
       const vat = Math.round((gross - net) * 100) / 100;
       return { count: targetList.length, net, vat, gross, box: 'Box 1a (Standard Rated Supplies)' };
     }
+    if (activeTab === 'aged_receivables') {
+      return { 
+        count: filteredAgedItems.length, 
+        net: Math.round((agedReceivablesData.totalOutstanding / 1.05) * 100) / 100, 
+        vat: Math.round((agedReceivablesData.totalOutstanding - (agedReceivablesData.totalOutstanding / 1.05)) * 100) / 100, 
+        gross: agedReceivablesData.totalOutstanding, 
+        box: 'Aged Receivables Schedule (<30d, 31-60d, 61-90d, 90+d)' 
+      };
+    }
     return null;
-  }, [activeTab, filteredExpenses, filteredInventory, filteredInvoiceHistory, filteredInvoicesReport]);
+  }, [activeTab, filteredExpenses, filteredInventory, filteredInvoiceHistory, filteredInvoicesReport, filteredAgedItems, agedReceivablesData]);
 
   // ---------------------------------------------------------
   // DOWNLOAD HANDLERS
@@ -482,7 +533,23 @@ export default function DataExportCenterModal({
     } else if (activeTab === 'invoices_monthly') {
       const wb = generateMonthlyOrAllInvoicesVatExcel(filteredInvoicesReport, clients, invoicesScopeMode, selectedInvoiceMonth);
       downloadWorkbook(wb, `Wingi_Tax_Invoices_${invoicesScopeMode === 'monthly' ? selectedInvoiceMonth.replace(/\s+/g, '_') : 'Full_Book'}_${timestamp}.xlsx`);
+    } else if (activeTab === 'aged_receivables') {
+      const wb = generateAgedReceivablesExcel(filteredAgedItems);
+      downloadWorkbook(wb, `Wingi_Aged_Debt_Overdue_Receivables_${timestamp}.xlsx`);
     }
+  };
+
+  // Direct FTA FAF Download Handlers (CSV & XML)
+  const handleDownloadFafCsv = () => {
+    const timestamp = new Date().toISOString().split('T')[0];
+    const csvContent = generateFafCsv(billingRecords, effectiveExpenses, fafPeriod);
+    downloadFafFile(csvContent, `Wingi_UAE_FTA_TaxAuditFile_FAF_${fafQuarter}_${timestamp}.csv`, 'text/csv');
+  };
+
+  const handleDownloadFafXml = () => {
+    const timestamp = new Date().toISOString().split('T')[0];
+    const xmlContent = generateFafXml(billingRecords, effectiveExpenses, fafPeriod);
+    downloadFafFile(xmlContent, `Wingi_UAE_FTA_TaxAuditFile_FAF_${fafQuarter}_${timestamp}.xml`, 'application/xml');
   };
 
   // 2. Download PDF (Renders all rows before capturing)
@@ -658,6 +725,32 @@ export default function DataExportCenterModal({
             <FileText className="w-3.5 h-3.5" />
             <span>{isAr ? '٨. الفواتير (الكل والشهرية)' : '8. Invoices (All & Monthly)'}</span>
             <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/30 text-emerald-100 font-mono font-bold">VAT Box 1a</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('aged_receivables')}
+            className={`px-3 py-2 rounded-xl flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer ${
+              activeTab === 'aged_receivables' ? 'bg-rose-600 text-white font-black shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-800'
+            }`}
+          >
+            <Clock className="w-3.5 h-3.5" />
+            <span>{isAr ? '٩. أعمار الديون (30/60/90)' : '9. Aged Debt (30/60/90d)'}</span>
+            <span className="text-[9px] px-1.5 py-0.5 rounded bg-rose-500/30 text-rose-100 font-mono font-bold">
+              {agedReceivablesData.totalOutstanding.toLocaleString()} AED
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('fta_faf')}
+            className={`px-3 py-2 rounded-xl flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer ${
+              activeTab === 'fta_faf' ? 'bg-amber-600 text-white font-black shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-800'
+            }`}
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>{isAr ? '١٠. ملف التدقيق الضريبي (FAF)' : '10. FTA Audit File (FAF)'}</span>
+            <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/30 text-amber-100 font-mono font-bold">CSV & XML</span>
           </button>
         </div>
 
@@ -978,6 +1071,55 @@ export default function DataExportCenterModal({
                 )}
               </>
             )}
+
+            {/* 9. Aged Receivables filters */}
+            {activeTab === 'aged_receivables' && (
+              <>
+                <select
+                  value={agedRiskFilter}
+                  onChange={(e) => setAgedRiskFilter(e.target.value as any)}
+                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
+                >
+                  <option value="all">{isAr ? 'كافة الفئات المتأخرة' : 'All Aging Tiers'}</option>
+                  <option value="current">{isAr ? 'أقل من 30 يوماً (<30d)' : 'Current (<30 Days)'}</option>
+                  <option value="31-60">{isAr ? '31 - 60 يوماً (متأخر)' : '31 - 60 Days (Late)'}</option>
+                  <option value="61-90">{isAr ? '61 - 90 يوماً (خطر)' : '61 - 90 Days (Overdue)'}</option>
+                  <option value="90+">{isAr ? 'أكثر من 90 يوماً (حرج جداً)' : '90+ Days (Critical Debt)'}</option>
+                </select>
+
+                <div className="relative w-44 sm:w-56">
+                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={agedSearchText}
+                    onChange={(e) => setAgedSearchText(e.target.value)}
+                    placeholder={isAr ? 'بحث باسم العميل أو الهاتف...' : 'Search client name, phone...'}
+                    className="w-full pl-8 pr-3 py-1.5 rounded-xl text-xs bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                  />
+                </div>
+              </>
+            )}
+
+            {/* 10. FTA Tax Audit File (FAF) Period Selector */}
+            {activeTab === 'fta_faf' && (
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-slate-500">{isAr ? 'الفترة الضريبية للتدقيق:' : 'FTA Audit Period:'}</span>
+                <select
+                  value={fafQuarter}
+                  onChange={(e) => setFafQuarter(e.target.value as any)}
+                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-mono"
+                >
+                  <option value="year_2026">{isAr ? 'السنة المالية 2026 كاملة (Full Year)' : 'Full Tax Year 2026'}</option>
+                  <option value="Q4">Q4 2026 (Oct - Dec)</option>
+                  <option value="Q3">Q3 2026 (Jul - Sep)</option>
+                  <option value="Q2">Q2 2026 (Apr - Jun)</option>
+                  <option value="Q1">Q1 2026 (Jan - Mar)</option>
+                </select>
+                <span className="text-[10px] font-mono font-bold text-amber-700 dark:text-amber-400 bg-amber-500/10 px-2 py-1 rounded-lg border border-amber-500/20">
+                  TRN: {WINGI_COMPANY_INFO.trn}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* DOWNLOAD & EXPORT CTA BUTTONS */}
@@ -991,6 +1133,33 @@ export default function DataExportCenterModal({
             >
               {showAllRows ? (isAr ? 'عرض مصغر' : 'Compact View') : (isAr ? 'عرض كافة السجلات' : 'Show All Rows')}
             </button>
+
+            {/* UAE FTA OFFICIAL TAX AUDIT FILE BUTTONS (BOTH CSV & XML) */}
+            {activeTab === 'fta_faf' && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleDownloadFafCsv}
+                  className="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-xl text-xs font-black shadow-md flex items-center gap-1.5 transition cursor-pointer active:scale-95"
+                  title="Official UAE Federal Tax Authority standard Audit File (FAF v1.0.0 CSV)"
+                >
+                  <Download className="w-4 h-4 text-slate-950" />
+                  <span>{isAr ? 'تحميل ملف التدقيق CSV (.csv)' : 'Download FAF CSV (.csv)'}</span>
+                  <span className="text-[9px] px-1 py-0.2 rounded bg-black/20 font-mono font-black">FTA CSV</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDownloadFafXml}
+                  className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black shadow-md shadow-emerald-900/20 flex items-center gap-1.5 transition cursor-pointer active:scale-95"
+                  title="Official UAE Federal Tax Authority XML schema compliant Audit File"
+                >
+                  <FileText className="w-4 h-4 text-white" />
+                  <span>{isAr ? 'تحميل ملف التدقيق XML (.xml)' : 'Download FAF XML (.xml)'}</span>
+                  <span className="text-[9px] px-1 py-0.2 rounded bg-black/20 font-mono font-black">FTA XML</span>
+                </button>
+              </>
+            )}
 
             {/* UAE VAT SOFTWARE DIRECT IMPORT CSV BUTTON (For 5, 6, 7, 8) */}
             {['inventory', 'expenses', 'invoices_history', 'invoices_monthly'].includes(activeTab) && (
@@ -1007,15 +1176,17 @@ export default function DataExportCenterModal({
             )}
 
             {/* DOWNLOAD EXCEL BUTTON */}
-            <button
-              type="button"
-              onClick={handleDownloadExcel}
-              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black shadow-md shadow-emerald-900/20 flex items-center gap-2 transition cursor-pointer active:scale-95"
-              title="Download structured Excel (.xlsx) file"
-            >
-              <FileSpreadsheet className="w-4 h-4" />
-              <span>{isAr ? 'تحميل جدول إكسل (.xlsx)' : 'Download Excel (.xlsx)'}</span>
-            </button>
+            {activeTab !== 'fta_faf' && (
+              <button
+                type="button"
+                onClick={handleDownloadExcel}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black shadow-md shadow-emerald-900/20 flex items-center gap-2 transition cursor-pointer active:scale-95"
+                title="Download structured Excel (.xlsx) file"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                <span>{isAr ? 'تحميل جدول إكسل (.xlsx)' : 'Download Excel (.xlsx)'}</span>
+              </button>
+            )}
 
             {/* DOWNLOAD PDF BUTTON */}
             <button
@@ -1453,6 +1624,276 @@ export default function DataExportCenterModal({
                     })}
                   </tbody>
                 </table>
+              </div>
+            )}
+
+            {/* 9. Aged Receivables & Collections Preview */}
+            {activeTab === 'aged_receivables' && (
+              <div className="space-y-4">
+                {/* 4 Aging Buckets Summary Cards */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl">
+                    <div className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider">
+                      {isAr ? 'أقل من 30 يوماً (ساري)' : '< 30 Days (Current)'}
+                    </div>
+                    <div className="text-lg font-black font-mono text-emerald-900 dark:text-emerald-100 mt-1">
+                      {agedReceivablesData.totalCurrent.toLocaleString()} <span className="text-xs font-normal">AED</span>
+                    </div>
+                  </div>
+
+                  <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl">
+                    <div className="text-[10px] font-bold text-amber-700 dark:text-amber-400 uppercase tracking-wider">
+                      {isAr ? '31 - 60 يوماً (متأخر)' : '31 - 60 Days (Late)'}
+                    </div>
+                    <div className="text-lg font-black font-mono text-amber-900 dark:text-amber-100 mt-1">
+                      {agedReceivablesData.total31to60.toLocaleString()} <span className="text-xs font-normal">AED</span>
+                    </div>
+                  </div>
+
+                  <div className="p-3 bg-orange-50 dark:bg-orange-950/40 border border-orange-200 dark:border-orange-800 rounded-xl">
+                    <div className="text-[10px] font-bold text-orange-700 dark:text-orange-400 uppercase tracking-wider">
+                      {isAr ? '61 - 90 يوماً (خطر)' : '61 - 90 Days (Overdue)'}
+                    </div>
+                    <div className="text-lg font-black font-mono text-orange-900 dark:text-orange-100 mt-1">
+                      {agedReceivablesData.total61to90.toLocaleString()} <span className="text-xs font-normal">AED</span>
+                    </div>
+                  </div>
+
+                  <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-xl">
+                    <div className="text-[10px] font-bold text-rose-700 dark:text-rose-400 uppercase tracking-wider">
+                      {isAr ? 'أكثر من 90 يوماً (حرج جداً)' : '90+ Days (Critical Debt)'}
+                    </div>
+                    <div className="text-lg font-black font-mono text-rose-900 dark:text-rose-100 mt-1">
+                      {agedReceivablesData.total90Plus.toLocaleString()} <span className="text-xs font-normal">AED</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-black uppercase text-[10px] font-mono border-b border-slate-200 dark:border-slate-700">
+                        <th className="py-2.5 px-3">Client Code & Name</th>
+                        <th className="py-2.5 px-3">Phone</th>
+                        <th className="py-2.5 px-3 text-right font-black text-rose-700 dark:text-rose-400">Total Due (AED)</th>
+                        <th className="py-2.5 px-3 text-right">&lt; 30 Days</th>
+                        <th className="py-2.5 px-3 text-right">31-60 Days</th>
+                        <th className="py-2.5 px-3 text-right">61-90 Days</th>
+                        <th className="py-2.5 px-3 text-right font-black text-rose-600">90+ Days</th>
+                        <th className="py-2.5 px-3">Risk Tier</th>
+                        <th className="py-2.5 px-3 text-center">Collection Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {filteredAgedItems.length === 0 ? (
+                        <tr>
+                          <td colSpan={9} className="py-8 text-center text-slate-400 font-medium">
+                            {isAr ? 'لا توجد ديون مستحقة مطابقة لمعايير البحث' : 'No outstanding aged receivables matching this filter'}
+                          </td>
+                        </tr>
+                      ) : (
+                        (isExportingPdf || showAllRows ? filteredAgedItems : filteredAgedItems.slice(0, 25)).map((item) => {
+                          const whatsappUrl = generateWhatsAppDebtDemandNotice(item, 'both');
+                          const riskColors = {
+                            current: 'bg-emerald-100 text-emerald-800 border-emerald-300',
+                            '31-60': 'bg-amber-100 text-amber-800 border-amber-300',
+                            '61-90': 'bg-orange-100 text-orange-800 border-orange-300',
+                            '90+': 'bg-rose-100 text-rose-800 border-rose-300 font-black animate-pulse'
+                          };
+
+                          return (
+                            <tr key={item.client.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                              <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-white">
+                                <div>{item.client.name}</div>
+                                {item.client.nameAr && <div className="text-[10px] text-emerald-600 font-semibold">{item.client.nameAr}</div>}
+                                <div className="text-[9px] font-mono text-slate-400">ID: {item.client.clientUniqueCode || item.client.id}</div>
+                              </td>
+                              <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-400">{item.client.phone}</td>
+                              <td className="py-2.5 px-3 text-right font-mono font-black text-rose-700 dark:text-rose-400 text-sm">
+                                {item.totalOutstanding.toLocaleString()}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono text-slate-700 dark:text-slate-300">
+                                {item.current > 0 ? item.current.toLocaleString() : '—'}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono font-bold text-amber-700 dark:text-amber-400">
+                                {item.days31to60 > 0 ? item.days31to60.toLocaleString() : '—'}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono font-bold text-orange-700 dark:text-orange-400">
+                                {item.days61to90 > 0 ? item.days61to90.toLocaleString() : '—'}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono font-black text-rose-700 dark:text-rose-400">
+                                {item.days90Plus > 0 ? item.days90Plus.toLocaleString() : '—'}
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <span className={`px-2 py-0.5 rounded text-[9px] font-black uppercase border ${riskColors[item.riskTier]}`}>
+                                  {item.riskTier === 'current' ? '<30 Days' : `${item.riskTier} Days`}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3 text-center">
+                                <a
+                                  href={whatsappUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-black shadow-xs transition"
+                                  title="Send legal payment demand via WhatsApp with TRN and bank details"
+                                >
+                                  <MessageCircle className="w-3 h-3" />
+                                  <span>{isAr ? 'إشعار مطالبة واتساب' : 'WhatsApp Demand'}</span>
+                                </a>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* 10. UAE FTA Tax Audit File (FAF v1.0.0) Preview */}
+            {activeTab === 'fta_faf' && (
+              <div className="space-y-5">
+                {/* FTA Official Compliance Header Card */}
+                <div className="p-4 bg-gradient-to-r from-amber-50 to-orange-50 dark:from-slate-800 dark:to-slate-850 border border-amber-200 dark:border-amber-700/50 rounded-2xl flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <ShieldCheck className="w-5 h-5 text-amber-600 dark:text-amber-400" />
+                      <h4 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-tight">
+                        {isAr ? 'ملف التدقيق الضريبي الرسمي للهيئة الاتحادية للضرائب (FAF v1.0.0)' : 'Official UAE FTA Tax Audit File (FAF v1.0.0 Standard)'}
+                      </h4>
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                      {isAr 
+                        ? 'يتضمن ترويسة الشركة، ملخص دفتر الأستاذ العام (General Ledger)، وسجل التوريدات (Supply Ledger) وسجل المشتريات (Purchase Ledger) لتقديمه عند التدقيق الضريبي.'
+                        : 'Compliant with UAE Federal Tax Authority standard audit file specifications. Exports full General Ledger balance, Supply Ledger (Box 1a), and Purchase Ledger (Box 9).'}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleDownloadFafCsv}
+                      className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-xs rounded-xl shadow-xs transition cursor-pointer flex items-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>FAF (.csv)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDownloadFafXml}
+                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs rounded-xl shadow-xs transition cursor-pointer flex items-center gap-1.5"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>FAF (.xml)</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Audit Period Overview & GL Reconciliation */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 font-mono text-xs">
+                  <div className="p-3.5 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700">
+                    <span className="text-[10px] text-slate-500 block uppercase font-bold">{isAr ? 'الفترة الضريبية ونطاق التاريخ' : 'Audit Period & Dates'}</span>
+                    <span className="text-sm font-black text-slate-900 dark:text-white block mt-1">{fafPeriod.taxPeriodName}</span>
+                    <span className="text-[11px] text-slate-400 mt-0.5 block">{fafPeriod.startDate} → {fafPeriod.endDate}</span>
+                  </div>
+
+                  <div className="p-3.5 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700">
+                    <span className="text-[10px] text-slate-500 block uppercase font-bold">{isAr ? 'الرقم الضريبي TRN للشركة' : 'Registered Company TRN'}</span>
+                    <span className="text-sm font-black text-emerald-600 dark:text-emerald-400 block mt-1">{WINGI_COMPANY_INFO.trn}</span>
+                    <span className="text-[11px] text-slate-400 mt-0.5 block">Default Rate: 5.00% VAT</span>
+                  </div>
+
+                  <div className="p-3.5 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700">
+                    <span className="text-[10px] text-slate-500 block uppercase font-bold">{isAr ? 'صيغ التصدير المعتمدة' : 'Compliant Export Schemas'}</span>
+                    <span className="text-sm font-black text-indigo-600 dark:text-indigo-400 block mt-1">FAF CSV & XML Schema</span>
+                    <span className="text-[11px] text-slate-400 mt-0.5 block">UTF-8 / ISO-8859-1 Encodings</span>
+                  </div>
+                </div>
+
+                {/* Supply Ledger Line Preview */}
+                <div>
+                  <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
+                    <h5 className="text-xs font-black text-slate-800 dark:text-slate-200 uppercase font-mono">
+                      1. Supply Ledger (سجل مبيعات الخدمات وتوريدات ضريبة 5%)
+                    </h5>
+                    <span className="text-[10px] font-mono text-slate-400">Total lines: {billingRecords.length}</span>
+                  </div>
+                  <div className="overflow-x-auto mt-2">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-mono text-[10px] uppercase">
+                          <th className="py-2 px-2.5">Invoice #</th>
+                          <th className="py-2 px-2.5">Tax Date</th>
+                          <th className="py-2 px-2.5">Customer Legal Name</th>
+                          <th className="py-2 px-2.5 text-right">Taxable Net (AED)</th>
+                          <th className="py-2 px-2.5 text-right">Tax 5% (AED)</th>
+                          <th className="py-2 px-2.5 text-right">Gross Total</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono text-[11px]">
+                        {billingRecords.slice(0, 8).map((inv, idx) => {
+                          const gross = Number(inv.amountDue) || 0;
+                          const net = Math.round((gross / 1.05) * 100) / 100;
+                          const vat = Math.round((gross - net) * 100) / 100;
+                          return (
+                            <tr key={idx}>
+                              <td className="py-2 px-2.5 font-bold text-slate-900 dark:text-white">WNG-INV-2026-{String(idx + 1).padStart(4, '0')}</td>
+                              <td className="py-2 px-2.5 text-slate-500">{inv.dueDate || '2026-10-01'}</td>
+                              <td className="py-2 px-2.5 font-sans font-semibold text-slate-800 dark:text-slate-200">{inv.clientName}</td>
+                              <td className="py-2 px-2.5 text-right text-slate-700 dark:text-slate-300">{net.toLocaleString()}</td>
+                              <td className="py-2 px-2.5 text-right text-emerald-600 font-bold">{vat.toLocaleString()}</td>
+                              <td className="py-2 px-2.5 text-right font-black text-indigo-600">{gross.toLocaleString()}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Purchase Ledger Line Preview */}
+                <div>
+                  <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
+                    <h5 className="text-xs font-black text-slate-800 dark:text-slate-200 uppercase font-mono">
+                      2. Purchase Ledger (سجل المشتريات والمصروفات المستردة ضريبياً)
+                    </h5>
+                    <span className="text-[10px] font-mono text-slate-400">Total lines: {effectiveExpenses.length}</span>
+                  </div>
+                  <div className="overflow-x-auto mt-2">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-mono text-[10px] uppercase">
+                          <th className="py-2 px-2.5">Bill #</th>
+                          <th className="py-2 px-2.5">Date</th>
+                          <th className="py-2 px-2.5">Supplier Name & TRN</th>
+                          <th className="py-2 px-2.5 text-right">Taxable Net (AED)</th>
+                          <th className="py-2 px-2.5 text-right">Input VAT (AED)</th>
+                          <th className="py-2 px-2.5 text-right">Gross Total</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono text-[11px]">
+                        {effectiveExpenses.slice(0, 8).map((exp, idx) => {
+                          const gross = Number(exp.totalAmount) || Number(exp.price) || 0;
+                          const net = Math.round((gross / 1.05) * 100) / 100;
+                          const vat = Math.round((gross - net) * 100) / 100;
+                          return (
+                            <tr key={idx}>
+                              <td className="py-2 px-2.5 font-bold text-slate-900 dark:text-white">WNG-EXP-{String(idx + 1).padStart(4, '0')}</td>
+                              <td className="py-2 px-2.5 text-slate-500">{exp.purchaseDate}</td>
+                              <td className="py-2 px-2.5 font-sans font-semibold text-slate-800 dark:text-slate-200">
+                                {exp.vendor} <span className="text-[9px] font-mono text-slate-400">({exp.vendorTaxNumber || 'No TRN'})</span>
+                              </td>
+                              <td className="py-2 px-2.5 text-right text-slate-700 dark:text-slate-300">{net.toLocaleString()}</td>
+                              <td className="py-2 px-2.5 text-right text-emerald-600 font-bold">{vat.toLocaleString()}</td>
+                              <td className="py-2 px-2.5 text-right font-black text-indigo-600">{gross.toLocaleString()}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
               </div>
             )}
           </div>

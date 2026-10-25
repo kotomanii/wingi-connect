@@ -276,3 +276,189 @@ export function shouldSkipMonthlyInvoiceForClient(
 
   return { shouldSkip: false, reasonEn: 'Prepaid coverage expired or not set.', reasonAr: 'التغطية المسبقة منتهية أو غير محددة.' };
 }
+
+export interface ClientAgingBucket {
+  client: Client;
+  totalBalanceDue: number;
+  totalOutstanding: number; // alias
+  unpaidInvoicesCount: number;
+  current0to30: number;
+  current: number; // alias
+  overdue31to60: number;
+  days31to60: number; // alias
+  overdue61to90: number;
+  days61to90: number; // alias
+  overdue90Plus: number;
+  days90Plus: number; // alias
+  oldestDueDate: string;
+  maxDaysOverdue: number;
+  riskTier: 'current' | '31-60' | '61-90' | '90+';
+  unpaidInvoiceRefs: string[];
+  unpaidInvoices: BillingRecord[];
+}
+
+export interface AgedReceivablesSummary {
+  items: ClientAgingBucket[];
+  totalOutstanding: number;
+  totalCurrent0to30: number;
+  totalCurrent: number; // alias
+  totalOverdue31to60: number;
+  total31to60: number; // alias
+  totalOverdue61to90: number;
+  total61to90: number; // alias
+  totalOverdue90Plus: number;
+  total90Plus: number; // alias
+  highRiskCount: number;
+}
+
+export function calculateAgedReceivables(
+  clients: Client[],
+  billingRecords: BillingRecord[],
+  asOfDate: Date = new Date()
+): AgedReceivablesSummary {
+  const todayTime = asOfDate.getTime();
+  const todayIso = asOfDate.toISOString().split('T')[0];
+
+  let totalOutstanding = 0;
+  let totalCurrent0to30 = 0;
+  let totalOverdue31to60 = 0;
+  let totalOverdue61to90 = 0;
+  let totalOverdue90Plus = 0;
+  let highRiskCount = 0;
+
+  const items: ClientAgingBucket[] = [];
+
+  clients.forEach((client) => {
+    // Find matching unpaid or partially paid billing records
+    const clientUnpaid = billingRecords.filter((b) => {
+      if (!isRecordForClient(b.clientId, b.clientName, client)) return false;
+      const status = (b.status || '').toLowerCase();
+      if (status === 'paid') return false;
+      const due = Number(b.amountDue) || 0;
+      const paid = Number(b.amountPaid) || 0;
+      return due - paid > 0.01;
+    });
+
+    if (clientUnpaid.length === 0) return;
+
+    let clientTotal = 0;
+    let b0to30 = 0;
+    let b31to60 = 0;
+    let b61to90 = 0;
+    let b90Plus = 0;
+    let maxDays = 0;
+    let oldestDate = '';
+    const refs: string[] = [];
+
+    clientUnpaid.forEach((inv) => {
+      const netDue = (Number(inv.amountDue) || 0) - (Number(inv.amountPaid) || 0);
+      clientTotal += netDue;
+      const invDueDate = inv.dueDate || inv.createdAt?.split('T')[0] || todayIso;
+
+      if (!oldestDate || invDueDate < oldestDate) {
+        oldestDate = invDueDate;
+      }
+
+      const invTime = new Date(invDueDate).getTime();
+      const diffMs = todayTime - invTime;
+      const daysOverdue = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
+      if (daysOverdue > maxDays) maxDays = daysOverdue;
+
+      if (daysOverdue <= 30) {
+        b0to30 += netDue;
+      } else if (daysOverdue <= 60) {
+        b31to60 += netDue;
+      } else if (daysOverdue <= 90) {
+        b61to90 += netDue;
+      } else {
+        b90Plus += netDue;
+      }
+
+      const refLabel = inv.billingPeriod ? `Inv: ${inv.billingPeriod}` : `Invoice #${inv.id?.slice(-4) || 'Due'}`;
+      refs.push(refLabel);
+    });
+
+    clientTotal = Math.round(clientTotal * 100) / 100;
+    b0to30 = Math.round(b0to30 * 100) / 100;
+    b31to60 = Math.round(b31to60 * 100) / 100;
+    b61to90 = Math.round(b61to90 * 100) / 100;
+    b90Plus = Math.round(b90Plus * 100) / 100;
+
+    let riskTier: 'current' | '31-60' | '61-90' | '90+' = 'current';
+    if (b90Plus > 0) riskTier = '90+';
+    else if (b61to90 > 0) riskTier = '61-90';
+    else if (b31to60 > 0) riskTier = '31-60';
+
+    if (riskTier === '90+' || riskTier === '61-90') {
+      highRiskCount++;
+    }
+
+    totalOutstanding += clientTotal;
+    totalCurrent0to30 += b0to30;
+    totalOverdue31to60 += b31to60;
+    totalOverdue61to90 += b61to90;
+    totalOverdue90Plus += b90Plus;
+
+    items.push({
+      client,
+      totalBalanceDue: clientTotal,
+      totalOutstanding: clientTotal,
+      unpaidInvoicesCount: clientUnpaid.length,
+      current0to30: b0to30,
+      current: b0to30,
+      overdue31to60: b31to60,
+      days31to60: b31to60,
+      overdue61to90: b61to90,
+      days61to90: b61to90,
+      overdue90Plus: b90Plus,
+      days90Plus: b90Plus,
+      oldestDueDate: oldestDate,
+      maxDaysOverdue: maxDays,
+      riskTier,
+      unpaidInvoiceRefs: refs,
+      unpaidInvoices: clientUnpaid
+    });
+  });
+
+  // Sort by highest overdue amount descending
+  items.sort((a, b) => b.totalBalanceDue - a.totalBalanceDue);
+
+  return {
+    items,
+    totalOutstanding: Math.round(totalOutstanding * 100) / 100,
+    totalCurrent0to30: Math.round(totalCurrent0to30 * 100) / 100,
+    totalCurrent: Math.round(totalCurrent0to30 * 100) / 100,
+    totalOverdue31to60: Math.round(totalOverdue31to60 * 100) / 100,
+    total31to60: Math.round(totalOverdue31to60 * 100) / 100,
+    totalOverdue61to90: Math.round(totalOverdue61to90 * 100) / 100,
+    total61to90: Math.round(totalOverdue61to90 * 100) / 100,
+    totalOverdue90Plus: Math.round(totalOverdue90Plus * 100) / 100,
+    total90Plus: Math.round(totalOverdue90Plus * 100) / 100,
+    highRiskCount
+  };
+}
+
+/**
+ * Generates an official, polite UAE WhatsApp debt collection demand letter
+ */
+export function generateWhatsAppDebtDemandNotice(
+  item: ClientAgingBucket,
+  lang: 'ar' | 'en' | 'both' = 'both'
+): string {
+  const c = item.client;
+  const clientName = (lang === 'ar' && c.nameAr) ? c.nameAr : c.name;
+  const invList = item.unpaidInvoiceRefs.slice(0, 5).join(', ');
+  const moreText = item.unpaidInvoiceRefs.length > 5 ? ` (+${item.unpaidInvoiceRefs.length - 5} more)` : '';
+  const phone = (c.phone || '').replace(/[^0-9]/g, '');
+
+  let text = '';
+  if (lang === 'ar') {
+    text = `تحية طيبة إدارة *${clientName}* المحترمين،\nمن: *شركة وينجي لتنظيف مصائد الدهون ومخلفات الصرف الصحي ذ.م.م - ش.ش.و*\nالرقم الضريبي TRN: \`104505164800003\`\n\nنود تذكيركم بوجود مستحقات مالية متأخرة على خدمات تفريغ وتنظيف مصيدة الشحوم المعتمدة:\n💰 *إجمالي الرصيد المستحق:* ${item.totalBalanceDue.toLocaleString()} د.إ\n⏳ *فترة التأخير:* ${item.maxDaysOverdue} يوم\n📄 *الفواتير المعلقة:* ${invList}${moreText}\n🏢 *نافذة السداد المتفق عليها:* ${c.paymentDuePeriod || '1-5 من الشهر'}\n\nنرجو التكرم بتحويل المبلغ المستحق أو تسليم شيك السداد لضمان استمرار جدول الزيارات الدورية وشهادات الامتثال البلدية.\nشاكرين ومقدرين حسن تعاونكم الدائم.\n_قسم المحاسبة والتحصيل - وينجي_`;
+  } else if (lang === 'en') {
+    text = `Dear Management of *${clientName}*,\nFrom: *WINGI FOR GREASE TRAPS CLEANING & WATES REMOVAL L.L.C - S.P.C*\nTRN: \`104505164800003\`\n\nThis is an official courtesy reminder regarding your overdue payment balance for certified grease trap maintenance & suction services:\n💰 *Total Outstanding Balance:* ${item.totalBalanceDue.toLocaleString()} AED\n⏳ *Days Past Due:* ${item.maxDaysOverdue} Days\n📄 *Pending Invoices:* ${invList}${moreText}\n🏢 *Agreed Payment Window:* ${c.paymentDuePeriod || '1-5 of month'}\n\nPlease arrange settlement via bank transfer or cheque deposit to maintain uninterrupted scheduled services and municipal compliance certification.\nThank you for your valued partnership.\n_Accounts & Billing Department - Wingi Connect_`;
+  } else {
+    text = `*إشعار مطالبة مالية رسمي / OFFICIAL PAYMENT DEMAND NOTICE*\nمن / From: *WINGI FOR GREASE TRAPS CLEANING & WATES REMOVAL L.L.C - S.P.C*\nشركة وينجي لتنظيف مصائد الدهون ومخلفات الصرف الصحي ذ.م.م - ش.ش.و\nالرقم الضريبي / Tax Registration No (TRN): \`104505164800003\`\n\nإلى / To: *${clientName}*\n💰 الرصيد المستحق / Total Due: *${item.totalBalanceDue.toLocaleString()} AED*\n⏳ أيام التأخير / Days Overdue: *${item.maxDaysOverdue} Days*\n📄 الفواتير / Pending Bills: ${invList}${moreText}\n\nيرجى تحويل الدفعة أو تسليم الشيك المعتمد لضمان استمرار جدول الصيانة المعتمد لبلدية العين.\nPlease arrange settlement to maintain uninterrupted municipality certified maintenance.\n_إدارة الشؤون المالية والتحصيل - شركة وينجي_`;
+  }
+
+  return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
+}

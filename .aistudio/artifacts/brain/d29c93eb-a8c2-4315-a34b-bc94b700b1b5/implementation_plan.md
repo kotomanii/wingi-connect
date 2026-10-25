@@ -1,184 +1,144 @@
-# Real-Time Messaging, Announcements & Closed-App Device Push Architecture
+# Aged Receivables, Offline Technician Sync & UAE FTA Audit File (FAF) System
 
-Restructure the messaging and broadcast infrastructure into a modern WhatsApp/Slack-style two-pane chat system for direct and group communications, paired with a dedicated company-wide Announcements feed for broadcasts. Establish guaranteed end-to-end delivery with real-time Firestore synchronization, live in-app Notification Hub alerts, unread counters, and background Web Push notifications that wake up devices and display native system alerts even when the application is completely closed.
+Architecture and implementation plan to deliver three mission-critical enterprise modules for **WINGI FOR GREASE TRAPS CLEANING & WATES REMOVAL L.L.C - S.P.C** in Abu Dhabi & Al Ain, UAE:
+1. **Aged Receivables & Overdue Debt Collection Dashboard (30 / 60 / 90+ Days)** integrated in both the Billing & Accounting Manager and the Official Reports & Export Center.
+2. **Offline Visit Recording & Automated Cloud Sync** for field technicians operating in basement kitchens and underground grease trap rooms with zero signal.
+3. **Official UAE Federal Tax Authority (FTA) Tax Audit File (FAF) Engine** providing one-click standard CSV and XML exports for statutory VAT audits.
+
+---
 
 ## User Review & Critical Decisions
 
 > [!IMPORTANT]
-> The following product and design decisions have been aligned based on user clarification and will govern the implementation:
-
-- **Confirmed Decision 1 (Closed-App Device Notifications)**: When a message or broadcast announcement is sent, the recipient device must receive a native device notification on the lock screen / notification center even if the web app or browser tab is completely closed. This is powered by native Web Push (`web-push` on server, `sw.js` on device) with high-urgency wake packets, sound, and vibration.
-- **Confirmed Decision 2 (Chat Interface)**: Modern two-pane layout featuring a responsive conversations list (Direct chats with employees & clients, team channels, and client channels) alongside an active, rich conversation workspace with message threading, read receipts, media uploads, and audio chimes.
-- **Confirmed Decision 3 (Broadcasts / Announcements)**: Restructured from a basic transient modal into a dedicated Announcements feed with priority categorization (`urgent`, `critical`, `general`, `maintenance`), unread indicators, persistent historical view, and rich multimedia cards.
-- **Confirmed Decision 4 (Client Portal Integration)**: Clients will have dual access to communicate with operations staff: both a dedicated "Messages & Announcements" navigation tab in the portal menu and a persistent floating chat bubble available on all pages.
-- **Confirmed Decision 5 (Dual-Sided Subscription Registration)**: Both staff members (technicians, dispatchers, managers) and clients will automatically register and maintain active device push subscriptions in Firestore `push_subscriptions` tagged with their respective user/client IDs so closed-app alerts reach the exact right devices.
+> The following decisions were confirmed during the interactive clarification interview:
+> - **Aged Receivables Placement**: Implemented in **both** the Billing (`AccountingManager`) workflow for operational collection and in the **Official Reports & Export Center** for financial reporting and Excel/PDF generation.
+> - **Offline Visit Synchronization**: Runs **automatically in the background** as soon as the technician's device reconnects to the network, with zero manual button required and real-time visual queue feedback.
+> - **UAE FTA Audit File (FAF) Format**: Exportable in **both official CSV and structured XML** compliant with UAE Federal Decree-Law No. (8) on VAT.
 
 ---
 
 ## 1. Overview & Core Concept
 
-### What It Does
-- **Full-Featured Chat Experience**: Users (admins, technicians, dispatchers, and clients) can engage in direct 1-to-1 chats, role-based channels, and dedicated client-support conversations with real-time text, images, read status, and message timestamps.
-- **Centralized Announcements Stream**: Broadcasts are transformed into official company announcements. Administrators and managers can publish announcements targeted to all employees, all clients, or specific recipients. Recipients see an unread badge, detailed priority tags, and formatted attachments.
-- **Closed-App Native Device Push Alerts**:
-  - Operates via the background Service Worker (`public/sw.js`) independently of whether the browser or PWA is open or closed.
-  - When a message or broadcast is dispatched, the server's Web Push service sends an encrypted payload to the browser vendor's Push Service (Google FCM / Apple APNs / Mozilla Push).
-  - The device OS receives the packet, wakes up the service worker in the background, and triggers `self.registration.showNotification(...)`.
-  - Appears on the device lock screen, notification shade, and desktop alert center with app icon, sound, vibration pattern, message preview, and actionable "Open" / "Dismiss" buttons.
-  - Tapping the notification automatically launches or focuses the app directly onto the corresponding conversation or announcement.
-- **In-App Notification Hub Sync**: Both staff (`ServiceNotificationBell`) and clients (`ClientNotificationBell`) feature an unread badge count, preview list, and instant navigation to the unread message thread or announcement.
+### What It Delivers
+- **Aged Debt & Overdue Collection Center**: Automatically calculates days-past-due for every unpaid invoice against client payment windows (`1-5`, `5-10`, `15-20`, etc.), categorizing delinquent balances into `<30 Days`, `31–60 Days`, `61–90 Days`, and `90+ Days (Critical)`. Equips collectors with one-click bilingual WhatsApp demand letters with official TRN, bank IBAN, and total balance breakdown.
+- **Offline-Resilient Technician Job Slip Logging**: Allows drivers and technicians in signal dead-zones to complete visits, capture before/after photos, and record client e-signatures without errors. Visits queue locally in structured storage and seamlessly push to Firestore upon signal restoration.
+- **Official UAE FTA Tax Audit File (FAF) Exporter**: Generates official Federal Tax Authority Audit Files in compliant `.csv` and `.xml` schemas, encapsulating company TRN (`104505164800003`), general ledger rollups, standard-rated 5% supplies, and deductible input tax purchases.
 
-### Target Audience & Personas
-- **Field Employees & Technicians**: Receive urgent dispatch instructions or client questions directly on their phone lock screen even while driving or with their phone in their pocket.
-- **Commercial Clients (Restaurants & Facilities)**: Instantly receive service completion certificates, urgent operational announcements, and direct technician messages without needing to keep the portal open.
-- **IT & Operations Management**: Broadcast emergency notices across all client and staff devices simultaneously, ensuring 100% receipt visibility.
+### Target Audience & Key Personas
+- **Accounting & Collections Officer**: Identifies delayed payments, tracks high-risk accounts, and distributes official statements of account and payment notices.
+- **Field Operations Technicians & Drivers**: Completes scheduled and emergency jobs inside underground mall pits without worrying about cellular reception drops.
+- **Company Owner & Tax Auditor**: Pulls statutory VAT audit files on demand during FTA compliance reviews.
 
 ---
 
 ## 2. User Experience & Visual Design
 
-### Key User Flows
+### A. Key User Flows
 
-#### A. Closed-App Notification Flow (Device Lock Screen)
-1. **Device Enrollment**: Upon logging into the Employee Dashboard or Client Portal, the app requests notification permission (if not already granted) and registers a Web Push subscription tied to the user's ID/client ID into `push_subscriptions`.
-2. **App Closed State**: The user closes their browser, locks their smartphone or tablet, or puts their laptop to sleep.
-3. **Trigger Event**: A staff member sends a message or publishes an announcement.
-4. **Device Alert**:
-   - Device wakes with an audible chime and vibration.
-   - Lock screen banner displays: `💬 New Message from [Sender Name]` or `📢 Urgent Announcement: [Title]`, along with a snippet of the text.
-5. **Direct Deep Link**: Tapping the notification unlocks into the app and navigates immediately to the active conversation or announcement post.
+```
+[FLOW 1: AGED RECEIVABLES & DEBT COLLECTION]
+Accounting / Export Center ──> View 4 Aging Buckets (0-30d, 31-60d, 61-90d, 90+d)
+                           ├──> Filter by Risk Tier / Sort by Highest Overdue Amount
+                           ├──> Click "1-Click WhatsApp Demand Notice" (Pre-filled bilingual text)
+                           └──> Export "Aged Receivables Ledger (.xlsx / .pdf)"
 
-#### B. Staff / Employee Flow
-1. **Accessing Messages**: Staff click the "Messages" tab in the main sidebar or floating chat badge.
-2. **Conversation List (Left Pane)**:
-   - Filter chips: `All`, `Clients`, `Team Members`, `Announcements`.
-   - Search bar: Instantly finds conversations by client name, employee name, or keyword.
-   - Conversation row: Displays avatar, online/offline status dot, contact name, role or business name, last message snippet, timestamp, and red unread counter badge.
-3. **Active Chat (Right Pane)**:
-   - Header: Contact info, phone number, branch/role, and quick contact action buttons.
-   - Message Stream: WhatsApp-style speech bubbles with distinct sender (indigo/blue) vs. recipient (slate/white in dark mode) styling, delivery checkmarks, and timestamps.
-   - Input Bar: Text box with auto-expanding textarea, emoji/quick-replies, image attachment picker, and high-contrast send button.
-4. **Publishing Announcements**: Staff with permissions click "New Announcement" at the top of the Announcements tab, select target audience (All Staff, All Clients, Specific), select priority level, attach media, and broadcast.
+[FLOW 2: OFFLINE TECHNICIAN VISIT COMPLETION]
+Technician in Basement (Offline) ──> Completes Clean & Collects E-Signature
+                                 ├──> "Saved to Offline Queue (X Pending)" Status Badge
+                                 ├──> Cellular / Wi-Fi Restored (window 'online' event)
+                                 └──> Auto-Sync to Firestore & Toast "Visits Successfully Synced!"
 
-#### C. Client Portal Flow
-1. **Navigation Entry**: Client navigates via the new "Messages & Announcements" navigation tab or taps the floating messenger bubble at the bottom right.
-2. **Client Chat View**: Shows their dedicated direct conversation with Wingi Operations / Assigned Technician, plus a tab for official Company Announcements.
-3. **Real-Time Interaction**: Incoming staff replies show instant typing/message animations, update the unread badge on their top notification bell, and sound a polite chime.
+[FLOW 3: FTA TAX AUDIT FILE (FAF) EXPORT]
+Export Center ──> Select "FTA Tax Audit File (FAF)" Tab ──> Choose Tax Quarter
+             ├──> Generate Direct FTA CSV (Pipe/Comma Delimited FTA Standard)
+             └──> Generate Direct FTA XML (<AuditFile> Document with Line Items)
+```
 
-### Visual Identity & Theme
-- **Theme Consistency**: Seamlessly integrates with Wingi's dark/light modern slate aesthetic (`bg-slate-900` / `bg-slate-950` in dark mode, crisp `bg-white` / `bg-slate-50` in light mode).
-- **Zero-Pill Discipline**: Metadata (timestamps, sender roles, message read statuses) rendered as clean unboxed inline text with typographic bullet separators (`·`).
-- **Interactive Controls**: Segmented controls for switching conversation filters; high-contrast action buttons (`bg-indigo-600 hover:bg-indigo-500` or `bg-amber-600` for urgent announcements).
-- **Responsive Dual-Pane**: On desktop/tablet, both conversation list and active chat display side-by-side. On mobile screens ($<768\text{px}$), transitions seamlessly between conversation list view and active chat with a smooth "Back" navigation chevron.
+### B. Visual Identity, Color Strategy & Anti-Slop Discipline
+- **Data-Dense SaaS Aesthetic**: Follows the `frontend-design` SaaS reference guidelines: flat surfaces, single-elevation containers, 1px borders (`border-slate-200 dark:border-slate-800`), and zero decorative pill badges for static metadata.
+- **Aging Bucket Semantic Palette**:
+  - **Current (<30 Days)**: Soft Indigo / Slate (`#4F46E5` / `#334155`).
+  - **Attention (31–60 Days)**: Muted Amber (`#D97706`).
+  - **Severe (61–90 Days)**: Deep Orange (`#EA580C`).
+  - **Critical (90+ Days)**: High-contrast Crimson (`#DC2626`).
+- **Tabular Figures**: All currency amounts, TRNs, days counts, and timestamps strictly utilize monospace tabular numerals (`font-mono font-bold tracking-tight`) to avoid layout shift.
+- **Offline Indicator**: A subtle, non-intrusive status banner appearing only when offline or when unsynced items exist: `⚡ Offline Mode: 2 visits queued for cloud sync`.
 
 ---
 
 ## 3. Key Product Decisions & Trade-Offs
 
-### Decision 1: Closed-App Native Web Push via Service Worker
-- **Chosen Approach**: Utilize the standard W3C Push API + Service Worker (`public/sw.js`) backed by the Node/Express server `web-push` module with high-urgency VAPID payload delivery.
-- **Why**: This is the only web standard capable of waking a mobile phone (Android Chrome, iOS Safari PWA) or desktop OS when the browser tab or PWA is completely closed.
-- **Alternatives Considered**: Polling via `setInterval`. Rejected because browser tabs stop timers when backgrounded or closed, failing completely when the app is shut.
-
-### Decision 2: Automatic Push Subscription Registration & Health Check
-- **Chosen Approach**: Automatically register and sync device push subscription credentials on user login / client portal load, saving `{ endpoint, keys, userId, clientId, role, updatedAt }` in Firestore `push_subscriptions`. Auto-clean expired or invalid endpoints.
-- **Why**: Ensures every user device is registered without requiring complicated manual steps, while keeping the subscription directory fresh.
-
-### Decision 3: Unified Data Schema for Staff and Client Messages
-- **Chosen Approach**: Store all real-time chat interactions inside the centralized Firestore `chat_messages` collection, indexing with `channelId`, `senderId`, `recipientId`, and `audienceRole`.
-- **Why**: Eliminates siloed messaging systems. Any message sent to a client (`recipientId: client.id`) or received from a client flows through the exact same real-time listener, enabling staff and clients to talk on the same unified thread.
-
-### Decision 4: Announcements as a Dedicated First-Class View
-- **Chosen Approach**: Elevate broadcasts into a full "Announcements" desk accessible directly within the chat system and portal navigation, rather than relying on an ephemeral popup modal that can be missed or dismissed.
-- **Why**: Matches user expectations from apps like Slack, Microsoft Teams, and WhatsApp Channels, giving official notices a permanent, searchable home.
+| Decision | Chosen Approach | Rationale & Trade-Off |
+| :--- | :--- | :--- |
+| **Aging Days Calculation** | Calculated dynamically from `dueDate` (or end of payment window) against today's local date. | Ensures aging buckets update in real-time daily without requiring scheduled cron jobs or database batch migrations. |
+| **Offline Persistence Store** | Dual-layer: `IndexedDB` with fallback to `localStorage` serialized JSON queue. | Supports large payload sizes (compressed photo thumbnails and Base64 signatures) that exceed `localStorage` limits. |
+| **Auto-Sync Mechanism** | Event-driven listener on `window.addEventListener('online')` + heartbeat retry every 30s when queue > 0. | Minimizes battery and network consumption; guarantees data pushes the instant signal returns. |
+| **FTA FAF Format** | Generates both compliant CSV and compliant XML according to UAE FTA specifications. | Different tax accounting softwares (Tally, Zoho Books, SAP, FTA Portal) accept either CSV or XML. Providing both ensures universal audit compliance. |
 
 ---
 
 ## 4. Technical Architecture & Data Strategy
 
-### System Architecture Diagram
-
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
-│                          User Client Interfaces                        │
+│                          APLET STATE & UI                              │
 ├───────────────────────────────────┬────────────────────────────────────┤
-│      Employee Dashboard App       │       Client Portal Interface      │
-│   ┌───────────────────────────┐   │   ┌────────────────────────────┐   │
-│   │   EmployeeChat Component  │   │   │   ClientPortal Messages    │   │
-│   │  (Two-Pane Messenger &    │   │   │  (Dedicated Tab + Floating)│   │
-│   │    Announcements Feed)    │   │   └─────────────┬──────────────┘   │
-│   └─────────────┬─────────────┘   │                 │                  │
-│                 │                 │                 │                  │
-│   ┌─────────────┴─────────────┐   │   ┌─────────────┴──────────────┐   │
-│   │  ServiceNotificationBell  │   │   │   ClientNotificationBell   │   │
-│   │     (Notification Hub)    │   │   │     (Notification Hub)     │   │
-│   └─────────────┬─────────────┘   │   └─────────────┬──────────────┘   │
-└─────────────────┼─────────────────┴─────────────────┼──────────────────┘
-                  │                                   │
-                  ▼                                   ▼
-┌────────────────────────────────────────────────────────────────────────┐
-│                      Firestore Real-Time Database                      │
+│   AccountingManager.tsx           │   DataExportCenterModal.tsx        │
+│   ├── Aging Summary KPI Cards     │   ├── 9th Tab: Aged Receivables    │
+│   ├── Overdue Breakdown Table     │   └── 10th Tab: FTA FAF Exporter   │
+│   └── WhatsApp Demand Drawer      │       ├── FAF CSV Downloader       │
+│                                   │       └── FAF XML Downloader       │
+├───────────────────────────────────┴────────────────────────────────────┤
+│   TripView.tsx / ClientProfileModal.tsx / MunicipalLogBookModal.tsx    │
+│   └── Integrated with Offline Queue Hook (useOfflineVisitSync)         │
+└─────────────────────────────────┬──────────────────────────────────────┘
+                                  │
+                                  ▼
+┌─────────────────────────────────┴──────────────────────────────────────┐
+│                    OFFLINE & AUDIT ENGINES                             │
 ├────────────────────────────────────────────────────────────────────────┤
-│  • chat_messages: { channelId, senderId, recipientId, content, media } │
-│  • broadcasts:    { title, message, priority, audienceType, targetIds }│
-│  • push_subscriptions: { endpoint, keys, userId, role, clientId }     │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │
-                                    ▼
-┌────────────────────────────────────────────────────────────────────────┐
-│                   Express Backend & Web Push Service                   │
+│   src/utils/offlineSync.ts                                             │
+│   ├── queueOfflineServiceLog(logData, photos, signature)               │
+│   ├── processOfflineQueue() ──> Firestore batch commits                │
+│   └── subscribeToSyncStatus(listener) ──> Online / Syncing / Synced    │
 ├────────────────────────────────────────────────────────────────────────┤
-│  POST /api/send-push                                                   │
-│   ├── Queries push_subscriptions for target (recipientId / clientId)   │
-│   ├── Signs VAPID payload with urgency="high", TTL=86400               │
-│   └── Dispatches notification to Google FCM / Apple APNs / Mozilla     │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │
-                                    ▼
-┌────────────────────────────────────────────────────────────────────────┐
-│                Device Operating System & Service Worker                │
-│                 (WHEN APP IS CLOSED OR SCREEN IS LOCKED)               │
-├────────────────────────────────────────────────────────────────────────┤
-│  public/sw.js                                                          │
-│   ├── Push service wakes device in background                          │
-│   ├── Fires 'push' event in Service Worker                             │
-│   ├── self.registration.showNotification(title, { body, badge, icon,   │
-│   │     vibrate: [300, 100, 300], requireInteraction: true })          │
-│   └── 'notificationclick' opens app and navigates to the chat/post     │
+│   src/utils/ftaAuditGenerator.ts                                       │
+│   ├── generateFafCsv(billingRecords, expenses, companyInfo, period)    │
+│   └── generateFafXml(billingRecords, expenses, companyInfo, period)    │
+└─────────────────────────────────┬──────────────────────────────────────┘
+                                  │
+                                  ▼
+┌─────────────────────────────────┴──────────────────────────────────────┐
+│                    FIRESTORE CLOUD PERSISTENCE                         │
+│   ai-studio-d29c93eb-a8c2-4315-a34b-bc94b700b1b5                       │
+│   Collections: 'billing_records', 'service_logs', 'expenses'           │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
-### Component & File Work Breakdown
+### Key Modules to Create and Update
 
-1. **`server.ts`**:
-   - Enhance `/api/send-push` to reliably target:
-     - `recipientUserId` (matches `userId` or `email` in `push_subscriptions`)
-     - `recipientClientId` (matches `clientId` in `push_subscriptions`)
-     - `channelId` / `role` / `audience` (`all_employees`, `all_clients`, `all`)
-   - Handle payload formatting with sound, vibration, high-urgency, and deep link URL (`/?tab=messages&dm=...`).
+1. **`src/utils/ftaAuditGenerator.ts`** *(New File)*:
+   - Implements UAE FTA Tax Audit File (FAF v1.0.0) generation.
+   - Extracts Company Profile (Name in English & Arabic, TRN, Tax Period).
+   - Aggregates General Ledger summary (Gross Revenue, Total 5% Output VAT, Total Input VAT).
+   - Generates line-by-line supply records and purchase records.
+   - Exports both `.csv` and formatted `.xml` files with proper download triggers.
 
-2. **`public/sw.js`**:
-   - Ensure push event handler unpacks title, body, icon, vibration, tag, and custom data payload cleanly.
-   - Ensure `notificationclick` handler focuses existing window or opens new window pointing to the targeted chat conversation or announcement URL.
+2. **`src/utils/offlineSync.ts`** *(New File)*:
+   - Manages client-side queue of pending service logs, photos, and signatures.
+   - Listens to browser `online`/`offline` lifecycle events.
+   - Auto-executes Firestore `addDoc` operations upon reconnection.
+   - Exposes `useOfflineSync` hook with reactive counters: `isOnline`, `pendingCount`, `isSyncing`.
 
-3. **`src/utils/pushNotifications.ts`**:
-   - Add robust device registration method that stores subscription with `{ endpoint, keys, userId, role, clientId, device: navigator.userAgent }`.
-   - Add trigger helper `dispatchPushForMessage(msg)` and `dispatchPushForBroadcast(broadcast)`.
+3. **`src/components/AccountingManager.tsx`** *(Update)*:
+   - Adds an **"Aged Receivables & Collections (30 / 60 / 90+ Days)"** sub-view and filter.
+   - Displays 4 KPI risk buckets with total overdue amounts.
+   - Provides quick WhatsApp payment demand generator with pre-formatted invoice breakdown and company bank account details.
 
-4. **`src/components/EmployeeChat.tsx`**:
-   - Overhaul into clean two-pane layout (conversations left pane, active chat right pane, with mobile back drawer).
-   - Add top tabs: **💬 Chats** and **📢 Announcements**.
-   - Direct chats with employees and clients listed with unread count badges.
-   - When sending a message or broadcast, write to Firestore and invoke `dispatchPushForMessage` to wake offline recipients.
+4. **`src/components/DataExportCenterModal.tsx`** *(Update)*:
+   - Adds **Aged Receivables Report Tab** with Excel & PDF exports.
+   - Adds **FTA Tax Audit File (FAF) Tab** with one-click **Download FAF CSV** and **Download FAF XML** buttons.
 
-5. **`src/components/ClientPortal.tsx`**:
-   - Add main navigation tab: `messages` ("الرسائل والتعاميم" / "Messages & Announcements").
-   - Embed real-time chat interface connecting client directly to Wingi operations team.
-   - Embed dedicated Announcements feed showing client-relevant notices.
-   - Add persistent floating chat bubble in bottom-right corner with live unread badge.
-   - Auto-register client's device for Web Push notifications on portal mount.
-
-6. **`src/components/ClientNotificationBell.tsx` & `src/components/ServiceNotificationBell.tsx`**:
-   - Listen to real-time `chat_messages` collection filtered for current user.
-   - Update unread count badges instantly and show message previews.
-   - Clicking notification jumps straight to the conversation in the chat interface.
+5. **`src/components/TripView.tsx` & Service Log Modals** *(Update)*:
+   - Wraps completion submission with `queueOfflineServiceLog` fallback so field visits are never blocked by poor network connectivity.
+   - Displays real-time offline status indicator when visits are awaiting transmission.

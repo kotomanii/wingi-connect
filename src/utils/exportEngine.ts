@@ -875,3 +875,79 @@ export function generateUaeVatStockCsv(items: InventoryItem[]): string {
   return [headers.join(','), ...rows].join('\n');
 }
 
+export interface AgedReceivableItem {
+  client: Client;
+  totalBalanceDue: number;
+  unpaidInvoicesCount: number;
+  current0to30: number;
+  overdue31to60: number;
+  overdue61to90: number;
+  overdue90Plus: number;
+  oldestDueDate: string;
+  maxDaysOverdue: number;
+  riskTier: 'current' | '31-60' | '61-90' | '90+';
+  unpaidInvoiceRefs: string[];
+}
+
+export function generateAgedReceivablesExcel(items: AgedReceivableItem[], filterDescription: string = 'All Overdue Aging Records'): any {
+  const headers = [
+    'Client Code',
+    'Client Name (English)',
+    'Client Name (Arabic)',
+    'Phone',
+    'Location',
+    'Payment Window',
+    'Unpaid Invoices Count',
+    'Total Overdue Balance (AED)',
+    'Current (<30 Days) AED',
+    '31-60 Days Overdue AED',
+    '61-90 Days Overdue AED',
+    '90+ Days Critical AED',
+    'Oldest Due Date',
+    'Days Past Due',
+    'Aging Risk Category',
+    'Unpaid Invoice References'
+  ];
+
+  const rows = items.map((item) => {
+    return [
+      item.client.clientUniqueCode || item.client.id || '',
+      item.client.name || '',
+      item.client.nameAr || '',
+      item.client.phone || '',
+      item.client.location || '',
+      item.client.paymentDuePeriod || '1-5 of month',
+      item.unpaidInvoicesCount,
+      item.totalBalanceDue,
+      item.current0to30,
+      item.overdue31to60,
+      item.overdue61to90,
+      item.overdue90Plus,
+      item.oldestDueDate || 'N/A',
+      item.maxDaysOverdue,
+      item.riskTier === '90+'
+        ? 'CRITICAL (90+ Days Overdue)'
+        : item.riskTier === '61-90'
+        ? 'HIGH (61-90 Days Overdue)'
+        : item.riskTier === '31-60'
+        ? 'MODERATE (31-60 Days Overdue)'
+        : 'CURRENT (<30 Days)',
+      item.unpaidInvoiceRefs.join(', ')
+    ];
+  });
+
+  const metadata = [
+    ['WINGI FOR GREASE TRAPS CLEANING & WATES REMOVAL L.L.C - S.P.C - AGED RECEIVABLES & DEBT COLLECTION SCHEDULE'],
+    [`Filter Scope: ${filterDescription}`],
+    [`Generated Date: ${new Date().toISOString().split('T')[0]}`],
+    [`Supplier TRN: ${WINGI_COMPANY_INFO.trn}`],
+    []
+  ];
+
+  const sheetData = [...metadata, headers, ...rows];
+  const ws = XLSX.utils.aoa_to_sheet(sheetData);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Aged Receivables');
+  return wb;
+}
+

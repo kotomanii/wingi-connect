@@ -1,5 +1,6 @@
+import { useState, useEffect, useCallback } from 'react';
 import { db, collection, addDoc, updateDoc, doc, query, where, getDocs } from '../firebase';
-import { ConsumableExpense } from '../types';
+import { ConsumableExpense, ServiceLog } from '../types';
 
 export interface QueuedServiceLog {
   id?: string; // local temporary id
@@ -17,9 +18,12 @@ export interface QueuedServiceLog {
     afterMedia?: string[];
     beforePicture?: string;
     afterPicture?: string;
+    isSigned?: boolean;
     clientSigneeName?: string;
     clientSignature?: string;
     signedAt?: string;
+    unsignedReasonCategory?: string;
+    unsignedReasonDetails?: string;
     rescheduledDate?: string;
     hasIssue?: boolean;
     issueTypes?: string[];
@@ -27,12 +31,25 @@ export interface QueuedServiceLog {
     issueDetails?: string;
     notifyManagement?: boolean;
     notifyClient?: boolean;
+    damagePhotos?: string[];
+    damageMediaMeta?: any[];
   };
 }
 
+export interface QueuedOfflineVisit {
+  localId: string;
+  queuedAt: string;
+  logData: Omit<ServiceLog, 'id'>;
+  clientName: string;
+}
+
+const STORAGE_KEY_OFFLINE_VISITS = 'wingi_offline_service_logs_v1';
+const STORAGE_KEY_PENDING_LOGS = 'pending_offline_service_logs';
+const STORAGE_KEY_PENDING_CONSUMABLES = 'pending_offline_consumables';
+
 export const getQueuedConsumables = (): ConsumableExpense[] => {
   try {
-    const raw = localStorage.getItem('pending_offline_consumables');
+    const raw = localStorage.getItem(STORAGE_KEY_PENDING_CONSUMABLES);
     return raw ? JSON.parse(raw) : [];
   } catch (e) {
     console.error('Error reading pending consumables:', e);
@@ -42,7 +59,10 @@ export const getQueuedConsumables = (): ConsumableExpense[] => {
 
 export const saveQueuedConsumables = (items: ConsumableExpense[]) => {
   try {
-    localStorage.setItem('pending_offline_consumables', JSON.stringify(items));
+    localStorage.setItem(STORAGE_KEY_PENDING_CONSUMABLES, JSON.stringify(items));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('wingi_queue_updated'));
+    }
   } catch (e) {
     console.error('Error saving pending consumables queue:', e);
   }
@@ -50,7 +70,7 @@ export const saveQueuedConsumables = (items: ConsumableExpense[]) => {
 
 export const getQueuedServiceLogs = (): QueuedServiceLog[] => {
   try {
-    const raw = localStorage.getItem('pending_offline_service_logs');
+    const raw = localStorage.getItem(STORAGE_KEY_PENDING_LOGS);
     return raw ? JSON.parse(raw) : [];
   } catch (e) {
     console.error('Error reading pending service logs:', e);
@@ -60,13 +80,110 @@ export const getQueuedServiceLogs = (): QueuedServiceLog[] => {
 
 export const saveQueuedServiceLogs = (items: QueuedServiceLog[]) => {
   try {
-    localStorage.setItem('pending_offline_service_logs', JSON.stringify(items));
+    localStorage.setItem(STORAGE_KEY_PENDING_LOGS, JSON.stringify(items));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('wingi_queue_updated'));
+    }
   } catch (e) {
     console.error('Error saving pending service logs queue:', e);
   }
 };
 
-// Main function to sync queued data to Firestore
+/**
+ * Retrieve current offline queued visits from persistent storage
+ */
+export function getOfflineQueuedVisits(): QueuedOfflineVisit[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_OFFLINE_VISITS);
+    if (!raw) return [];
+    return JSON.parse(raw);
+  } catch (err) {
+    console.warn('Failed to parse offline queued visits:', err);
+    return [];
+  }
+}
+
+/**
+ * Save updated queue to persistent storage and notify listeners
+ */
+export function saveOfflineQueue(queue: QueuedOfflineVisit[]) {
+  try {
+    localStorage.setItem(STORAGE_KEY_OFFLINE_VISITS, JSON.stringify(queue));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('wingi_offline_queue_changed', { detail: { count: queue.length } }));
+      window.dispatchEvent(new CustomEvent('wingi_queue_updated'));
+    }
+  } catch (err) {
+    console.error('Failed to save offline queue:', err);
+  }
+}
+
+/**
+ * Enqueue a completed service visit while offline (or upon network failure)
+ */
+export function enqueueOfflineVisit(logData: Omit<ServiceLog, 'id'>): QueuedOfflineVisit {
+  const current = getOfflineQueuedVisits();
+  const item: QueuedOfflineVisit = {
+    localId: `offline_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+    queuedAt: new Date().toISOString(),
+    logData,
+    clientName: logData.clientName || 'Client'
+  };
+  const updated = [item, ...current];
+  saveOfflineQueue(updated);
+  return item;
+}
+
+/**
+ * Remove an item from the offline queue after successful sync
+ */
+export function removeQueuedVisit(localId: string) {
+  const current = getOfflineQueuedVisits();
+  const updated = current.filter((item) => item.localId !== localId);
+  saveOfflineQueue(updated);
+}
+
+/**
+ * Synchronize all queued offline visits to Firestore in sequence
+ */
+export async function syncOfflineQueueToFirestore(): Promise<{ syncedCount: number; errors: any[] }> {
+  const queue = getOfflineQueuedVisits();
+  if (queue.length === 0) return { syncedCount: 0, errors: [] };
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { syncedCount: 0, errors: ['Device currently offline'] };
+  }
+
+  let syncedCount = 0;
+  const errors: any[] = [];
+  const logsColl = collection(db, 'service_logs');
+
+  for (const item of [...queue]) {
+    try {
+      await addDoc(logsColl, {
+        ...item.logData,
+        syncedFromOffline: true,
+        offlineQueuedAt: item.queuedAt,
+        updatedAt: new Date().toISOString()
+      });
+      removeQueuedVisit(item.localId);
+      syncedCount++;
+    } catch (err) {
+      console.error(`Failed to sync offline item ${item.localId}:`, err);
+      errors.push(err);
+      break;
+    }
+  }
+
+  if (syncedCount > 0 && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('wingi_offline_synced', { detail: { syncedCount } }));
+    window.dispatchEvent(new Event('wingi_force_refresh'));
+  }
+
+  return { syncedCount, errors };
+}
+
+// Main function to sync queued service logs and consumables to Firestore
 export const syncQueuedData = async (
   onProgress?: (type: 'consumables' | 'service_logs', count: number) => void
 ): Promise<{ consumablesSynced: number; logsSynced: number; errors: string[] }> => {
@@ -76,7 +193,7 @@ export const syncQueuedData = async (
     errors: [] as string[]
   };
 
-  if (!navigator.onLine) {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return result;
   }
 
@@ -88,7 +205,6 @@ export const syncQueuedData = async (
 
     for (const exp of queuedConsumables) {
       try {
-        // Strip off local id if it exists and clean undefined keys
         const { id, ...payload } = exp;
         const cleanPayload: any = {};
         for (const [key, val] of Object.entries(payload)) {
@@ -118,7 +234,6 @@ export const syncQueuedData = async (
       try {
         let finalDocId = item.docIdToSave;
 
-        // Double check if record exists in case of previous offline sync conflicts
         if (!finalDocId) {
           const q = query(
             logsCol,
@@ -132,7 +247,6 @@ export const syncQueuedData = async (
         }
 
         if (finalDocId && !finalDocId.startsWith('synth_log_')) {
-          // Update client visit date if complete
           if (item.logPayload.status === 'done') {
             try {
               const clientRef = doc(db, 'clients', item.logPayload.clientId);
@@ -145,7 +259,6 @@ export const syncQueuedData = async (
           }
           await updateDoc(doc(db, 'service_logs', finalDocId), item.logPayload as any);
         } else {
-          // Create new log document
           await addDoc(logsCol, item.logPayload);
         }
 
@@ -160,5 +273,138 @@ export const syncQueuedData = async (
     saveQueuedServiceLogs(remainingLogs);
   }
 
+  // Also sync any visit queue items
+  await syncOfflineQueueToFirestore();
+
+  if ((result.consumablesSynced > 0 || result.logsSynced > 0) && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('wingi_queue_updated', { detail: result }));
+    window.dispatchEvent(new CustomEvent('wingi_force_refresh'));
+  }
+
   return result;
 };
+
+export function getTotalPendingOfflineCount(): number {
+  return (
+    getQueuedServiceLogs().length +
+    getQueuedConsumables().length +
+    getOfflineQueuedVisits().length
+  );
+}
+
+/**
+ * React hook providing reactive online status, offline queue counts, and background sync triggers
+ */
+export function useOfflineSync() {
+  const [isOnline, setIsOnline] = useState<boolean>(() => {
+    return typeof navigator !== 'undefined' ? navigator.onLine : true;
+  });
+  const [pendingCount, setPendingCount] = useState<number>(() => getTotalPendingOfflineCount());
+  const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [lastSyncNotice, setLastSyncNotice] = useState<string | null>(null);
+
+  const performSync = useCallback(async () => {
+    if (isSyncing) return;
+    const count = getTotalPendingOfflineCount();
+    if (count === 0) return;
+
+    setIsSyncing(true);
+    try {
+      const resData = await syncQueuedData();
+      const resVisits = await syncOfflineQueueToFirestore();
+      const totalSynced = resData.logsSynced + resData.consumablesSynced + resVisits.syncedCount;
+      if (totalSynced > 0) {
+        setLastSyncNotice(`Successfully synchronized ${totalSynced} offline record${totalSynced > 1 ? 's' : ''} to Cloud!`);
+        setTimeout(() => setLastSyncNotice(null), 5000);
+      }
+    } catch (e) {
+      console.warn('Sync failed:', e);
+    } finally {
+      setIsSyncing(false);
+      setPendingCount(getTotalPendingOfflineCount());
+    }
+  }, [isSyncing]);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      performSync();
+    };
+
+    const handleOffline = () => {
+      setIsOnline(false);
+    };
+
+    const handleQueueChange = () => {
+      setPendingCount(getTotalPendingOfflineCount());
+    };
+
+    const handleSyncedEvent = (e: any) => {
+      setPendingCount(getTotalPendingOfflineCount());
+      const count = e?.detail?.syncedCount;
+      if (count) {
+        setLastSyncNotice(`Successfully uploaded ${count} visit${count > 1 ? 's' : ''} to Firestore!`);
+        setTimeout(() => setLastSyncNotice(null), 5000);
+      }
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('wingi_offline_queue_changed', handleQueueChange);
+    window.addEventListener('wingi_queue_updated', handleQueueChange);
+    window.addEventListener('wingi_offline_synced', handleSyncedEvent);
+
+    if (typeof navigator !== 'undefined' && navigator.onLine && getTotalPendingOfflineCount() > 0) {
+      performSync();
+    }
+
+    const interval = setInterval(() => {
+      if (typeof navigator !== 'undefined' && navigator.onLine && getTotalPendingOfflineCount() > 0) {
+        performSync();
+      }
+    }, 30000);
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('wingi_offline_queue_changed', handleQueueChange);
+      window.removeEventListener('wingi_queue_updated', handleQueueChange);
+      window.removeEventListener('wingi_offline_synced', handleSyncedEvent);
+      clearInterval(interval);
+    };
+  }, [performSync]);
+
+  const queueVisit = useCallback((logData: Omit<ServiceLog, 'id'>) => {
+    const item = enqueueOfflineVisit(logData);
+    setPendingCount(getTotalPendingOfflineCount());
+    if (typeof navigator !== 'undefined' && navigator.onLine) {
+      performSync();
+    }
+    return item;
+  }, [performSync]);
+
+  return {
+    isOnline,
+    pendingCount,
+    isSyncing,
+    lastSyncNotice,
+    queueVisit,
+    syncNow: performSync
+  };
+}
+
+// Automatic background synchronization as soon as connection is restored
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    console.log('[OfflineSync] Internet connection restored. Auto-synchronizing queued field technician visits...');
+    syncQueuedData();
+  });
+
+  setInterval(() => {
+    if (typeof navigator !== 'undefined' && navigator.onLine) {
+      if (getTotalPendingOfflineCount() > 0) {
+        syncQueuedData();
+      }
+    }
+  }, 30000);
+}

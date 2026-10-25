@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { db, collection, addDoc, updateDoc, doc, deleteDoc } from '../firebase';
 import { Client, BillingRecord, BillingStatus } from '../types';
-import { DollarSign, Search, Calendar, Plus, Trash2, CheckCircle2, AlertTriangle, Clock, CreditCard, Sparkles, Receipt, RefreshCw, FileText, Download, X, Check, MessageSquare, Upload, Folder, FolderArchive, Edit3, ArrowLeft, BarChart3, Filter, CheckSquare, Layers, PieChart, ExternalLink, ArrowRight, CornerUpLeft, ShieldCheck, ChevronRight, Printer, Truck, Users, PenTool, Eraser, Save, ChevronDown, ArrowUp, ArrowDown, ArrowUpDown } from 'lucide-react';
+import { DollarSign, Search, Calendar, Plus, Trash2, CheckCircle2, AlertTriangle, Clock, CreditCard, Sparkles, Receipt, RefreshCw, FileText, Download, X, Check, MessageSquare, MessageCircle, Upload, Folder, FolderArchive, Edit3, ArrowLeft, BarChart3, Filter, CheckSquare, Layers, PieChart, ExternalLink, ArrowRight, CornerUpLeft, ShieldCheck, ChevronRight, Printer, Truck, Users, PenTool, Eraser, Save, ChevronDown, ArrowUp, ArrowDown, ArrowUpDown } from 'lucide-react';
 import WingiLogo from './WingiLogo';
 import SearchableClientSelect from './SearchableClientSelect';
 import ClientStatementReport from './ClientStatementReport';
@@ -13,7 +13,7 @@ import { downloadElementAsPdf, sendWhatsAppWithPdf } from '../utils/pdfGenerator
 import { useLanguage } from '../utils/LanguageContext';
 import { compareClientsByPaymentPeriod, formatPaymentPeriodDisplay } from '../utils/paymentScheduleUtils';
 import RecordUpfrontPaymentModal from './RecordUpfrontPaymentModal';
-import { calculateClientBalance, shouldSkipMonthlyInvoiceForClient } from '../utils/clientBalanceUtils';
+import { calculateClientBalance, shouldSkipMonthlyInvoiceForClient, calculateAgedReceivables, generateWhatsAppDebtDemandNotice } from '../utils/clientBalanceUtils';
 import { getClientPaymentPeriodNumbers } from '../utils/paymentScheduleUtils';
 import { ServiceLog } from '../types';
 
@@ -215,12 +215,16 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
   } | null>(null);
 
   // View mode & Monthly Folder Archives state
-  const [accountingViewMode, setAccountingViewMode] = useState<'ledger' | 'monthly_folders' | 'analytics' | 'client_statement_report' | 'collector_field_invoices'>('ledger');
+  const [accountingViewMode, setAccountingViewMode] = useState<'ledger' | 'monthly_folders' | 'analytics' | 'client_statement_report' | 'collector_field_invoices' | 'aged_receivables'>('ledger');
   const [statementInitialStatus, setStatementInitialStatus] = useState<'all' | 'paid' | 'unpaid' | 'late' | 'partial'>('all');
   const [selectedMonthFolder, setSelectedMonthFolder] = useState<string | null>(null);
   const [selectedFolderSearch, setSelectedFolderSearch] = useState('');
   const [selectedFolderStatus, setSelectedFolderStatus] = useState<'all' | BillingStatus>('all');
   const [selectedRecordIds, setSelectedRecordIds] = useState<string[]>([]);
+
+  // Aged Receivables & Collections (30 / 60 / 90+ Days) state
+  const [billingAgedFilter, setBillingAgedFilter] = useState<'all' | 'current' | '31-60' | '61-90' | '90+'>('all');
+  const [billingAgedSearch, setBillingAgedSearch] = useState('');
 
   // Edit Invoice modal state
   const [showEditModal, setShowEditModal] = useState(false);
@@ -388,6 +392,27 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
     }
     return b.localeCompare(a);
   });
+
+  // Calculate Aged Receivables (30 / 60 / 90+ Days)
+  const agedReceivablesData = React.useMemo(() => {
+    return calculateAgedReceivables(clients, billingRecords);
+  }, [clients, billingRecords]);
+
+  const filteredBillingAgedItems = React.useMemo(() => {
+    return agedReceivablesData.items.filter((item) => {
+      if (billingAgedFilter !== 'all' && item.riskTier !== billingAgedFilter) return false;
+      if (billingAgedSearch.trim()) {
+        const q = billingAgedSearch.toLowerCase();
+        return (
+          item.client.name.toLowerCase().includes(q) ||
+          (item.client.nameAr && item.client.nameAr.toLowerCase().includes(q)) ||
+          item.client.phone.includes(q) ||
+          (item.client.location && item.client.location.toLowerCase().includes(q))
+        );
+      }
+      return true;
+    });
+  }, [agedReceivablesData, billingAgedFilter, billingAgedSearch]);
 
   // Automated background archiving engine: Runs automatically when billing records change
   // Archives paid invoices from ended/past months, leaving unpaid bills active for collection.
@@ -996,6 +1021,25 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
             <span>{isAr ? 'فواتير وإيصالات التحصيل الميداني' : 'Collector Field Invoices & Handover'}</span>
             <span className="ml-1 px-2 py-0.5 rounded-full text-[9px] bg-emerald-500/20 text-emerald-600 font-mono font-bold">
               {billingRecords.filter(r => r.status !== 'paid' && ((r.amountPaid || 0) < (r.amountDue || 0))).length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setAccountingViewMode('aged_receivables');
+              setSelectedMonthFolder(null);
+            }}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold uppercase tracking-wider transition flex items-center gap-2 cursor-pointer ${
+              accountingViewMode === 'aged_receivables'
+                ? 'bg-rose-900 text-white shadow-sm'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            <Clock className="w-4 h-4 text-rose-400" />
+            <span>{isAr ? 'أعمار الديون والتحصيل (30/60/90+)' : 'Aged Debt & Collections'}</span>
+            <span className="ml-1 px-2 py-0.5 rounded-full text-[9px] bg-rose-500/20 text-rose-600 font-mono font-bold">
+              {agedReceivablesData.totalOutstanding.toLocaleString()} AED
             </span>
           </button>
         </div>
@@ -1827,6 +1871,306 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
           isEmbeddedTab={true}
           onClose={() => setAccountingViewMode('ledger')}
         />
+      )}
+
+      {/* VIEW MODE 5: AGED RECEIVABLES & OVERDUE DEBT COLLECTION (30 / 60 / 90+ DAYS) */}
+      {accountingViewMode === 'aged_receivables' && (
+        <div className="space-y-6 animate-fade-in">
+          {/* Header Banner */}
+          <div className="bg-gradient-to-r from-slate-950 via-rose-950 to-slate-900 text-white p-6 rounded-2xl shadow-md border border-rose-900/50 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Clock className="w-6 h-6 text-rose-400" />
+                <h3 className="text-base font-black uppercase tracking-wider">
+                  {isAr ? 'أعمار الديون وتحصيل المتأخرات (30 / 60 / 90+ يوماً)' : 'Aged Receivables & Overdue Debt Collection (30 / 60 / 90+ Days)'}
+                </h3>
+              </div>
+              <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
+                {isAr
+                  ? 'جدولة المستحقات المالية بحسب فترات التأخير مع إمكانية إرسال إشعار مطالبة رسمي عبر الواتساب متضمناً الرقم الضريبي للشركة وتفاصيل السداد البنكي بنقرة واحدة.'
+                  : 'Track unpaid balances classified by days overdue (<30d, 31-60d, 61-90d, 90+d). Launch official bilingual WhatsApp payment demand notices with TRN 104505164800003 in 1 click.'}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'aged_receivables' } }));
+                }}
+                className="px-4 py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-black rounded-xl text-xs uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer shadow-sm"
+              >
+                <Download className="w-4 h-4" />
+                {isAr ? 'تصدير إكسل و PDF في مركز التقارير' : 'Export Excel/PDF in Center'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAccountingViewMode('ledger')}
+                className="px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white font-bold rounded-xl text-xs uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                {isAr ? 'العودة للدفتر' : 'Back to Ledger'}
+              </button>
+            </div>
+          </div>
+
+          {/* 4 Aging KPI Metric Cards */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm flex items-center justify-between">
+              <div className="space-y-1">
+                <span className="block text-[10px] font-bold text-emerald-600 uppercase tracking-widest">
+                  {isAr ? 'أقل من 30 يوماً (ساري)' : '< 30 Days (Current)'}
+                </span>
+                <span className="text-xl font-bold font-mono text-emerald-800">
+                  د.إ {agedReceivablesData.totalCurrent.toLocaleString()}
+                </span>
+                <span className="block text-[9px] text-slate-400 font-medium">
+                  {agedReceivablesData.items.filter(i => i.current > 0).length} {isAr ? 'حساب' : 'accounts'}
+                </span>
+              </div>
+              <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl border border-emerald-100">
+                <CheckCircle2 className="w-5 h-5" />
+              </div>
+            </div>
+
+            <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm flex items-center justify-between">
+              <div className="space-y-1">
+                <span className="block text-[10px] font-bold text-amber-600 uppercase tracking-widest">
+                  {isAr ? '31 - 60 يوماً (متأخر)' : '31 - 60 Days (Late)'}
+                </span>
+                <span className="text-xl font-bold font-mono text-amber-800">
+                  د.إ {agedReceivablesData.total31to60.toLocaleString()}
+                </span>
+                <span className="block text-[9px] text-slate-400 font-medium">
+                  {agedReceivablesData.items.filter(i => i.days31to60 > 0).length} {isAr ? 'حساب' : 'accounts'}
+                </span>
+              </div>
+              <div className="p-3 bg-amber-50 text-amber-600 rounded-xl border border-amber-100">
+                <Clock className="w-5 h-5" />
+              </div>
+            </div>
+
+            <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm flex items-center justify-between">
+              <div className="space-y-1">
+                <span className="block text-[10px] font-bold text-orange-600 uppercase tracking-widest">
+                  {isAr ? '61 - 90 يوماً (خطر)' : '61 - 90 Days (Overdue)'}
+                </span>
+                <span className="text-xl font-bold font-mono text-orange-800">
+                  د.إ {agedReceivablesData.total61to90.toLocaleString()}
+                </span>
+                <span className="block text-[9px] text-slate-400 font-medium">
+                  {agedReceivablesData.items.filter(i => i.days61to90 > 0).length} {isAr ? 'حساب' : 'accounts'}
+                </span>
+              </div>
+              <div className="p-3 bg-orange-50 text-orange-600 rounded-xl border border-orange-100">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+            </div>
+
+            <div className="bg-white border border-rose-200 p-5 rounded-2xl shadow-sm flex items-center justify-between bg-rose-50/20">
+              <div className="space-y-1">
+                <span className="block text-[10px] font-bold text-rose-600 uppercase tracking-widest">
+                  {isAr ? 'أكثر من 90 يوماً (حرج جداً)' : '90+ Days (Critical Debt)'}
+                </span>
+                <span className="text-xl font-black font-mono text-rose-700">
+                  د.إ {agedReceivablesData.total90Plus.toLocaleString()}
+                </span>
+                <span className="block text-[9px] text-rose-600 font-bold uppercase">
+                  {agedReceivablesData.items.filter(i => i.days90Plus > 0).length} {isAr ? 'حساب في مرحلة الإشعار القانوني' : 'accounts in critical risk'}
+                </span>
+              </div>
+              <div className="p-3 bg-rose-100 text-rose-600 rounded-xl border border-rose-200 animate-pulse">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+            </div>
+          </div>
+
+          {/* Aging Filter Controls & Table Card */}
+          <div className="bg-white border border-slate-200 p-6 rounded-2xl shadow-sm space-y-4">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+              {/* Search Bar */}
+              <div className="relative flex-1 max-w-sm">
+                <span className={`absolute inset-y-0 ${isRtl ? 'right-0 pr-3' : 'left-0 pl-3'} flex items-center text-slate-400`}>
+                  <Search className="w-4 h-4" />
+                </span>
+                <input
+                  type="text"
+                  placeholder={isAr ? 'البحث بالعميل، الهاتف، الموقع...' : 'Search client name, phone, site...'}
+                  value={billingAgedSearch}
+                  onChange={(e) => setBillingAgedSearch(e.target.value)}
+                  className={`w-full ${isRtl ? 'pr-9 pl-4' : 'pl-9 pr-4'} py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-rose-600/15 focus:border-rose-600`}
+                />
+              </div>
+
+              {/* Risk Tier Toggle */}
+              <div className="flex gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setBillingAgedFilter('all')}
+                  className={`px-3 py-1.5 rounded-lg text-[9px] font-bold uppercase tracking-widest cursor-pointer ${
+                    billingAgedFilter === 'all' ? 'bg-white text-slate-800 shadow-sm font-black' : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  {isAr ? 'الكل' : 'All Accounts'} ({agedReceivablesData.items.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBillingAgedFilter('current')}
+                  className={`px-3 py-1.5 rounded-lg text-[9px] font-bold uppercase tracking-widest cursor-pointer ${
+                    billingAgedFilter === 'current' ? 'bg-emerald-600 text-white shadow-sm font-black' : 'text-slate-500 hover:text-emerald-700'
+                  }`}
+                >
+                  &lt;30d
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBillingAgedFilter('31-60')}
+                  className={`px-3 py-1.5 rounded-lg text-[9px] font-bold uppercase tracking-widest cursor-pointer ${
+                    billingAgedFilter === '31-60' ? 'bg-amber-600 text-white shadow-sm font-black' : 'text-slate-500 hover:text-amber-700'
+                  }`}
+                >
+                  31-60d
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBillingAgedFilter('61-90')}
+                  className={`px-3 py-1.5 rounded-lg text-[9px] font-bold uppercase tracking-widest cursor-pointer ${
+                    billingAgedFilter === '61-90' ? 'bg-orange-600 text-white shadow-sm font-black' : 'text-slate-500 hover:text-orange-700'
+                  }`}
+                >
+                  61-90d
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBillingAgedFilter('90+')}
+                  className={`px-3 py-1.5 rounded-lg text-[9px] font-bold uppercase tracking-widest cursor-pointer ${
+                    billingAgedFilter === '90+' ? 'bg-rose-600 text-white shadow-sm font-black' : 'text-slate-500 hover:text-rose-700'
+                  }`}
+                >
+                  90+d Critical
+                </button>
+              </div>
+            </div>
+
+            {/* Table */}
+            <div className="overflow-x-auto border border-slate-150 rounded-xl">
+              <table className={`w-full ${isAr ? 'text-right' : 'text-left'} border-collapse`}>
+                <thead>
+                  <tr className="bg-slate-50/75 border-b border-slate-200 text-slate-400 text-[9px] font-bold uppercase tracking-wider">
+                    <th className="px-5 py-3">{isAr ? 'العميل وبيانات الاتصال' : 'Client Profile'}</th>
+                    <th className={`px-5 py-3 ${isAr ? 'text-left' : 'text-right'} font-black text-rose-700`}>
+                      {isAr ? 'إجمالي الدين المتأخر' : 'Total Due (AED)'}
+                    </th>
+                    <th className={`px-5 py-3 ${isAr ? 'text-left' : 'text-right'}`}>&lt; 30 Days</th>
+                    <th className={`px-5 py-3 ${isAr ? 'text-left' : 'text-right'}`}>31 - 60 Days</th>
+                    <th className={`px-5 py-3 ${isAr ? 'text-left' : 'text-right'}`}>61 - 90 Days</th>
+                    <th className={`px-5 py-3 ${isAr ? 'text-left' : 'text-right'} font-black text-rose-700`}>90+ Days</th>
+                    <th className="px-5 py-3 text-center">{isAr ? 'تصنيف المخاطر' : 'Risk Tier'}</th>
+                    <th className="px-5 py-3 text-center">{isAr ? 'إجراء التحصيل' : 'Collection Action'}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-150 text-xs">
+                  {filteredBillingAgedItems.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-12 text-center text-slate-400">
+                        <CheckCircle2 className="w-8 h-8 text-emerald-400 mx-auto mb-2" />
+                        <p className="text-[10px] font-bold uppercase tracking-widest">
+                          {isAr ? 'لا توجد ديون متأخرة مطابقة للفلاتر المحددة' : 'No overdue receivables matching filters'}
+                        </p>
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredBillingAgedItems.map((item) => {
+                      const whatsappUrl = generateWhatsAppDebtDemandNotice(item, 'both');
+                      const riskBadges = {
+                        current: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+                        '31-60': 'bg-amber-50 text-amber-700 border-amber-200',
+                        '61-90': 'bg-orange-50 text-orange-700 border-orange-200',
+                        '90+': 'bg-rose-50 text-rose-700 border-rose-300 font-black animate-pulse'
+                      };
+
+                      return (
+                        <tr key={item.client.id} className="hover:bg-slate-50/50 transition">
+                          <td className="px-5 py-4">
+                            <div className="font-bold text-slate-900">
+                              {isAr && item.client.nameAr ? item.client.nameAr : item.client.name}
+                            </div>
+                            {item.client.nameAr && !isAr && (
+                              <div className="text-[10px] text-emerald-700 font-semibold">{item.client.nameAr}</div>
+                            )}
+                            <div className="flex items-center gap-2 mt-0.5 text-[10px] text-slate-400 font-mono">
+                              <span>📞 {item.client.phone}</span>
+                              {item.client.location && <span>• 📍 {item.client.location}</span>}
+                              <span>• ID: {item.client.clientUniqueCode || item.client.id}</span>
+                            </div>
+                          </td>
+
+                          <td className={`px-5 py-4 ${isAr ? 'text-left' : 'text-right'} font-mono font-black text-rose-700 text-sm`}>
+                            د.إ {item.totalOutstanding.toLocaleString()}
+                          </td>
+
+                          <td className={`px-5 py-4 ${isAr ? 'text-left' : 'text-right'} font-mono text-slate-700`}>
+                            {item.current > 0 ? `د.إ ${item.current.toLocaleString()}` : '—'}
+                          </td>
+
+                          <td className={`px-5 py-4 ${isAr ? 'text-left' : 'text-right'} font-mono font-bold text-amber-700`}>
+                            {item.days31to60 > 0 ? `د.إ ${item.days31to60.toLocaleString()}` : '—'}
+                          </td>
+
+                          <td className={`px-5 py-4 ${isAr ? 'text-left' : 'text-right'} font-mono font-bold text-orange-700`}>
+                            {item.days61to90 > 0 ? `د.إ ${item.days61to90.toLocaleString()}` : '—'}
+                          </td>
+
+                          <td className={`px-5 py-4 ${isAr ? 'text-left' : 'text-right'} font-mono font-black text-rose-700`}>
+                            {item.days90Plus > 0 ? `د.إ ${item.days90Plus.toLocaleString()}` : '—'}
+                          </td>
+
+                          <td className="px-5 py-4 text-center">
+                            <span className={`inline-block px-2.5 py-0.5 font-extrabold uppercase tracking-wider text-[8px] rounded border ${riskBadges[item.riskTier]}`}>
+                              {item.riskTier === 'current' ? '<30 Days' : `${item.riskTier} Days`}
+                            </span>
+                          </td>
+
+                          <td className="px-5 py-4 text-center">
+                            <div className="flex items-center justify-center gap-2">
+                              <a
+                                href={whatsappUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-black shadow-xs transition cursor-pointer"
+                                title="Send official legal collection notice via WhatsApp with TRN and bank details"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                                <span>{isAr ? 'إشعار واتساب' : 'WhatsApp Notice'}</span>
+                              </a>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const matchingRec = billingRecords.find(r => r.clientId === item.client.id && r.status !== 'paid');
+                                  if (matchingRec) {
+                                    handleOpenPayment(matchingRec);
+                                  } else {
+                                    triggerAlert(isAr ? 'يرجى اختيار الفاتورة المستحقة من الدفتر لتسجيل الدفع' : 'Please select invoice from ledger to record payment', 'info');
+                                  }
+                                }}
+                                className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[9px] font-bold uppercase transition cursor-pointer"
+                                title="Record payment for this client"
+                              >
+                                {isAr ? 'تسجيل سداد' : 'Pay'}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* VIEW MODE 0: ACTIVE INVOICES LEDGER (DEFAULT) */}

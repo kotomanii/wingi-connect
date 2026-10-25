@@ -31,11 +31,14 @@ import {
   ShieldCheck,
   Map,
   Trash2,
-  Plus
+  Plus,
+  Wifi,
+  WifiOff
 } from 'lucide-react';
 import { downloadElementAsPdf, sendWhatsAppWithPdf } from '../utils/pdfGenerator';
 import { Client, ServiceLog, OffDay, UserProfile } from '../types';
 import WingiLogo from './WingiLogo';
+import { useOfflineSync } from '../utils/OfflineSync';
 
 interface TripViewProps {
   clients: Client[];
@@ -96,6 +99,15 @@ export default function TripView({
   language,
 }: TripViewProps) {
   const isAr = language === 'ar';
+
+  // Offline visit auto-sync hook
+  const {
+    isOnline,
+    pendingCount: offlinePendingCount,
+    isSyncing: isOfflineSyncing,
+    syncNow: triggerOfflineSync,
+    lastSyncNotice
+  } = useOfflineSync();
 
   // Selected date for field route (defaults to today)
   const [selectedDateStr, setSelectedDateStr] = useState<string>(() => {
@@ -420,7 +432,7 @@ export default function TripView({
 
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-2">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[10px] font-black uppercase tracking-widest rounded-full">
                 <Navigation className="w-3.5 h-3.5 animate-pulse" />
                 <span>{isAr ? 'وحدة الملاحة الميدانية GPS' : 'GPS Field Route Navigator'}</span>
@@ -428,7 +440,41 @@ export default function TripView({
               <span className="text-[10px] font-mono text-slate-400 font-bold bg-slate-800 px-2.5 py-0.5 rounded-full border border-slate-700">
                 {selectedDateStr}
               </span>
+
+              {/* Offline Recording & Auto-Sync Status Badge */}
+              <div className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 border ${
+                isOnline 
+                  ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20' 
+                  : 'bg-rose-500/20 text-rose-300 border-rose-500/40 animate-pulse'
+              }`}>
+                {isOnline ? <Wifi className="w-3 h-3 text-emerald-400" /> : <WifiOff className="w-3 h-3 text-rose-400" />}
+                <span>{isOnline ? (isAr ? 'سحابي (Online)' : 'Online Cloud') : (isAr ? 'وضع أوفلاين (Offline Mode)' : 'Offline Mode')}</span>
+              </div>
+
+              {offlinePendingCount > 0 && (
+                <button
+                  type="button"
+                  onClick={triggerOfflineSync}
+                  disabled={isOfflineSyncing || !isOnline}
+                  className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30 transition cursor-pointer"
+                  title="Auto-syncs automatically in background when online"
+                >
+                  <RefreshCw className={`w-3 h-3 text-amber-400 ${isOfflineSyncing ? 'animate-spin' : ''}`} />
+                  <span>
+                    {isOfflineSyncing 
+                      ? (isAr ? 'مزامنة...' : 'Syncing...') 
+                      : (isAr ? `${offlinePendingCount} زيارات بانتظار المزامنة` : `${offlinePendingCount} Queued`)}
+                  </span>
+                </button>
+              )}
             </div>
+
+            {lastSyncNotice && (
+              <div className="px-3 py-1 bg-emerald-500/20 border border-emerald-500/40 rounded-xl text-xs text-emerald-300 font-bold flex items-center gap-2 animate-fade-in">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span>{lastSyncNotice}</span>
+              </div>
+            )}
 
             <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white flex items-center gap-2.5">
               <span>{isAr ? 'مسار الرحلة الميدانية والملاحة المتعددة' : 'Field Route & GPS Multi-Stop Navigator'}</span>

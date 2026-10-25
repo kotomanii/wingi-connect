@@ -1345,6 +1345,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     let docIdToSave = selectedService.log?.id || null;
     const targetClientId = isNewLogForm ? newLogClientId : (selectedService.client.id || '');
     const targetDateStr = isNewLogForm ? newLogDate : selectedService.originalDateStr;
+    let logPayload: Omit<ServiceLog, 'id'> | null = null;
 
     try {
       // Find if we already have a log document in collection with this unique combination
@@ -1363,7 +1364,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
         }
       }
 
-      const logPayload: Omit<ServiceLog, 'id'> = {
+      logPayload = {
         clientId: targetClientId,
         clientName: isNewLogForm ? (clients.find(c => c.id === targetClientId)?.name || selectedService.client.name) : selectedService.client.name,
         originalDate: targetDateStr,
@@ -1472,10 +1473,30 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       setSelectedService(null);
       setIsNewLogForm(false);
     } catch (err) {
-      console.error('Error saving service log:', err);
-      try {
-        handleFirestoreError(err, docIdToSave ? OperationType.UPDATE : OperationType.CREATE, docIdToSave ? `service_logs/${docIdToSave}` : 'service_logs');
-      } catch (finalErr) {
+      console.warn('Network or Firestore error saving service log, enqueuing offline:', err);
+      if (logPayload) {
+        try {
+          const queuedLogItem: QueuedServiceLog = {
+            id: `offline_temp_log_${Date.now()}`,
+            docIdToSave: docIdToSave,
+            logPayload: logPayload as any
+          };
+          const queued = getQueuedServiceLogs();
+          saveQueuedServiceLogs([...queued, queuedLogItem]);
+          setOfflineServiceLogs([...queued, queuedLogItem]);
+
+          setShowModal(false);
+          setSelectedService(null);
+          setIsNewLogForm(false);
+          alert(
+            language === 'ar'
+              ? '⚡ تم حفظ الزيارة والتوقيع والصور محلياً لضعف إشارة الإنترنت. ستتم المزامنة التلقائية فور توفر الاتصال بالشبكة!'
+              : '⚡ Visit, signature, and photos saved to offline cache due to weak connection. Auto-sync will complete automatically once connection is restored!'
+          );
+        } catch (finalErr) {
+          alert('Failed to save service logistics info.');
+        }
+      } else {
         alert('Failed to save service logistics info.');
       }
     } finally {
