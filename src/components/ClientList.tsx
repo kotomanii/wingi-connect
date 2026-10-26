@@ -119,13 +119,34 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
           </style>
         </head>
         <body>
-          <div class="no-print" style="padding:15px; background:#f8fafc; border-bottom:1px solid #e2e8f0; display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
+          <div class="no-print" style="padding:15px; background:#0f172a; color:white; border-bottom:1px solid #1e293b; display:flex; justify-content:space-between; align-items:center; margin-bottom:15px; border-radius:12px; gap:10px; flex-wrap:wrap;">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <button onclick="if(window.history.length > 1){window.history.back();}else{window.close();}" style="padding:7px 14px; background:#334155; color:white; border:none; border-radius:8px; font-weight:bold; font-size:12px; cursor:pointer;">
+                ← Back / رجوع
+              </button>
+              <button onclick="window.close()" style="padding:7px 14px; background:#e11d48; color:white; border:none; border-radius:8px; font-weight:bold; font-size:12px; cursor:pointer;">
+                ✕ Close Document / إغلاق المستند
+              </button>
+            </div>
             <span style="font-weight:bold; font-size:13px;">Wingi A7 Credential Cards A4 Printable Sheet (${sortedClients.length} Cards)</span>
-            <button onclick="window.print()" style="padding:8px 16px; background:#4f46e5; color:white; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">Print A4 Sheet Now</button>
+            <button onclick="window.print()" style="padding:8px 18px; background:#10b981; color:#022c22; border:none; border-radius:8px; font-weight:900; font-size:12px; cursor:pointer;">🖨️ Print A4 Sheet Now</button>
           </div>
           <div class="a4-grid">
             ${cardsHtml}
           </div>
+          {/* Floating Sticky Close Button */}
+          <div class="no-print" style="position:fixed; bottom:24px; right:24px; z-index:9999;">
+            <button onclick="window.close()" style="background:rgba(15,23,42,0.92); color:white; border:1px solid #475569; padding:12px 20px; border-radius:16px; font-weight:900; font-size:12px; cursor:pointer; box-shadow:0 10px 25px -5px rgba(0,0,0,0.5);">
+              ✕ Close Document / إغلاق المستند
+            </button>
+          </div>
+          <script>
+            window.addEventListener('keydown', function(e) {
+              if (e.key === 'Escape') {
+                window.close();
+              }
+            });
+          </script>
         </body>
       </html>
     `);

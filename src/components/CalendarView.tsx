@@ -5540,21 +5540,55 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                       const printWin = window.open('', '_blank');
                       if (printWin) {
                         printWin.document.write(`
+                          <!DOCTYPE html>
                           <html>
                             <head>
                               <title>Schedule_Document_${customizerMonth}</title>
+                              <script src="https://cdn.tailwindcss.com"></script>
                               <style>
-                                body { font-family: 'Inter', sans-serif; padding: 20px; background: #fff; color: #000; }
+                                @media print { .no-print { display: none !important; } }
+                                body { font-family: 'Inter', system-ui, sans-serif; padding: 20px; background: #f8fafc; color: #000; }
                                 h1, h2, h3, h4 { color: #1e293b; }
                                 table { width: 100%; border-collapse: collapse; margin-top: 10px; }
                                 th, td { border: 1px solid #cbd5e1; padding: 10px; text-align: left; vertical-align: top; font-size: 11px; }
                                 th { background: #f1f5f9; font-weight: bold; text-transform: uppercase; }
                               </style>
                             </head>
-                            <body>
-                              ${printContent.innerHTML}
+                            <body class="bg-slate-100 min-h-screen p-4 md:p-8">
+                              <div class="max-w-5xl mx-auto mb-6 flex flex-wrap items-center justify-between gap-3 no-print bg-slate-900 text-white p-4 rounded-2xl shadow-xl">
+                                <div class="flex items-center gap-2">
+                                  <button onclick="if(window.history.length > 1){window.history.back();}else{window.close();}" class="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95 border border-slate-700">
+                                    <span>← Back / رجوع</span>
+                                  </button>
+                                  <button onclick="window.close()" class="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
+                                    <span>✕ Close Document / إغلاق المستند</span>
+                                  </button>
+                                </div>
+                                <div class="text-xs font-black uppercase tracking-wider text-slate-300 hidden md:block">
+                                  📅 Monthly Service Operations Schedule (${customizerMonth})
+                                </div>
+                                <button onclick="window.print()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
+                                  <span>🖨️ Print / Save as PDF</span>
+                                </button>
+                              </div>
+
+                              <div class="max-w-5xl mx-auto bg-white p-6 rounded-2xl shadow-xl border border-slate-200 print:shadow-none print:border-none print:p-0">
+                                ${printContent.innerHTML}
+                              </div>
+
+                              {/* Floating Sticky Close Button */}
+                              <div class="no-print fixed bottom-6 right-6 z-50">
+                                <button onclick="window.close()" class="px-5 py-3 bg-slate-900/90 hover:bg-slate-950 text-white font-black text-xs rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-2 backdrop-blur-md cursor-pointer transition active:scale-95">
+                                  <span>✕ Close Document / إغلاق المستند</span>
+                                </button>
+                              </div>
+
                               <script>
-                                setTimeout(() => { window.print(); window.close(); }, 600);
+                                window.addEventListener('keydown', function(e) {
+                                  if (e.key === 'Escape') {
+                                    window.close();
+                                  }
+                                });
                               </script>
                             </body>
                           </html>

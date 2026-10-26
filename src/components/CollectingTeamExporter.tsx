@@ -325,23 +325,51 @@ export default function CollectingTeamExporter({
           </head>
           <body class="bg-slate-100 min-h-screen p-4 md:p-8">
             <div class="max-w-4xl mx-auto bg-white p-6 md:p-10 rounded-2xl shadow-xl border border-slate-200 mb-6 print:max-w-none print:p-0 print:border-none print:shadow-none">
-              <div class="flex justify-between items-center mb-6 pb-4 border-b border-slate-200 no-print">
+              <div class="flex flex-wrap items-center justify-between gap-3 mb-6 pb-4 border-b border-slate-200 no-print">
                 <div class="flex items-center gap-2">
+                  <button onclick="if(window.history.length > 1){window.history.back();}else{window.close();}" class="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95 border border-slate-700">
+                    <span>←</span>
+                    <span>${documentLang === 'ar' ? 'رجوع' : 'Back'}</span>
+                  </button>
+                  <button onclick="window.close()" class="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
+                    <span>✕</span>
+                    <span>${documentLang === 'ar' ? 'إغلاق المستند' : 'Close Document'}</span>
+                  </button>
+                </div>
+
+                <div class="hidden sm:flex items-center gap-2">
                   <span class="text-xl">📄</span>
                   <div>
                     <h1 class="text-sm font-extrabold text-slate-900">${title}</h1>
                     <p class="text-[11px] text-slate-500">Official Wingi Certified Field Handover Document</p>
                   </div>
                 </div>
+
                 <div class="flex items-center gap-2">
-                  <button onclick="window.print()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5">
+                  <button onclick="window.print()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
                     <span>🖨️</span>
-                    <span>Print / Save as PDF</span>
+                    <span>${documentLang === 'ar' ? 'طباعة / حفظ PDF' : 'Print / Save as PDF'}</span>
                   </button>
                 </div>
               </div>
               ${elem.innerHTML}
             </div>
+
+            {/* Floating Sticky Close Button */}
+            <div class="no-print fixed bottom-6 right-6 z-50">
+              <button onclick="window.close()" class="px-5 py-3 bg-slate-900/90 hover:bg-slate-950 text-white font-black text-xs rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-2 backdrop-blur-md cursor-pointer transition active:scale-95">
+                <span>✕</span>
+                <span>${documentLang === 'ar' ? 'إغلاق المستند' : 'Close Document'}</span>
+              </button>
+            </div>
+
+            <script>
+              window.addEventListener('keydown', function(e) {
+                if (e.key === 'Escape') {
+                  window.close();
+                }
+              });
+            </script>
           </body>
         </html>
       `);
@@ -428,17 +456,36 @@ export default function CollectingTeamExporter({
         <body>
           <div class="print-toolbar no-print">
             <div style="display: flex; align-items: center; gap: 8px;">
+              <button onclick="if(window.history.length > 1){window.history.back();}else{window.close();}" style="background:#334155; color:white; border:none; padding:7px 14px; border-radius:8px; font-weight:700; font-size:12px; cursor:pointer;">
+                ← ${documentLang === 'ar' ? 'رجوع' : 'Back'}
+              </button>
+              <button onclick="window.close()" style="background:#e11d48; color:white; border:none; padding:7px 14px; border-radius:8px; font-weight:700; font-size:12px; cursor:pointer;">
+                ✕ ${documentLang === 'ar' ? 'إغلاق المستند' : 'Close Document'}
+              </button>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px;">
               <span style="font-size: 16px;">🖨️</span>
               <span style="font-weight: 800; font-size: 14px;">${title}</span>
             </div>
             <div style="display: flex; align-items: center; gap: 8px;">
-              <button class="print-btn" onclick="window.print()">Print / Save PDF</button>
+              <button class="print-btn" onclick="window.print()">${documentLang === 'ar' ? 'طباعة / حفظ PDF' : 'Print / Save PDF'}</button>
             </div>
           </div>
           <div class="printable-wrapper bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-sm print:p-0 print:border-none print:shadow-none">
             ${elem.innerHTML}
           </div>
+          {/* Floating Sticky Close Button */}
+          <div class="no-print" style="position:fixed; bottom:24px; right:24px; z-index:9999;">
+            <button onclick="window.close()" style="background:rgba(15,23,42,0.92); color:white; border:1px solid #475569; padding:12px 20px; border-radius:16px; font-weight:900; font-size:12px; cursor:pointer; box-shadow:0 10px 25px -5px rgba(0,0,0,0.5);">
+              ✕ ${documentLang === 'ar' ? 'إغلاق المستند' : 'Close Document'}
+            </button>
+          </div>
           <script>
+            window.addEventListener('keydown', function(e) {
+              if (e.key === 'Escape') {
+                window.close();
+              }
+            });
             window.onload = function() {
               setTimeout(function() {
                 window.print();

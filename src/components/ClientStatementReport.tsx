@@ -267,17 +267,29 @@ export default function ClientStatementReport({
               }
             </style>
           </head>
-          <body>
-            <div class="max-w-5xl mx-auto mb-6 flex items-center justify-between no-print bg-slate-900 text-white p-4 rounded-2xl shadow-xl">
-              <div class="flex items-center gap-3">
-                <span class="text-xl">🖨️</span>
+          <body class="bg-slate-100 min-h-screen p-4 md:p-8">
+            <div class="max-w-5xl mx-auto mb-6 flex flex-wrap items-center justify-between gap-3 no-print bg-slate-900 text-white p-4 rounded-2xl shadow-xl">
+              <div class="flex items-center gap-2">
+                <button onclick="if(window.history.length > 1){window.history.back();}else{window.close();}" class="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95 border border-slate-700">
+                  <span>←</span>
+                  <span>${documentLang === 'ar' ? 'رجوع' : 'Back'}</span>
+                </button>
+                <button onclick="window.close()" class="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
+                  <span>✕</span>
+                  <span>${documentLang === 'ar' ? 'إغلاق المستند' : 'Close Document'}</span>
+                </button>
+              </div>
+
+              <div class="hidden md:flex items-center gap-3">
+                <span class="text-xl">📊</span>
                 <div>
                   <h1 class="text-sm font-black uppercase tracking-wider">${documentLang === 'ar' ? reportTitleAr : reportTitleEn}</h1>
                   <p class="text-xs text-slate-400">Wingi Connect Official Financial Document Viewer</p>
                 </div>
               </div>
+
               <div class="flex items-center gap-3">
-                <button onclick="window.print()" class="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl cursor-pointer shadow-md">
+                <button onclick="window.print()" class="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl cursor-pointer shadow-md transition active:scale-95">
                   🖨️ ${documentLang === 'ar' ? 'طباعة / حفظ PDF' : 'Print / Save as PDF'}
                 </button>
               </div>
@@ -286,6 +298,22 @@ export default function ClientStatementReport({
             <div class="max-w-5xl mx-auto bg-white p-8 rounded-2xl shadow-xl border border-slate-200 print:border-none print:shadow-none print:p-0">
               ${printElem.innerHTML}
             </div>
+
+            {/* Floating Sticky Close Button */}
+            <div class="no-print fixed bottom-6 right-6 z-50">
+              <button onclick="window.close()" class="px-5 py-3 bg-slate-900/90 hover:bg-slate-950 text-white font-black text-xs rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-2 backdrop-blur-md cursor-pointer transition active:scale-95">
+                <span>✕</span>
+                <span>${documentLang === 'ar' ? 'إغلاق المستند' : 'Close Document'}</span>
+              </button>
+            </div>
+
+            <script>
+              window.addEventListener('keydown', function(e) {
+                if (e.key === 'Escape') {
+                  window.close();
+                }
+              });
+            </script>
           </body>
         </html>
       `);

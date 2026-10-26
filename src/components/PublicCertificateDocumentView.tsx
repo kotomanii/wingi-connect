@@ -132,6 +132,25 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
     }
   }, [effectiveClient, effectiveLog, certId, hasLoggedScan]);
 
+  // Support ESC key to navigate back / close document
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (selectedPhoto) {
+          setSelectedPhoto(null);
+        } else if (onNavigateHome) {
+          onNavigateHome();
+        } else if (window.history.length > 1) {
+          window.history.back();
+        } else {
+          window.location.href = '/';
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedPhoto, onNavigateHome]);
+
   const handleCopyLink = () => {
     if (typeof window !== 'undefined' && navigator.clipboard) {
       navigator.clipboard.writeText(window.location.href);
@@ -249,17 +268,24 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
             <span>{isGeneratingPdf ? (language === 'ar' ? 'جاري التحميل...' : 'Downloading...') : (language === 'ar' ? 'تحميل PDF' : 'Download PDF')}</span>
           </button>
 
-          {/* Optional return home button */}
-          {onNavigateHome && (
-            <button
-              type="button"
-              onClick={onNavigateHome}
-              className="p-1.5 bg-slate-700 hover:bg-slate-600 text-slate-300 rounded-xl transition cursor-pointer border border-slate-600"
-              title={language === 'ar' ? 'الرئيسية' : 'Home'}
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-          )}
+          {/* Prominent Back / Close Document Button */}
+          <button
+            type="button"
+            onClick={() => {
+              if (onNavigateHome) {
+                onNavigateHome();
+              } else if (window.history.length > 1) {
+                window.history.back();
+              } else {
+                window.location.href = '/';
+              }
+            }}
+            className="px-4 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer shadow-md active:scale-95"
+            title={language === 'ar' ? 'رجوع / إغلاق المستند' : 'Back / Close Document'}
+          >
+            <ArrowLeft className={`w-3.5 h-3.5 ${language === 'ar' ? 'rotate-180' : ''}`} />
+            <span>{language === 'ar' ? 'رجوع / إغلاق المستند' : 'Back / Close Document'}</span>
+          </button>
         </div>
       </div>
 
@@ -648,6 +674,26 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
           </div>
         </div>
       )}
+
+      {/* Floating Sticky Close / Back Button */}
+      <div className="no-print fixed bottom-6 right-6 z-50">
+        <button
+          type="button"
+          onClick={() => {
+            if (onNavigateHome) {
+              onNavigateHome();
+            } else if (window.history.length > 1) {
+              window.history.back();
+            } else {
+              window.location.href = '/';
+            }
+          }}
+          className="px-5 py-3 bg-slate-900/95 hover:bg-slate-950 text-white font-black text-xs rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-2 backdrop-blur-md cursor-pointer transition active:scale-95"
+        >
+          <ArrowLeft className={`w-4 h-4 ${language === 'ar' ? 'rotate-180' : ''}`} />
+          <span>{language === 'ar' ? '✕ رجوع / إغلاق المستند' : '✕ Back / Close Document'}</span>
+        </button>
+      </div>
 
       {/* Subtle Footer Note */}
       <footer className="mt-8 text-center text-slate-500 text-xs no-print">

@@ -1430,12 +1430,41 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
                             </head>
                             <body class="bg-slate-100 text-slate-900 min-h-screen p-4 md:p-8">
                               <div class="max-w-4xl mx-auto bg-white text-slate-900 p-6 md:p-10 rounded-2xl shadow-xl border border-slate-200 mb-6 cert-container">
-                                <div class="flex justify-between items-center mb-6 pb-4 border-b border-slate-200 no-print">
-                                  <h1 class="text-sm font-extrabold text-slate-900">🛡️ Official Municipal Certificate Document</h1>
-                                  <button onclick="window.print()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer">🖨️ Print / Save as PDF</button>
+                                <div class="flex flex-wrap items-center justify-between gap-3 mb-6 pb-4 border-b border-slate-200 no-print">
+                                  <div class="flex items-center gap-2">
+                                    <button onclick="if(window.history.length > 1){window.history.back();}else{window.close();}" class="px-3.5 py-2 bg-slate-700 hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
+                                      <span>←</span>
+                                      <span>${language === 'ar' ? 'رجوع' : 'Back'}</span>
+                                    </button>
+                                    <button onclick="window.close()" class="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
+                                      <span>✕</span>
+                                      <span>${language === 'ar' ? 'إغلاق المستند' : 'Close Document'}</span>
+                                    </button>
+                                  </div>
+                                  <h1 class="text-xs sm:text-sm font-extrabold text-slate-900 hidden md:block">🛡️ Official Municipal Certificate Document</h1>
+                                  <button onclick="window.print()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
+                                    <span>🖨️</span>
+                                    <span>${language === 'ar' ? 'طباعة / حفظ PDF' : 'Print / Save as PDF'}</span>
+                                  </button>
                                 </div>
                                 ${printElem.innerHTML}
                               </div>
+
+                              {/* Floating Sticky Close Button */}
+                              <div class="no-print fixed bottom-6 right-6 z-50">
+                                <button onclick="window.close()" class="px-5 py-3 bg-slate-900/90 hover:bg-slate-950 text-white font-black text-xs rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-2 backdrop-blur-md cursor-pointer transition active:scale-95">
+                                  <span>✕</span>
+                                  <span>${language === 'ar' ? 'إغلاق المستند' : 'Close Document'}</span>
+                                </button>
+                              </div>
+
+                              <script>
+                                window.addEventListener('keydown', function(e) {
+                                  if (e.key === 'Escape') {
+                                    window.close();
+                                  }
+                                });
+                              </script>
                             </body>
                           </html>
                         `);
@@ -1452,9 +1481,11 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
                       setShowCertModal(false);
                       setSelectedRecord(null);
                     }}
-                    className="p-1 text-slate-400 hover:text-rose-500 transition cursor-pointer rounded-lg bg-slate-900"
+                    className="px-3 py-1.5 bg-rose-900/60 hover:bg-rose-800 border border-rose-700/60 text-rose-200 hover:text-white rounded-lg cursor-pointer transition flex items-center gap-1.5 text-xs font-bold"
+                    title="Close Certificate Document"
                   >
                     <X className="w-4 h-4" />
+                    <span>{language === 'ar' ? 'إغلاق المستند' : 'Close Document'}</span>
                   </button>
                 </div>
               </div>
@@ -1725,9 +1756,20 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
                 </div>
               </div>
 
-              {/* Print Guidance Footer */}
-              <div className="bg-slate-50 px-6 py-4 border-t border-slate-100 shrink-0 text-center text-[10px] text-slate-500 font-medium">
-                {t.printGuidance}
+              {/* Print Guidance Footer & Action Bar */}
+              <div className="bg-slate-50 px-6 py-4 border-t border-slate-100 shrink-0 flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left text-[10px] text-slate-500 font-medium no-print">
+                <span>{t.printGuidance}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowCertModal(false);
+                    setSelectedRecord(null);
+                  }}
+                  className="px-5 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-lg active:scale-95 shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                  <span>{language === 'ar' ? '✕ إغلاق المستند والرجوع' : '✕ Close Document & Return'}</span>
+                </button>
               </div>
             </div>
           </div>
