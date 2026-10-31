@@ -14,8 +14,13 @@ import {
   ExternalLink,
   CheckCircle2,
   Info,
-  Search
+  Search,
+  Share2,
+  Loader2,
+  ChevronDown
 } from 'lucide-react';
+import { DocumentShareModal } from './DocumentShareModal';
+import { shareOrDownloadPdf } from '../utils/pdfGenerator';
 
 interface MunicipalLogBookModalProps {
   clients: Client[];
@@ -35,6 +40,9 @@ export const MunicipalLogBookModal: React.FC<MunicipalLogBookModalProps> = ({
   const [docLanguage, setDocLanguage] = useState<'ar' | 'en' | 'bilingual'>('bilingual');
   const [rowCount, setRowCount] = useState<number>(12);
   const [includeInstructions, setIncludeInstructions] = useState<boolean>(true);
+  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [isSharing, setIsSharing] = useState(false);
+  const [shareToast, setShareToast] = useState<string | null>(null);
   const printAreaRef = useRef<HTMLDivElement>(null);
 
   const selectedClient = clients.find(c => c.id === selectedClientId) || clients[0];
@@ -47,6 +55,46 @@ export const MunicipalLogBookModal: React.FC<MunicipalLogBookModalProps> = ({
 
   const handlePrint = () => {
     window.print();
+  };
+
+  /**
+   * Implements the Web Share API in the document view.
+   * When clicked: checks if 'navigator.share' is supported.
+   * If so, shares the generated blob as a file; if not supported, falls back to a standard download link.
+   */
+  const handleShareLogBook = async () => {
+    if (isSharing) return;
+    setIsSharing(true);
+    setShareToast(language === 'ar' ? 'جاري تجهيز السجل للمشاركة...' : 'Preparing Log Book PDF for sharing...');
+
+    try {
+      const el = document.getElementById('municipal-logbook-print-area') || printAreaRef.current;
+      if (!el) {
+        setIsShareModalOpen(true);
+        return;
+      }
+      const clientClean = (selectedClient?.name || 'Client').replace(/[^\w\s\u0600-\u06FF-]/gi, '').trim().replace(/\s+/g, '_');
+      const filename = `Wingi_Municipal_LogBook_${clientClean}_${Date.now()}.pdf`;
+      const title = docLanguage === 'en'
+        ? 'Al Ain Municipality Approved Grease Trap Client Log Book'
+        : 'سجل صيانة ومتابعة مصائد الدهون المعتمد (بلدية مدينة العين)';
+
+      const res = await shareOrDownloadPdf(el, filename, {
+        title,
+        text: title
+      });
+
+      if (res.shared) {
+        setShareToast(language === 'ar' ? 'تمت مشاركة السجل كملف PDF بنجاح!' : 'Log Book shared successfully as PDF file!');
+      } else if (res.downloaded) {
+        setShareToast(language === 'ar' ? 'تم تنزيل السجل كملف PDF على جهازك' : 'Log Book downloaded as PDF file');
+      }
+    } catch (err) {
+      console.error('Share logbook error:', err);
+    } finally {
+      setIsSharing(false);
+      setTimeout(() => setShareToast(null), 4000);
+    }
   };
 
   const handleOpenInNewTab = () => {
@@ -106,10 +154,47 @@ export const MunicipalLogBookModal: React.FC<MunicipalLogBookModalProps> = ({
             <div class="text-xs font-black uppercase tracking-wider text-slate-300 hidden md:block">
               🛡️ ${docLanguage === 'en' ? 'Al Ain Municipality Approved Grease Trap Client Log Book' : 'سجل صيانة ومتابعة مصائد الدهون المعتمد (بلدية مدينة العين)'}
             </div>
-            <button onclick="window.print()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
-              <span>🖨️</span>
-              <span>${docLanguage === 'en' ? 'Print Log Book' : 'طباعة السجل (Print)'}</span>
-            </button>
+            <div class="flex items-center gap-2">
+              {/* Share Button & Dropdown */}
+              <div class="relative inline-block text-left no-print">
+                <button type="button" onclick="document.getElementById('share-dropdown').classList.toggle('hidden')" class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
+                  <span>📤</span>
+                  <span>${docLanguage === 'en' ? 'Share' : 'مشاركة'}</span>
+                </button>
+                <div id="share-dropdown" class="hidden absolute ${docLanguage === 'en' ? 'right-0' : 'left-0'} mt-2 w-72 bg-slate-900 border border-slate-700 text-white rounded-2xl shadow-2xl p-2.5 z-50 text-xs">
+                  <div class="px-3 py-1.5 border-b border-slate-800 font-extrabold text-slate-300 flex items-center justify-between text-xs">
+                    <span>${docLanguage === 'en' ? 'Save & Share Document (PDF):' : 'حفظ ومشاركة ملف المستند (PDF):'}</span>
+                    <button onclick="document.getElementById('share-dropdown').classList.add('hidden')" class="text-slate-400 hover:text-white cursor-pointer">&times;</button>
+                  </div>
+                  <button onclick="window.print();" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-emerald-600/20 text-slate-200 hover:text-emerald-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
+                    <span class="text-base">💾</span>
+                    <div>
+                      <div class="font-bold text-xs">${docLanguage === 'en' ? 'Save as PDF File to Device' : 'حفظ كملف PDF في جهازك'}</div>
+                      <div class="text-[10px] text-slate-400">${docLanguage === 'en' ? 'Download and save PDF to your chosen folder' : 'حفظ ملف المستند في المجلد أو الموقع المحدد'}</div>
+                    </div>
+                  </button>
+                  <button onclick="window.print(); setTimeout(() => window.open('https://drive.google.com/drive/u/0/my-drive', '_blank'), 1000);" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-amber-600/20 text-slate-200 hover:text-amber-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
+                    <span class="text-base">📁</span>
+                    <div>
+                      <div class="font-bold text-xs">Google Drive</div>
+                      <div class="text-[10px] text-slate-400">${docLanguage === 'en' ? 'Save as PDF & upload to Google Drive' : 'حفظ كـ PDF ورفع في مجلد جوجل درايف'}</div>
+                    </div>
+                  </button>
+                  <button onclick="window.print(); setTimeout(() => window.open('https://api.whatsapp.com', '_blank'), 1000);" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-emerald-600/20 text-slate-200 hover:text-emerald-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
+                    <span class="text-base">💬</span>
+                    <div>
+                      <div class="font-bold text-xs">WhatsApp</div>
+                      <div class="text-[10px] text-slate-400">${docLanguage === 'en' ? 'Save as PDF to attach in WhatsApp' : 'حفظ كـ PDF وإرفاقه في محادثة واتساب'}</div>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              <button onclick="window.print()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
+                <span>🖨️</span>
+                <span>${docLanguage === 'en' ? 'Print Log Book' : 'طباعة السجل (Print)'}</span>
+              </button>
+            </div>
           </div>
 
           <div class="max-w-6xl mx-auto bg-white p-6 rounded-2xl shadow-xl border border-slate-200 print:shadow-none print:border-none print:p-0">
@@ -205,10 +290,36 @@ export const MunicipalLogBookModal: React.FC<MunicipalLogBookModalProps> = ({
               <span>{language === 'ar' ? 'فتح في نافذة مستقلة' : 'Open in New Tab'}</span>
             </button>
 
+            {/* Share Document Button with Web Share API and Fallback */}
+            <div className="inline-flex rounded-xl shadow-sm">
+              <button
+                type="button"
+                onClick={handleShareLogBook}
+                disabled={isSharing}
+                className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-black text-xs rounded-l-xl rtl:rounded-l-none rtl:rounded-r-xl flex items-center gap-1.5 transition cursor-pointer shadow-sm"
+                title={language === 'ar' ? 'مشاركة السجل (Web Share API / تنزيل PDF)' : 'Share Municipal Log Book (Web Share API / Download)'}
+              >
+                {isSharing ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-white" />
+                ) : (
+                  <Share2 className="w-4 h-4" />
+                )}
+                <span>{isSharing ? (language === 'ar' ? 'جاري المشاركة...' : 'Sharing...') : (language === 'ar' ? 'مشاركة السجل' : 'Share Log Book')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsShareModalOpen(true)}
+                className="px-2 py-2 bg-emerald-700 hover:bg-emerald-600 text-white rounded-r-xl rtl:rounded-r-none rtl:rounded-l-xl text-xs font-bold transition flex items-center cursor-pointer border-l rtl:border-l-0 rtl:border-r border-emerald-800"
+                title={language === 'ar' ? 'خيارات إضافية' : 'More options'}
+              >
+                <ChevronDown className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={handlePrint}
-              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs rounded-xl flex items-center gap-1.5 transition cursor-pointer shadow-md"
+              className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white font-black text-xs rounded-xl flex items-center gap-1.5 transition cursor-pointer shadow-md"
             >
               <Printer className="w-4 h-4" />
               <span>{language === 'ar' ? 'طباعة السجل (Print)' : 'Print Log Book'}</span>
@@ -225,6 +336,14 @@ export const MunicipalLogBookModal: React.FC<MunicipalLogBookModalProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Share Toast Banner */}
+        {shareToast && (
+          <div className="no-print mx-6 my-2 p-2.5 bg-emerald-950/90 border border-emerald-500/40 rounded-xl text-emerald-200 text-xs font-bold flex items-center gap-2 animate-fade-in">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{shareToast}</span>
+          </div>
+        )}
 
         {/* Options & Client Selector Toolbar (Hidden on Print) */}
         <div className="no-print bg-slate-50 dark:bg-slate-850 border-b border-slate-200 dark:border-slate-700 px-6 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shrink-0 text-xs">
@@ -560,17 +679,46 @@ export const MunicipalLogBookModal: React.FC<MunicipalLogBookModalProps> = ({
           <span className="text-xs text-slate-400">
             {language === 'ar' ? 'انتهيت من مراجعة السجل البلدي؟' : 'Finished reviewing Municipal Log Book?'}
           </span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-5 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-lg active:scale-95"
-          >
-            <X className="w-4 h-4" />
-            <span>{language === 'ar' ? '✕ إغلاق المستند والرجوع' : '✕ Close Document & Return'}</span>
-          </button>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleShareLogBook}
+              disabled={isSharing}
+              className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-lg active:scale-95"
+            >
+              {isSharing ? (
+                <Loader2 className="w-4 h-4 animate-spin text-white" />
+              ) : (
+                <Share2 className="w-4 h-4" />
+              )}
+              <span>{isSharing ? (language === 'ar' ? 'جاري المشاركة...' : 'Sharing...') : (language === 'ar' ? 'مشاركة السجل' : 'Share Log Book')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-5 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-lg active:scale-95"
+            >
+              <X className="w-4 h-4" />
+              <span>{language === 'ar' ? '✕ إغلاق المستند والرجوع' : '✕ Close Document & Return'}</span>
+            </button>
+          </div>
         </div>
 
       </div>
+
+      {/* Interactive Document Share Modal */}
+      <DocumentShareModal
+        isOpen={isShareModalOpen}
+        onClose={() => setIsShareModalOpen(false)}
+        title={docLanguage === 'en' ? 'Al Ain Municipality Approved Grease Trap Client Log Book' : 'سجل صيانة ومتابعة مصائد الدهون المعتمد (بلدية مدينة العين)'}
+        documentType="logbook"
+        clientName={selectedClient?.name || 'Client'}
+        refCode={`MUNI-LOG-${selectedClient?.id || 'WG'}`}
+        shareUrl={typeof window !== 'undefined' ? window.location.href : 'https://wingico.com'}
+        language={language}
+        elementId="municipal-logbook-print-area"
+        onTriggerPdf={handlePrint}
+      />
     </div>
   );
 };

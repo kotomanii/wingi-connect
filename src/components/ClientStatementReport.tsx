@@ -22,11 +22,13 @@ import {
   Calendar,
   X,
   Share2,
-  Receipt
+  Receipt,
+  Loader2
 } from 'lucide-react';
 import WingiLogo from './WingiLogo';
-import { downloadElementAsPdf } from '../utils/pdfGenerator';
+import { downloadElementAsPdf, shareOrDownloadPdf } from '../utils/pdfGenerator';
 import { useLanguage } from '../utils/LanguageContext';
+import { DocumentShareModal } from './DocumentShareModal';
 
 interface ClientStatementReportProps {
   clients: Client[];
@@ -54,9 +56,10 @@ export default function ClientStatementReport({
   const [sortBy, setSortBy] = useState<'outstanding_desc' | 'due_date' | 'name_asc' | 'invoiced_desc'>('outstanding_desc');
   const [documentLang, setDocumentLang] = useState<'ar' | 'en'>(isAr ? 'ar' : 'en');
   
-  // Action feedback states
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [isSharing, setIsSharing] = useState(false);
   const [copiedSummary, setCopiedSummary] = useState(false);
+  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [alertNotice, setAlertNotice] = useState<string | null>(null);
 
   const reportRef = useRef<HTMLDivElement>(null);
@@ -224,6 +227,42 @@ export default function ClientStatementReport({
     }
   };
 
+  /**
+   * Implements the Web Share API in the document view.
+   * When clicked: checks if 'navigator.share' is supported.
+   * If so, shares the generated blob as a file; if not supported, falls back to a standard download link.
+   */
+  const handleShareStatement = async () => {
+    if (isSharing) return;
+    setIsSharing(true);
+    showAlert(isAr ? 'جارِ تجهيز كشف الحساب للمشاركة...' : 'Preparing statement PDF for sharing...');
+
+    try {
+      const element = document.getElementById('printable-client-statement-sheet');
+      if (!element) {
+        setIsShareModalOpen(true);
+        return;
+      }
+      const filename = `Wingi_${statusFilter.toUpperCase()}_Clients_Statement_${new Date().toISOString().split('T')[0]}.pdf`;
+      const title = documentLang === 'ar' ? reportTitleAr : reportTitleEn;
+
+      const res = await shareOrDownloadPdf(element, filename, {
+        title,
+        text: title
+      });
+
+      if (res.shared) {
+        showAlert(isAr ? 'تمت مشاركة كشف الحساب بنجاح كملف PDF!' : 'Financial statement shared successfully as PDF file!');
+      } else if (res.downloaded) {
+        showAlert(isAr ? 'تم تنزيل كشف الحساب كملف PDF على جهازك' : 'Financial statement downloaded as PDF to your device');
+      }
+    } catch (err) {
+      console.error('Share statement error:', err);
+    } finally {
+      setIsSharing(false);
+    }
+  };
+
   // Open Standalone Printable Window (bypasses iframe restrictions)
   const handleOpenPrintWindow = () => {
     const printElem = document.getElementById('printable-client-statement-sheet');
@@ -289,6 +328,41 @@ export default function ClientStatementReport({
               </div>
 
               <div class="flex items-center gap-3">
+                {/* Share Dropdown Button */}
+                <div class="relative inline-block text-left no-print">
+                  <button type="button" onclick="document.getElementById('share-dropdown').classList.toggle('hidden')" class="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
+                    <span>📤</span>
+                    <span>${documentLang === 'ar' ? 'مشاركة المستند' : 'Share Document'}</span>
+                  </button>
+                  <div id="share-dropdown" class="hidden absolute ${documentLang === 'ar' ? 'left-0' : 'right-0'} mt-2 w-72 bg-slate-900 border border-slate-700 text-white rounded-2xl shadow-2xl p-2.5 z-50 text-xs">
+                    <div class="px-3 py-1.5 border-b border-slate-800 font-extrabold text-slate-300 flex items-center justify-between text-xs">
+                      <span>${documentLang === 'ar' ? 'حفظ ومشاركة ملف المستند (PDF):' : 'Save & Share Document (PDF):'}</span>
+                      <button onclick="document.getElementById('share-dropdown').classList.add('hidden')" class="text-slate-400 hover:text-white cursor-pointer">&times;</button>
+                    </div>
+                    <button onclick="window.print();" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-emerald-600/20 text-slate-200 hover:text-emerald-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
+                      <span class="text-base">💾</span>
+                      <div>
+                        <div class="font-bold text-xs">${documentLang === 'ar' ? 'حفظ كملف PDF في جهازك' : 'Save as PDF File to Device'}</div>
+                        <div class="text-[10px] text-slate-400">${documentLang === 'ar' ? 'حفظ ملف المستند في المجلد أو الموقع المحدد' : 'Download and save PDF to your chosen folder'}</div>
+                      </div>
+                    </button>
+                    <button onclick="window.print(); setTimeout(() => window.open('https://drive.google.com/drive/u/0/my-drive', '_blank'), 1000);" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-amber-600/20 text-slate-200 hover:text-amber-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
+                      <span class="text-base">📁</span>
+                      <div>
+                        <div class="font-bold text-xs">Google Drive</div>
+                        <div class="text-[10px] text-slate-400">${documentLang === 'ar' ? 'حفظ كـ PDF ورفع في مجلد جوجل درايف' : 'Save as PDF & upload to Google Drive'}</div>
+                      </div>
+                    </button>
+                    <button onclick="window.print(); setTimeout(() => window.open('https://api.whatsapp.com', '_blank'), 1000);" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-emerald-600/20 text-slate-200 hover:text-emerald-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
+                      <span class="text-base">💬</span>
+                      <div>
+                        <div class="font-bold text-xs">WhatsApp</div>
+                        <div class="text-[10px] text-slate-400">${documentLang === 'ar' ? 'حفظ كـ PDF وإرفاقه في محادثة واتساب' : 'Save as PDF to attach in WhatsApp'}</div>
+                      </div>
+                    </button>
+                  </div>
+                </div>
+
                 <button onclick="window.print()" class="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl cursor-pointer shadow-md transition active:scale-95">
                   🖨️ ${documentLang === 'ar' ? 'طباعة / حفظ PDF' : 'Print / Save as PDF'}
                 </button>
@@ -402,6 +476,32 @@ export default function ClientStatementReport({
               <FileText className="w-4 h-4 text-indigo-200" />
               <span>{isAr ? 'عرض المستند' : 'View Document'}</span>
             </button>
+
+            {/* Share Document Button with Web Share API and Fallback */}
+            <div className="inline-flex rounded-xl shadow-sm">
+              <button
+                type="button"
+                onClick={handleShareStatement}
+                disabled={isSharing}
+                className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold rounded-l-xl rtl:rounded-l-none rtl:rounded-r-xl text-xs uppercase tracking-wider transition flex items-center gap-1.5 shadow-sm cursor-pointer"
+                title={isAr ? 'مشاركة كشف الحساب (Web Share API / تنزيل PDF)' : 'Share statement (Web Share API / Download)'}
+              >
+                {isSharing ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-white" />
+                ) : (
+                  <Share2 className="w-4 h-4 text-white" />
+                )}
+                <span>{isSharing ? (isAr ? 'جارِ المشاركة...' : 'Sharing...') : (isAr ? 'مشاركة المستند' : 'Share Document')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsShareModalOpen(true)}
+                className="px-2.5 py-2.5 bg-emerald-700 hover:bg-emerald-600 text-white rounded-r-xl rtl:rounded-r-none rtl:rounded-l-xl text-xs font-bold transition flex items-center cursor-pointer border-l rtl:border-l-0 rtl:border-r border-emerald-800"
+                title={isAr ? 'خيارات إضافية (جوجل درايف / واتساب)' : 'More options'}
+              >
+                <ChevronDown className="w-3.5 h-3.5" />
+              </button>
+            </div>
 
             {/* Direct PDF Download */}
             <button
@@ -994,6 +1094,20 @@ export default function ClientStatementReport({
         </div>
 
       </div>
+
+      {/* Interactive Document Share Modal */}
+      <DocumentShareModal
+        isOpen={isShareModalOpen}
+        onClose={() => setIsShareModalOpen(false)}
+        title={documentLang === 'ar' ? reportTitleAr : reportTitleEn}
+        documentType="statement"
+        clientName={statusFilter === 'all' ? (isAr ? 'كافة عملاء وينجي' : 'All Wingi Clients') : `${statusFilter.toUpperCase()} Clients`}
+        refCode={reportRefCode}
+        shareUrl={typeof window !== 'undefined' ? window.location.href : 'https://wingico.com'}
+        language={documentLang}
+        elementId="printable-client-statement-sheet"
+        onTriggerPdf={handleExportPdf}
+      />
     </div>
   );
 }

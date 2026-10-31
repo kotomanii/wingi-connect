@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import { db, collection, addDoc, updateDoc, doc, deleteDoc } from '../firebase';
 import { Client, BillingRecord, BillingStatus } from '../types';
-import { DollarSign, Search, Calendar, Plus, Trash2, CheckCircle2, AlertTriangle, Clock, CreditCard, Sparkles, Receipt, RefreshCw, FileText, Download, X, Check, MessageSquare, MessageCircle, Upload, Folder, FolderArchive, Edit3, ArrowLeft, BarChart3, Filter, CheckSquare, Layers, PieChart, ExternalLink, ArrowRight, CornerUpLeft, ShieldCheck, ChevronRight, Printer, Truck, Users, PenTool, Eraser, Save, ChevronDown, ArrowUp, ArrowDown, ArrowUpDown } from 'lucide-react';
+import { DollarSign, Search, Calendar, Plus, Trash2, CheckCircle2, AlertTriangle, Clock, CreditCard, Sparkles, Receipt, RefreshCw, FileText, Download, X, Check, MessageSquare, MessageCircle, Upload, Folder, FolderArchive, Edit3, ArrowLeft, BarChart3, Filter, CheckSquare, Layers, PieChart, ExternalLink, ArrowRight, CornerUpLeft, ShieldCheck, ChevronRight, Printer, Truck, Users, PenTool, Eraser, Save, ChevronDown, ArrowUp, ArrowDown, ArrowUpDown, Share2 } from 'lucide-react';
 import WingiLogo from './WingiLogo';
 import SearchableClientSelect from './SearchableClientSelect';
 import ClientStatementReport from './ClientStatementReport';
 import CollectingTeamExporter from './CollectingTeamExporter';
 import SignaturePad from './SignaturePad';
 import { MunicipalLogBookModal } from './MunicipalLogBookModal';
+import DocumentShareModal from './DocumentShareModal';
 import { formatInvoiceRef } from '../utils/invoiceUtils';
 import { downloadElementAsPdf, sendWhatsAppWithPdf } from '../utils/pdfGenerator';
 import { useLanguage } from '../utils/LanguageContext';
@@ -120,6 +121,14 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
   const [activePrintRecord, setActivePrintRecord] = useState<BillingRecord | null>(null);
   const [invoiceViewMode, setInvoiceViewMode] = useState<'client' | 'accountant' | 'template' | 'collection_receipt'>('client');
   const [invoiceLang, setInvoiceLang] = useState<'en' | 'ar'>('en');
+  const [shareModalConfig, setShareModalConfig] = useState<{
+    isOpen: boolean;
+    title: string;
+    documentType: 'certificate' | 'invoice' | 'statement' | 'logbook' | 'contract' | 'manifest';
+    clientName?: string;
+    refCode?: string;
+    shareUrl?: string;
+  } | null>(null);
 
   // Optional Invoice Signature Feature state (digital vs empty physical line)
   const [signatureMode, setSignatureMode] = useState<'physical' | 'digital'>('physical');
@@ -3262,18 +3271,40 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                 <FileText className="w-5 h-5 text-indigo-400" />
                 <span className="text-xs font-bold uppercase tracking-widest">Official Invoice & Ledger Statement</span>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowInvoicePrintModal(false);
-                  setActivePrintRecord(null);
-                }}
-                className="px-3 py-1.5 bg-rose-900/60 hover:bg-rose-800 border border-rose-700/60 text-rose-200 hover:text-white rounded-lg cursor-pointer transition flex items-center gap-1.5 text-xs font-bold"
-                title="Close Invoice Document"
-              >
-                <X className="w-4 h-4" />
-                <span>{invoiceLang === 'ar' ? 'إغلاق المستند' : 'Close Document'}</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!activePrintRecord) return;
+                    const refCode = activePrintRecord.id ? activePrintRecord.id.substring(0, 8).toUpperCase() : 'TEMP';
+                    setShareModalConfig({
+                      isOpen: true,
+                      title: `${invoiceLang === 'ar' ? 'فاتورة حساب' : 'Official Invoice'} #${refCode}`,
+                      documentType: 'invoice',
+                      clientName: activePrintRecord.clientName,
+                      refCode: refCode,
+                      shareUrl: `${window.location.origin}/invoice/${activePrintRecord.id || ''}`
+                    });
+                  }}
+                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg cursor-pointer transition flex items-center gap-1.5 text-xs font-bold shadow-sm"
+                  title="Share Invoice Document"
+                >
+                  <Share2 className="w-4 h-4" />
+                  <span>{invoiceLang === 'ar' ? 'مشاركة المستند' : 'Share'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowInvoicePrintModal(false);
+                    setActivePrintRecord(null);
+                  }}
+                  className="px-3 py-1.5 bg-rose-900/60 hover:bg-rose-800 border border-rose-700/60 text-rose-200 hover:text-white rounded-lg cursor-pointer transition flex items-center gap-1.5 text-xs font-bold"
+                  title="Close Invoice Document"
+                >
+                  <X className="w-4 h-4" />
+                  <span>{invoiceLang === 'ar' ? 'إغلاق المستند' : 'Close Document'}</span>
+                </button>
+              </div>
             </div>
 
             {/* View Mode Toggle (no-print) */}
@@ -4247,10 +4278,46 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                               </button>
                             </div>
                             <h1 class="text-xs sm:text-sm font-extrabold text-slate-900 hidden md:block">📄 Official Invoice Document</h1>
-                            <button onclick="window.print()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
-                              <span>🖨️</span>
-                              <span>${invoiceLang === 'ar' ? 'طباعة / حفظ PDF' : 'Print / Save as PDF'}</span>
-                            </button>
+                            <div class="flex items-center gap-2">
+                              {/* Share Button & Dropdown */}
+                              <div class="relative inline-block text-left no-print">
+                                <button type="button" onclick="document.getElementById('share-dropdown').classList.toggle('hidden')" class="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
+                                  <span>📤</span>
+                                  <span>${invoiceLang === 'ar' ? 'مشاركة' : 'Share'}</span>
+                                </button>
+                                <div id="share-dropdown" class="hidden absolute ${invoiceLang === 'ar' ? 'left-0' : 'right-0'} mt-2 w-72 bg-slate-900 border border-slate-700 text-white rounded-2xl shadow-2xl p-2.5 z-50 text-xs">
+                                  <div class="px-3 py-1.5 border-b border-slate-800 font-extrabold text-slate-300 flex items-center justify-between text-xs">
+                                    <span>${invoiceLang === 'ar' ? 'حفظ ومشاركة ملف المستند (PDF):' : 'Save & Share Document (PDF):'}</span>
+                                    <button onclick="document.getElementById('share-dropdown').classList.add('hidden')" class="text-slate-400 hover:text-white cursor-pointer">&times;</button>
+                                  </div>
+                                  <button onclick="window.print();" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-emerald-600/20 text-slate-200 hover:text-emerald-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
+                                    <span class="text-base">💾</span>
+                                    <div>
+                                      <div class="font-bold text-xs">${invoiceLang === 'ar' ? 'حفظ كملف PDF في جهازك' : 'Save as PDF File to Device'}</div>
+                                      <div class="text-[10px] text-slate-400">${invoiceLang === 'ar' ? 'حفظ ملف المستند في المجلد أو الموقع المحدد' : 'Download and save PDF to your chosen folder'}</div>
+                                    </div>
+                                  </button>
+                                  <button onclick="window.print(); setTimeout(() => window.open('https://drive.google.com/drive/u/0/my-drive', '_blank'), 1000);" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-amber-600/20 text-slate-200 hover:text-amber-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
+                                    <span class="text-base">📁</span>
+                                    <div>
+                                      <div class="font-bold text-xs">Google Drive</div>
+                                      <div class="text-[10px] text-slate-400">${invoiceLang === 'ar' ? 'حفظ كـ PDF ورفع في مجلد جوجل درايف' : 'Save as PDF & upload to Google Drive'}</div>
+                                    </div>
+                                  </button>
+                                  <button onclick="window.print(); setTimeout(() => window.open('https://api.whatsapp.com', '_blank'), 1000);" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-emerald-600/20 text-slate-200 hover:text-emerald-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
+                                    <span class="text-base">💬</span>
+                                    <div>
+                                      <div class="font-bold text-xs">WhatsApp</div>
+                                      <div class="text-[10px] text-slate-400">${invoiceLang === 'ar' ? 'حفظ كـ PDF وإرفاقه في محادثة واتساب' : 'Save as PDF to attach in WhatsApp'}</div>
+                                    </div>
+                                  </button>
+                                </div>
+                              </div>
+                              <button onclick="window.print()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
+                                <span>🖨️</span>
+                                <span>${invoiceLang === 'ar' ? 'طباعة / حفظ PDF' : 'Print / Save as PDF'}</span>
+                              </button>
+                            </div>
                           </div>
                           ${printElem.innerHTML}
                         </div>
@@ -4280,6 +4347,27 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
             >
               <FileText className="w-3.5 h-3.5 text-white" />
               <span>View Document</span>
+            </button>
+
+            {/* Share Document Button */}
+            <button
+              type="button"
+              onClick={() => {
+                if (!activePrintRecord) return;
+                const refCode = activePrintRecord.id ? activePrintRecord.id.substring(0, 8).toUpperCase() : 'TEMP';
+                setShareModalConfig({
+                  isOpen: true,
+                  title: `${invoiceLang === 'ar' ? 'فاتورة حساب' : 'Official Invoice'} #${refCode}`,
+                  documentType: 'invoice',
+                  clientName: activePrintRecord.clientName,
+                  refCode: refCode,
+                  shareUrl: `${window.location.origin}/invoice/${activePrintRecord.id || ''}`
+                });
+              }}
+              className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-[10px] font-bold uppercase tracking-widest transition flex items-center gap-1.5 cursor-pointer shadow-md active:scale-95"
+            >
+              <Share2 className="w-3.5 h-3.5 text-white" />
+              <span>{invoiceLang === 'ar' ? 'مشاركة المستند' : 'Share Document'}</span>
             </button>
           </div>
         </div>
@@ -4431,6 +4519,21 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
           }}
           clients={clients}
           initialClient={upfrontModalClient}
+        />
+      )}
+
+      {/* Document Share Modal */}
+      {shareModalConfig && (
+        <DocumentShareModal
+          isOpen={shareModalConfig.isOpen}
+          onClose={() => setShareModalConfig(null)}
+          title={shareModalConfig.title}
+          documentType={shareModalConfig.documentType}
+          clientName={shareModalConfig.clientName}
+          refCode={shareModalConfig.refCode}
+          shareUrl={shareModalConfig.shareUrl}
+          language={invoiceLang}
+          elementId="invoice-print-area"
         />
       )}
 

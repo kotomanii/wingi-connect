@@ -28,12 +28,15 @@ import {
   RefreshCw,
   SlidersHorizontal,
   Layers,
-  ArrowLeft
+  ArrowLeft,
+  Loader2,
+  ChevronDown
 } from 'lucide-react';
 import WingiLogo from './WingiLogo';
 import { formatInvoiceRef } from '../utils/invoiceUtils';
-import { downloadElementAsPdf } from '../utils/pdfGenerator';
+import { downloadElementAsPdf, shareOrDownloadPdf } from '../utils/pdfGenerator';
 import { useLanguage } from '../utils/LanguageContext';
+import { DocumentShareModal } from './DocumentShareModal';
 
 interface CollectingTeamExporterProps {
   clients: Client[];
@@ -79,6 +82,19 @@ export default function CollectingTeamExporter({
   const [dispatchCollectorInput, setDispatchCollectorInput] = useState(collectorName);
   const [isDispatching, setIsDispatching] = useState(false);
   const [previewVoucherRecord, setPreviewVoucherRecord] = useState<BillingRecord | null>(null);
+  const [shareModalConfig, setShareModalConfig] = useState<{
+    isOpen: boolean;
+    title: string;
+    documentType: 'certificate' | 'invoice' | 'statement' | 'logbook' | 'contract' | 'manifest';
+    clientName?: string;
+    refCode?: string;
+    shareUrl?: string;
+  }>({
+    isOpen: false,
+    title: '',
+    documentType: 'invoice'
+  });
+  const [isSharingSingleVoucher, setIsSharingSingleVoucher] = useState(false);
 
   // Settlement Desk State
   const [settlementSelectedIds, setSettlementSelectedIds] = useState<string[]>([]);
@@ -346,6 +362,41 @@ export default function CollectingTeamExporter({
                 </div>
 
                 <div class="flex items-center gap-2">
+                  {/* Share Dropdown Button */}
+                  <div class="relative inline-block text-left no-print">
+                    <button type="button" onclick="document.getElementById('share-dropdown').classList.toggle('hidden')" class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
+                      <span>📤</span>
+                      <span>${documentLang === 'ar' ? 'مشاركة' : 'Share'}</span>
+                    </button>
+                    <div id="share-dropdown" class="hidden absolute ${documentLang === 'ar' ? 'left-0' : 'right-0'} mt-2 w-72 bg-slate-900 border border-slate-700 text-white rounded-2xl shadow-2xl p-2.5 z-50 text-xs">
+                      <div class="px-3 py-1.5 border-b border-slate-800 font-extrabold text-slate-300 flex items-center justify-between text-xs">
+                        <span>${documentLang === 'ar' ? 'حفظ ومشاركة ملف المستند (PDF):' : 'Save & Share Document (PDF):'}</span>
+                        <button onclick="document.getElementById('share-dropdown').classList.add('hidden')" class="text-slate-400 hover:text-white cursor-pointer">&times;</button>
+                      </div>
+                      <button onclick="window.print();" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-emerald-600/20 text-slate-200 hover:text-emerald-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
+                        <span class="text-base">💾</span>
+                        <div>
+                          <div class="font-bold text-xs">${documentLang === 'ar' ? 'حفظ كملف PDF في جهازك' : 'Save as PDF File to Device'}</div>
+                          <div class="text-[10px] text-slate-400">${documentLang === 'ar' ? 'حفظ ملف المستند في المجلد أو الموقع المحدد' : 'Download and save PDF to your chosen folder'}</div>
+                        </div>
+                      </button>
+                      <button onclick="window.print(); setTimeout(() => window.open('https://drive.google.com/drive/u/0/my-drive', '_blank'), 1000);" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-amber-600/20 text-slate-200 hover:text-amber-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
+                        <span class="text-base">📁</span>
+                        <div>
+                          <div class="font-bold text-xs">Google Drive</div>
+                          <div class="text-[10px] text-slate-400">${documentLang === 'ar' ? 'حفظ كـ PDF ورفع في مجلد جوجل درايف' : 'Save as PDF & upload to Google Drive'}</div>
+                        </div>
+                      </button>
+                      <button onclick="window.print(); setTimeout(() => window.open('https://api.whatsapp.com', '_blank'), 1000);" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-emerald-600/20 text-slate-200 hover:text-emerald-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
+                        <span class="text-base">💬</span>
+                        <div>
+                          <div class="font-bold text-xs">WhatsApp</div>
+                          <div class="text-[10px] text-slate-400">${documentLang === 'ar' ? 'حفظ كـ PDF وإرفاقه في محادثة واتساب' : 'Save as PDF to attach in WhatsApp'}</div>
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+
                   <button onclick="window.print()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
                     <span>🖨️</span>
                     <span>${documentLang === 'ar' ? 'طباعة / حفظ PDF' : 'Print / Save as PDF'}</span>
@@ -468,6 +519,9 @@ export default function CollectingTeamExporter({
               <span style="font-weight: 800; font-size: 14px;">${title}</span>
             </div>
             <div style="display: flex; align-items: center; gap: 8px;">
+              <button onclick="if(navigator.share){navigator.share({title:document.title, url:window.location.href});}else{window.open('https://api.whatsapp.com/send?text=' + encodeURIComponent(document.title + ' - ' + window.location.href), '_blank');}" style="background:#059669; color:white; border:none; padding:8px 14px; border-radius:8px; font-weight:700; font-size:12px; cursor:pointer;">
+                📤 ${documentLang === 'ar' ? 'مشاركة' : 'Share'}
+              </button>
               <button class="print-btn" onclick="window.print()">${documentLang === 'ar' ? 'طباعة / حفظ PDF' : 'Print / Save PDF'}</button>
             </div>
           </div>
@@ -515,6 +569,53 @@ export default function CollectingTeamExporter({
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+  };
+
+  /**
+   * Implements the Web Share API in the document view.
+   * When clicked: checks if 'navigator.share' is supported.
+   * If so, shares the generated blob as a file; if not supported, falls back to a standard download link.
+   */
+  const handleShareSingleVoucher = async (record: BillingRecord) => {
+    if (isSharingSingleVoucher) return;
+    setIsSharingSingleVoucher(true);
+    showAlert(isAr ? 'جارِ تجهيز إيصال التحصيل للمشاركة...' : 'Preparing collection receipt PDF for sharing...', 'info');
+
+    try {
+      const el = document.getElementById('single-voucher-view-target');
+      const receiptRef = formatInvoiceRef(record);
+      const filename = `Wingi_Receipt_${receiptRef}_${(record.clientName || 'Client').replace(/[^\w\s\u0600-\u06FF-]/gi, '').trim().replace(/\s+/g, '_')}.pdf`;
+      const docTitle = isAr
+        ? `إيصال استلام وتحصيل نقدي وشيكات معتمد #${receiptRef} - ${record.clientName}`
+        : `Official Field Collection Receipt #${receiptRef} - ${record.clientName}`;
+
+      if (!el) {
+        setShareModalConfig({
+          isOpen: true,
+          title: docTitle,
+          documentType: 'invoice',
+          clientName: record.clientName,
+          refCode: receiptRef,
+          shareUrl: typeof window !== 'undefined' ? window.location.href : 'https://wingico.com'
+        });
+        return;
+      }
+
+      const res = await shareOrDownloadPdf(el, filename, {
+        title: docTitle,
+        text: docTitle
+      });
+
+      if (res.shared) {
+        showAlert(isAr ? 'تمت مشاركة إيصال التحصيل كملف PDF بنجاح!' : 'Collection receipt shared successfully as PDF file!', 'success');
+      } else if (res.downloaded) {
+        showAlert(isAr ? 'تم تنزيل إيصال التحصيل كملف PDF على جهازك' : 'Collection receipt downloaded as PDF file', 'info');
+      }
+    } catch (err) {
+      console.error('Share voucher error:', err);
+    } finally {
+      setIsSharingSingleVoucher(false);
+    }
   };
 
   return (
@@ -1609,10 +1710,45 @@ export default function CollectingTeamExporter({
                     <span>{isAr ? 'فتح في نافذة مستقلة' : 'View in New Tab'}</span>
                   </button>
 
+                  {/* Share Document Button with Web Share API and Fallback */}
+                  <div className="inline-flex rounded-xl shadow-sm">
+                    <button
+                      type="button"
+                      onClick={() => handleShareSingleVoucher(record)}
+                      disabled={isSharingSingleVoucher}
+                      className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-xs rounded-l-xl rtl:rounded-l-none rtl:rounded-r-xl flex items-center gap-1.5 transition cursor-pointer shadow-sm active:scale-95"
+                      title={isAr ? 'مشاركة الإيصال (Web Share API / تنزيل PDF)' : 'Share Receipt (Web Share API / Download)'}
+                    >
+                      {isSharingSingleVoucher ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-white" />
+                      ) : (
+                        <Share2 className="w-3.5 h-3.5" />
+                      )}
+                      <span>{isSharingSingleVoucher ? (isAr ? 'جارِ المشاركة...' : 'Sharing...') : (isAr ? 'مشاركة المستند' : 'Share Document')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShareModalConfig({
+                          isOpen: true,
+                          title: isAr ? 'إيصال استلام وتحصيل نقدي وشيكات ميداني معتمد' : 'Official Field Collection Paid Receipt & Tax Invoice',
+                          documentType: 'invoice',
+                          clientName: record.clientName,
+                          refCode: receiptRef,
+                          shareUrl: typeof window !== 'undefined' ? window.location.href : 'https://wingico.com'
+                        });
+                      }}
+                      className="px-2 py-1.5 bg-emerald-700 hover:bg-emerald-600 text-white rounded-r-xl rtl:rounded-r-none rtl:rounded-l-xl text-xs font-bold transition flex items-center cursor-pointer border-l rtl:border-l-0 rtl:border-r border-emerald-800"
+                      title={isAr ? 'خيارات إضافية (جوجل درايف / واتساب)' : 'More options'}
+                    >
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
                   <button
                     type="button"
                     onClick={() => handleTriggerPrint('single-voucher-view-target', `Wingi-Collection-Receipt-${receiptRef}`)}
-                    className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 transition cursor-pointer"
+                    className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 transition cursor-pointer"
                   >
                     <Printer className="w-3.5 h-3.5" />
                     <span>{isAr ? 'طباعة' : 'Print'}</span>
@@ -1831,6 +1967,40 @@ export default function CollectingTeamExporter({
                 </div>
               </div>
 
+              {/* Modal Bottom Bar */}
+              <div className="p-4 bg-slate-900 border-t border-slate-800 flex items-center justify-between no-print shrink-0">
+                <span className="text-xs text-slate-400">
+                  {isAr ? 'انتهيت من مراجعة إيصال التحصيل؟' : 'Finished reviewing collection receipt?'}
+                </span>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShareModalConfig({
+                        isOpen: true,
+                        title: isAr ? 'إيصال استلام وتحصيل نقدي وشيكات ميداني معتمد' : 'Official Field Collection Paid Receipt & Tax Invoice',
+                        documentType: 'invoice',
+                        clientName: record.clientName,
+                        refCode: receiptRef,
+                        shareUrl: typeof window !== 'undefined' ? window.location.href : 'https://wingico.com'
+                      });
+                    }}
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-lg active:scale-95"
+                  >
+                    <Share2 className="w-4 h-4" />
+                    <span>{isAr ? 'مشاركة الإيصال' : 'Share Document'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewVoucherRecord(null)}
+                    className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-lg active:scale-95"
+                  >
+                    <X className="w-4 h-4" />
+                    <span>{isAr ? '✕ إغلاق المستند والرجوع' : '✕ Close Document & Return'}</span>
+                  </button>
+                </div>
+              </div>
+
             </div>
           </div>
         );
@@ -1896,6 +2066,19 @@ export default function CollectingTeamExporter({
           </div>
         </div>
       )}
+
+      {/* Interactive Document Share Modal */}
+      <DocumentShareModal
+        isOpen={shareModalConfig.isOpen}
+        onClose={() => setShareModalConfig(prev => ({ ...prev, isOpen: false }))}
+        title={shareModalConfig.title}
+        documentType={shareModalConfig.documentType}
+        clientName={shareModalConfig.clientName}
+        refCode={shareModalConfig.refCode}
+        shareUrl={shareModalConfig.shareUrl}
+        language={documentLang}
+        elementId="single-voucher-view-target"
+      />
     </div>
   );
 }

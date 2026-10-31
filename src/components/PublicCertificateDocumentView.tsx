@@ -22,11 +22,15 @@ import {
   FileText,
   Smartphone,
   Globe,
-  ArrowLeft
+  ArrowLeft,
+  Loader2,
+  ChevronDown
 } from 'lucide-react';
 import { Client, ServiceLog } from '../types';
 import WingiLogo from './WingiLogo';
 import { recordQrScanAudit } from '../utils/itAuditLogger';
+import { DocumentShareModal } from './DocumentShareModal';
+import { shareOrDownloadPdf } from '../utils/pdfGenerator';
 
 interface PublicCertificateDocumentViewProps {
   client: Client | null;
@@ -51,6 +55,9 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
   const [photoCaption, setPhotoCaption] = useState<string>('');
   const [hasLoggedScan, setHasLoggedScan] = useState(false);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+  const [isSharing, setIsSharing] = useState(false);
+  const [shareToast, setShareToast] = useState<{ type: 'success' | 'info'; message: string } | null>(null);
+  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const documentRef = useRef<HTMLDivElement>(null);
 
   const isRtl = language === 'ar';
@@ -163,6 +170,65 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
     window.print();
   };
 
+  /**
+   * Implements the Web Share API in the document view.
+   * When the share button is clicked, checks if 'navigator.share' is supported.
+   * If so, shares the generated blob as a file; if not supported, falls back to a standard download link.
+   */
+  const handleShareDocument = async () => {
+    if (isSharing) return;
+    setIsSharing(true);
+    setShareToast({
+      type: 'info',
+      message: language === 'ar' ? 'جاري تجهيز مستند الـ PDF للمشاركة...' : 'Preparing PDF document for sharing...'
+    });
+
+    try {
+      const targetElement = document.getElementById('official-compliance-certificate-sheet') || documentRef.current;
+      if (!targetElement) {
+        setIsSharing(false);
+        setShareToast(null);
+        return;
+      }
+
+      const cleanClient = (effectiveClient?.name || 'Client').replace(/[^\w\s\u0600-\u06FF-]/gi, '').trim().replace(/\s+/g, '_');
+      const filename = `Wingi_Certificate_${cleanClient}_${effectiveLog?.id || '2026'}.pdf`;
+      const docTitle = language === 'ar'
+        ? `شهادة تصريف معتمدة - ${effectiveClient.name}`
+        : `Official Compliance Certificate - ${effectiveClient.name}`;
+
+      const res = await shareOrDownloadPdf(targetElement, filename, {
+        title: docTitle,
+        text: docTitle
+      });
+
+      if (res.shared) {
+        setShareToast({
+          type: 'success',
+          message: language === 'ar' ? 'تمت مشاركة المستند بنجاح كملف PDF!' : 'Document shared successfully as PDF file!'
+        });
+      } else if (res.downloaded) {
+        setShareToast({
+          type: 'info',
+          message: language === 'ar' ? 'تم تنزيل المستند كملف PDF على جهازك بنجاح' : 'Document downloaded as PDF to your device'
+        });
+      } else {
+        setShareToast(null);
+      }
+    } catch (err) {
+      console.error('Error during document share:', err);
+      setShareToast({
+        type: 'info',
+        message: language === 'ar' ? 'تم فتح خيارات الطباعة والحفظ' : 'Print/Save options opened'
+      });
+    } finally {
+      setIsSharing(false);
+      setTimeout(() => {
+        setShareToast(null);
+      }, 4500);
+    }
+  };
+
   const handleDownloadPdf = () => {
     setIsGeneratingPdf(true);
     // Standard clean browser print-to-PDF or window print
@@ -234,16 +300,31 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
             {language === 'en' ? 'العربية' : 'English'}
           </button>
 
-          {/* Share / Copy link */}
-          <button
-            type="button"
-            onClick={handleCopyLink}
-            className="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer border border-slate-600"
-            title="Copy Verification Link"
-          >
-            {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-            <span className="hidden sm:inline">{copiedLink ? (language === 'ar' ? 'تم النسخ' : 'Copied') : (language === 'ar' ? 'مشاركة' : 'Share')}</span>
-          </button>
+          {/* Share Document Button with Web Share API and Fallback */}
+          <div className="inline-flex rounded-xl shadow-sm">
+            <button
+              type="button"
+              onClick={handleShareDocument}
+              disabled={isSharing}
+              className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-l-xl rtl:rounded-l-none rtl:rounded-r-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-sm active:scale-95"
+              title={language === 'ar' ? 'مشاركة ملف المستند (Web Share API / تنزيل PDF)' : 'Share PDF Document File (Web Share API / Download)'}
+            >
+              {isSharing ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Share2 className="w-3.5 h-3.5" />
+              )}
+              <span>{isSharing ? (language === 'ar' ? 'جاري المشاركة...' : 'Sharing...') : (language === 'ar' ? 'مشاركة المستند' : 'Share Document')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsShareModalOpen(true)}
+              className="px-2 py-1.5 bg-emerald-700 hover:bg-emerald-600 text-white rounded-r-xl rtl:rounded-r-none rtl:rounded-l-xl text-xs font-bold transition flex items-center cursor-pointer border-l rtl:border-l-0 rtl:border-r border-emerald-800"
+              title={language === 'ar' ? 'خيارات إضافية (جوجل درايف / واتساب)' : 'More options (Drive / WhatsApp)'}
+            >
+              <ChevronDown className="w-3.5 h-3.5" />
+            </button>
+          </div>
 
           {/* Print Button */}
           <button
@@ -287,6 +368,18 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
             <span>{language === 'ar' ? 'رجوع / إغلاق المستند' : 'Back / Close Document'}</span>
           </button>
         </div>
+
+        {/* Share Status Toast */}
+        {shareToast && (
+          <div className="w-full mt-3 p-3 bg-emerald-950/90 border border-emerald-500/40 rounded-xl text-emerald-200 text-xs font-bold flex items-center gap-2.5 animate-fade-in shadow-lg">
+            {shareToast.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            ) : (
+              <Info className="w-4 h-4 text-indigo-400 shrink-0" />
+            )}
+            <span>{shareToast.message}</span>
+          </div>
+        )}
       </div>
 
       {/* Standalone Official Compliance Certificate Document */}
@@ -699,6 +792,20 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
       <footer className="mt-8 text-center text-slate-500 text-xs no-print">
         <p>© {new Date().getFullYear()} Wingi Connect • Municipality Grease Waste Disposal System</p>
       </footer>
+
+      {/* Interactive Document Share Modal */}
+      <DocumentShareModal
+        isOpen={isShareModalOpen}
+        onClose={() => setIsShareModalOpen(false)}
+        title={language === 'ar' ? 'شهادة إنجاز خدمة وتصريف مصائد الدهون' : 'Official Municipal Grease Trap Service Certificate'}
+        documentType="certificate"
+        clientName={effectiveClient.name}
+        refCode={certificateRefNumber}
+        shareUrl={typeof window !== 'undefined' ? window.location.href : 'https://wingico.com'}
+        language={language}
+        elementId="official-compliance-certificate-sheet"
+        onTriggerPdf={handleDownloadPdf}
+      />
     </div>
   );
 };

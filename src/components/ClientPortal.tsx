@@ -76,13 +76,15 @@ import {
   MoreHorizontal,
   Edit3,
   LogOut,
-  QrCode
+  QrCode,
+  Share2
 } from 'lucide-react';
 import WingiLogo from './WingiLogo';
 import ClientNotificationBell from './ClientNotificationBell';
 import { downloadElementAsPdf, sendWhatsAppWithPdf } from '../utils/pdfGenerator';
 import SignaturePad from './SignaturePad';
 import { useLanguage } from '../utils/LanguageContext';
+import DocumentShareModal from './DocumentShareModal';
 import GoogleMiniMap from './GoogleMiniMap';
 import InstantQrVerificationModal from './InstantQrVerificationModal';
 import { recordClientActivity, updateClientPresenceSession, recordClientLogoutSession, recordPortalLoginAttempt } from '../utils/itAuditLogger';
@@ -661,6 +663,14 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
 
   // Certificate modal state
   const [selectedCertificateLog, setSelectedCertificateLog] = useState<ServiceLog | null>(null);
+  const [docShareConfig, setDocShareConfig] = useState<{
+    isOpen: boolean;
+    title: string;
+    documentType: 'certificate' | 'invoice' | 'statement' | 'logbook' | 'contract' | 'manifest';
+    clientName?: string;
+    refCode?: string;
+    shareUrl?: string;
+  } | null>(null);
 
   // Contract visualization states
   const [showContractTerms, setShowContractTerms] = useState(false);
@@ -6749,10 +6759,46 @@ const contractChunkCache = new Map<string, string>();
                                   </button>
                                 </div>
                                 <h1 class="text-xs sm:text-sm font-extrabold text-slate-900 hidden md:block">🛡️ Official Municipal Certificate Document</h1>
-                                <button onclick="window.print()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
-                                  <span>🖨️</span>
-                                  <span>${language === 'ar' ? 'طباعة / حفظ PDF' : 'Print / Save as PDF'}</span>
-                                </button>
+                                <div class="flex items-center gap-2">
+                                  {/* Share Button & Dropdown */}
+                                  <div class="relative inline-block text-left no-print">
+                                    <button type="button" onclick="document.getElementById('share-dropdown').classList.toggle('hidden')" class="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
+                                      <span>📤</span>
+                                      <span>${language === 'ar' ? 'مشاركة' : 'Share'}</span>
+                                    </button>
+                                    <div id="share-dropdown" class="hidden absolute ${language === 'ar' ? 'left-0' : 'right-0'} mt-2 w-72 bg-slate-900 border border-slate-700 text-white rounded-2xl shadow-2xl p-2.5 z-50 text-xs">
+                                      <div class="px-3 py-1.5 border-b border-slate-800 font-extrabold text-slate-300 flex items-center justify-between text-xs">
+                                        <span>${language === 'ar' ? 'حفظ ومشاركة ملف المستند (PDF):' : 'Save & Share Document (PDF):'}</span>
+                                        <button onclick="document.getElementById('share-dropdown').classList.add('hidden')" class="text-slate-400 hover:text-white cursor-pointer">&times;</button>
+                                      </div>
+                                      <button onclick="window.print();" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-emerald-600/20 text-slate-200 hover:text-emerald-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
+                                        <span class="text-base">💾</span>
+                                        <div>
+                                          <div class="font-bold text-xs">${language === 'ar' ? 'حفظ كملف PDF في جهازك' : 'Save as PDF File to Device'}</div>
+                                          <div class="text-[10px] text-slate-400">${language === 'ar' ? 'حفظ ملف المستند في المجلد أو الموقع المحدد' : 'Download and save PDF to your chosen folder'}</div>
+                                        </div>
+                                      </button>
+                                      <button onclick="window.print(); setTimeout(() => window.open('https://drive.google.com/drive/u/0/my-drive', '_blank'), 1000);" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-amber-600/20 text-slate-200 hover:text-amber-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
+                                        <span class="text-base">📁</span>
+                                        <div>
+                                          <div class="font-bold text-xs">Google Drive</div>
+                                          <div class="text-[10px] text-slate-400">${language === 'ar' ? 'حفظ كـ PDF ورفع في مجلد جوجل درايف' : 'Save as PDF & upload to Google Drive'}</div>
+                                        </div>
+                                      </button>
+                                      <button onclick="window.print(); setTimeout(() => window.open('https://api.whatsapp.com', '_blank'), 1000);" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-emerald-600/20 text-slate-200 hover:text-emerald-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
+                                        <span class="text-base">💬</span>
+                                        <div>
+                                          <div class="font-bold text-xs">WhatsApp</div>
+                                          <div class="text-[10px] text-slate-400">${language === 'ar' ? 'حفظ كـ PDF وإرفاقه في محادثة واتساب' : 'Save as PDF to attach in WhatsApp'}</div>
+                                        </div>
+                                      </button>
+                                    </div>
+                                  </div>
+                                  <button onclick="window.print()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
+                                    <span>🖨️</span>
+                                    <span>${language === 'ar' ? 'طباعة / حفظ PDF' : 'Print / Save as PDF'}</span>
+                                  </button>
+                                </div>
                               </div>
                               ${printElem.innerHTML}
                             </div>
@@ -6782,6 +6828,29 @@ const contractChunkCache = new Map<string, string>();
                 >
                   <FileText className="w-3.5 h-3.5 text-white" />
                   <span>View Document</span>
+                </button>
+
+                {/* Share Document Button */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!selectedCertificateLog) return;
+                    const certRef = `WT-DISP-${selectedCertificateLog.id?.substring(0, 6).toUpperCase()}`;
+                    const certUrl = `${window.location.origin}/certificate/${selectedCertificateLog.id}`;
+                    setDocShareConfig({
+                      isOpen: true,
+                      title: language === 'ar' ? 'شهادة إنجاز خدمة وتصريف مصائد الدهون' : 'Municipal Grease Trap Cleaning Certificate',
+                      documentType: 'certificate',
+                      clientName: activeClient.name,
+                      refCode: certRef,
+                      shareUrl: certUrl
+                    });
+                  }}
+                  className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold uppercase tracking-wider rounded-lg transition cursor-pointer select-none flex items-center gap-1.5 shadow-sm"
+                  title="Share Document (Google Drive, WhatsApp, etc.)"
+                >
+                  <Share2 className="w-3.5 h-3.5 text-white" />
+                  <span>{language === 'ar' ? 'مشاركة المستند' : 'Share Document'}</span>
                 </button>
 
                 <button
@@ -7127,18 +7196,40 @@ const contractChunkCache = new Map<string, string>();
             </div>
 
             {/* Modal Bottom Close Bar (no-print) */}
-            <div className="p-4 bg-slate-900 border-t border-slate-800 flex items-center justify-between no-print shrink-0">
+            <div className="p-4 bg-slate-900 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3 no-print shrink-0">
               <span className="text-xs text-slate-400">
                 {language === 'ar' ? 'انتهيت من مراجعة المستند؟' : 'Finished viewing this certificate?'}
               </span>
-              <button
-                type="button"
-                onClick={() => setSelectedCertificateLog(null)}
-                className="px-5 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-lg active:scale-95"
-              >
-                <XCircle className="w-4 h-4" />
-                <span>{language === 'ar' ? '✕ إغلاق المستند والرجوع' : '✕ Close Document & Return'}</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!selectedCertificateLog) return;
+                    const certRef = `WT-DISP-${selectedCertificateLog.id?.substring(0, 6).toUpperCase()}`;
+                    const certUrl = `${window.location.origin}/certificate/${selectedCertificateLog.id}`;
+                    setDocShareConfig({
+                      isOpen: true,
+                      title: language === 'ar' ? 'شهادة إنجاز خدمة وتصريف مصائد الدهون' : 'Municipal Grease Trap Cleaning Certificate',
+                      documentType: 'certificate',
+                      clientName: activeClient.name,
+                      refCode: certRef,
+                      shareUrl: certUrl
+                    });
+                  }}
+                  className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-md active:scale-95"
+                >
+                  <Share2 className="w-4 h-4" />
+                  <span>{language === 'ar' ? 'مشاركة المستند' : 'Share Document'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedCertificateLog(null)}
+                  className="px-5 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-lg active:scale-95"
+                >
+                  <XCircle className="w-4 h-4" />
+                  <span>{language === 'ar' ? '✕ إغلاق المستند والرجوع' : '✕ Close Document & Return'}</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -7180,6 +7271,24 @@ const contractChunkCache = new Map<string, string>();
                 >
                   <Printer className="w-3.5 h-3.5 text-slate-400" />
                   Print Contract
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDocShareConfig({
+                      isOpen: true,
+                      title: activeClient.contractFileName || (language === 'ar' ? 'عقد اتفاقية مستوى الخدمة SLA' : 'SLA Maintenance Contract'),
+                      documentType: 'contract',
+                      clientName: activeClient.name,
+                      refCode: `SLA-${activeClient.id?.substring(0, 6).toUpperCase()}`,
+                      shareUrl: contractBlobUrl || loadedContractFile || window.location.href
+                    });
+                  }}
+                  className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5"
+                  title="Share Contract Document"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>{language === 'ar' ? 'مشاركة العقد' : 'Share'}</span>
                 </button>
                 <button
                   type="button"
@@ -7344,18 +7453,37 @@ const contractChunkCache = new Map<string, string>();
             </div>
 
             {/* Modal Bottom Close Bar (no-print) */}
-            <div className="p-4 bg-slate-950 border-t border-slate-800 flex items-center justify-between no-print shrink-0">
+            <div className="p-4 bg-slate-950 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3 no-print shrink-0">
               <span className="text-xs text-slate-400">
                 {language === 'ar' ? 'انتهيت من مراجعة العقد؟' : 'Finished reviewing contract?'}
               </span>
-              <button
-                type="button"
-                onClick={() => setShowPdfModal(false)}
-                className="px-5 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-lg active:scale-95"
-              >
-                <XCircle className="w-4 h-4" />
-                <span>{language === 'ar' ? '✕ إغلاق المستند والرجوع' : '✕ Close Document & Return'}</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDocShareConfig({
+                      isOpen: true,
+                      title: activeClient.contractFileName || (language === 'ar' ? 'عقد اتفاقية مستوى الخدمة SLA' : 'SLA Maintenance Contract'),
+                      documentType: 'contract',
+                      clientName: activeClient.name,
+                      refCode: `SLA-${activeClient.id?.substring(0, 6).toUpperCase()}`,
+                      shareUrl: contractBlobUrl || loadedContractFile || window.location.href
+                    });
+                  }}
+                  className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-md active:scale-95"
+                >
+                  <Share2 className="w-4 h-4" />
+                  <span>{language === 'ar' ? 'مشاركة العقد' : 'Share Contract'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowPdfModal(false)}
+                  className="px-5 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-lg active:scale-95"
+                >
+                  <XCircle className="w-4 h-4" />
+                  <span>{language === 'ar' ? '✕ إغلاق المستند والرجوع' : '✕ Close Document & Return'}</span>
+                </button>
+              </div>
             </div>
 
           </div>
@@ -7793,6 +7921,21 @@ const contractChunkCache = new Map<string, string>();
         language={language}
         isForceReplay={isClientTourForceReplay}
       />
+
+      {/* Document Share Modal */}
+      {docShareConfig && (
+        <DocumentShareModal
+          isOpen={docShareConfig.isOpen}
+          onClose={() => setDocShareConfig(null)}
+          title={docShareConfig.title}
+          documentType={docShareConfig.documentType}
+          clientName={docShareConfig.clientName || activeClient?.name}
+          refCode={docShareConfig.refCode}
+          shareUrl={docShareConfig.shareUrl}
+          language={language}
+          elementId={docShareConfig.documentType === 'contract' ? 'printable-sla-contract-sheet' : 'certificate-print-area'}
+        />
+      )}
     </div>
   );
 }

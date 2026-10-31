@@ -312,7 +312,14 @@ export function isMobileDevice(): boolean {
  * @param filename The desired filename for download (e.g. "Invoice_WNG-INV-1001.pdf")
  * @returns Promise<File | null> Returns the generated PDF file object if successful
  */
-export async function downloadElementAsPdf(elementOrId: string | HTMLElement, filename: string): Promise<File | null> {
+/**
+ * Renders an HTML element onto a jsPDF canvas and returns the generated PDF Blob and File objects.
+ * Does not trigger an automatic browser download, making it ideal for Web Share API file sharing.
+ */
+export async function generateElementPdfBlob(
+  elementOrId: string | HTMLElement, 
+  filename: string
+): Promise<{ blob: Blob; file: File; blobUrl: string } | null> {
   try {
     const element = typeof elementOrId === 'string' ? document.getElementById(elementOrId) : elementOrId;
     if (!element) {
@@ -366,7 +373,6 @@ export async function downloadElementAsPdf(elementOrId: string | HTMLElement, fi
     const scrollHeight = Math.max(element.scrollHeight, element.clientHeight, 1000);
 
     // Options for html2canvas
-    // CRITICAL SAFARI FIX: allowTaint MUST be false! Setting allowTaint: true causes Safari to throw SecurityError on canvas.toDataURL()!
     const canvasOptions: Record<string, any> = {
       scale: isSafariBrowser ? 1.5 : 2,
       useCORS: true,
@@ -385,12 +391,9 @@ export async function downloadElementAsPdf(elementOrId: string | HTMLElement, fi
 
         const clonedElem = clonedDoc.getElementById(targetId);
         if (clonedElem) {
-          // Isolate clonedElem directly as the single top child of clonedDoc.body
-          // to eliminate any modal overlays, backdrop padding, or parent scrolling offsets
           clonedDoc.body.innerHTML = '';
           clonedDoc.body.appendChild(clonedElem);
 
-          // Reset body styling
           clonedDoc.body.style.backgroundColor = '#ffffff';
           clonedDoc.body.style.margin = '0';
           clonedDoc.body.style.padding = '0';
@@ -398,7 +401,6 @@ export async function downloadElementAsPdf(elementOrId: string | HTMLElement, fi
           clonedDoc.body.style.height = 'auto';
           clonedDoc.body.style.overflow = 'visible';
 
-          // Reset element styling to guarantee full top-to-bottom snapshot starting from origin (0,0)
           clonedElem.style.position = 'relative';
           clonedElem.style.top = '0';
           clonedElem.style.left = '0';
@@ -414,7 +416,6 @@ export async function downloadElementAsPdf(elementOrId: string | HTMLElement, fi
           clonedElem.scrollTop = 0;
           clonedElem.scrollLeft = 0;
 
-          // Ensure all scrollable child elements are reset to top (0)
           const scrollables = clonedElem.querySelectorAll('*');
           scrollables.forEach((el) => {
             const htmlEl = el as HTMLElement;
@@ -432,7 +433,6 @@ export async function downloadElementAsPdf(elementOrId: string | HTMLElement, fi
           clonedDoc.defaultView.scrollTo(0, 0);
         }
 
-        // Map cloned images to pre-converted base64 data URLs
         const clonedElemForImg = clonedDoc.getElementById(targetId) || clonedDoc.body;
         const clonedImages = Array.from(clonedElemForImg.querySelectorAll('img'));
         clonedImages.forEach((clonedImg, idx) => {
@@ -475,7 +475,6 @@ export async function downloadElementAsPdf(elementOrId: string | HTMLElement, fi
           window.getComputedStyle = rawGetComputedStyle;
         } catch (_) {}
       }
-      // Restore original scroll position
       try {
         element.scrollTop = originalScrollTop;
         element.scrollLeft = originalScrollLeft;
@@ -507,9 +506,7 @@ export async function downloadElementAsPdf(elementOrId: string | HTMLElement, fi
     let targetImgHeight = originalImgHeight;
 
     // MAXIMUM 1 TO 2 PAGES CAPPING RULE
-    // Page 1 = 297mm. Max 2 pages = 594mm.
     if (originalImgHeight <= pdfHeight * 1.15) {
-      // Scale down slightly to fit cleanly on EXACTLY 1 PAGE
       const scaleFactor = pdfHeight / originalImgHeight;
       targetImgHeight = pdfHeight;
       targetImgWidth = originalImgWidth * scaleFactor;
@@ -517,7 +514,6 @@ export async function downloadElementAsPdf(elementOrId: string | HTMLElement, fi
         targetImgWidth = pdfWidth;
       }
     } else if (originalImgHeight > pdfHeight * 2) {
-      // Scale down so it fits cleanly within MAXIMUM 2 PAGES (594mm)
       const max2PagesHeight = pdfHeight * 2;
       const scaleFactor = max2PagesHeight / originalImgHeight;
       targetImgHeight = max2PagesHeight;
@@ -551,37 +547,119 @@ export async function downloadElementAsPdf(elementOrId: string | HTMLElement, fi
     }
     const blobUrl = URL.createObjectURL(blob);
 
-    // Trigger download
-    let saveTriggered = false;
-    try {
-      pdf.save(filename);
-      saveTriggered = true;
-    } catch (saveError) {
-      console.warn('pdf.save failed:', saveError);
-    }
-
-    // Safari & Mobile download backup trigger
-    if (!saveTriggered || isSafariBrowser || isMobileDevice()) {
-      try {
-        const downloadAnchor = document.createElement('a');
-        downloadAnchor.href = blobUrl;
-        downloadAnchor.download = filename;
-        downloadAnchor.target = '_self';
-        document.body.appendChild(downloadAnchor);
-        downloadAnchor.click();
-        setTimeout(() => {
-          try { document.body.removeChild(downloadAnchor); } catch (_) {}
-        }, 3000);
-      } catch (anchorErr) {
-        console.warn('Download anchor click failed:', anchorErr);
-      }
-    }
-
-    return pdfFile;
+    return { blob, file: pdfFile, blobUrl };
   } catch (error) {
-    console.error('Error generating PDF:', error);
+    console.error('Error in generateElementPdfBlob:', error);
+    return null;
+  }
+}
+
+/**
+ * Triggers a standard browser download link for a Blob or Blob URL.
+ */
+export function triggerBlobDownload(blobOrUrl: Blob | string, filename: string): void {
+  try {
+    const isBlob = typeof blobOrUrl !== 'string';
+    const url = isBlob ? URL.createObjectURL(blobOrUrl) : blobOrUrl;
+    const downloadAnchor = document.createElement('a');
+    downloadAnchor.href = url;
+    downloadAnchor.download = filename;
+    downloadAnchor.target = '_self';
+    downloadAnchor.rel = 'noopener noreferrer';
+    document.body.appendChild(downloadAnchor);
+    downloadAnchor.click();
+    setTimeout(() => {
+      try {
+        document.body.removeChild(downloadAnchor);
+        if (isBlob) {
+          URL.revokeObjectURL(url);
+        }
+      } catch (_) {}
+    }, 4000);
+  } catch (err) {
+    console.warn('triggerBlobDownload anchor failed:', err);
+  }
+}
+
+/**
+ * Generates a PDF from an HTML element and triggers a download in the browser.
+ * Fully compatible with desktop and mobile browsers.
+ */
+export async function downloadElementAsPdf(elementOrId: string | HTMLElement, filename: string): Promise<File | null> {
+  const result = await generateElementPdfBlob(elementOrId, filename);
+  if (!result) {
     try { window.print(); } catch (_) {}
     return null;
+  }
+
+  triggerBlobDownload(result.blob, filename);
+  return result.file;
+}
+
+export interface SharePdfOptions {
+  title?: string;
+  text?: string;
+  onStatus?: (status: 'generating' | 'sharing' | 'shared' | 'downloading' | 'downloaded' | 'cancelled' | 'error') => void;
+}
+
+/**
+ * Implements the Web Share API in document views.
+ * When called:
+ * 1. Generates the PDF Blob and File.
+ * 2. Checks if 'navigator.share' is supported and can share files.
+ * 3. If supported, shares the generated blob as a file via navigator.share.
+ * 4. If not supported (or share fails/cancels), falls back to a standard download link.
+ */
+export async function shareOrDownloadPdf(
+  elementOrId: string | HTMLElement,
+  filename: string,
+  options?: SharePdfOptions
+): Promise<{ shared: boolean; downloaded: boolean; file: File | null }> {
+  options?.onStatus?.('generating');
+
+  const result = await generateElementPdfBlob(elementOrId, filename);
+  if (!result) {
+    console.warn('Could not generate PDF blob, falling back to window.print()');
+    try { window.print(); } catch (_) {}
+    options?.onStatus?.('error');
+    return { shared: false, downloaded: false, file: null };
+  }
+
+  const { blob, file } = result;
+
+  // Check if 'navigator.share' is supported
+  const isNavigatorShareSupported = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+  const canShareFiles = isNavigatorShareSupported && typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] });
+
+  if (canShareFiles) {
+    options?.onStatus?.('sharing');
+    try {
+      await navigator.share({
+        files: [file],
+        title: options?.title || filename,
+        text: options?.text || options?.title || filename
+      });
+      options?.onStatus?.('shared');
+      return { shared: true, downloaded: false, file };
+    } catch (shareErr: any) {
+      if (shareErr?.name === 'AbortError') {
+        // User deliberately cancelled or dismissed the share modal
+        options?.onStatus?.('cancelled');
+        return { shared: false, downloaded: false, file };
+      }
+      console.warn('navigator.share failed, falling back to standard download link:', shareErr);
+      options?.onStatus?.('downloading');
+      triggerBlobDownload(blob, filename);
+      options?.onStatus?.('downloaded');
+      return { shared: false, downloaded: true, file };
+    }
+  } else {
+    // navigator.share is not supported or does not support file payloads:
+    // Fall back to a standard download link
+    options?.onStatus?.('downloading');
+    triggerBlobDownload(blob, filename);
+    options?.onStatus?.('downloaded');
+    return { shared: false, downloaded: true, file };
   }
 }
 
