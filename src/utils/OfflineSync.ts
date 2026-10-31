@@ -50,7 +50,21 @@ const STORAGE_KEY_PENDING_CONSUMABLES = 'pending_offline_consumables';
 export const getQueuedConsumables = (): ConsumableExpense[] => {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_PENDING_CONSUMABLES);
-    return raw ? JSON.parse(raw) : [];
+    if (!raw) return [];
+    const list = JSON.parse(raw) as ConsumableExpense[];
+    return list.map(item => {
+      const gross = typeof item.totalPrice === 'number' ? item.totalPrice : (typeof item.totalAmount === 'number' ? item.totalAmount : 0);
+      const vat = typeof item.vatAmount === 'number' ? item.vatAmount : parseFloat((gross * (5 / 105)).toFixed(2));
+      const net = typeof item.vatAmount === 'number' && typeof item.totalPrice === 'number' ? item.totalAmount : parseFloat((gross - vat).toFixed(2));
+      const netPrice = typeof item.vatAmount === 'number' && typeof item.totalPrice === 'number' ? item.price : (item.quantity ? parseFloat((net / item.quantity).toFixed(2)) : net);
+      return {
+        ...item,
+        price: netPrice,
+        totalAmount: net,
+        vatAmount: vat,
+        totalPrice: gross
+      };
+    });
   } catch (e) {
     console.error('Error reading pending consumables:', e);
     return [];

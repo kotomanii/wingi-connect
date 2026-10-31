@@ -214,6 +214,8 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
   const [editQuantity, setEditQuantity] = useState(1);
   const [editPrice, setEditPrice] = useState(0);
   const [editTotalAmount, setEditTotalAmount] = useState(0);
+  const [editVatAmount, setEditVatAmount] = useState<number>(0);
+  const [editTotalPrice, setEditTotalPrice] = useState<number>(0);
   const [editPurchaseDate, setEditPurchaseDate] = useState('');
   const [editNotes, setEditNotes] = useState('');
   const [editInvoiceFile, setEditInvoiceFile] = useState<string | null>(null);
@@ -289,6 +291,8 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
   const [quantity, setQuantity] = useState(1);
   const [price, setPrice] = useState(0);
   const [totalAmount, setTotalAmount] = useState<number>(0);
+  const [vatAmount, setVatAmount] = useState<number>(0);
+  const [totalPrice, setTotalPrice] = useState<number>(0);
   const [vendor, setVendor] = useState('');
   const [category, setCategory] = useState<typeof CATEGORIES[number]>('Cleaning Supplies');
   const [purchaseDate, setPurchaseDate] = useState(() => {
@@ -341,10 +345,30 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
       collection(db, path),
       (snapshot) => {
         const loaded: ConsumableExpense[] = [];
-        snapshot.forEach((doc) => {
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as ConsumableExpense;
+          const isMissingVat = typeof data.vatAmount !== 'number' || typeof data.totalPrice !== 'number';
+          const gross = typeof data.totalPrice === 'number' ? data.totalPrice : (typeof data.totalAmount === 'number' ? data.totalAmount : 0);
+          const vat = typeof data.vatAmount === 'number' ? data.vatAmount : parseFloat((gross * (5 / 105)).toFixed(2));
+          const net = typeof data.vatAmount === 'number' && typeof data.totalPrice === 'number' ? data.totalAmount : parseFloat((gross - vat).toFixed(2));
+          const netPrice = typeof data.vatAmount === 'number' && typeof data.totalPrice === 'number' ? data.price : (data.quantity ? parseFloat((net / data.quantity).toFixed(2)) : net);
+
+          if (isMissingVat && docSnap.id) {
+            updateDoc(doc(db, 'consumables', docSnap.id), {
+              price: netPrice,
+              totalAmount: net,
+              vatAmount: vat,
+              totalPrice: gross
+            }).catch(e => console.warn('Background VAT normalization error:', e));
+          }
+
           loaded.push({
-            id: doc.id,
-            ...doc.data()
+            id: docSnap.id,
+            ...data,
+            price: netPrice,
+            totalAmount: net,
+            vatAmount: vat,
+            totalPrice: gross
           } as ConsumableExpense);
         });
         // Sort by purchaseDate descending, then createdAt descending
@@ -539,15 +563,39 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
         if (d.productName) setProductName(d.productName);
         if (d.vendor) setVendor(d.vendor);
         if (d.vendorTaxNumber) setVendorTaxNumber(d.vendorTaxNumber);
-        if (d.quantity) setQuantity(d.quantity);
-        if (d.price) setPrice(d.price);
-        if (d.totalAmount !== undefined && d.totalAmount !== null) {
-          setTotalAmount(d.totalAmount);
-        } else if (d.quantity && d.price) {
-          setTotalAmount(parseFloat((d.quantity * d.price).toFixed(2)));
-        } else if (d.price) {
-          setTotalAmount(parseFloat((d.price * (d.quantity || 1)).toFixed(2)));
+        
+        const extractedQty = typeof d.quantity === 'number' && d.quantity > 0 ? d.quantity : 1;
+        const extractedPrice = typeof d.price === 'number' && d.price >= 0 ? d.price : 0;
+        setQuantity(extractedQty);
+        setPrice(extractedPrice);
+
+        // 3. Total amount (VAT excluded)
+        let subtotal = 0;
+        if (typeof d.totalAmount === 'number') {
+          subtotal = d.totalAmount;
+        } else if (extractedPrice > 0 && extractedQty > 0) {
+          subtotal = parseFloat((extractedQty * extractedPrice).toFixed(2));
         }
+        setTotalAmount(subtotal);
+
+        // 4. VAT amount
+        let vat = 0;
+        if (typeof d.vatAmount === 'number') {
+          vat = d.vatAmount;
+        } else if (typeof d.totalPrice === 'number' && d.totalPrice > subtotal) {
+          vat = parseFloat((d.totalPrice - subtotal).toFixed(2));
+        }
+        setVatAmount(vat);
+
+        // 5. Total price (VAT included)
+        let totalInc = 0;
+        if (typeof d.totalPrice === 'number') {
+          totalInc = d.totalPrice;
+        } else {
+          totalInc = parseFloat((subtotal + vat).toFixed(2));
+        }
+        setTotalPrice(totalInc);
+
         if (d.category && CATEGORIES.includes(d.category as any)) {
           setCategory(d.category as any);
         }
@@ -1078,13 +1126,17 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
 
     setIsSubmitting(true);
 
-    const finalTotal = totalAmount || parseFloat((quantity * price).toFixed(2));
+    const subtotal = totalAmount || parseFloat((quantity * price).toFixed(2));
+    const finalVat = vatAmount || 0;
+    const finalGrossTotal = totalPrice || parseFloat((subtotal + finalVat).toFixed(2));
 
     const rawPayload: any = {
       productName: productName.trim(),
       quantity,
       price,
-      totalAmount: finalTotal,
+      totalAmount: subtotal,
+      vatAmount: finalVat,
+      totalPrice: finalGrossTotal,
       category,
       purchaseDate,
       invoiceFile,
@@ -1125,6 +1177,8 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
         setQuantity(1);
         setPrice(0);
         setTotalAmount(0);
+        setVatAmount(0);
+        setTotalPrice(0);
         setVendor('');
         setVendorTaxNumber('');
         setCategory('Cleaning Supplies');
@@ -1164,6 +1218,8 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
       setQuantity(1);
       setPrice(0);
       setTotalAmount(0);
+      setVatAmount(0);
+      setTotalPrice(0);
       setVendor('');
       setVendorTaxNumber('');
       setCategory('Cleaning Supplies');
@@ -1188,14 +1244,22 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
   // Start Edit on Expense / Registered Invoice
   const startEditExpense = (exp: ConsumableExpense, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
+    const q = exp.quantity || 1;
+    const p = exp.price || 0;
+    const sub = exp.totalAmount || parseFloat((q * p).toFixed(2));
+    const vat = exp.vatAmount ?? (exp.totalPrice ? Math.max(0, parseFloat((exp.totalPrice - sub).toFixed(2))) : 0);
+    const tot = exp.totalPrice ?? parseFloat((sub + vat).toFixed(2));
+
     setEditingExpense(exp);
     setEditProductName(exp.productName);
     setEditVendor(exp.vendor || '');
     setEditTRN(exp.vendorTaxNumber || '');
     setEditCategory((exp.category as any) || 'Cleaning Supplies');
-    setEditQuantity(exp.quantity || 1);
-    setEditPrice(exp.price || 0);
-    setEditTotalAmount(exp.totalAmount || 0);
+    setEditQuantity(q);
+    setEditPrice(p);
+    setEditTotalAmount(sub);
+    setEditVatAmount(vat);
+    setEditTotalPrice(tot);
     setEditPurchaseDate(exp.purchaseDate || '');
     setEditNotes(exp.notes || '');
     setEditInvoiceFile(exp.invoiceFile || null);
@@ -1232,7 +1296,10 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
     e.preventDefault();
     if (!editingExpense) return;
 
-    const calcTotal = editTotalAmount || parseFloat((editQuantity * editPrice).toFixed(2));
+    const calcSubtotal = editTotalAmount || parseFloat((editQuantity * editPrice).toFixed(2));
+    const calcVat = editVatAmount || 0;
+    const calcGrossTotal = editTotalPrice || parseFloat((calcSubtotal + calcVat).toFixed(2));
+
     const updatedData: Partial<ConsumableExpense> = {
       productName: editProductName.trim(),
       vendor: editVendor.trim(),
@@ -1240,7 +1307,9 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
       category: editCategory,
       quantity: editQuantity,
       price: editPrice,
-      totalAmount: calcTotal,
+      totalAmount: calcSubtotal,
+      vatAmount: calcVat,
+      totalPrice: calcGrossTotal,
       purchaseDate: editPurchaseDate,
       notes: editNotes.trim(),
       invoiceFile: editInvoiceFile || editingExpense.invoiceFile,
@@ -1427,7 +1496,8 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
 
   // Real-time duplicate invoice matching check
   const duplicateMatch = React.useMemo(() => {
-    const currentTotal = totalAmount || parseFloat((quantity * price).toFixed(2));
+    const currentSubtotal = totalAmount || parseFloat((quantity * price).toFixed(2));
+    const currentGross = totalPrice || parseFloat((currentSubtotal + (vatAmount || 0)).toFixed(2));
     const hasData = invoiceFile || (productName.trim() && price > 0 && quantity > 0 && purchaseDate);
     if (!hasData) return null;
 
@@ -1441,24 +1511,27 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
         return true;
       }
 
+      const expGross = exp.totalPrice ?? (exp.vatAmount ? exp.totalAmount + exp.vatAmount : exp.totalAmount);
+      const isAmountMatch = Math.abs(expGross - currentGross) < 0.05 || Math.abs(exp.totalAmount - currentSubtotal) < 0.05 || Math.abs(exp.totalAmount - currentGross) < 0.05;
+
       // 2. Check TRN + Date + Total Amount
-      if (currentTRN && exp.vendorTaxNumber && exp.vendorTaxNumber === currentTRN && exp.purchaseDate === purchaseDate && Math.abs(exp.totalAmount - currentTotal) < 0.01) {
+      if (currentTRN && exp.vendorTaxNumber && exp.vendorTaxNumber === currentTRN && exp.purchaseDate === purchaseDate && isAmountMatch) {
         return true;
       }
 
       // 3. Check Vendor + Date + Total Amount
-      if (currentVendor && exp.vendor && exp.vendor.toLowerCase().trim() === currentVendor && exp.purchaseDate === purchaseDate && Math.abs(exp.totalAmount - currentTotal) < 0.01) {
+      if (currentVendor && exp.vendor && exp.vendor.toLowerCase().trim() === currentVendor && exp.purchaseDate === purchaseDate && isAmountMatch) {
         return true;
       }
 
       // 4. Check Product Name + Date + Total Amount
-      if (currentProduct && exp.productName && exp.productName.toLowerCase().trim() === currentProduct && exp.purchaseDate === purchaseDate && Math.abs(exp.totalAmount - currentTotal) < 0.01) {
+      if (currentProduct && exp.productName && exp.productName.toLowerCase().trim() === currentProduct && exp.purchaseDate === purchaseDate && isAmountMatch) {
         return true;
       }
 
       return false;
     });
-  }, [allCombinedExpenses, productName, quantity, price, totalAmount, purchaseDate, invoiceFile, vendor, vendorTaxNumber]);
+  }, [allCombinedExpenses, productName, quantity, price, totalAmount, vatAmount, totalPrice, purchaseDate, invoiceFile, vendor, vendorTaxNumber]);
 
   const canSeeAllFinancialLogs = hasExtraAccess || canViewFinancials(currentUser.role);
 
@@ -1720,33 +1793,88 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
                 </select>
               </div>
 
-              {/* Grid 2x2 for Quantity and Unit Price */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* Quantity */}
-                <div className="space-y-1.5">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono flex items-center justify-between">
-                    <span>{t('quantityLabel')} <span className="text-rose-500">*</span></span>
-                    <span className="text-[8px] text-slate-400 font-bold uppercase">Up to 3 Decimals</span>
-                  </label>
-                  <input
-                    type="number"
-                    step="0.001"
-                    min="0.001"
-                    required
-                    value={quantity}
-                    onChange={(e) => {
-                      const newQty = Math.max(0.001, parseFloat(e.target.value) || 0);
-                      setQuantity(newQty);
-                      setTotalAmount(parseFloat((newQty * price).toFixed(2)));
-                    }}
-                    className="w-full px-4 py-3 bg-slate-50 border border-slate-200 focus:border-indigo-500 focus:bg-white rounded-xl text-xs font-bold focus:outline-none transition-all"
-                  />
+              {/* Process Order: 1. Item Price, 2. Quantity, 3. Total Amount (VAT excluded), 4. VAT Amount, 5. Total Price (VAT included) */}
+              <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/80 space-y-4">
+                <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-indigo-600 animate-pulse" />
+                    <span className="text-[11px] font-black uppercase tracking-wider text-slate-700 font-mono">
+                      {language === 'ar' ? 'التفاصيل المالية والضريبية' : 'Financial & Tax Breakdown'}
+                    </span>
+                  </div>
+                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest font-mono">
+                    AED (د.إ)
+                  </span>
                 </div>
 
-                {/* Price */}
+                {/* 1. Item Price & 2. Quantity in responsive grid */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {/* Step 1: Item Price (VAT excluded) */}
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-black uppercase tracking-widest text-slate-600 font-mono flex items-center justify-between">
+                      <span className="flex items-center gap-1.5">
+                        <span className="w-4 h-4 rounded-full bg-slate-200 text-slate-700 text-[9px] font-bold flex items-center justify-center">1</span>
+                        <span>{language === 'ar' ? 'سعر الصنف (غير شامل الضريبة)' : 'Item Price (VAT excluded)'} <span className="text-rose-500">*</span></span>
+                      </span>
+                    </label>
+                    <div className="relative">
+                      <span className={`absolute ${isRtl ? 'right-4' : 'left-4'} top-1/2 -translate-y-1/2 text-slate-450 font-bold text-xs`}>AED</span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        required
+                        value={price || ''}
+                        onChange={(e) => {
+                          const newPrice = Math.max(0, parseFloat(e.target.value) || 0);
+                          setPrice(newPrice);
+                          const newSub = parseFloat((quantity * newPrice).toFixed(2));
+                          setTotalAmount(newSub);
+                          setTotalPrice(parseFloat((newSub + vatAmount).toFixed(2)));
+                        }}
+                        placeholder="0.00"
+                        className={`w-full ${isRtl ? 'pr-14 pl-4' : 'pl-14 pr-4'} py-3 bg-white border border-slate-200 focus:border-indigo-500 rounded-xl text-xs font-bold focus:outline-none transition-all shadow-xs`}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Step 2: Quantity */}
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-black uppercase tracking-widest text-slate-600 font-mono flex items-center justify-between">
+                      <span className="flex items-center gap-1.5">
+                        <span className="w-4 h-4 rounded-full bg-slate-200 text-slate-700 text-[9px] font-bold flex items-center justify-center">2</span>
+                        <span>{language === 'ar' ? 'الكمية' : 'Quantity'} <span className="text-rose-500">*</span></span>
+                      </span>
+                      <span className="text-[8px] text-slate-400 font-bold uppercase">Up to 3 Decimals</span>
+                    </label>
+                    <input
+                      type="number"
+                      step="0.001"
+                      min="0.001"
+                      required
+                      value={quantity}
+                      onChange={(e) => {
+                        const newQty = Math.max(0.001, parseFloat(e.target.value) || 0);
+                        setQuantity(newQty);
+                        const newSub = parseFloat((newQty * price).toFixed(2));
+                        setTotalAmount(newSub);
+                        setTotalPrice(parseFloat((newSub + vatAmount).toFixed(2)));
+                      }}
+                      className="w-full px-4 py-3 bg-white border border-slate-200 focus:border-indigo-500 rounded-xl text-xs font-bold focus:outline-none transition-all shadow-xs"
+                    />
+                  </div>
+                </div>
+
+                {/* Step 3: Total Amount (VAT excluded) */}
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
-                    {t('priceLabel')} <span className="text-rose-500">*</span>
+                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-600 font-mono flex items-center justify-between">
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-4 h-4 rounded-full bg-slate-200 text-slate-700 text-[9px] font-bold flex items-center justify-center">3</span>
+                      <span>{language === 'ar' ? 'المبلغ الإجمالي (غير شامل الضريبة)' : 'Total Amount (VAT excluded)'} <span className="text-rose-500">*</span></span>
+                    </span>
+                    <span className="text-[8px] text-slate-400 font-semibold">
+                      {price > 0 && quantity > 0 ? `${quantity} × ${price.toFixed(2)} AED` : ''}
+                    </span>
                   </label>
                   <div className="relative">
                     <span className={`absolute ${isRtl ? 'right-4' : 'left-4'} top-1/2 -translate-y-1/2 text-slate-450 font-bold text-xs`}>AED</span>
@@ -1755,39 +1883,99 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
                       step="0.01"
                       min="0"
                       required
-                      value={price || ''}
+                      value={totalAmount || ''}
                       onChange={(e) => {
-                        const newPrice = Math.max(0, parseFloat(e.target.value) || 0);
-                        setPrice(newPrice);
-                        setTotalAmount(parseFloat((quantity * newPrice).toFixed(2)));
+                        const newSub = Math.max(0, parseFloat(e.target.value) || 0);
+                        setTotalAmount(newSub);
+                        setTotalPrice(parseFloat((newSub + vatAmount).toFixed(2)));
                       }}
                       placeholder="0.00"
-                      className={`w-full ${isRtl ? 'pr-14 pl-4' : 'pl-14 pr-4'} py-3 bg-slate-50 border border-slate-200 focus:border-indigo-500 focus:bg-white rounded-xl text-xs font-bold focus:outline-none transition-all`}
+                      className={`w-full ${isRtl ? 'pr-14 pl-4' : 'pl-14 pr-4'} py-3 bg-white border border-slate-200 focus:border-indigo-500 rounded-xl text-sm font-black text-slate-800 focus:outline-none transition-all shadow-xs`}
                     />
                   </div>
                 </div>
-              </div>
 
-              {/* Editable Total Amount */}
-              <div className="space-y-1.5">
-                <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono flex items-center justify-between">
-                  <span>{t('totalCostLabel')} <span className="text-rose-500">*</span></span>
-                  <span className="text-[8px] text-indigo-500 font-extrabold uppercase">
-                    {language === 'ar' ? 'قابل للتعديل لمطابقة الفاتورة تماماً' : 'Editable to match invoice exactly'}
-                  </span>
-                </label>
-                <div className="relative">
-                  <span className={`absolute ${isRtl ? 'right-4' : 'left-4'} top-1/2 -translate-y-1/2 text-slate-450 font-bold text-xs`}>AED</span>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    required
-                    value={totalAmount || ''}
-                    onChange={(e) => setTotalAmount(Math.max(0, parseFloat(e.target.value) || 0))}
-                    placeholder="0.00"
-                    className={`w-full ${isRtl ? 'pr-14 pl-4' : 'pl-14 pr-4'} py-3 bg-indigo-50/40 border border-indigo-100 focus:border-indigo-500 focus:bg-white rounded-xl text-base font-black text-indigo-700 focus:outline-none transition-all`}
-                  />
+                {/* Step 4: VAT Amount with quick 5% calculator buttons */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[10px] font-black uppercase tracking-widest text-slate-600 font-mono flex items-center gap-1.5">
+                      <span className="w-4 h-4 rounded-full bg-amber-100 text-amber-800 text-[9px] font-bold flex items-center justify-center">4</span>
+                      <span>{language === 'ar' ? 'مبلغ الضريبة (VAT Amount)' : 'VAT Amount'}</span>
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const v = parseFloat((totalAmount * 0.05).toFixed(2));
+                          setVatAmount(v);
+                          setTotalPrice(parseFloat((totalAmount + v).toFixed(2)));
+                        }}
+                        className="px-2 py-0.5 rounded text-[9px] font-mono font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition cursor-pointer"
+                        title={language === 'ar' ? 'حساب 5% ضريبة على المبلغ غير الشامل' : 'Calculate 5% UAE VAT'}
+                      >
+                        + 5% VAT
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVatAmount(0);
+                          setTotalPrice(totalAmount);
+                        }}
+                        className="px-2 py-0.5 rounded text-[9px] font-mono font-bold bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-200 transition cursor-pointer"
+                        title={language === 'ar' ? 'بدون ضريبة' : 'Zero VAT / Exempt'}
+                      >
+                        0% (No VAT)
+                      </button>
+                    </div>
+                  </div>
+                  <div className="relative">
+                    <span className={`absolute ${isRtl ? 'right-4' : 'left-4'} top-1/2 -translate-y-1/2 text-slate-450 font-bold text-xs`}>AED</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={vatAmount !== undefined ? vatAmount : ''}
+                      onChange={(e) => {
+                        const newVat = Math.max(0, parseFloat(e.target.value) || 0);
+                        setVatAmount(newVat);
+                        setTotalPrice(parseFloat((totalAmount + newVat).toFixed(2)));
+                      }}
+                      placeholder="0.00"
+                      className={`w-full ${isRtl ? 'pr-14 pl-4' : 'pl-14 pr-4'} py-3 bg-amber-50/40 border border-amber-200/70 focus:border-amber-500 rounded-xl text-xs font-bold text-amber-900 focus:outline-none transition-all shadow-xs`}
+                    />
+                  </div>
+                </div>
+
+                {/* Step 5: Total Price (VAT included) */}
+                <div className="space-y-1.5 pt-1">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-emerald-800 font-mono flex items-center justify-between">
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-4 h-4 rounded-full bg-emerald-200 text-emerald-900 text-[9px] font-bold flex items-center justify-center">5</span>
+                      <span>{language === 'ar' ? 'السعر الإجمالي (شامل الضريبة)' : 'Total Price (VAT included)'} <span className="text-rose-500">*</span></span>
+                    </span>
+                    <span className="text-[9px] font-mono text-emerald-700 font-bold">
+                      {language === 'ar' ? 'المبلغ النهائي المدفوع' : 'Final Payable Amount'}
+                    </span>
+                  </label>
+                  <div className="relative">
+                    <span className={`absolute ${isRtl ? 'right-4' : 'left-4'} top-1/2 -translate-y-1/2 text-emerald-700 font-black text-sm`}>AED</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      required
+                      value={totalPrice || (totalAmount + vatAmount) || ''}
+                      onChange={(e) => {
+                        const newTot = Math.max(0, parseFloat(e.target.value) || 0);
+                        setTotalPrice(newTot);
+                        if (newTot >= totalAmount) {
+                          setVatAmount(parseFloat((newTot - totalAmount).toFixed(2)));
+                        }
+                      }}
+                      placeholder="0.00"
+                      className={`w-full ${isRtl ? 'pr-14 pl-4' : 'pl-14 pr-4'} py-3.5 bg-emerald-50/60 border-2 border-emerald-300 focus:border-emerald-500 focus:bg-white rounded-xl text-lg font-black text-emerald-900 focus:outline-none transition-all shadow-sm`}
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -2584,7 +2772,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
                 {language === 'ar' ? 'إجمالي المبالغ المفَوْترة' : 'Cumulative Invoiced Spend'}
               </span>
               <p className="text-2xl font-black text-indigo-700 font-mono">
-                {userAccessibleExpenses.reduce((sum, e) => sum + e.totalAmount, 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-xs font-bold text-slate-500">AED</span>
+                {userAccessibleExpenses.reduce((sum, e) => sum + (e.totalPrice ?? (e.vatAmount ? e.totalAmount + e.vatAmount : e.totalAmount)), 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-xs font-bold text-slate-500">AED</span>
               </p>
               <span className="text-[10px] text-slate-400">
                 {language === 'ar' ? 'شاملة ضريبة القيمة المضافة 5%' : 'Inclusive of 5% UAE VAT'}
@@ -2701,13 +2889,22 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
                 .sort((a, b) => {
                   if (historySortOrder === 'newest') return new Date(b.purchaseDate).getTime() - new Date(a.purchaseDate).getTime();
                   if (historySortOrder === 'oldest') return new Date(a.purchaseDate).getTime() - new Date(b.purchaseDate).getTime();
-                  if (historySortOrder === 'amount_desc') return b.totalAmount - a.totalAmount;
-                  if (historySortOrder === 'amount_asc') return a.totalAmount - b.totalAmount;
+                  if (historySortOrder === 'amount_desc') {
+                    const amtA = a.totalPrice ?? (a.vatAmount ? a.totalAmount + a.vatAmount : a.totalAmount);
+                    const amtB = b.totalPrice ?? (b.vatAmount ? b.totalAmount + b.vatAmount : b.totalAmount);
+                    return amtB - amtA;
+                  }
+                  if (historySortOrder === 'amount_asc') {
+                    const amtA = a.totalPrice ?? (a.vatAmount ? a.totalAmount + a.vatAmount : a.totalAmount);
+                    const amtB = b.totalPrice ?? (b.vatAmount ? b.totalAmount + b.vatAmount : b.totalAmount);
+                    return amtA - amtB;
+                  }
                   return 0;
                 })
                 .map((expense, index) => {
-                  const vatAmount = expense.totalAmount * (5 / 105); // Standard 5% inclusive VAT
-                  const subtotal = expense.totalAmount - vatAmount;
+                  const vatAmount = expense.vatAmount !== undefined ? expense.vatAmount : (expense.totalPrice ? Math.max(0, parseFloat((expense.totalPrice - expense.totalAmount).toFixed(2))) : parseFloat((expense.totalAmount * (5 / 105)).toFixed(2)));
+                  const totalPaid = expense.totalPrice ?? (expense.vatAmount !== undefined ? parseFloat((expense.totalAmount + expense.vatAmount).toFixed(2)) : expense.totalAmount);
+                  const subtotal = expense.vatAmount !== undefined ? expense.totalAmount : (expense.totalPrice ? parseFloat((expense.totalPrice - vatAmount).toFixed(2)) : parseFloat((expense.totalAmount - vatAmount).toFixed(2)));
                   return (
                     <div
                       key={expense.id || index}
@@ -2806,10 +3003,10 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
                             {expense.quantity.toLocaleString('en-US')} × {expense.price.toFixed(2)} AED
                           </p>
                           <p className="text-xl font-black text-slate-900 font-mono leading-none tracking-tight">
-                            {expense.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-xs font-bold text-slate-500">AED</span>
+                            {totalPaid.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-xs font-bold text-slate-500">AED</span>
                           </p>
                           <p className="text-[9px] font-mono text-slate-400 font-medium">
-                            {language === 'ar' ? 'الصافي:' : 'Sub:'} {subtotal.toFixed(2)} + {language === 'ar' ? 'ضريبة (5%):' : 'VAT:'} {vatAmount.toFixed(2)} AED
+                            {language === 'ar' ? 'الصافي:' : 'Sub:'} {subtotal.toFixed(2)} AED + {language === 'ar' ? 'الضريبة:' : 'VAT:'} {vatAmount > 0 ? `${vatAmount.toFixed(2)} AED` : (language === 'ar' ? 'بدون ضريبة' : '0.00 AED')}
                           </p>
                         </div>
 
@@ -3124,8 +3321,13 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
                                     {expense.quantity.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 3 })} × {expense.price.toFixed(2)} AED
                                   </p>
                                   <p className="font-mono text-sm font-black text-indigo-700 leading-tight mt-0.5">
-                                    {expense.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED
+                                    {(expense.totalPrice ?? (expense.vatAmount ? expense.totalAmount + expense.vatAmount : expense.totalAmount)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED
                                   </p>
+                                  {(expense.vatAmount !== undefined && expense.vatAmount > 0) && (
+                                    <p className="text-[9px] font-mono text-slate-400">
+                                      {language === 'ar' ? 'غير شامل:' : 'Excl:'} {expense.totalAmount.toFixed(2)} | {language === 'ar' ? 'الضريبة:' : 'VAT:'} {expense.vatAmount.toFixed(2)} AED
+                                    </p>
+                                  )}
                                 </>
                               ) : (
                                 <p className="font-mono text-sm font-bold text-slate-400">
@@ -3725,58 +3927,163 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
                 </div>
               </div>
 
-              {/* Quantity, Unit Price, Total Amount */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="space-y-1.5">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
-                    {language === 'ar' ? 'الكمية' : 'Quantity'} <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    type="number"
-                    min="0.01"
-                    step="any"
-                    required
-                    value={editQuantity}
-                    onChange={(e) => {
-                      const q = parseFloat(e.target.value) || 0;
-                      setEditQuantity(q);
-                      setEditTotalAmount(parseFloat((q * editPrice).toFixed(2)));
-                    }}
-                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 focus:border-indigo-500 focus:bg-white rounded-xl text-xs font-medium focus:outline-none transition font-mono"
-                  />
+              {/* Process Order: 1. Item Price, 2. Quantity, 3. Total Amount (VAT excluded), 4. VAT Amount, 5. Total Price (VAT included) */}
+              <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/80 space-y-4">
+                <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-indigo-600 animate-pulse" />
+                    <span className="text-[11px] font-black uppercase tracking-wider text-slate-700 font-mono">
+                      {language === 'ar' ? 'التفاصيل المالية والضريبية' : 'Financial & Tax Breakdown'}
+                    </span>
+                  </div>
+                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest font-mono">
+                    AED (د.إ)
+                  </span>
                 </div>
 
+                {/* 1. Item Price & 2. Quantity */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {/* Step 1: Item Price (excl. VAT) */}
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-black uppercase tracking-widest text-slate-600 font-mono flex items-center gap-1.5">
+                      <span className="w-4 h-4 rounded-full bg-slate-200 text-slate-700 text-[9px] font-bold flex items-center justify-center">1</span>
+                      <span>{language === 'ar' ? 'سعر الصنف (غير شامل الضريبة)' : 'Item Price (VAT excl.)'} <span className="text-rose-500">*</span></span>
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      required
+                      value={editPrice}
+                      onChange={(e) => {
+                        const p = Math.max(0, parseFloat(e.target.value) || 0);
+                        setEditPrice(p);
+                        const sub = parseFloat((editQuantity * p).toFixed(2));
+                        setEditTotalAmount(sub);
+                        setEditTotalPrice(parseFloat((sub + editVatAmount).toFixed(2)));
+                      }}
+                      className="w-full px-4 py-2.5 bg-white border border-slate-200 focus:border-indigo-500 rounded-xl text-xs font-bold text-slate-800 focus:outline-none transition font-mono shadow-xs"
+                    />
+                  </div>
+
+                  {/* Step 2: Quantity */}
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-black uppercase tracking-widest text-slate-600 font-mono flex items-center justify-between">
+                      <span className="flex items-center gap-1.5">
+                        <span className="w-4 h-4 rounded-full bg-slate-200 text-slate-700 text-[9px] font-bold flex items-center justify-center">2</span>
+                        <span>{language === 'ar' ? 'الكمية' : 'Quantity'} <span className="text-rose-500">*</span></span>
+                      </span>
+                    </label>
+                    <input
+                      type="number"
+                      min="0.001"
+                      step="any"
+                      required
+                      value={editQuantity}
+                      onChange={(e) => {
+                        const q = Math.max(0.001, parseFloat(e.target.value) || 0);
+                        setEditQuantity(q);
+                        const sub = parseFloat((q * editPrice).toFixed(2));
+                        setEditTotalAmount(sub);
+                        setEditTotalPrice(parseFloat((sub + editVatAmount).toFixed(2)));
+                      }}
+                      className="w-full px-4 py-2.5 bg-white border border-slate-200 focus:border-indigo-500 rounded-xl text-xs font-bold text-slate-800 focus:outline-none transition font-mono shadow-xs"
+                    />
+                  </div>
+                </div>
+
+                {/* Step 3: Total Amount (VAT excluded) */}
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
-                    {language === 'ar' ? 'سعر الوحدة (درهم)' : 'Unit Price (AED)'} <span className="text-rose-500">*</span>
+                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-600 font-mono flex items-center justify-between">
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-4 h-4 rounded-full bg-slate-200 text-slate-700 text-[9px] font-bold flex items-center justify-center">3</span>
+                      <span>{language === 'ar' ? 'المبلغ الإجمالي (غير شامل الضريبة)' : 'Total Amount (VAT excluded)'} <span className="text-rose-500">*</span></span>
+                    </span>
                   </label>
                   <input
                     type="number"
                     min="0"
                     step="0.01"
                     required
-                    value={editPrice}
+                    value={editTotalAmount}
                     onChange={(e) => {
-                      const p = parseFloat(e.target.value) || 0;
-                      setEditPrice(p);
-                      setEditTotalAmount(parseFloat((editQuantity * p).toFixed(2)));
+                      const sub = Math.max(0, parseFloat(e.target.value) || 0);
+                      setEditTotalAmount(sub);
+                      setEditTotalPrice(parseFloat((sub + editVatAmount).toFixed(2)));
                     }}
-                    className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 focus:border-indigo-500 focus:bg-white rounded-xl text-xs font-medium focus:outline-none transition font-mono"
+                    className="w-full px-4 py-2.5 bg-white border border-slate-200 focus:border-indigo-500 rounded-xl text-xs font-black text-slate-900 focus:outline-none transition font-mono shadow-xs"
                   />
                 </div>
 
+                {/* Step 4: VAT Amount */}
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
-                    {language === 'ar' ? 'المبلغ الإجمالي (درهم)' : 'Total Amount (AED)'} <span className="text-rose-500">*</span>
+                  <div className="flex items-center justify-between">
+                    <label className="text-[10px] font-black uppercase tracking-widest text-slate-600 font-mono flex items-center gap-1.5">
+                      <span className="w-4 h-4 rounded-full bg-amber-100 text-amber-800 text-[9px] font-bold flex items-center justify-center">4</span>
+                      <span>{language === 'ar' ? 'مبلغ الضريبة (VAT Amount)' : 'VAT Amount'}</span>
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const v = parseFloat((editTotalAmount * 0.05).toFixed(2));
+                          setEditVatAmount(v);
+                          setEditTotalPrice(parseFloat((editTotalAmount + v).toFixed(2)));
+                        }}
+                        className="px-2 py-0.5 rounded text-[9px] font-mono font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition cursor-pointer"
+                        title={language === 'ar' ? 'حساب 5% ضريبة على المبلغ غير الشامل' : 'Calculate 5% UAE VAT'}
+                      >
+                        + 5% VAT
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditVatAmount(0);
+                          setEditTotalPrice(editTotalAmount);
+                        }}
+                        className="px-2 py-0.5 rounded text-[9px] font-mono font-bold bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-200 transition cursor-pointer"
+                        title={language === 'ar' ? 'بدون ضريبة' : 'Zero VAT / Exempt'}
+                      >
+                        0% (No VAT)
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={editVatAmount !== undefined ? editVatAmount : ''}
+                    onChange={(e) => {
+                      const v = Math.max(0, parseFloat(e.target.value) || 0);
+                      setEditVatAmount(v);
+                      setEditTotalPrice(parseFloat((editTotalAmount + v).toFixed(2)));
+                    }}
+                    className="w-full px-4 py-2.5 bg-amber-50/50 border border-amber-200 focus:border-amber-500 rounded-xl text-xs font-bold text-amber-900 focus:outline-none transition font-mono shadow-xs"
+                  />
+                </div>
+
+                {/* Step 5: Total Price (VAT included) */}
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-emerald-800 font-mono flex items-center justify-between">
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-4 h-4 rounded-full bg-emerald-200 text-emerald-900 text-[9px] font-bold flex items-center justify-center">5</span>
+                      <span>{language === 'ar' ? 'السعر الإجمالي (شامل الضريبة)' : 'Total Price (VAT included)'} <span className="text-rose-500">*</span></span>
+                    </span>
                   </label>
                   <input
                     type="number"
-                    min="0.01"
+                    min="0"
                     step="0.01"
                     required
-                    value={editTotalAmount}
-                    onChange={(e) => setEditTotalAmount(parseFloat(e.target.value) || 0)}
-                    className="w-full px-4 py-2.5 bg-indigo-50/50 border border-indigo-200 focus:border-indigo-500 focus:bg-white rounded-xl text-xs font-black text-indigo-900 focus:outline-none transition font-mono"
+                    value={editTotalPrice || (editTotalAmount + editVatAmount) || ''}
+                    onChange={(e) => {
+                      const tot = Math.max(0, parseFloat(e.target.value) || 0);
+                      setEditTotalPrice(tot);
+                      if (tot >= editTotalAmount) {
+                        setEditVatAmount(parseFloat((tot - editTotalAmount).toFixed(2)));
+                      }
+                    }}
+                    className="w-full px-4 py-2.5 bg-emerald-50/60 border-2 border-emerald-300 focus:border-emerald-500 rounded-xl text-sm font-black text-emerald-900 focus:outline-none transition font-mono shadow-sm"
                   />
                 </div>
               </div>
@@ -3972,12 +4279,12 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
         }
         targetDetailsEn={
           pendingAction?.expense
-            ? `${pendingAction.expense.productName} • ${pendingAction.expense.totalAmount?.toFixed(2)} AED • ${pendingAction.expense.vendor || 'Vendor'}`
+            ? `${pendingAction.expense.productName} • ${(pendingAction.expense.totalPrice ?? (pendingAction.expense.vatAmount ? pendingAction.expense.totalAmount + pendingAction.expense.vatAmount : pendingAction.expense.totalAmount))?.toFixed(2)} AED • ${pendingAction.expense.vendor || 'Vendor'}`
             : undefined
         }
         targetDetailsAr={
           pendingAction?.expense
-            ? `${pendingAction.expense.productName} • ${pendingAction.expense.totalAmount?.toFixed(2)} د.إ • ${pendingAction.expense.vendor || 'المورد'}`
+            ? `${pendingAction.expense.productName} • ${(pendingAction.expense.totalPrice ?? (pendingAction.expense.vatAmount ? pendingAction.expense.totalAmount + pendingAction.expense.vatAmount : pendingAction.expense.totalAmount))?.toFixed(2)} د.إ • ${pendingAction.expense.vendor || 'المورد'}`
             : undefined
         }
         currentUser={currentUser}

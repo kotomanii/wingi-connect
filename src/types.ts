@@ -308,8 +308,10 @@ export interface ConsumableExpense {
   id?: string;
   productName: string;
   quantity: number;
-  price: number;
-  totalAmount: number;
+  price: number; // Unit price (VAT excluded)
+  totalAmount: number; // Total amount (VAT excluded)
+  vatAmount?: number; // VAT tax amount (0 if no VAT / exempt)
+  totalPrice?: number; // Total price (VAT included)
   vendor?: string;
   vendorTaxNumber?: string;
   category: 'Cleaning Supplies' | 'PPE & Safety' | 'Equipment Maintenance' | 'Fuel' | 'Vehicle Care' | 'Office Supplies' | 'Others';

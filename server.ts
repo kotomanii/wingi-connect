@@ -778,17 +778,19 @@ Generate an assessment using this exact JSON schema:
       }
 
       const prompt = `Analyze this consumable purchase receipt or invoice.
-Extract the transaction details, purchase details, and tax information.
+Extract the transaction details, purchase details, tax information, and price breakdowns.
 The output MUST be a valid JSON matching the specified schema.
 
-CRITICAL: All extracted prices (price) and totalAmount MUST be the final gross amounts paid by the customer, including any taxes/VAT (tax-inclusive/gross prices). Do NOT extract pre-tax (net) prices. For example, if a product costs 75 AED after VAT, its price should be 75.00, not 71.43.
+Follow this exact financial breakdown structure:
+1. price: Unit price of the item EXCLUDING VAT (pre-tax / net unit price). If the receipt displays gross unit price, compute unit price excl. VAT (price = totalAmount / quantity).
+2. quantity: Quantity of items purchased. Extract with decimal precision (up to 3 decimal places) for fuel or bulk items (e.g., 26.590 liters of fuel). If quantity is not clearly visible, default to 1.
+3. totalAmount: Total amount EXCLUDING VAT (net subtotal before tax). If only gross total is available with 5% VAT, totalAmount = gross / 1.05.
+4. vatAmount: The explicit VAT tax amount on the invoice/receipt (e.g., 5% UAE VAT). If the invoice indicates 0% VAT, tax-exempt, or no tax is listed, set to 0.
+5. totalPrice: The final total price INCLUDING VAT (the gross total amount paid by the customer). totalPrice = totalAmount + vatAmount.
 
 If there are multiple products/items, choose the primary/most expensive item or summarize the major supply item in productName.
 Identify the vendor's Tax Registration Number (TRN) - this is a 15-digit tax identifier in the UAE, often prefixed with TRN or Tax Reg No.
 Predict the category from the allowed values: 'Cleaning Supplies', 'PPE & Safety', 'Equipment Maintenance', 'Fuel', 'Vehicle Care', 'Office Supplies', 'Others'.
-If quantity is not clearly visible, default to 1.
-IMPORTANT: Extract the quantity with decimal precision (up to 3 decimal places), especially for fuel or bulk items (e.g., liters of petrol, 26.590). Do NOT round decimal quantities to the nearest integer.
-If price is not clearly visible, use totalAmount divided by quantity.
 Ensure purchaseDate is in YYYY-MM-DD format.`;
 
       const response = await generateContentWithFallback(ai, {
@@ -825,11 +827,19 @@ Ensure purchaseDate is in YYYY-MM-DD format.`;
               },
               price: {
                 type: Type.NUMBER,
-                description: "Unit price of the item, including all taxes and VAT (gross/tax-inclusive price)."
+                description: "Unit price of the item EXCLUDING VAT (pre-tax unit price)."
               },
               totalAmount: {
                 type: Type.NUMBER,
-                description: "Total gross amount paid on the invoice or receipt, including all taxes and VAT (final gross paid amount)."
+                description: "Total amount EXCLUDING VAT (pre-tax subtotal)."
+              },
+              vatAmount: {
+                type: Type.NUMBER,
+                description: "VAT tax amount on the invoice or receipt. Set to 0 if exempt or not present."
+              },
+              totalPrice: {
+                type: Type.NUMBER,
+                description: "Final total price INCLUDING VAT (gross amount paid)."
               },
               category: {
                 type: Type.STRING,
@@ -840,7 +850,7 @@ Ensure purchaseDate is in YYYY-MM-DD format.`;
                 description: "Date of purchase in YYYY-MM-DD format."
               }
             },
-            required: ["productName", "vendor", "vendorTaxNumber", "quantity", "price", "totalAmount", "category", "purchaseDate"]
+            required: ["productName", "vendor", "vendorTaxNumber", "quantity", "price", "totalAmount", "vatAmount", "totalPrice", "category", "purchaseDate"]
           }
         }
       });
@@ -865,8 +875,10 @@ Ensure purchaseDate is in YYYY-MM-DD format.`;
         vendor: "Al Ain Industrial Equipment LLC",
         vendorTaxNumber: "100254854500003",
         quantity: 2,
-        price: 245.00,
-        totalAmount: 490.00,
+        price: 233.33,
+        totalAmount: 466.67,
+        vatAmount: 23.33,
+        totalPrice: 490.00,
         category: "Equipment Maintenance",
         purchaseDate: new Date().toISOString().split('T')[0]
       };
