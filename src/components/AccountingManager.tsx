@@ -12,10 +12,16 @@ import DocumentShareModal from './DocumentShareModal';
 import { formatInvoiceRef } from '../utils/invoiceUtils';
 import { downloadElementAsPdf, sendWhatsAppWithPdf } from '../utils/pdfGenerator';
 import { useLanguage } from '../utils/LanguageContext';
-import { compareClientsByPaymentPeriod, formatPaymentPeriodDisplay } from '../utils/paymentScheduleUtils';
+import { 
+  compareClientsByPaymentPeriod, 
+  formatPaymentPeriodDisplay, 
+  getClientPaymentPeriodNumbers,
+  DEFAULT_PAYMENT_PERIODS,
+  matchesBillingPeriodBracket,
+  getBillingPeriodForDay
+} from '../utils/paymentScheduleUtils';
 import RecordUpfrontPaymentModal from './RecordUpfrontPaymentModal';
 import { calculateClientBalance, shouldSkipMonthlyInvoiceForClient, calculateAgedReceivables, generateWhatsAppDebtDemandNotice } from '../utils/clientBalanceUtils';
-import { getClientPaymentPeriodNumbers } from '../utils/paymentScheduleUtils';
 import { ServiceLog } from '../types';
 
 interface AccountingManagerProps {
@@ -143,6 +149,12 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
   const [isSavingSignature, setIsSavingSignature] = useState<boolean>(false);
   const [showMunicipalLogBookModal, setShowMunicipalLogBookModal] = useState<boolean>(false);
   const [logBookInitialClientId, setLogBookInitialClientId] = useState<string | undefined>(undefined);
+
+  // Auto-generate invoices modal state by billing interval bracket (1-4, 5-10, 11-15, 16-20, 21-25, 26-31, or all)
+  const [showAutoGenModal, setShowAutoGenModal] = useState<boolean>(false);
+  const [autoGenPeriod, setAutoGenPeriod] = useState<string>(() => new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' }));
+  const [autoGenBracket, setAutoGenBracket] = useState<string>('all');
+  const [isAutoGenerating, setIsAutoGenerating] = useState<boolean>(false);
 
   const handleOpenInvoice = (record: BillingRecord) => {
     setActivePrintRecord(record);
@@ -668,53 +680,59 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
     }
   };
 
-  // Bulk auto-generate invoices for all active clients for the current month
-  const handleBulkGenerate = async () => {
+  // Bulk auto-generate invoices for active clients by billing period interval (1-4, 5-10, 11-15, 16-20, 21-25, 26-31, or all)
+  const handleBulkGenerate = () => {
     const activeClients = clients.filter(c => c.status === 'active');
     if (activeClients.length === 0) {
-      triggerAlert('No active client subscriptions to bill!', 'error');
+      triggerAlert(isAr ? 'لا يوجد اشتراكات عملاء نشطة للفوترة!' : 'No active client subscriptions to bill!', 'error');
       return;
     }
-
-    const currentPeriod = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-    
-    // Check if we already have records for this period
-    const existingForPeriod = billingRecords.filter(r => r.billingPeriod === currentPeriod);
-    
-    const defaultDue = new Date();
-    defaultDue.setDate(defaultDue.getDate() + 10); // 10 days due
-    const defDueStr = defaultDue.toISOString().split('T')[0];
-
-    if (existingForPeriod.length > 0) {
-      setShowConfirmModal({
-        title: 'Duplicate Check',
-        message: `You already have ${existingForPeriod.length} invoices generated for ${currentPeriod}. Do you want to continue bulk generating anyway?`,
-        onConfirm: () => executeBulkGenerate(activeClients, currentPeriod, defDueStr)
-      });
-    } else {
-      setShowConfirmModal({
-        title: 'Bulk Invoice Generation',
-        message: `This will generate monthly billing statements for all ${activeClients.length} active clients for "${currentPeriod}". Proceed?`,
-        onConfirm: () => executeBulkGenerate(activeClients, currentPeriod, defDueStr)
-      });
-    }
+    setShowAutoGenModal(true);
   };
 
-  const executeBulkGenerate = async (activeClients: Client[], currentPeriod: string, defDueStr: string) => {
+  const executeBulkGenerateWithBracket = async (
+    targetPeriod: string,
+    targetBracket: string
+  ) => {
+    setIsAutoGenerating(true);
     try {
+      const activeClients = clients.filter(c => c.status === 'active');
+      const filteredClients = activeClients.filter(c => {
+        if (targetBracket === 'all') return true;
+        return matchesBillingPeriodBracket(targetBracket, {
+          paymentDuePeriod: c.paymentDuePeriod,
+          paymentDueDayStart: c.paymentDueDayStart,
+          paymentDueDayEnd: c.paymentDueDayEnd
+        });
+      });
+
+      if (filteredClients.length === 0) {
+        triggerAlert(
+          isAr
+            ? 'لا يوجد عملاء نشطين يطابقون فترة الفوترة المحددة!'
+            : 'No active clients match the selected billing interval!',
+          'error'
+        );
+        return;
+      }
+
       const recordsCol = collection(db, 'billing_records');
       let createdCount = 0;
       let updatedCount = 0;
       let skippedPrepaidCount = 0;
-      
-      const now = new Date();
-      const currentYear = now.getFullYear();
-      const currentMonthStr = String(now.getMonth() + 1).padStart(2, '0');
+      let skippedExistingCount = 0;
 
-      for (const client of activeClients) {
+      // Parse target month/year from targetPeriod (e.g. "May 2026")
+      const parsedDate = new Date(targetPeriod);
+      const targetYear = !isNaN(parsedDate.getTime()) ? parsedDate.getFullYear() : new Date().getFullYear();
+      const targetMonthStr = !isNaN(parsedDate.getTime()) 
+        ? String(parsedDate.getMonth() + 1).padStart(2, '0') 
+        : String(new Date().getMonth() + 1).padStart(2, '0');
+
+      for (const client of filteredClients) {
         // 1. PREPAID MULTI-MONTH CHECK:
         // If client paid upfront (e.g. 3 months in advance), DO NOT generate monthly invoices during the covered months!
-        const skipCheck = shouldSkipMonthlyInvoiceForClient(client, now);
+        const skipCheck = shouldSkipMonthlyInvoiceForClient(client, parsedDate);
         if (skipCheck.shouldSkip) {
           skippedPrepaidCount++;
           continue; // Skip generating monthly invoice for paid months
@@ -722,17 +740,34 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
 
         // Check if invoice already exists for this client for this period
         const existingForClient = billingRecords.find(
-          r => r.clientId === client.id && r.billingPeriod === currentPeriod
+          r => r.clientId === client.id && r.billingPeriod?.trim().toLowerCase() === targetPeriod.trim().toLowerCase()
         );
 
         const isPostpaid = client.paymentTiming === 'postpaid';
         const pType: 'prepaid' | 'postpaid' = isPostpaid ? 'postpaid' : 'prepaid';
 
-        // 2. Client Due Date calculation depending on client's due date rules
-        const { end: dueDay } = getClientPaymentPeriodNumbers(client);
-        const safeDueDay = Math.min(Math.max(1, dueDay >= 99 ? 15 : dueDay), 28);
-        const clientDueDate = `${currentYear}-${currentMonthStr}-${String(safeDueDay).padStart(2, '0')}`;
-        const effectiveDueDate = client.paymentDuePeriod ? clientDueDate : defDueStr;
+        // 2. Client Due Date calculation depending on chosen bracket or client rule
+        let safeDueDay = 10;
+        if (client.paymentDueDayEnd && client.paymentDueDayEnd > 0) {
+          safeDueDay = Math.min(client.paymentDueDayEnd, 28);
+        } else if (targetBracket === '1-4') {
+          safeDueDay = 4;
+        } else if (targetBracket === '5-10') {
+          safeDueDay = 10;
+        } else if (targetBracket === '11-15') {
+          safeDueDay = 15;
+        } else if (targetBracket === '16-20') {
+          safeDueDay = 20;
+        } else if (targetBracket === '21-25') {
+          safeDueDay = 25;
+        } else if (targetBracket === '26-31') {
+          safeDueDay = 28;
+        } else {
+          const { end: dueDay } = getClientPaymentPeriodNumbers(client);
+          safeDueDay = Math.min(Math.max(1, dueDay >= 99 ? 15 : dueDay), 28);
+        }
+
+        const effectiveDueDate = `${targetYear}-${targetMonthStr}-${String(safeDueDay).padStart(2, '0')}`;
 
         // 3. For Postpaid: Gather all completed services done for the client
         const clientDoneLogs = (serviceLogs || []).filter(
@@ -741,16 +776,13 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
 
         const frequencyMultiplier = parseInt(client.frequency, 10) || 1;
         let calculatedMonthlyAmount = (client.pricePerClean || 0) * frequencyMultiplier;
-        let invoiceNotes = 'Official Consolidated Settlement Voucher & Proof of Payment (Auto-Generated).';
+        let invoiceNotes = `Official Consolidated Settlement Voucher & Proof of Payment (Auto-Generated - Period: ${targetPeriod}).`;
 
         if (isPostpaid && clientDoneLogs.length > 0) {
-          // Gather all completed services done
           calculatedMonthlyAmount = clientDoneLogs.length * (client.pricePerClean || 150);
           const datesList = clientDoneLogs.slice(-4).map(l => l.originalDate).join(', ');
           invoiceNotes = `Consolidated Monthly Invoice (${clientDoneLogs.length} completed services). Executed visits: ${datesList}. Rate: ${client.pricePerClean || 150} AED.`;
         }
-
-        const clientPaysVat = Boolean(client.vatNumber && client.vatNumber.trim() && client.paysVat !== false);
 
         if (existingForClient) {
           // Check if there is a new job done
@@ -768,9 +800,11 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
             updatedCount++;
           } else {
             // Skip duplication
+            skippedExistingCount++;
             continue;
           }
         } else {
+          // 5-step UAE VAT breakdown: (totalPrice / 1.05) & vat = totalPrice - orig
           const origAmt = Math.round((calculatedMonthlyAmount / 1.05) * 100) / 100;
           const vatAmt = Math.round((calculatedMonthlyAmount - origAmt) * 100) / 100;
           await addDoc(recordsCol, {
@@ -781,7 +815,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
             dueDate: effectiveDueDate,
             status: 'unpaid' as BillingStatus,
             paymentType: pType,
-            billingPeriod: currentPeriod,
+            billingPeriod: targetPeriod,
             paysVat: true,
             vatAmount: vatAmt,
             notes: invoiceNotes,
@@ -791,14 +825,26 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
         }
       }
 
-      let summaryMsg = `Success! Generated ${createdCount} invoices (${updatedCount} updated).`;
+      setShowAutoGenModal(false);
+      let summaryMsg = isAr
+        ? `تم إنشاء ${createdCount} فاتورة بنجاح (${updatedCount} تم تحديثها).`
+        : `Success! Generated ${createdCount} invoices (${updatedCount} updated).`;
       if (skippedPrepaidCount > 0) {
-        summaryMsg += ` Skipped ${skippedPrepaidCount} prepaid clients covered by advance multi-month payments.`;
+        summaryMsg += isAr
+          ? ` تم استثناء ${skippedPrepaidCount} عميل لديهم دفعات مسبقة مغطاة.`
+          : ` Skipped ${skippedPrepaidCount} prepaid clients covered by advance multi-month payments.`;
+      }
+      if (skippedExistingCount > 0) {
+        summaryMsg += isAr
+          ? ` (${skippedExistingCount} فاتورة موجودة مسبقاً لم تتغير).`
+          : ` (${skippedExistingCount} existing invoices left intact).`;
       }
       triggerAlert(summaryMsg, 'success');
     } catch (err) {
-      console.error('Error bulk billing:', err);
-      triggerAlert('Failed generating bulk monthly bill sheets.', 'error');
+      console.error('Error bulk billing with bracket:', err);
+      triggerAlert(isAr ? 'فشل إنشاء الفواتير التلقائية' : 'Failed generating bulk monthly bill sheets.', 'error');
+    } finally {
+      setIsAutoGenerating(false);
     }
   };
 
@@ -4479,6 +4525,324 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
           {alertMessage.text}
         </div>
       )}
+
+      {/* AUTO-GENERATE INVOICES MODAL BY BILLING PERIOD INTERVAL */}
+      {showAutoGenModal && (() => {
+        const activeClients = clients.filter(c => c.status === 'active');
+        const matchedClients = activeClients.filter(c => {
+          if (autoGenBracket === 'all') return true;
+          return matchesBillingPeriodBracket(autoGenBracket, {
+            paymentDuePeriod: c.paymentDuePeriod,
+            paymentDueDayStart: c.paymentDueDayStart,
+            paymentDueDayEnd: c.paymentDueDayEnd
+          });
+        });
+
+        const parsedTargetDate = new Date(autoGenPeriod);
+        let coveredCount = 0;
+        let alreadyInvoicedCount = 0;
+        let readyToBillCount = 0;
+        let estimatedTotal = 0;
+
+        matchedClients.forEach(c => {
+          const skipCheck = shouldSkipMonthlyInvoiceForClient(c, parsedTargetDate);
+          if (skipCheck.shouldSkip) {
+            coveredCount++;
+            return;
+          }
+          const alreadyExists = billingRecords.some(r => r.clientId === c.id && r.billingPeriod?.trim().toLowerCase() === autoGenPeriod.trim().toLowerCase());
+          if (alreadyExists) {
+            alreadyInvoicedCount++;
+            return;
+          }
+          readyToBillCount++;
+          const freq = parseInt(c.frequency, 10) || 1;
+          estimatedTotal += (c.pricePerClean || 0) * freq;
+        });
+
+        const currMonthName = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+        const nextMonthDate = new Date();
+        nextMonthDate.setMonth(nextMonthDate.getMonth() + 1);
+        const nextMonthName = nextMonthDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+        const prevMonthDate = new Date();
+        prevMonthDate.setMonth(prevMonthDate.getMonth() - 1);
+        const prevMonthName = prevMonthDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+
+        return (
+          <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/70 backdrop-blur-sm p-4 overflow-y-auto animate-fade-in no-print">
+            <div className="bg-white rounded-3xl w-full max-w-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col my-auto max-h-[92vh]">
+              {/* Header */}
+              <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between shrink-0">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-xl bg-indigo-600/30 text-indigo-400 flex items-center justify-center border border-indigo-500/40">
+                    <Sparkles className="w-4 h-4 text-indigo-400" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-black uppercase tracking-wide">
+                      {isAr ? 'إنشاء الفواتير التلقائية حسب فترة الفوترة' : 'Auto-Generate Invoices by Billing Interval'}
+                    </h3>
+                    <p className="text-[10px] text-slate-400 font-medium">
+                      {isAr ? 'اختر شهر الفوترة وفترة الأيام المطلوبة لتوليد فواتير العملاء' : 'Select target billing month and interval (1-4, 5-10, 11-15, 16-20, 21-25, 26-31)'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAutoGenModal(false)}
+                  className="text-slate-400 hover:text-white p-1 rounded-lg cursor-pointer transition"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Body */}
+              <div className="p-6 overflow-y-auto space-y-4 text-xs">
+                {/* 1. Target Billing Month */}
+                <div>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1.5">
+                    {isAr ? '📅 شهر الفوترة المستهدف:' : '📅 Target Billing Month:'}
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={autoGenPeriod}
+                      onChange={(e) => setAutoGenPeriod(e.target.value)}
+                      placeholder="e.g. May 2026"
+                      className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 font-bold text-slate-800 text-xs focus:outline-none focus:bg-white focus:ring-1 focus:ring-indigo-600"
+                    />
+                    <div className="flex items-center gap-1">
+                      {[prevMonthName, currMonthName, nextMonthName].map(pName => (
+                        <button
+                          key={pName}
+                          type="button"
+                          onClick={() => setAutoGenPeriod(pName)}
+                          className={`px-2.5 py-1.5 rounded-lg text-[10px] font-bold transition cursor-pointer border ${
+                            autoGenPeriod === pName
+                              ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          {pName}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 2. Billing Period Interval Selector (1-4, 5-10, 11-15, 16-20, 21-25, 26-31, all) */}
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-[10px] font-black text-indigo-950 uppercase tracking-wider">
+                      {isAr ? '⏱️ فترة الفوترة المحددة (أيام الشهر):' : '⏱️ Billing Period Interval (Days of Month):'}
+                    </label>
+                    <span className="text-[9px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-150">
+                      {matchedClients.length} {isAr ? 'عميل نشط بالفترة' : 'Active Subscriptions'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {/* All Periods Option */}
+                    <button
+                      type="button"
+                      onClick={() => setAutoGenBracket('all')}
+                      className={`p-2.5 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between ${
+                        autoGenBracket === 'all'
+                          ? 'bg-indigo-600 border-indigo-600 text-white shadow-sm ring-2 ring-indigo-300'
+                          : 'bg-white border-slate-200 text-slate-800 hover:border-indigo-300 hover:bg-indigo-50/20'
+                      }`}
+                    >
+                      <span className="font-extrabold text-xs block truncate">
+                        {isAr ? 'جميع الفترات' : 'All Intervals'}
+                      </span>
+                      <div className="flex items-center justify-between mt-1 text-[9px] font-mono">
+                        <span className={autoGenBracket === 'all' ? 'text-indigo-100' : 'text-slate-400'}>
+                          {isAr ? 'الأيام ١ - ٣١' : 'Days 1-31'}
+                        </span>
+                        <span className={`px-1.5 py-0.5 rounded-full font-bold ${
+                          autoGenBracket === 'all' ? 'bg-white/20 text-white' : 'bg-slate-150 text-slate-700'
+                        }`}>
+                          {activeClients.length}
+                        </span>
+                      </div>
+                    </button>
+
+                    {/* The 6 Standard Intervals */}
+                    {DEFAULT_PAYMENT_PERIODS.map(bracket => {
+                      const isSelected = autoGenBracket === bracket.id;
+                      const countInBracket = activeClients.filter(c => matchesBillingPeriodBracket(bracket.id, {
+                        paymentDuePeriod: c.paymentDuePeriod,
+                        paymentDueDayStart: c.paymentDueDayStart,
+                        paymentDueDayEnd: c.paymentDueDayEnd
+                      })).length;
+
+                      return (
+                        <button
+                          key={bracket.id}
+                          type="button"
+                          onClick={() => setAutoGenBracket(bracket.id)}
+                          className={`p-2.5 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between ${
+                            isSelected
+                              ? 'bg-indigo-600 border-indigo-600 text-white shadow-sm ring-2 ring-indigo-300'
+                              : 'bg-white border-slate-200 text-slate-800 hover:border-indigo-300 hover:bg-indigo-50/20'
+                          }`}
+                        >
+                          <span className="font-extrabold text-xs block truncate">
+                            {isAr ? bracket.nameAr : bracket.nameEn}
+                          </span>
+                          <div className="flex items-center justify-between mt-1 text-[9px] font-mono">
+                            <span className={isSelected ? 'text-indigo-100' : 'text-slate-400'}>
+                              {isAr ? `أيام ${bracket.dayStart}-${bracket.dayEnd}` : `Days ${bracket.dayStart}-${bracket.dayEnd}`}
+                            </span>
+                            <span className={`px-1.5 py-0.5 rounded-full font-bold ${
+                              isSelected ? 'bg-white/20 text-white' : 'bg-slate-150 text-slate-700'
+                            }`}>
+                              {countInBracket}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 3. Live Metrics Summary Banner */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-slate-50 p-3.5 rounded-2xl border border-slate-200 text-center">
+                  <div className="bg-white p-2 rounded-xl border border-slate-150 shadow-2xs">
+                    <span className="block text-[8.5px] font-bold text-slate-400 uppercase">
+                      {isAr ? 'العملاء بالفترة' : 'Matched In Interval'}
+                    </span>
+                    <span className="text-sm font-black font-mono text-slate-800">
+                      {matchedClients.length}
+                    </span>
+                  </div>
+
+                  <div className="bg-white p-2 rounded-xl border border-slate-150 shadow-2xs">
+                    <span className="block text-[8.5px] font-bold text-emerald-600 uppercase">
+                      {isAr ? 'مفوترة مسبقاً' : 'Already Invoiced'}
+                    </span>
+                    <span className="text-sm font-black font-mono text-emerald-600">
+                      {alreadyInvoicedCount}
+                    </span>
+                  </div>
+
+                  <div className="bg-white p-2 rounded-xl border border-slate-150 shadow-2xs">
+                    <span className="block text-[8.5px] font-bold text-amber-600 uppercase">
+                      {isAr ? 'مستثناة (مقدم)' : 'Prepaid (Skipped)'}
+                    </span>
+                    <span className="text-sm font-black font-mono text-amber-600">
+                      {coveredCount}
+                    </span>
+                  </div>
+
+                  <div className="bg-white p-2 rounded-xl border border-indigo-200 shadow-2xs bg-indigo-50/30">
+                    <span className="block text-[8.5px] font-bold text-indigo-700 uppercase">
+                      {isAr ? 'جاهزة للتوليد' : 'Ready to Bill'}
+                    </span>
+                    <span className="text-sm font-black font-mono text-indigo-700">
+                      {readyToBillCount}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Total Face Value Banner */}
+                <div className="flex items-center justify-between bg-indigo-900 text-white px-4 py-2.5 rounded-xl shadow-xs">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-200 block">
+                      {isAr ? 'إجمالي قيمة الفواتير المتوقعة (شامل الضريبة 5%):' : 'Estimated Batch Gross Revenue (5% VAT Included):'}
+                    </span>
+                    <span className="text-[9px] text-indigo-300">
+                      {isAr ? 'يتم احتساب وتوزيع ضريبة القيمة المضافة آلياً على كل فاتورة' : 'Automatic 5% UAE VAT breakdown applied to all generated records'}
+                    </span>
+                  </div>
+                  <div className="text-right font-mono font-black text-sm">
+                    {estimatedTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED
+                  </div>
+                </div>
+
+                {/* 4. Client Preview Scrollable List */}
+                <div className="space-y-1.5">
+                  <span className="block text-[10px] font-black text-slate-500 uppercase tracking-wider">
+                    {isAr ? 'قائمة العملاء المشمولين في هذا النطاق:' : 'Preview of Included Clients in Selected Bracket:'}
+                  </span>
+                  <div className="max-h-44 overflow-y-auto space-y-1 bg-slate-50 p-2 rounded-xl border border-slate-200">
+                    {matchedClients.length === 0 ? (
+                      <p className="text-center text-slate-400 py-3 text-xs italic">
+                        {isAr ? 'لا يوجد عملاء يطابقون هذه الفترة' : 'No clients match this interval'}
+                      </p>
+                    ) : (
+                      matchedClients.map(c => {
+                        const isPrepaidCovered = shouldSkipMonthlyInvoiceForClient(c, parsedTargetDate).shouldSkip;
+                        const isAlreadyBilled = billingRecords.some(r => r.clientId === c.id && r.billingPeriod?.trim().toLowerCase() === autoGenPeriod.trim().toLowerCase());
+                        const freq = parseInt(c.frequency, 10) || 1;
+                        const price = (c.pricePerClean || 0) * freq;
+
+                        return (
+                          <div
+                            key={c.id}
+                            className="flex items-center justify-between p-2 bg-white rounded-lg border border-slate-150 text-xs"
+                          >
+                            <div>
+                              <span className="font-bold text-slate-900 block truncate max-w-[240px]">
+                                {c.name}
+                              </span>
+                              <span className="text-[9px] font-mono text-slate-400">
+                                {c.paymentDuePeriod ? `Period: ${c.paymentDuePeriod}` : (c.paymentDueDayEnd ? `Day ${c.paymentDueDayEnd}` : 'Standard 10th')}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono font-bold text-slate-800 text-[11px]">
+                                {price} AED
+                              </span>
+                              {isPrepaidCovered ? (
+                                <span className="px-2 py-0.5 rounded-full text-[8.5px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                                  {isAr ? 'دفعة مقدمة' : 'Prepaid Skip'}
+                                </span>
+                              ) : isAlreadyBilled ? (
+                                <span className="px-2 py-0.5 rounded-full text-[8.5px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                  {isAr ? 'مفوتر مسبقاً' : 'Invoiced ✓'}
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded-full text-[8.5px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
+                                  {isAr ? 'جاهز للفوترة' : 'Ready'}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Footer */}
+              <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowAutoGenModal(false)}
+                  className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-200 transition cursor-pointer"
+                >
+                  {isAr ? 'إلغاء' : 'Cancel'}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isAutoGenerating || readyToBillCount === 0}
+                  onClick={() => executeBulkGenerateWithBracket(autoGenPeriod, autoGenBracket)}
+                  className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer shadow-md disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  <span>
+                    {isAutoGenerating
+                      ? (isAr ? 'جاري إنشاء الفواتير...' : 'Generating Invoices...')
+                      : (isAr ? `تأكيد وإنشاء (${readyToBillCount} فاتورة)` : `Generate ${readyToBillCount} Invoices`)}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* COLLECTING TEAM EXPORT & SETTLEMENT SUITE MODAL */}
       {showCollectorExportModal && (

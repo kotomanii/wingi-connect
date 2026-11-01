@@ -326,12 +326,39 @@ export interface ConsumableExpense {
   createdAt?: string; // ISO string
 }
 
+export type WhatsAppTemplateType =
+  | 'welcome_portal'
+  | 'portal_guide'
+  | 'portal_credentials'
+  | 'quality_feedback'
+  | 'service_completed'
+  | 'service_rescheduled'
+  | 'service_cancelled'
+  | 'emergency_approved'
+  | 'price_change'
+  | 'contract_cancellation'
+  | 'contract_renewal'
+  | 'upcoming_payment'
+  | 'outstanding_bill'
+  | 'overdue_bill_alert'
+  | 'upcoming_visit'
+  | 'custom_message'
+  // Legacy compatibility fallbacks
+  | 'service_scheduled'
+  | 'onboarding'
+  | 'payment_reminder'
+  | 'portal_instructions'
+  | 'portal_direct_link'
+  | 'feedback_request'
+  | 'compliance_alert'
+  | 'custom';
+
 export interface WhatsAppLog {
   id?: string;
   clientId: string;
   clientName: string;
   phone: string;
-  templateType: 'service_completed' | 'service_scheduled' | 'onboarding' | 'payment_reminder' | 'portal_instructions' | 'feedback_request' | 'compliance_alert' | 'custom';
+  templateType: WhatsAppTemplateType;
   messageText: string;
   sentAt: string; // ISO string
   sentBy: string; // User's name

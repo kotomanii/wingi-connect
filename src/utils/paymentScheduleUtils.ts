@@ -1,11 +1,15 @@
 import { Client } from '../types';
 
 export interface PaymentPeriodPreset {
-  id: string; // e.g. '1-5'
+  id: string; // e.g. '1-4'
   startDay: number;
   endDay: number;
+  dayStart: number;
+  dayEnd: number;
   labelEn: string;
   labelAr: string;
+  nameEn: string;
+  nameAr: string;
   shortLabelEn: string;
   shortLabelAr: string;
   badgeColor: string;
@@ -13,66 +17,101 @@ export interface PaymentPeriodPreset {
 
 export const DEFAULT_PAYMENT_PERIODS: PaymentPeriodPreset[] = [
   {
-    id: '1-5',
+    id: '1-4',
     startDay: 1,
-    endDay: 5,
-    labelEn: '1st - 5th of Month (Early Inflow)',
-    labelAr: '١ - ٥ من الشهر (تحصيل مبكر)',
-    shortLabelEn: '1 - 5',
-    shortLabelAr: '١ - ٥',
+    endDay: 4,
+    dayStart: 1,
+    dayEnd: 4,
+    labelEn: '1st - 4th of Month (Early Inflow)',
+    labelAr: '١ - ٤ من الشهر (تحصيل مبكر)',
+    nameEn: '1st - 4th of Month',
+    nameAr: '١ - ٤ من الشهر',
+    shortLabelEn: '1 - 4',
+    shortLabelAr: '١ - ٤',
     badgeColor: 'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800'
   },
   {
     id: '5-10',
     startDay: 5,
     endDay: 10,
-    labelEn: '5th - 10th of Month (Standard Wave 1)',
+    dayStart: 5,
+    dayEnd: 10,
+    labelEn: '5th - 10th of Month (Wave 1 Inflow)',
     labelAr: '٥ - ١٠ من الشهر (الدفعة الأولى)',
+    nameEn: '5th - 10th of Month',
+    nameAr: '٥ - ١٠ من الشهر',
     shortLabelEn: '5 - 10',
     shortLabelAr: '٥ - ١٠',
     badgeColor: 'text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/60 border-sky-200 dark:border-sky-800'
   },
   {
-    id: '10-15',
-    startDay: 10,
+    id: '11-15',
+    startDay: 11,
     endDay: 15,
-    labelEn: '10th - 15th of Month (Mid-Month Inflow)',
-    labelAr: '١٠ - ١٥ من الشهر (منتصف الشهر)',
-    shortLabelEn: '10 - 15',
-    shortLabelAr: '١٠ - ١٥',
+    dayStart: 11,
+    dayEnd: 15,
+    labelEn: '11th - 15th of Month (Mid-Month Inflow)',
+    labelAr: '١١ - ١٥ من الشهر (منتصف الشهر)',
+    nameEn: '11th - 15th of Month',
+    nameAr: '١١ - ١٥ من الشهر',
+    shortLabelEn: '11 - 15',
+    shortLabelAr: '١١ - ١٥',
     badgeColor: 'text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 border-indigo-200 dark:border-indigo-800'
   },
   {
-    id: '15-20',
-    startDay: 15,
+    id: '16-20',
+    startDay: 16,
     endDay: 20,
-    labelEn: '15th - 20th of Month (Wave 2 Inflow)',
-    labelAr: '١٥ - ٢٠ من الشهر (الدفعة الثانية)',
-    shortLabelEn: '15 - 20',
-    shortLabelAr: '١٥ - ٢٠',
+    dayStart: 16,
+    dayEnd: 20,
+    labelEn: '16th - 20th of Month (Wave 2 Inflow)',
+    labelAr: '١٦ - ٢٠ من الشهر (الدفعة الثانية)',
+    nameEn: '16th - 20th of Month',
+    nameAr: '١٦ - ٢٠ من الشهر',
+    shortLabelEn: '16 - 20',
+    shortLabelAr: '١٦ - ٢٠',
     badgeColor: 'text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/60 border-purple-200 dark:border-purple-800'
   },
   {
-    id: '20-25',
-    startDay: 20,
+    id: '21-25',
+    startDay: 21,
     endDay: 25,
-    labelEn: '20th - 25th of Month (Late Wave Inflow)',
-    labelAr: '٢٠ - ٢٥ من الشهر (الدفعة المتأخرة)',
-    shortLabelEn: '20 - 25',
-    shortLabelAr: '٢٠ - ٢٥',
+    dayStart: 21,
+    dayEnd: 25,
+    labelEn: '21st - 25th of Month (Late Wave Inflow)',
+    labelAr: '٢١ - ٢٥ من الشهر (الدفعة المتأخرة)',
+    nameEn: '21st - 25th of Month',
+    nameAr: '٢١ - ٢٥ من الشهر',
+    shortLabelEn: '21 - 25',
+    shortLabelAr: '٢١ - ٢٥',
     badgeColor: 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800'
   },
   {
-    id: '25-31',
-    startDay: 25,
+    id: '26-31',
+    startDay: 26,
     endDay: 31,
-    labelEn: '25th - 31st of Month (Month-End Close)',
-    labelAr: '٢٥ - ٣١ من الشهر (نهاية الشهر)',
-    shortLabelEn: '25 - 31',
-    shortLabelAr: '٢٥ - ٣١',
+    dayStart: 26,
+    dayEnd: 31,
+    labelEn: '26th - 31st of Month (Month-End Close)',
+    labelAr: '٢٦ - ٣١ من الشهر (نهاية الشهر)',
+    nameEn: '26th - 31st of Month',
+    nameAr: '٢٦ - ٣١ من الشهر',
+    shortLabelEn: '26 - 31',
+    shortLabelAr: '٢٦ - ٣١',
     badgeColor: 'text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800'
   }
 ];
+
+/**
+ * Legacy preset aliases for backward compatibility with previously stored client profiles
+ */
+const LEGACY_PRESET_MAP: Record<string, { start: number; end: number }> = {
+  '1-5': { start: 1, end: 4 },
+  '10-15': { start: 11, end: 15 },
+  '15-20': { start: 16, end: 20 },
+  '20-25': { start: 21, end: 25 },
+  '25-31': { start: 26, end: 31 }
+};
 
 /**
  * Extracts start and end days from client payment fields or period ID.
@@ -91,6 +130,11 @@ export function getClientPaymentPeriodNumbers(client?: Partial<Client> | null): 
     const preset = DEFAULT_PAYMENT_PERIODS.find(p => p.id === trimmed);
     if (preset) return { start: preset.startDay, end: preset.endDay };
 
+    // Check legacy aliases
+    if (LEGACY_PRESET_MAP[trimmed]) {
+      return LEGACY_PRESET_MAP[trimmed];
+    }
+
     // Try parsing 'X-Y'
     const parts = trimmed.split('-');
     if (parts.length === 2) {
@@ -103,6 +147,84 @@ export function getClientPaymentPeriodNumbers(client?: Partial<Client> | null): 
   }
 
   return { start: 99, end: 99 };
+}
+
+/**
+ * Determines which standard billing period preset a specific date string or day number belongs to.
+ * Supported intervals: 1-4, 5-10, 11-15, 16-20, 21-25, 26-31
+ */
+export function getBillingPeriodForDay(dayOrDate: number | string): PaymentPeriodPreset {
+  let day = 1;
+  if (typeof dayOrDate === 'number') {
+    day = dayOrDate;
+  } else if (typeof dayOrDate === 'string') {
+    const dateParts = dayOrDate.split('-');
+    if (dateParts.length === 3) {
+      day = parseInt(dateParts[2], 10) || 1;
+    } else {
+      const numMatch = dayOrDate.match(/\d+/);
+      day = numMatch ? parseInt(numMatch[0], 10) : 1;
+    }
+  }
+
+  if (day <= 4) return DEFAULT_PAYMENT_PERIODS[0]; // 1-4
+  if (day <= 10) return DEFAULT_PAYMENT_PERIODS[1]; // 5-10
+  if (day <= 15) return DEFAULT_PAYMENT_PERIODS[2]; // 11-15
+  if (day <= 20) return DEFAULT_PAYMENT_PERIODS[3]; // 16-20
+  if (day <= 25) return DEFAULT_PAYMENT_PERIODS[4]; // 21-25
+  return DEFAULT_PAYMENT_PERIODS[5]; // 26-31
+}
+
+/**
+ * Checks whether an invoice or client belongs to a given billing period preset id ('all', '1-4', '5-10', '11-15', '16-20', '21-25', '26-31')
+ */
+export function matchesBillingPeriodBracket(
+  periodId: string,
+  item: {
+    dueDate?: string;
+    paymentDuePeriod?: string;
+    paymentDueDayStart?: number;
+    paymentDueDayEnd?: number;
+    billingPeriod?: string;
+  }
+): boolean {
+  if (!periodId || periodId === 'all') return true;
+
+  // Direct match on paymentDuePeriod ID or legacy alias
+  if (item.paymentDuePeriod) {
+    const trimmed = item.paymentDuePeriod.trim();
+    if (trimmed === periodId) return true;
+    if (periodId === '1-4' && trimmed === '1-5') return true;
+    if (periodId === '11-15' && trimmed === '10-15') return true;
+    if (periodId === '16-20' && trimmed === '15-20') return true;
+    if (periodId === '21-25' && trimmed === '20-25') return true;
+    if (periodId === '26-31' && trimmed === '25-31') return true;
+  }
+
+  // Match by dueDate (day number in month)
+  if (item.dueDate && item.dueDate.includes('-')) {
+    const day = parseInt(item.dueDate.split('-')[2], 10);
+    if (!isNaN(day)) {
+      const bracket = getBillingPeriodForDay(day);
+      if (bracket.id === periodId) return true;
+    }
+  }
+
+  // Match by numeric start/end bounds
+  if (typeof item.paymentDueDayStart === 'number' && typeof item.paymentDueDayEnd === 'number') {
+    const preset = DEFAULT_PAYMENT_PERIODS.find(p => p.id === periodId);
+    if (preset) {
+      if (item.paymentDueDayStart >= preset.startDay && item.paymentDueDayStart <= preset.endDay) return true;
+      if (item.paymentDueDayEnd >= preset.startDay && item.paymentDueDayEnd <= preset.endDay) return true;
+    }
+  }
+
+  // Match inside billingPeriod string (e.g. "May 2026 (1-4)")
+  if (item.billingPeriod && item.billingPeriod.includes(periodId)) {
+    return true;
+  }
+
+  return false;
 }
 
 /**

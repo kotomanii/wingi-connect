@@ -1,6 +1,6 @@
 {
-  "summary":  "Comprehensive architectural and implementation plan for Aged Receivables & Overdue Debt Collection (30/60/90 Days) in both Accounting Manager and Export Center, Offline Visit Recording with automated background sync for field technicians, and UAE FTA Tax Audit File (FAF) standard CSV and XML export engines.",
-  "updatedAt":  "2026-10-25T04:53:16.466663210Z",
+  "summary":  "Implementation plan for restructuring the WhatsApp Center templates into 16 standardized templates ending with the official Wingi signature, removing the automated background engine card, and introducing granular billing period selection (All, ranges 1-5, or specific cycles) when dispatching batches to collectors in Accounting Desk.",
+  "updatedAt":  "2026-11-01T13:36:11.793949705Z",
   "requestFeedback":  true,
   "userFacing":  true
 }

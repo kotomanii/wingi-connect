@@ -1,8 +1,69 @@
 import React, { useState, useEffect } from 'react';
 import { db, handleFirestoreError, OperationType, collection, addDoc, onSnapshot, query, orderBy, limit } from '../firebase';
-import { Client, ServiceLog, BillingRecord, WhatsAppLog } from '../types';
-import { MessageSquare, Send, CheckCircle2, AlertCircle, Search, RefreshCw, Plus, Clock, User, Phone, Check, ArrowRight, Clipboard, Eye, Calendar, DollarSign, Sparkles, ExternalLink, Link as LinkIcon, Zap, ShieldAlert, CheckCheck, Loader2 } from 'lucide-react';
+import { Client, ServiceLog, BillingRecord, WhatsAppLog, WhatsAppTemplateType } from '../types';
+import {
+  MessageSquare,
+  Send,
+  CheckCircle2,
+  AlertCircle,
+  Search,
+  RefreshCw,
+  Plus,
+  Clock,
+  User,
+  Phone,
+  Check,
+  ArrowRight,
+  Clipboard,
+  Eye,
+  Calendar,
+  DollarSign,
+  Sparkles,
+  ExternalLink,
+  Link as LinkIcon,
+  Zap,
+  ShieldAlert,
+  CheckCheck,
+  Loader2,
+  UserPlus,
+  BookOpen,
+  Key,
+  Star,
+  CalendarClock,
+  XCircle,
+  TrendingUp,
+  FileX,
+  FileCheck,
+  CreditCard,
+  Receipt,
+  AlertTriangle,
+  Truck
+} from 'lucide-react';
 import SearchableClientSelect from './SearchableClientSelect';
+
+export const WHATSAPP_TEMPLATES: {
+  value: WhatsAppTemplateType;
+  labelEn: string;
+  labelAr: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  { value: 'welcome_portal', labelEn: '1. Welcome Portal Note', labelAr: '١. رسالة ترحيب البوابة', icon: UserPlus },
+  { value: 'portal_guide', labelEn: '2. Portal Guide', labelAr: '٢. دليل استخدام البوابة', icon: BookOpen },
+  { value: 'portal_credentials', labelEn: '3. Portal Credentials', labelAr: '٣. بيانات دخول البوابة', icon: Key },
+  { value: 'quality_feedback', labelEn: '4. Service Quality Feedback', labelAr: '٤. تقييم جودة الخدمة', icon: Star },
+  { value: 'service_completed', labelEn: '5. Service Completed', labelAr: '٥. إتمام تنفيذ الخدمة', icon: CheckCircle2 },
+  { value: 'service_rescheduled', labelEn: '6. Service Rescheduled', labelAr: '٦. إعادة جدولة الخدمة', icon: CalendarClock },
+  { value: 'service_cancelled', labelEn: '7. Service Cancelled', labelAr: '٧. إلغاء موعد الخدمة', icon: XCircle },
+  { value: 'emergency_approved', labelEn: '8. Emergency Service Approved', labelAr: '٨. اعتماد صيانة طارئة', icon: Zap },
+  { value: 'price_change', labelEn: '9. Change on Prices', labelAr: '٩. تحديث لائحة الأسعار', icon: TrendingUp },
+  { value: 'contract_cancellation', labelEn: '10. Contract Cancellation Notice', labelAr: '١٠. إشعار إنهاء العقد', icon: FileX },
+  { value: 'contract_renewal', labelEn: '11. Contract Renewal Notice', labelAr: '١١. إشعار تجديد العقد', icon: FileCheck },
+  { value: 'upcoming_payment', labelEn: '12. Upcoming Payment', labelAr: '١٢. تذكير بدفعة قادمة', icon: CreditCard },
+  { value: 'outstanding_bill', labelEn: '13. Outstanding Bill', labelAr: '١٣. فاتورة مستحقة', icon: Receipt },
+  { value: 'overdue_bill_alert', labelEn: '14. Overdue Bill Alert', labelAr: '١٤. إنذار فاتورة متأخرة', icon: AlertTriangle },
+  { value: 'upcoming_visit', labelEn: '15. Upcoming Visit', labelAr: '١٥. تذكير بموعد الزيارة', icon: Truck },
+  { value: 'custom_message', labelEn: '16. Custom Manual Message', labelAr: '١٦. رسالة مخصصة يدوية', icon: MessageSquare }
+];
 
 interface WhatsAppCenterProps {
   clients: Client[];
@@ -10,7 +71,7 @@ interface WhatsAppCenterProps {
   billingRecords: BillingRecord[];
   currentUser: { name: string; role: string };
   preselectedClient?: Client | null;
-  preselectedTemplate?: 'service_completed' | 'service_scheduled' | 'onboarding' | 'payment_reminder' | 'portal_instructions' | 'portal_direct_link' | 'feedback_request' | 'compliance_alert' | 'custom' | null;
+  preselectedTemplate?: WhatsAppTemplateType | null;
   onClearPreselections?: () => void;
 }
 
@@ -29,13 +90,11 @@ export default function WhatsAppCenter({
   // Form states
   const [selectedClientId, setSelectedClientId] = useState('');
   const [selectedPhone, setSelectedPhone] = useState('');
-  const [templateType, setTemplateType] = useState<'service_completed' | 'service_scheduled' | 'onboarding' | 'payment_reminder' | 'portal_instructions' | 'portal_direct_link' | 'feedback_request' | 'compliance_alert' | 'custom'>('portal_direct_link');
+  const [templateType, setTemplateType] = useState<WhatsAppTemplateType>('welcome_portal');
   const [customMessage, setCustomMessage] = useState('');
   const [messageLanguage, setMessageLanguage] = useState<'en' | 'ar'>('en');
   const [searchQuery, setSearchQuery] = useState('');
   const [isSending, setIsSending] = useState(false);
-  const [isBatchSending, setIsBatchSending] = useState(false);
-  const [batchProgress, setBatchProgress] = useState<{ total: number; sent: number; type: string } | null>(null);
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -112,155 +171,371 @@ export default function WhatsAppCenter({
       ? `${window.location.origin}/?portal=1&client=${encodeURIComponent(clientId)}`
       : `https://wingiconnect.com/?portal=1&client=${encodeURIComponent(clientId)}`;
 
+    // Client service dates
+    const clientLogs = serviceLogs.filter(l => l.clientId === selectedClientId);
+    const latestDone = clientLogs.find(l => l.status === 'done');
+    const serviceDate = latestDone ? latestDone.originalDate : new Date().toISOString().split('T')[0];
+
+    const upcomingLog = clientLogs.find(l => (l.status as string) === 'rescheduled' || (l.status as string) === 'scheduled');
+    const scheduledDate = upcomingLog?.rescheduledDate || upcomingLog?.originalDate || (() => {
+      const d = new Date();
+      d.setDate(d.getDate() + 1);
+      return d.toISOString().split('T')[0];
+    })();
+
+    // Client billing info
+    const clientBills = billingRecords.filter(b => b.clientId === selectedClientId && b.status !== 'paid');
+    const totalOutstanding = clientBills.reduce((sum, b) => sum + (b.amountDue - b.amountPaid), 0);
+    const primaryBill = clientBills[0];
+    const amountVal = primaryBill ? (primaryBill.amountDue - primaryBill.amountPaid).toFixed(2) : (totalOutstanding > 0 ? totalOutstanding.toFixed(2) : '350.00');
+    const invoiceId = primaryBill?.id ? `INV-${primaryBill.id.slice(0, 8).toUpperCase()}` : 'INV-2026';
+    const dueDate = primaryBill?.dueDate || new Date().toISOString().split('T')[0];
+    const contractDate = (selectedClient as any)?.contractExpiry || new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString().split('T')[0];
+
+    const sigEn = `\n\nThank you for choosing Wingi.\n\nWingi Team.`;
+    const sigAr = `\n\nشكراً لاختياركم وينجي.\n\nفريق وينجي.`;
+
     if (messageLanguage === 'ar') {
       switch (templateType) {
-        case 'portal_direct_link':
-          return `🔗 *رابط بوابتك المباشر - وينجي كونكت*
-عزيزنا *${clientName}*،
-مرحباً بك! يمكنك الوصول المباشر والآمن لبوابتك الإلكترونية لمتابعة الامتثال وتحميل الشهادات ورؤية الصور:
-🌐 ${portalUrl}`;
-
+        // 1. Welcome portal note
+        case 'welcome_portal':
         case 'onboarding':
-          return `🌟 *مرحباً بك في وينجي كونكت*
+        case 'portal_direct_link':
+          return `🌟 *مرحباً بكم في بوابة عملاء وينجي كونكت!*
 عزيزنا *${clientName}*،
-يسعدنا انضمامك! تابع حالة الامتثال، صور التنظيف قبل/بعد، والشهادات المعتمدة مباشرة عبر هذا الرابط:
-🌐 ${portalUrl}`;
 
+أهلاً وسهلاً بكم في وينجي! يسعدنا تزويدكم بإمكانية الوصول المباشر على مدار الساعة لبوابتكم الرقمية لمتابعة صيانة مصائد الشحوم، تحميل شهادات الامتثال المعتمدة لبلدية العين، معاينة صور الخدمة قبل وبعد الشفط، والاطلاع على الفواتير والسجلات:
+
+🔗 رابط بوابتكم المباشر:
+${portalUrl}${sigAr}`;
+
+        // 2. Portal guide
+        case 'portal_guide':
         case 'portal_instructions':
-          return `📖 *دليل استخدام بوابتك الإلكترونية*
+          return `📖 *دليل الاستخدام السريع لبوابة وينجي*
 عزيزنا *${clientName}*،
-للاطلاع على صور الخدمة، تنزيل شهادات بلدية العين، ومتابعة الفواتير اضغط هنا:
-🌐 ${portalUrl}`;
 
+إليكم دليلاً مبسطاً لكيفية الاستفادة من بوابتكم الإلكترونية:
+1. افتح الرابط المباشر لبوابتكم: ${portalUrl}
+2. أدخل رمز المرور السري الخاص بكم: *${passcode}*
+3. من تبويب "سجل الخدمة"، يمكنكم تحميل شهادات الامتثال الرسمية ومعاينة صور الصيانة لمفتشي الرقابة الغذائية.
+4. من تبويب "الحسابات"، يمكنكم مراجعة كشوفات الحساب والفواتير المسددة.${sigAr}`;
+
+        // 3. Portal credentials
+        case 'portal_credentials':
+          return `🔐 *بيانات تسجيل الدخول لبوابة وينجي*
+عزيزنا *${clientName}*،
+
+فيما يلي بيانات الدخول الرسمية المعتمدة لبوابة منشأتكم لمتابعة صيانة مصيدة الشحوم والامتثال البيئي:
+• المنشأة / الفرع: *${locationName}*
+• معرف العميل (ID): *${clientId}*
+• رمز الدخول السري (PIN): *${passcode}*
+• رابط البوابة: ${portalUrl}
+
+يرجى الاحتفاظ بهذه البيانات، ويمكنكم مشاركتها مع مدير الفرع أو مشرف المنشأة عند زيارة مفتشي البلدية.${sigAr}`;
+
+        // 4. Service quality feedback
+        case 'quality_feedback':
         case 'feedback_request':
-          return `⭐ *شاركونا تقييمكم لخدمة وينجي*
+          return `⭐ *ما هو تقييمكم لخدمتنا؟ رأيكم يهمنا*
 عزيزنا *${clientName}*،
-يهمنا رأيك! نرجو تقييم الخدمة الأخيرة لفرعكم (*${locationName}*) في ثوانٍ معدودة عبر الرابط:
-🌐 ${portalUrl}`;
 
+أتم فريقنا الفني مؤخراً أعمال صيانة وشفط مصائد الشحوم في (*${locationName}*). حرصنا الدائم هو تقديم أعلى معايير الجودة والامتثال الصحي.
+
+نرجو منكم التكرم بتقييم جودة الخدمة ومشاركة ملاحظاتكم عبر الرابط التالي:
+🔗 ${portalUrl}&feedback=1${sigAr}`;
+
+        // 5. Service completed
+        case 'service_completed':
+          return `✅ *تم إنجاز صيانة مصيدة الشحوم بنجاح*
+عزيزنا *${clientName}*،
+
+يسرنا إشعاركم بأنه تم إنجاز أعمال شفط وصيانة مصيدة الشحوم لمنشأتكم في (*${locationName}*) بنجاح بتاريخ *${serviceDate}*.
+
+شهادة الامتثال البلدي الرسمية وصور الخدمة قبل وبعد التنظيف متاحة الآن للتحميل الفوري عبر بوابتكم:
+🔗 ${portalUrl}${sigAr}`;
+
+        // 6. Service rescheduled
+        case 'service_rescheduled':
+          return `🗓️ *إشعار: إعادة جدولة موعد الخدمة*
+عزيزنا *${clientName}*،
+
+نود إفادتكم بأنه تم تعديل موعد صيانة مصيدة الشحوم لمنشأتكم في (*${locationName}*) إلى الموعد الجديد التالي:
+📅 التاريخ الجديد: *${scheduledDate}*
+
+في حال رغبتكم في تعديل الموعد أو تحديد وقت آخر، يرجى إبلاغنا للتنسيق.${sigAr}`;
+
+        // 7. Service cancelled
+        case 'service_cancelled':
+          return `⚠️ *إشعار: إلغاء موعد الخدمة*
+عزيزنا *${clientName}*،
+
+نحيطكم علماً بأنه قد تم إلغاء موعد صيانة مصيدة الشحوم المجدول لمنشأتكم في (*${locationName}*) بتاريخ *${serviceDate}*.
+
+لحجز موعد بديل وضمان استمرار الامتثال لمعايير بلدية العين، يرجى الرد على هذه الرسالة أو زيارة بوابتكم:
+🔗 ${portalUrl}${sigAr}`;
+
+        // 8. Emergency service approved
+        case 'emergency_approved':
+          return `🚨 *تم اعتماد طلب الصيانة الطارئة*
+عزيزنا *${clientName}*،
+
+تمت الموافقة على طلب الصيانة الطارئة لمصيدة الشحوم في (*${locationName}*) وتوجيه فريق الاستجابة السريعة فوراً.
+
+طاقمنا الفني في طريقه إليكم الآن ومزود بمعدات الشفط والتسليك. يمكنكم متابعة حالة البلاغ عبر بوابتكم:
+🔗 ${portalUrl}${sigAr}`;
+
+        // 9. Change on prices
+        case 'price_change':
+          return `📢 *إشعار: تحديث لائحة الأسعار*
+عزيزنا *${clientName}*،
+
+نثمن شراكتكم المستمرة معنا. وحرصاً منا على الحفاظ على أعلى معايير الجودة التشغيلية وجاهزية أسطولنا والالتزام بالتخلص البيئي المعتمد، نود إحاطتكم علماً بتحديث أسعار خدمات الصيانة اعتباراً من الشهر القادم.
+
+يمكنكم مراجعة تفاصيل العقد والأسعار المحدثة عبر بوابتكم الرقمية:
+🔗 ${portalUrl}${sigAr}`;
+
+        // 10. Contract cancellation notice
+        case 'contract_cancellation':
+          return `📄 *إشعار: إنهاء العقد*
+عزيزنا *${clientName}*،
+
+تأكيداً على طلبكم أو انتهاء مدة التعاقد، نود إشعاركم بإنهاء عقد صيانة مصيدة الشحوم لمنشأتكم في (*${locationName}*) اعتباراً من تاريخ *${serviceDate}*.
+
+تبقى جميع شهادات الصيانة السابقة وسجلات الامتثال محفوظة ومتاحة للتحميل عبر بوابتكم:
+🔗 ${portalUrl}
+
+إذا كنتم ترغبون في إعادة تفعيل الخدمة أو لديكم أي استفسار، فإن فريقنا في خدمتكم دائماً.${sigAr}`;
+
+        // 11. Contract renewal notice
+        case 'contract_renewal':
+          return `📝 *إشعار: تجديد العقد السنوي*
+عزيزنا *${clientName}*،
+
+نود تذكيركم بأن عقد الصيانة السنوي لمصيدة الشحوم لمنشأتكم في (*${locationName}*) يقترب من موعد انتهائه بتاريخ *${contractDate}*.
+
+لضمان استمرار الخدمة وتجنب أي مخالفات بلدية، يرجى تأكيد تجديد العقد عبر الرابط أو بالرد على هذه الرسالة:
+🔗 ${portalUrl}${sigAr}`;
+
+        // 12. Upcoming payment
+        case 'upcoming_payment':
+          return `💳 *تذكير ودي: دفعة مستحقة قريباً*
+عزيزنا *${clientName}*،
+
+نود تذكيركم بموعد استحقاق الدفعة القادمة بمبلغ *${amountVal} د.إ* لمنشأتكم في (*${locationName}*) (فاتورة رقم: *${invoiceId}*)، والمستحقة بتاريخ *${dueDate}*.
+
+يمكنكم الاطلاع على الفاتورة وتفاصيل السداد عبر بوابتكم:
+🔗 ${portalUrl}${sigAr}`;
+
+        // 13. Outstanding bill
+        case 'outstanding_bill':
+          return `📋 *إشعار كشف حساب: فاتورة معلقة*
+عزيزنا *${clientName}*،
+
+تفيد سجلاتنا المحاسبية بوجود رصيد مستحق بقيمة *${amountVal} د.إ* عن خدمات صيانة مصائد الشحوم في (*${locationName}*) (فاتورة رقم: *${invoiceId}*).
+
+يرجى التكرم بالترتيب لسداد المبلغ في أقرب وقت لتسوية الحساب. يمكنكم معاينة كشف الحساب الرسمي:
+🔗 ${portalUrl}${sigAr}`;
+
+        // 14. Overdue bill alert
+        case 'overdue_bill_alert':
         case 'compliance_alert':
-          return `🚨 *تنبيه امتثال مصيدة الدهون*
+        case 'payment_reminder':
+          return `⚠️ *تنبيه عاجل: فاتورة متأخرة السداد*
 عزيزنا *${clientName}*،
-مصيدة الدهون بفرعكم (*${locationName}*) بحاجة للصيانة لتجنب مخالفات البلدية. لطلب خدمة أو متابعة الحالة:
-🌐 ${portalUrl}`;
 
-        case 'service_completed': {
-          const clientLogs = serviceLogs.filter(l => l.clientId === selectedClientId && l.status === 'done');
-          const latestLog = clientLogs.length > 0 ? clientLogs[0] : null;
-          const serviceDate = latestLog ? latestLog.originalDate : new Date().toISOString().split('T')[0];
+نلفت عنايتكم الكريمة إلى وجود رصيد متأخر السداد بقيمة *${amountVal} د.إ* لمنشأتكم في (*${locationName}*) كان مستحقاً بتاريخ *${dueDate}*.
 
-          return `✅ *تم إتمام خدمة مصيدة الدهون*
+لتفادي تعليق زيارات الصيانة الدورية وتجنب أي مخالفات رقابية، يرجى سداد المبلغ المتأخر على وجه السرعة عبر الرابط:
+🔗 ${portalUrl}${sigAr}`;
+
+        // 15. Upcoming visit
+        case 'upcoming_visit':
+        case 'service_scheduled':
+          return `🚛 *تذكير: موعد زيارة صيانة مصيدة الشحوم*
 عزيزنا *${clientName}*،
-تم تنظيف وتطهير مصيدة الدهون لفرعكم (*${locationName}*) بتاريخ *${serviceDate}* بنجاح.
-لتحميل الشهادة المعتمدة ورؤية صور الخدمة:
-🌐 ${portalUrl}`;
-        }
 
-        case 'service_scheduled': {
-          const today = new Date();
-          const tomorrow = new Date(today);
-          tomorrow.setDate(tomorrow.getDate() + 1);
-          const tomorrowStr = tomorrow.toISOString().split('T')[0];
+من المقرر قيام فريقنا الفني بزيارة منشأتكم في (*${locationName}*) بتاريخ *${scheduledDate}* لإجراء أعمال الشفط والصيانة الدورية للمصيدة.
 
-          return `📅 *تذكير بموعد الخدمة غداً*
-عزيزنا *${clientName}*،
-سيقوم فريق وينجي بزيارة فرعكم (*${locationName}*) غداً (*${tomorrowStr}*) لتنظيف مصيدة الدهون.
-لمتابعة التفاصيل:
-🌐 ${portalUrl}`;
-        }
+يرجى التكرم بضمان تسهيل وصول الفريق إلى موقع مصيدة الشحوم. لمتابعة تفاصيل الزيارة:
+🔗 ${portalUrl}${sigAr}`;
 
-        case 'payment_reminder': {
-          const clientBills = billingRecords.filter(b => b.clientId === selectedClientId && b.status !== 'paid');
-          const totalOutstanding = clientBills.reduce((sum, b) => sum + (b.amountDue - b.amountPaid), 0);
-          const billInfo = clientBills.length > 0 
-            ? `الفاتورة: *${clientBills[0].id || 'INV'}* | المستحق: *${clientBills[0].amountDue - clientBills[0].amountPaid} د.إ*`
-            : `إجمالي المستحق: *${totalOutstanding} د.إ*`;
-
-          return `💳 *تذكير بسداد فاتورة*
-عزيزنا *${clientName}*،
-تذكير بسداد المبلغ المستحق: ${billInfo}. لمراجعة الفاتورة والسداد المباشر:
-🌐 ${portalUrl}`;
-        }
-
+        // 16. Custom manual message
+        case 'custom_message':
         case 'custom':
-          return customMessage || '';
-
         default:
-          return '';
+          return (customMessage ? `${customMessage}${sigAr}` : `[نص الرسالة المخصصة]${sigAr}`);
       }
     } else {
       switch (templateType) {
-        case 'portal_direct_link':
-          return `🔗 *Direct Portal Link - Wingi Connect*
-Dear *${clientName}*,
-Access your client portal directly to check compliance, view photos, and download certificates:
-🌐 ${portalUrl}`;
-
+        // 1. Welcome portal note
+        case 'welcome_portal':
         case 'onboarding':
-          return `🌟 *Welcome to Wingi Connect*
+        case 'portal_direct_link':
+          return `🌟 *Welcome to Wingi Connect Client Portal!*
 Dear *${clientName}*,
-We are happy to serve you! Access your live compliance status and service reports anytime here:
-🌐 ${portalUrl}`;
 
+Welcome to Wingi! We are pleased to provide you with 24/7 access to your dedicated digital client portal. You can view all your trap maintenance records, download municipality-approved compliance certificates, inspect before/after service photos, and review billing statements in one place.
+
+Access your portal directly:
+🔗 ${portalUrl}${sigEn}`;
+
+        // 2. Portal guide
+        case 'portal_guide':
         case 'portal_instructions':
-          return `📖 *Your Client Portal Link*
+          return `📖 *Quick Guide: How to Use Your Wingi Portal*
 Dear *${clientName}*,
-Click below to view before/after service photos, download municipal certificates, and review bills:
-🌐 ${portalUrl}`;
 
+Here is a quick guide to getting the most out of your Wingi Connect portal:
+1. Open your direct portal link: ${portalUrl}
+2. Enter your secure 4-digit PIN: *${passcode}*
+3. Under "Service History", download PDF certificates and inspect HD photo logs for food control inspectors.
+4. Under "Financials", view your statement of accounts and settled receipts.${sigEn}`;
+
+        // 3. Portal credentials
+        case 'portal_credentials':
+          return `🔐 *Your Wingi Portal Access Credentials*
+Dear *${clientName}*,
+
+Below are your official access credentials for your facility's grease trap compliance portal:
+• Facility / Branch: *${locationName}*
+• Client ID: *${clientId}*
+• Secure Access PIN: *${passcode}*
+• Portal URL: ${portalUrl}
+
+Please keep your credentials secure. You may share this link with your branch supervisor or store manager.${sigEn}`;
+
+        // 4. Service quality feedback
+        case 'quality_feedback':
         case 'feedback_request':
-          return `⭐ *Rate Our Service*
+          return `⭐ *How Was Our Service? We Value Your Feedback*
 Dear *${clientName}*,
-Your feedback matters! Please rate our latest service for (*${locationName}*) in a few seconds:
-🌐 ${portalUrl}`;
 
+Our technical team recently serviced the grease traps at (*${locationName}*). Your satisfaction and compliance are our top priorities.
+
+Please take a few seconds to rate the quality of our service and share any comments:
+🔗 ${portalUrl}&feedback=1${sigEn}`;
+
+        // 5. Service completed
+        case 'service_completed':
+          return `✅ *Grease Trap Maintenance Completed Successfully*
+Dear *${clientName}*,
+
+We are pleased to inform you that the scheduled grease trap cleaning and maintenance for (*${locationName}*) has been completed successfully on *${serviceDate}*.
+
+Your municipal compliance certificate and HD before/after service photos are now available for instant download in your portal:
+🔗 ${portalUrl}${sigEn}`;
+
+        // 6. Service rescheduled
+        case 'service_rescheduled':
+          return `🗓️ *Notice: Grease Trap Service Rescheduled*
+Dear *${clientName}*,
+
+Please be advised that your scheduled grease trap maintenance for (*${locationName}*) has been rescheduled to:
+📅 New Service Date: *${scheduledDate}*
+
+If this timing is inconvenient or you require an alternative slot, please let us know.${sigEn}`;
+
+        // 7. Service cancelled
+        case 'service_cancelled':
+          return `⚠️ *Service Cancellation Notice*
+Dear *${clientName}*,
+
+Please note that the grease trap service scheduled for (*${locationName}*) on *${serviceDate}* has been cancelled.
+
+To book a new maintenance appointment and ensure uninterrupted municipal compliance, please reply to this message or access your client portal:
+🔗 ${portalUrl}${sigEn}`;
+
+        // 8. Emergency service approved
+        case 'emergency_approved':
+          return `🚨 *Emergency Service Request Approved*
+Dear *${clientName}*,
+
+Your emergency grease trap service request for (*${locationName}*) has been approved and dispatched to our rapid response fleet.
+
+Our technical crew is en route with suction and clearing equipment. You can track your service status directly through your portal:
+🔗 ${portalUrl}${sigEn}`;
+
+        // 9. Change on prices
+        case 'price_change':
+          return `📢 *Notice: Service Tariff / Pricing Adjustment*
+Dear *${clientName}*,
+
+We appreciate our continued partnership. To maintain our high operational standards, fleet readiness, and certified waste disposal practices, please be informed of an upcoming adjustment to our service pricing effective from next month.
+
+You can review your updated contract and pricing schedule directly in your portal:
+🔗 ${portalUrl}${sigEn}`;
+
+        // 10. Contract cancellation notice
+        case 'contract_cancellation':
+          return `📄 *Contract Cancellation Notice*
+Dear *${clientName}*,
+
+This message confirms that your grease trap maintenance service contract for (*${locationName}*) is scheduled for termination effective *${serviceDate}*.
+
+All historical service certificates and statements remain archived and accessible in your portal:
+🔗 ${portalUrl}
+
+If you wish to reactivate your coverage or have any questions, our team is ready to assist.${sigEn}`;
+
+        // 11. Contract renewal notice
+        case 'contract_renewal':
+          return `📝 *Annual Maintenance Contract Renewal Notice*
+Dear *${clientName}*,
+
+Your annual grease trap maintenance contract for (*${locationName}*) is approaching its expiration date on *${contractDate}*.
+
+To prevent service interruption and avoid municipal fines, please confirm your contract renewal through your portal or by replying to this message:
+🔗 ${portalUrl}${sigEn}`;
+
+        // 12. Upcoming payment
+        case 'upcoming_payment':
+          return `💳 *Friendly Reminder: Upcoming Service Payment*
+Dear *${clientName}*,
+
+This is a friendly reminder that a payment of *${amountVal} AED* for (*${locationName}*) (Invoice: *${invoiceId}*) is scheduled for payment on *${dueDate}*.
+
+You can view your invoice and payment instructions directly in your portal:
+🔗 ${portalUrl}${sigEn}`;
+
+        // 13. Outstanding bill
+        case 'outstanding_bill':
+          return `📋 *Statement Notice: Outstanding Invoice Balance*
+Dear *${clientName}*,
+
+Our accounting records indicate an outstanding balance of *${amountVal} AED* for grease trap services provided at (*${locationName}*) (Invoice: *${invoiceId}*).
+
+Please arrange settlement at your earliest convenience to keep your account in good standing. View your official statement:
+🔗 ${portalUrl}${sigEn}`;
+
+        // 14. Overdue bill alert
+        case 'overdue_bill_alert':
         case 'compliance_alert':
-          return `🚨 *Grease Trap Compliance Alert*
+        case 'payment_reminder':
+          return `⚠️ *Urgent Alert: Overdue Account Balance*
 Dear *${clientName}*,
-Your grease trap at (*${locationName}*) is due for periodic maintenance. Review status or request service here:
-🌐 ${portalUrl}`;
 
-        case 'service_completed': {
-          const clientLogs = serviceLogs.filter(l => l.clientId === selectedClientId && l.status === 'done');
-          const latestLog = clientLogs.length > 0 ? clientLogs[0] : null;
-          const serviceDate = latestLog ? latestLog.originalDate : new Date().toISOString().split('T')[0];
+Your account currently has an overdue balance of *${amountVal} AED* for (*${locationName}*) which was due on *${dueDate}*.
 
-          return `✅ *Service Completed Successfully*
+To prevent suspension of maintenance visits and potential municipal compliance issues, please settle this overdue amount immediately. View bill:
+🔗 ${portalUrl}${sigEn}`;
+
+        // 15. Upcoming visit
+        case 'upcoming_visit':
+        case 'service_scheduled':
+          return `🚛 *Scheduled Grease Trap Service Visit Reminder*
 Dear *${clientName}*,
-Grease trap cleaning for (*${locationName}*) was completed on *${serviceDate}*. View photos and download certificates here:
-🌐 ${portalUrl}`;
-        }
 
-        case 'service_scheduled': {
-          const today = new Date();
-          const tomorrow = new Date(today);
-          tomorrow.setDate(tomorrow.getDate() + 1);
-          const tomorrowStr = tomorrow.toISOString().split('T')[0];
+Our technical service crew is scheduled to visit your facility at (*${locationName}*) on *${scheduledDate}* for routine grease trap cleaning and inspection.
 
-          return `📅 *Service Reminder for Tomorrow*
-Dear *${clientName}*,
-Our technical team is scheduled to service (*${locationName}*) tomorrow (*${tomorrowStr}*). Please ensure access to the trap.
-Details: ${portalUrl}`;
-        }
+Please ensure our team has safe and unobstructed access to the grease trap unit. Track your visit details:
+🔗 ${portalUrl}${sigEn}`;
 
-        case 'payment_reminder': {
-          const clientBills = billingRecords.filter(b => b.clientId === selectedClientId && b.status !== 'paid');
-          const totalOutstanding = clientBills.reduce((sum, b) => sum + (b.amountDue - b.amountPaid), 0);
-          const billInfo = clientBills.length > 0 
-            ? `Invoice: *${clientBills[0].id || 'INV'}* | Due: *${clientBills[0].amountDue - clientBills[0].amountPaid} AED*`
-            : `Total Outstanding: *${totalOutstanding} AED*`;
-
-          return `💳 *Payment Reminder*
-Dear *${clientName}*,
-Friendly notice regarding outstanding balance: ${billInfo}. View invoice and pay online here:
-🌐 ${portalUrl}`;
-        }
-
+        // 16. Custom manual message
+        case 'custom_message':
         case 'custom':
-          return customMessage || '';
-
         default:
-          return '';
+          return (customMessage ? `${customMessage}${sigEn}` : `[Custom Message Text]${sigEn}`);
       }
     }
   };
@@ -283,7 +558,7 @@ Friendly notice regarding outstanding balance: ${billInfo}. View invoice and pay
       setFeedback({ type: 'error', message: 'Recipient phone number is empty.' });
       return;
     }
-    if (templateType === 'custom' && !customMessage.trim()) {
+    if ((templateType === 'custom' || templateType === 'custom_message') && !customMessage.trim()) {
       setFeedback({ type: 'error', message: 'Please write a custom message text.' });
       return;
     }
@@ -387,7 +662,7 @@ Friendly notice regarding outstanding balance: ${billInfo}. View invoice and pay
       }
 
       // Reset form states partially
-      if (templateType === 'custom') {
+      if (templateType === 'custom' || templateType === 'custom_message') {
         setCustomMessage('');
       }
     } catch (err: any) {
@@ -399,152 +674,6 @@ Friendly notice regarding outstanding balance: ${billInfo}. View invoice and pay
       handleFirestoreError(err, OperationType.WRITE, 'whatsapp_logs');
     } finally {
       setIsSending(false);
-    }
-  };
-
-  // 1-Press Automated Batch Notification Engine
-  const handleBatchSend = async (batchType: 'scheduled_tomorrow' | 'compliance_overdue' | 'portal_links' | 'payment_reminders') => {
-    setIsBatchSending(true);
-    setFeedback(null);
-
-    try {
-      let targetClients: { client: Client; template: any; message: string }[] = [];
-      const today = new Date();
-      const tomorrow = new Date(today);
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      const tomorrowStr = tomorrow.toISOString().split('T')[0];
-
-      if (batchType === 'scheduled_tomorrow') {
-        // Find clients with scheduled visits tomorrow
-        const tomorrowLogs = serviceLogs.filter(l => l.originalDate === tomorrowStr && l.status !== 'cancelled');
-        const scheduledClientIds = new Set(tomorrowLogs.map(l => l.clientId));
-        const matched = clients.filter(c => c.phone && (scheduledClientIds.has(c.id || '') || c.status === 'active'));
-        
-        targetClients = (matched.length > 0 ? matched : clients.slice(0, 5)).map(c => {
-          const portalUrl = typeof window !== 'undefined'
-            ? `${window.location.protocol}//${window.location.host}?client=${encodeURIComponent(c.id || '')}`
-            : `https://wingiconnect.com/portal?client=${encodeURIComponent(c.id || '')}`;
-          return {
-            client: c,
-            template: 'service_scheduled',
-            message: messageLanguage === 'ar'
-              ? `📅 *تذكير بموعد الخدمة غداً*\nعزيزنا *${c.name}*،\nسيقوم فريق وينجي بزيارة فرعكم (*${c.location}*) غداً لتنظيف مصيدة الدهون.\nلمتابعة التفاصيل: ${portalUrl}`
-              : `📅 *Pre-Inspection Service Alert*\nDear *${c.name}*,\nOur technical team is scheduled to service (*${c.location}*) tomorrow (*${tomorrowStr}*). Please ensure access to grease trap.\nDetails: ${portalUrl}`
-          };
-        });
-      } else if (batchType === 'compliance_overdue') {
-        // Find clients with overdue grease traps or active status
-        const active = clients.filter(c => c.phone && (c.status === 'active' || !c.status));
-        targetClients = active.slice(0, 8).map(c => {
-          const portalUrl = typeof window !== 'undefined'
-            ? `${window.location.protocol}//${window.location.host}?client=${encodeURIComponent(c.id || '')}`
-            : `https://wingiconnect.com/portal?client=${encodeURIComponent(c.id || '')}`;
-          return {
-            client: c,
-            template: 'compliance_alert',
-            message: messageLanguage === 'ar'
-              ? `🚨 *تنبيه امتثال مصيدة الدهون*\nعزيزنا *${c.name}*،\nمصيدة الدهون بفرعكم (*${c.location}*) بحاجة للصيانة لتجنب مخالفات بلدية العين. للطلب أو متابعة الحالة: ${portalUrl}`
-              : `🚨 *Grease Trap Municipal Compliance Alert*\nDear *${c.name}*,\nYour grease trap at (*${c.location}*) is due for periodic maintenance to prevent municipal penalties. Review status: ${portalUrl}`
-          };
-        });
-      } else if (batchType === 'portal_links') {
-        // All active clients
-        const validClients = clients.filter(c => c.phone);
-        targetClients = validClients.map(c => {
-          const portalUrl = typeof window !== 'undefined'
-            ? `${window.location.protocol}//${window.location.host}?client=${encodeURIComponent(c.id || '')}`
-            : `https://wingiconnect.com/portal?client=${encodeURIComponent(c.id || '')}`;
-          return {
-            client: c,
-            template: 'portal_direct_link',
-            message: messageLanguage === 'ar'
-              ? `🔗 *رابط بوابتك المباشر - وينجي كونكت*\nعزيزنا *${c.name}*،\nيمكنك الوصول المباشر لبوابتك لمتابعة الامتثال وتحميل الشهادات ورؤية صور الفحص:\n🌐 ${portalUrl}`
-              : `🔗 *Direct Portal Access - Wingi Connect*\nDear *${c.name}*,\nAccess your portal to verify grease trap compliance, view high-res photos, and download certificates:\n🌐 ${portalUrl}`
-          };
-        });
-      } else if (batchType === 'payment_reminders') {
-        const pendingBills = billingRecords.filter(b => b.status !== 'paid');
-        const pendingClientIds = new Set(pendingBills.map(b => b.clientId));
-        const matched = clients.filter(c => c.phone && pendingClientIds.has(c.id || ''));
-        targetClients = (matched.length > 0 ? matched : clients.slice(0, 4)).map(c => {
-          const portalUrl = typeof window !== 'undefined'
-            ? `${window.location.protocol}//${window.location.host}?client=${encodeURIComponent(c.id || '')}`
-            : `https://wingiconnect.com/portal?client=${encodeURIComponent(c.id || '')}`;
-          return {
-            client: c,
-            template: 'payment_reminder',
-            message: messageLanguage === 'ar'
-              ? `💳 *تذكير بسداد فاتورة مستحقة*\nعزيزنا *${c.name}*،\nتذكير بسداد الفواتير المستحقة لخدمات مصيدة الدهون. للمراجعة والسداد المباشر: ${portalUrl}`
-              : `💳 *Payment Reminder Alert*\nDear *${c.name}*,\nFriendly notice regarding outstanding grease trap service balance for (*${c.location}*). View and settle: ${portalUrl}`
-          };
-        });
-      }
-
-      if (targetClients.length === 0) {
-        setFeedback({
-          type: 'error',
-          message: 'No clients found matching the selected batch criteria.'
-        });
-        setIsBatchSending(false);
-        return;
-      }
-
-      setBatchProgress({ total: targetClients.length, sent: 0, type: batchType });
-
-      // Call batch API endpoint
-      const batchPayload = targetClients.map(item => ({
-        clientId: item.client.id || '',
-        clientName: item.client.name,
-        phone: item.client.phone || '',
-        templateType: item.template,
-        messageText: item.message,
-        sentBy: currentUser.name,
-        language: messageLanguage
-      }));
-
-      const res = await fetch('/api/whatsapp/send-batch', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          messages: batchPayload,
-          sentBy: currentUser.name
-        })
-      });
-
-      const data = await res.json();
-
-      // Write logs to Firestore in parallel
-      for (const item of targetClients) {
-        const batchLog: Omit<WhatsAppLog, 'id'> = {
-          clientId: item.client.id || '',
-          clientName: item.client.name,
-          phone: item.client.phone || '',
-          templateType: item.template,
-          messageText: item.message,
-          sentAt: new Date().toISOString(),
-          sentBy: `${currentUser.name} (Auto Engine)`,
-          status: 'sent',
-          language: messageLanguage
-        };
-        await addDoc(collection(db, 'whatsapp_logs'), batchLog);
-      }
-
-      setBatchProgress({ total: targetClients.length, sent: targetClients.length, type: batchType });
-
-      setFeedback({
-        type: 'success',
-        message: `🚀 1-Press Batch Completed! Successfully dispatched ${targetClients.length} automated WhatsApp notifications directly to clients in background.`
-      });
-
-    } catch (err: any) {
-      console.error('Batch send error:', err);
-      setFeedback({
-        type: 'error',
-        message: `Batch send encountered an error: ${err.message || String(err)}`
-      });
-    } finally {
-      setIsBatchSending(false);
-      setTimeout(() => setBatchProgress(null), 5000);
     }
   };
 
@@ -611,150 +740,7 @@ Friendly notice regarding outstanding balance: ${billInfo}. View invoice and pay
         </div>
       </div>
 
-      {/* ⚡ ONE-PRESS AUTOMATED NOTIFICATION ENGINE (Pre-Inspection & Service Alerts) */}
-      <div className="bg-gradient-to-r from-emerald-900/90 via-slate-900 to-indigo-950 text-white p-6 rounded-3xl border-2 border-emerald-500/40 shadow-xl space-y-4 animate-fade-in relative overflow-hidden">
-        <div className="absolute top-0 right-0 bg-emerald-600 text-white text-[9px] font-black uppercase tracking-widest px-4 py-1.5 rounded-bl-2xl font-mono flex items-center gap-1.5 shadow-md">
-          <Zap className="w-3.5 h-3.5 text-amber-300 animate-bounce" />
-          <span>1-Press Background Automation Engine</span>
-        </div>
 
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pt-1">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="px-2.5 py-0.5 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[9px] font-mono font-black uppercase rounded-full tracking-wider">
-                Automated Background WhatsApp API
-              </span>
-            </div>
-            <h3 className="text-lg font-black text-white tracking-tight flex items-center gap-2">
-              <Sparkles className="w-5 h-5 text-amber-300" />
-              Automated WhatsApp Notification Engine (Pre-Inspection & Service Alerts)
-            </h3>
-            <p className="text-xs text-slate-300 leading-relaxed max-w-3xl">
-              Dispatches WhatsApp messages automatically via background API without opening WhatsApp or requiring manual clicks. Tap any 1-press trigger below:
-            </p>
-          </div>
-        </div>
-
-        {/* 1-Press Batch Buttons Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2">
-          {/* Button 1: Pre-Inspection Alerts */}
-          <button
-            type="button"
-            disabled={isBatchSending}
-            onClick={() => handleBatchSend('scheduled_tomorrow')}
-            className="p-4 bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-600/50 hover:border-emerald-400 rounded-2xl text-left transition-all duration-200 cursor-pointer shadow-md hover:shadow-emerald-500/20 flex flex-col justify-between group disabled:opacity-50"
-          >
-            <div className="flex items-center justify-between">
-              <div className="p-2 bg-emerald-600/30 text-emerald-300 rounded-xl">
-                <Calendar className="w-4 h-4" />
-              </div>
-              <span className="text-[9px] font-mono font-black text-emerald-400 uppercase tracking-widest bg-emerald-900/60 px-2 py-0.5 rounded-full">
-                1-Press
-              </span>
-            </div>
-            <div className="mt-3">
-              <h5 className="text-xs font-black text-white group-hover:text-emerald-300 transition">
-                {messageLanguage === 'ar' ? 'تنبيهات ما قبل الفحص (غداً)' : 'Pre-Inspection Service Alerts'}
-              </h5>
-              <p className="text-[10px] text-slate-400 mt-1 leading-snug">
-                {messageLanguage === 'ar' ? 'إرسال تذكيرات الموعد غداً لجميع المصائد المجدولة تلقائياً.' : "Auto-send reminder to all client traps scheduled for service tomorrow."}
-              </p>
-            </div>
-          </button>
-
-          {/* Button 2: Overdue Municipal Compliance Alerts */}
-          <button
-            type="button"
-            disabled={isBatchSending}
-            onClick={() => handleBatchSend('compliance_overdue')}
-            className="p-4 bg-amber-950/80 hover:bg-amber-900 border border-amber-600/50 hover:border-amber-400 rounded-2xl text-left transition-all duration-200 cursor-pointer shadow-md hover:shadow-amber-500/20 flex flex-col justify-between group disabled:opacity-50"
-          >
-            <div className="flex items-center justify-between">
-              <div className="p-2 bg-amber-600/30 text-amber-300 rounded-xl">
-                <ShieldAlert className="w-4 h-4" />
-              </div>
-              <span className="text-[9px] font-mono font-black text-amber-400 uppercase tracking-widest bg-amber-900/60 px-2 py-0.5 rounded-full">
-                1-Press
-              </span>
-            </div>
-            <div className="mt-3">
-              <h5 className="text-xs font-black text-white group-hover:text-amber-300 transition">
-                {messageLanguage === 'ar' ? 'تنبيهات الامتثال البلدي' : 'Municipal Compliance Alerts'}
-              </h5>
-              <p className="text-[10px] text-slate-400 mt-1 leading-snug">
-                {messageLanguage === 'ar' ? 'إرسال إنذار فوري للمصائد المتأخرة لتجنب مخالفات بلدية العين.' : 'Broadcast urgent compliance alerts to prevent municipal health penalties.'}
-              </p>
-            </div>
-          </button>
-
-          {/* Button 3: Direct Portal Link Blast */}
-          <button
-            type="button"
-            disabled={isBatchSending}
-            onClick={() => handleBatchSend('portal_links')}
-            className="p-4 bg-indigo-950/80 hover:bg-indigo-900 border border-indigo-600/50 hover:border-indigo-400 rounded-2xl text-left transition-all duration-200 cursor-pointer shadow-md hover:shadow-indigo-500/20 flex flex-col justify-between group disabled:opacity-50"
-          >
-            <div className="flex items-center justify-between">
-              <div className="p-2 bg-indigo-600/30 text-indigo-300 rounded-xl">
-                <LinkIcon className="w-4 h-4" />
-              </div>
-              <span className="text-[9px] font-mono font-black text-indigo-400 uppercase tracking-widest bg-indigo-900/60 px-2 py-0.5 rounded-full">
-                1-Press
-              </span>
-            </div>
-            <div className="mt-3">
-              <h5 className="text-xs font-black text-white group-hover:text-indigo-300 transition">
-                {messageLanguage === 'ar' ? 'إرسال روابط البوابات لجميع الفروع' : 'Direct Portal Links to All'}
-              </h5>
-              <p className="text-[10px] text-slate-400 mt-1 leading-snug">
-                {messageLanguage === 'ar' ? 'إرسال رابط البوابة المباشر لجميع المطاعم والفروع بلمسة واحدة.' : '1-touch push of live portal & certificate links to all contractor clients.'}
-              </p>
-            </div>
-          </button>
-
-          {/* Button 4: Outstanding Payment Reminders */}
-          <button
-            type="button"
-            disabled={isBatchSending}
-            onClick={() => handleBatchSend('payment_reminders')}
-            className="p-4 bg-rose-950/80 hover:bg-rose-900 border border-rose-600/50 hover:border-rose-400 rounded-2xl text-left transition-all duration-200 cursor-pointer shadow-md hover:shadow-rose-500/20 flex flex-col justify-between group disabled:opacity-50"
-          >
-            <div className="flex items-center justify-between">
-              <div className="p-2 bg-rose-600/30 text-rose-300 rounded-xl">
-                <DollarSign className="w-4 h-4" />
-              </div>
-              <span className="text-[9px] font-mono font-black text-rose-400 uppercase tracking-widest bg-rose-900/60 px-2 py-0.5 rounded-full">
-                1-Press
-              </span>
-            </div>
-            <div className="mt-3">
-              <h5 className="text-xs font-black text-white group-hover:text-rose-300 transition">
-                {messageLanguage === 'ar' ? 'تذكير الفواتير المستحقة' : 'Outstanding Balance Reminders'}
-              </h5>
-              <p className="text-[10px] text-slate-400 mt-1 leading-snug">
-                {messageLanguage === 'ar' ? 'إرسال مذكرات المطالبة المالية للفواتير المعلقة تلقائياً.' : 'Automatic notification dispatch for unsettled invoices with 1-click pay link.'}
-              </p>
-            </div>
-          </button>
-        </div>
-
-        {/* Batch sending progress indicator */}
-        {isBatchSending && (
-          <div className="p-3 bg-emerald-950/90 border border-emerald-500/40 rounded-xl flex items-center justify-between text-xs animate-pulse">
-            <div className="flex items-center gap-2 text-emerald-300 font-bold">
-              <Loader2 className="w-4 h-4 animate-spin text-amber-300" />
-              <span>
-                {messageLanguage === 'ar' ? 'جاري إرسال الإشعارات التلقائية عبر المحرك في الخلفية...' : 'Automated WhatsApp engine is dispatching messages in background...'}
-              </span>
-            </div>
-            {batchProgress && (
-              <span className="font-mono text-[10px] text-emerald-400 bg-emerald-900 px-2 py-0.5 rounded">
-                {batchProgress.sent} / {batchProgress.total} Dispatched
-              </span>
-            )}
-          </div>
-        )}
-      </div>
 
       {/* Main Core Workspaces: Composition vs Communications Logs Ledger */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -893,39 +879,39 @@ Friendly notice regarding outstanding balance: ${billInfo}. View invoice and pay
 
             {/* Template Selection */}
             <div className="space-y-1.5">
-              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                4. Update Template Type
-              </label>
-              <div className="grid grid-cols-2 gap-1.5">
-                {[
-                  { value: 'portal_direct_link', label: '🔗 Direct Portal Link (No Login)', icon: LinkIcon },
-                  { value: 'onboarding', label: 'Welcome Portal Note', icon: User },
-                  { value: 'portal_instructions', label: 'Portal Guide', icon: Clipboard },
-                  { value: 'feedback_request', label: 'Service Quality Feedback', icon: Sparkles },
-                  { value: 'compliance_alert', label: 'Compliance Cleanout Notice', icon: AlertCircle },
-                  { value: 'service_completed', label: 'Service Completed', icon: Check },
-                  { value: 'service_scheduled', label: 'Upcoming Visit', icon: Calendar },
-                  { value: 'payment_reminder', label: 'Overdue Bill Alert', icon: DollarSign },
-                  { value: 'custom', label: 'Custom Manual Message', icon: MessageSquare }
-                ].map((tpl) => {
+              <div className="flex items-center justify-between">
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  4. Update Template Type ({WHATSAPP_TEMPLATES.length} Types)
+                </label>
+                <span className="text-[9px] font-mono font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full">
+                  Wingi Verified Signature Included
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-[360px] overflow-y-auto pr-1">
+                {WHATSAPP_TEMPLATES.map((tpl) => {
                   const IconComp = tpl.icon;
                   const isSelected = templateType === tpl.value;
+                  const label = messageLanguage === 'ar' ? tpl.labelAr : tpl.labelEn;
                   return (
                     <button
                       key={tpl.value}
                       type="button"
                       onClick={() => {
-                        setTemplateType(tpl.value as any);
+                        setTemplateType(tpl.value);
                         setFeedback(null);
                       }}
-                      className={`p-2 rounded-xl border text-left flex items-center gap-2 transition cursor-pointer ${
+                      className={`p-2.5 rounded-xl border text-left flex items-center gap-2.5 transition cursor-pointer text-xs ${
                         isSelected 
-                          ? 'bg-indigo-50 border-indigo-300 text-indigo-700 ring-1 ring-indigo-300' 
-                          : 'bg-slate-50 border-slate-100 text-slate-600 hover:border-slate-350'
+                          ? 'bg-indigo-600 border-indigo-600 text-white shadow-sm font-bold' 
+                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-indigo-300 hover:bg-white font-medium'
                       }`}
                     >
-                      <IconComp className={`w-3.5 h-3.5 shrink-0 ${isSelected ? 'text-indigo-600' : 'text-slate-400'}`} />
-                      <span className="text-[10px] font-bold tracking-tight line-clamp-1">{tpl.label}</span>
+                      <div className={`p-1.5 rounded-lg shrink-0 ${isSelected ? 'bg-white/20 text-white' : 'bg-white border border-slate-200 text-slate-500'}`}>
+                        <IconComp className="w-3.5 h-3.5" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <span className="text-[11px] block truncate">{label}</span>
+                      </div>
                     </button>
                   );
                 })}
@@ -933,7 +919,7 @@ Friendly notice regarding outstanding balance: ${billInfo}. View invoice and pay
             </div>
 
             {/* Custom message text-box */}
-            {templateType === 'custom' && (
+            {(templateType === 'custom' || templateType === 'custom_message') && (
               <div className="space-y-1.5 animate-scale-in">
                 <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
                   5. Custom Message Contents

@@ -37,6 +37,11 @@ import { formatInvoiceRef } from '../utils/invoiceUtils';
 import { downloadElementAsPdf, shareOrDownloadPdf } from '../utils/pdfGenerator';
 import { useLanguage } from '../utils/LanguageContext';
 import { DocumentShareModal } from './DocumentShareModal';
+import {
+  DEFAULT_PAYMENT_PERIODS,
+  matchesBillingPeriodBracket,
+  getBillingPeriodForDay
+} from '../utils/paymentScheduleUtils';
 
 interface CollectingTeamExporterProps {
   clients: Client[];
@@ -81,6 +86,17 @@ export default function CollectingTeamExporter({
   const [showDispatchModal, setShowDispatchModal] = useState(false);
   const [dispatchCollectorInput, setDispatchCollectorInput] = useState(collectorName);
   const [isDispatching, setIsDispatching] = useState(false);
+  
+  // Filter by billing period interval in top bar
+  const [periodBracketFilter, setPeriodBracketFilter] = useState<string>('all');
+
+  // Dispatch batch period selection states: 'all' | 'bracket' | 'checkboxes' | 'range'
+  const [dispatchPeriodMode, setDispatchPeriodMode] = useState<'all' | 'bracket' | 'checkboxes' | 'range'>('all');
+  const [dispatchPresetBracket, setDispatchPresetBracket] = useState<string>('1-4');
+  const [dispatchSelectedBrackets, setDispatchSelectedBrackets] = useState<string[]>(['1-4', '5-10', '11-15', '16-20', '21-25', '26-31']);
+  const [dispatchPeriodRangeStart, setDispatchPeriodRangeStart] = useState<number>(1);
+  const [dispatchPeriodRangeEnd, setDispatchPeriodRangeEnd] = useState<number>(4);
+  
   const [previewVoucherRecord, setPreviewVoucherRecord] = useState<BillingRecord | null>(null);
   const [shareModalConfig, setShareModalConfig] = useState<{
     isOpen: boolean;
@@ -172,21 +188,95 @@ export default function CollectingTeamExporter({
       // Period match
       const matchesPeriod = periodFilter === 'all' || r.billingPeriod === periodFilter;
 
+      // Billing interval bracket match (1st-4th, 5th-10th, 11th-15th, 16th-20th, 21st-25th, 26th-31st)
+      const matchesBracket = periodBracketFilter === 'all' || matchesBillingPeriodBracket(periodBracketFilter, {
+        dueDate: r.dueDate,
+        paymentDuePeriod: matchedClient?.paymentDuePeriod,
+        paymentDueDayStart: matchedClient?.paymentDueDayStart,
+        paymentDueDayEnd: matchedClient?.paymentDueDayEnd,
+        billingPeriod: r.billingPeriod
+      });
+
       // Collector dispatch match
       let matchesCollector = true;
       if (collectorFilter === 'dispatched') matchesCollector = Boolean(r.dispatchedToCollector);
       else if (collectorFilter === 'not_dispatched') matchesCollector = !r.dispatchedToCollector;
       else if (collectorFilter !== 'all') matchesCollector = r.dispatchedToCollector === collectorFilter;
 
-      return matchesSearch && matchesStatus && matchesPeriod && matchesCollector;
+      return matchesSearch && matchesStatus && matchesPeriod && matchesBracket && matchesCollector;
     });
-  }, [outstandingRecords, clients, searchTerm, statusFilter, periodFilter, collectorFilter, todayStr]);
+  }, [outstandingRecords, clients, searchTerm, statusFilter, periodFilter, periodBracketFilter, collectorFilter, todayStr]);
 
   // Selected Records for Printing / Handover
   const selectedRecordsList = useMemo(() => {
     if (selectedIds.length === 0) return filteredRecords;
     return filteredRecords.filter(r => r.id && selectedIds.includes(r.id));
   }, [filteredRecords, selectedIds]);
+
+  // Distinct billing periods present in selectedRecordsList
+  const distinctPeriodsInSelected = useMemo(() => {
+    const set = new Set<string>();
+    selectedRecordsList.forEach(r => {
+      if (r.billingPeriod && r.billingPeriod.trim()) {
+        set.add(r.billingPeriod.trim());
+      }
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [selectedRecordsList]);
+
+  // Filtered records matching chosen dispatch period criteria
+  const recordsToDispatch = useMemo(() => {
+    if (dispatchPeriodMode === 'all') {
+      return selectedRecordsList;
+    }
+    if (dispatchPeriodMode === 'bracket') {
+      return selectedRecordsList.filter(r => {
+        const matchedClient = clients.find(c => c.id === r.clientId);
+        return matchesBillingPeriodBracket(dispatchPresetBracket, {
+          dueDate: r.dueDate,
+          paymentDuePeriod: matchedClient?.paymentDuePeriod,
+          paymentDueDayStart: matchedClient?.paymentDueDayStart,
+          paymentDueDayEnd: matchedClient?.paymentDueDayEnd,
+          billingPeriod: r.billingPeriod
+        });
+      });
+    }
+    if (dispatchPeriodMode === 'checkboxes') {
+      if (dispatchSelectedBrackets.length === 0) return selectedRecordsList;
+      return selectedRecordsList.filter(r => {
+        const matchedClient = clients.find(c => c.id === r.clientId);
+        return dispatchSelectedBrackets.some(bracketId => {
+          return matchesBillingPeriodBracket(bracketId, {
+            dueDate: r.dueDate,
+            paymentDuePeriod: matchedClient?.paymentDuePeriod,
+            paymentDueDayStart: matchedClient?.paymentDueDayStart,
+            paymentDueDayEnd: matchedClient?.paymentDueDayEnd,
+            billingPeriod: r.billingPeriod
+          });
+        });
+      });
+    }
+    if (dispatchPeriodMode === 'range') {
+      const start = Math.min(dispatchPeriodRangeStart, dispatchPeriodRangeEnd);
+      const end = Math.max(dispatchPeriodRangeStart, dispatchPeriodRangeEnd);
+      return selectedRecordsList.filter(r => {
+        if (r.dueDate && r.dueDate.includes('-')) {
+          const day = parseInt(r.dueDate.split('-')[2], 10);
+          if (!isNaN(day) && day >= start && day <= end) return true;
+        }
+        const matchedClient = clients.find(c => c.id === r.clientId);
+        if (typeof matchedClient?.paymentDueDayStart === 'number') {
+          if (matchedClient.paymentDueDayStart >= start && matchedClient.paymentDueDayStart <= end) return true;
+        }
+        return false;
+      });
+    }
+    return selectedRecordsList;
+  }, [selectedRecordsList, dispatchPeriodMode, dispatchPresetBracket, dispatchSelectedBrackets, dispatchPeriodRangeStart, dispatchPeriodRangeEnd, clients]);
+
+  const dispatchAmountSum = useMemo(() => {
+    return recordsToDispatch.reduce((acc, r) => acc + (r.amountDue - (r.amountPaid || 0)), 0);
+  }, [recordsToDispatch]);
 
   // Metrics
   const totalOutstandingSum = useMemo(() => {
@@ -214,14 +304,14 @@ export default function CollectingTeamExporter({
 
   // Tag Selected Bills as Dispatched to Collector (keeps status as UNPAID on system)
   const handleConfirmDispatch = async () => {
-    if (!dispatchCollectorInput.trim() || selectedRecordsList.length === 0) return;
+    if (!dispatchCollectorInput.trim() || recordsToDispatch.length === 0) return;
     setIsDispatching(true);
     try {
       localStorage.setItem('wingi_default_collector_name', dispatchCollectorInput.trim());
       setCollectorName(dispatchCollectorInput.trim());
 
       const nowIso = new Date().toISOString();
-      for (const rec of selectedRecordsList) {
+      for (const rec of recordsToDispatch) {
         if (rec.id) {
           const docRef = doc(db, 'billing_records', rec.id);
           await updateDoc(docRef, {
@@ -235,8 +325,8 @@ export default function CollectingTeamExporter({
       setShowDispatchModal(false);
       showAlert(
         isAr
-          ? `تم تعيين ${selectedRecordsList.length} فاتورة للمندوب "${dispatchCollectorInput.trim()}". تظل الفواتير غير مدفوعة في النظام حتى تسويتها.`
-          : `Assigned ${selectedRecordsList.length} bills to collector "${dispatchCollectorInput.trim()}". System records remain UNPAID until settlement.`,
+          ? `تم تعيين ${recordsToDispatch.length} فاتورة للمندوب "${dispatchCollectorInput.trim()}". تظل الفواتير غير مدفوعة في النظام حتى تسويتها.`
+          : `Assigned ${recordsToDispatch.length} bills to collector "${dispatchCollectorInput.trim()}". System records remain UNPAID until settlement.`,
         'success'
       );
       if (onRefreshRecords) onRefreshRecords();
@@ -843,12 +933,27 @@ export default function CollectingTeamExporter({
                         onChange={(e) => setPeriodFilter(e.target.value)}
                         className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 font-semibold focus:outline-none"
                       >
-                        <option value="all">{isAr ? 'جميع الفترات' : 'All Billing Periods'}</option>
+                        <option value="all">{isAr ? 'جميع الشهور' : 'All Billing Months'}</option>
                         {availablePeriods.map(p => (
                           <option key={p} value={p}>{p}</option>
                         ))}
                       </select>
                     )}
+
+                    {/* Billing Interval (Day Bracket) dropdown: 1-4, 5-10, 11-15, 16-20, 21-25, 26-31 */}
+                    <select
+                      value={periodBracketFilter}
+                      onChange={(e) => setPeriodBracketFilter(e.target.value)}
+                      className="px-3 py-2 bg-indigo-50/70 border border-indigo-200 text-indigo-900 font-bold rounded-xl text-xs focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+                      title={isAr ? 'تصفية حسب فترة الفاتورة (أيام الشهر)' : 'Filter by billing period interval'}
+                    >
+                      <option value="all">{isAr ? '📅 جميع الفترات (١ - ٣١)' : '📅 All Intervals (1 - 31)'}</option>
+                      {DEFAULT_PAYMENT_PERIODS.map(bracket => (
+                        <option key={bracket.id} value={bracket.id}>
+                          {isAr ? bracket.nameAr : bracket.nameEn}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
                   {/* Collector Info Controls */}
@@ -2006,61 +2111,400 @@ export default function CollectingTeamExporter({
         );
       })()}
 
-      {/* DISPATCH TO COLLECTOR MODAL */}
+      {/* DISPATCH TO COLLECTOR MODAL WITH BILLING PERIOD SELECTOR */}
       {showDispatchModal && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/80 p-4 animate-fade-in">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200">
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/80 p-4 animate-fade-in overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl border border-slate-200 my-8">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h4 className="text-sm font-black text-slate-900 uppercase">
-                {isAr ? 'تعيين الفواتير لمندوب التحصيل' : 'Dispatch Bills to Collector'}
-              </h4>
-              <button onClick={() => setShowDispatchModal(false)} className="text-slate-400 hover:text-slate-700">✕</button>
+              <div className="flex items-center gap-2">
+                <div className="p-2 bg-indigo-50 text-indigo-600 rounded-xl">
+                  <Truck className="w-4 h-4" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-black text-slate-900 uppercase">
+                    {isAr ? 'تعيين وتوزيع الفواتير لمندوب التحصيل' : 'Dispatch Bills to Collector'}
+                  </h4>
+                  <p className="text-[10px] text-slate-400 font-medium">
+                    {isAr ? 'تحديد فترة الفواتير ومندوب المتابعة الميداني' : 'Select target billing periods and assign field representative'}
+                  </p>
+                </div>
+              </div>
+              <button 
+                onClick={() => setShowDispatchModal(false)} 
+                className="text-slate-400 hover:text-slate-700 p-1 rounded-lg transition"
+              >
+                ✕
+              </button>
             </div>
 
-            <p className="text-xs text-slate-600">
+            <div className="space-y-3.5 text-xs">
+              {/* Collector & Handover Date */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+                    {isAr ? 'اسم المندوب / السائق' : 'Collector / Driver Name'}
+                  </label>
+                  <input
+                    type="text"
+                    value={dispatchCollectorInput}
+                    onChange={(e) => setDispatchCollectorInput(e.target.value)}
+                    placeholder="e.g. Captain Tariq / Driver 1"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 font-bold text-slate-800 focus:outline-none focus:bg-white text-xs"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+                    {isAr ? 'تاريخ التسليم الميداني' : 'Dispatch / Handover Date'}
+                  </label>
+                  <input
+                    type="date"
+                    value={handoverDate}
+                    onChange={(e) => setHandoverDate(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 font-mono text-slate-800 focus:outline-none focus:bg-white text-xs"
+                  />
+                </div>
+              </div>
+
+              {/* Billing Period Selection Filter */}
+              <div className="border border-indigo-150 bg-indigo-50/50 rounded-2xl p-4 space-y-3.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-indigo-600" />
+                    <label className="text-[10px] font-black text-indigo-950 uppercase tracking-wider">
+                      {isAr ? 'فترة فوترة الدفعة (أيام الشهر)' : 'Batch Billing Period Interval'}
+                    </label>
+                  </div>
+                  <span className="text-[9px] font-mono font-bold text-indigo-700 bg-indigo-100 px-2.5 py-0.5 rounded-full border border-indigo-200">
+                    {recordsToDispatch.length} {isAr ? 'فاتورة جاهزة للإحالة' : 'Bills Matched'}
+                  </span>
+                </div>
+
+                {/* Mode Selector Tabs (Interval Bracket / All / Multi-Select / Day Range) */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 bg-white rounded-xl border border-indigo-200/70 shadow-xs">
+                  <button
+                    type="button"
+                    onClick={() => setDispatchPeriodMode('bracket')}
+                    className={`py-1.5 px-2 rounded-lg text-[10px] font-black uppercase tracking-wider transition cursor-pointer text-center ${
+                      dispatchPeriodMode === 'bracket'
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                    }`}
+                  >
+                    {isAr ? 'فترة محددة' : 'Single Interval'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setDispatchPeriodMode('all')}
+                    className={`py-1.5 px-2 rounded-lg text-[10px] font-black uppercase tracking-wider transition cursor-pointer text-center ${
+                      dispatchPeriodMode === 'all'
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                    }`}
+                  >
+                    {isAr ? 'جميع الفترات' : 'All (1 - 31)'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setDispatchPeriodMode('checkboxes')}
+                    className={`py-1.5 px-2 rounded-lg text-[10px] font-black uppercase tracking-wider transition cursor-pointer text-center ${
+                      dispatchPeriodMode === 'checkboxes'
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                    }`}
+                  >
+                    {isAr ? 'تحديد متعدد' : 'Multi-Select'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setDispatchPeriodMode('range')}
+                    className={`py-1.5 px-2 rounded-lg text-[10px] font-black uppercase tracking-wider transition cursor-pointer text-center ${
+                      dispatchPeriodMode === 'range'
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                    }`}
+                  >
+                    {isAr ? 'نطاق أيام' : 'Day Range'}
+                  </button>
+                </div>
+
+                {/* Sub-UI: Single Interval Bracket Buttons (1-4, 5-10, 11-15, 16-20, 21-25, 26-31) */}
+                {dispatchPeriodMode === 'bracket' && (
+                  <div className="space-y-2 pt-1 animate-scale-in">
+                    <p className="text-[10px] text-slate-500 font-bold">
+                      {isAr ? 'اختر فترة الفوترة المراد إحالتها للمندوب:' : 'Choose the billing period interval to dispatch:'}
+                    </p>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {DEFAULT_PAYMENT_PERIODS.map(bracket => {
+                        const isSelected = dispatchPresetBracket === bracket.id;
+                        const matchCount = selectedRecordsList.filter(r => {
+                          const matchedClient = clients.find(c => c.id === r.clientId);
+                          return matchesBillingPeriodBracket(bracket.id, {
+                            dueDate: r.dueDate,
+                            paymentDuePeriod: matchedClient?.paymentDuePeriod,
+                            paymentDueDayStart: matchedClient?.paymentDueDayStart,
+                            paymentDueDayEnd: matchedClient?.paymentDueDayEnd,
+                            billingPeriod: r.billingPeriod
+                          });
+                        }).length;
+
+                        return (
+                          <button
+                            key={bracket.id}
+                            type="button"
+                            onClick={() => setDispatchPresetBracket(bracket.id)}
+                            className={`p-2 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between ${
+                              isSelected
+                                ? 'bg-indigo-600 border-indigo-600 text-white shadow-sm ring-2 ring-indigo-300'
+                                : 'bg-white border-slate-200 text-slate-800 hover:border-indigo-300 hover:bg-indigo-50/30'
+                            }`}
+                          >
+                            <span className="font-extrabold text-xs block truncate">
+                              {isAr ? bracket.nameAr : bracket.nameEn}
+                            </span>
+                            <div className="flex items-center justify-between mt-1 text-[9px] font-mono">
+                              <span className={isSelected ? 'text-indigo-100' : 'text-slate-400'}>
+                                {isAr ? `أيام ${bracket.dayStart} - ${bracket.dayEnd}` : `Days ${bracket.dayStart}-${bracket.dayEnd}`}
+                              </span>
+                              <span className={`px-1.5 py-0.5 rounded-full font-bold ${
+                                isSelected ? 'bg-white/20 text-white' : 'bg-slate-150 text-slate-700'
+                              }`}>
+                                {matchCount}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Sub-UI: All Periods */}
+                {dispatchPeriodMode === 'all' && (
+                  <div className="p-3 bg-white rounded-xl border border-indigo-200 text-xs text-slate-700 flex items-center justify-between">
+                    <div>
+                      <span className="font-bold block text-indigo-900">
+                        {isAr ? 'شامل جميع فترات وأيام الشهر (١ - ٣١)' : 'Includes all monthly billing intervals (1st - 31st)'}
+                      </span>
+                      <span className="text-[10px] text-slate-500">
+                        {isAr ? 'سيتم إحالة كافة الفواتير المختارة حالياً في القائمة للمندوب' : 'All currently selected bills will be included in this collector batch'}
+                      </span>
+                    </div>
+                    <span className="font-mono font-black text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-lg border border-indigo-150">
+                      {selectedRecordsList.length} {isAr ? 'فاتورة' : 'bills'}
+                    </span>
+                  </div>
+                )}
+
+                {/* Sub-UI: Multi-Interval Checkboxes */}
+                {dispatchPeriodMode === 'checkboxes' && (
+                  <div className="space-y-2 pt-1 animate-scale-in">
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="text-slate-500 font-bold">
+                        {isAr ? 'حدد الفترات المراد شمولها بالدفعة:' : 'Select billing intervals to include in batch:'}
+                      </span>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setDispatchSelectedBrackets(DEFAULT_PAYMENT_PERIODS.map(p => p.id))}
+                          className="text-indigo-600 hover:underline font-bold"
+                        >
+                          {isAr ? 'تحديد الكل' : 'Select All'}
+                        </button>
+                        <span className="text-slate-300">|</span>
+                        <button
+                          type="button"
+                          onClick={() => setDispatchSelectedBrackets([])}
+                          className="text-slate-500 hover:underline font-bold"
+                        >
+                          {isAr ? 'إلغاء الكل' : 'Clear'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 bg-white p-2.5 rounded-xl border border-indigo-200/60 max-h-44 overflow-y-auto">
+                      {DEFAULT_PAYMENT_PERIODS.map((bracket) => {
+                        const isChecked = dispatchSelectedBrackets.includes(bracket.id);
+                        const countInBracket = selectedRecordsList.filter(r => {
+                          const matchedClient = clients.find(c => c.id === r.clientId);
+                          return matchesBillingPeriodBracket(bracket.id, {
+                            dueDate: r.dueDate,
+                            paymentDuePeriod: matchedClient?.paymentDuePeriod,
+                            paymentDueDayStart: matchedClient?.paymentDueDayStart,
+                            paymentDueDayEnd: matchedClient?.paymentDueDayEnd,
+                            billingPeriod: r.billingPeriod
+                          });
+                        }).length;
+
+                        return (
+                          <label
+                            key={bracket.id}
+                            className={`flex items-center justify-between p-2 rounded-lg text-xs cursor-pointer transition border ${
+                              isChecked ? 'bg-indigo-50/70 border-indigo-200 text-indigo-900 font-bold' : 'border-slate-100 hover:bg-slate-50 text-slate-700'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setDispatchSelectedBrackets(prev => [...prev, bracket.id]);
+                                  } else {
+                                    setDispatchSelectedBrackets(prev => prev.filter(id => id !== bracket.id));
+                                  }
+                                }}
+                                className="w-3.5 h-3.5 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500"
+                              />
+                              <span className="text-xs">{isAr ? bracket.nameAr : bracket.nameEn}</span>
+                            </div>
+                            <span className="text-[10px] font-mono text-slate-500 bg-white px-2 py-0.5 rounded border border-slate-200">
+                              {countInBracket} {isAr ? 'فاتورة' : 'bills'}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Sub-UI: Range Selector */}
+                {dispatchPeriodMode === 'range' && (
+                  <div className="space-y-2 pt-1 animate-scale-in">
+                    <div className="flex items-center gap-2">
+                      <div className="flex-1">
+                        <span className="text-[9px] text-slate-500 uppercase font-bold block mb-1">
+                          {isAr ? 'من يوم بالشهر:' : 'From Day of Month:'}
+                        </span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={31}
+                          value={dispatchPeriodRangeStart}
+                          onChange={(e) => setDispatchPeriodRangeStart(Math.max(1, Math.min(31, parseInt(e.target.value) || 1)))}
+                          className="w-full bg-white border border-indigo-200 rounded-xl px-3 py-1.5 font-mono font-bold text-slate-800 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-600"
+                        />
+                      </div>
+                      <span className="text-slate-400 font-bold pt-4">→</span>
+                      <div className="flex-1">
+                        <span className="text-[9px] text-slate-500 uppercase font-bold block mb-1">
+                          {isAr ? 'إلى يوم بالشهر:' : 'To Day of Month:'}
+                        </span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={31}
+                          value={dispatchPeriodRangeEnd}
+                          onChange={(e) => setDispatchPeriodRangeEnd(Math.max(1, Math.min(31, parseInt(e.target.value) || 1)))}
+                          className="w-full bg-white border border-indigo-200 rounded-xl px-3 py-1.5 font-mono font-bold text-slate-800 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-600"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Quick presets matching the 6 intervals */}
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      <span className="text-[9px] text-slate-400 font-bold uppercase mr-1">
+                        {isAr ? 'اختصارات:' : 'Quick Presets:'}
+                      </span>
+                      {[
+                        { label: '1 - 4', start: 1, end: 4 },
+                        { label: '5 - 10', start: 5, end: 10 },
+                        { label: '11 - 15', start: 11, end: 15 },
+                        { label: '16 - 20', start: 16, end: 20 },
+                        { label: '21 - 25', start: 21, end: 25 },
+                        { label: '26 - 31', start: 26, end: 31 },
+                      ].map(preset => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => {
+                            setDispatchPeriodRangeStart(preset.start);
+                            setDispatchPeriodRangeEnd(preset.end);
+                          }}
+                          className={`px-2 py-0.5 rounded-md text-[9px] font-mono font-bold transition cursor-pointer border ${
+                            dispatchPeriodRangeStart === preset.start && dispatchPeriodRangeEnd === preset.end
+                              ? 'bg-indigo-600 text-white border-indigo-600'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-indigo-50 hover:border-indigo-300'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Match Preview Banner */}
+                <div className={`p-2.5 rounded-xl border flex items-center justify-between text-xs transition ${
+                  recordsToDispatch.length > 0
+                    ? 'bg-white border-emerald-300 text-emerald-900'
+                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                }`}>
+                  <div className="flex items-center gap-2">
+                    {recordsToDispatch.length > 0 ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                    )}
+                    <div>
+                      <span className="font-bold block">
+                        {recordsToDispatch.length > 0
+                          ? (isAr 
+                              ? `مطابقة ${recordsToDispatch.length} من أصل ${selectedRecordsList.length} فاتورة للإحالة`
+                              : `${recordsToDispatch.length} of ${selectedRecordsList.length} bill(s) matched for dispatch`)
+                          : (isAr ? 'لا توجد فواتير تطابق الفترات المحددة' : 'No bills match selected period criteria')}
+                      </span>
+                      <span className="text-[10px] font-mono text-slate-500">
+                        {isAr ? 'إجمالي قيمة الدفعة الميدانية:' : 'Total Batch Face Value:'}{' '}
+                        <strong className="text-slate-800">{dispatchAmountSum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED</strong>
+                      </span>
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-mono font-black px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                    {recordsToDispatch.length} / {selectedRecordsList.length}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <p className="text-[10px] text-slate-500 leading-relaxed">
               {isAr
-                ? `سيتم تسجيل الفواتير المحددة (${selectedRecordsList.length} فاتورة) كمحالة للمندوب للمتابعة، وستظل غير مدفوعة في النظام حتى تسويتها.`
-                : `Assign ${selectedRecordsList.length} selected bill(s) to collector. They will remain UNPAID on system records until settlement.`}
+                ? '🔒 ملاحظة: ستبقى الفواتير مسجلة كـ "غير مدفوعة" على النظام لحين تأكيد التحصيل الفعلي في تبويب التسوية.'
+                : '🔒 Note: Records will remain UNPAID in database until physical settlement is recorded in the Settlement Desk.'}
             </p>
 
-            <div className="space-y-3 text-xs">
-              <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Collector / Driver Name</label>
-                <input
-                  type="text"
-                  value={dispatchCollectorInput}
-                  onChange={(e) => setDispatchCollectorInput(e.target.value)}
-                  placeholder="e.g. Captain Tariq / Driver 1"
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 font-bold text-slate-800 focus:outline-none focus:bg-white"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Dispatch / Handover Date</label>
-                <input
-                  type="date"
-                  value={handoverDate}
-                  onChange={(e) => setHandoverDate(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 font-mono text-slate-800 focus:outline-none focus:bg-white"
-                />
-              </div>
-            </div>
-
-            <div className="flex gap-2.5 pt-2">
+            <div className="flex gap-2.5 pt-2 border-t border-slate-100">
               <button
                 type="button"
                 onClick={() => setShowDispatchModal(false)}
                 className="flex-1 py-2.5 rounded-xl border border-slate-200 text-xs font-bold uppercase text-slate-600 hover:bg-slate-50 cursor-pointer"
               >
-                Cancel
+                {isAr ? 'إلغاء' : 'Cancel'}
               </button>
               <button
                 type="button"
-                disabled={isDispatching || !dispatchCollectorInput.trim()}
+                disabled={isDispatching || !dispatchCollectorInput.trim() || recordsToDispatch.length === 0}
                 onClick={handleConfirmDispatch}
-                className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold uppercase cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold uppercase cursor-pointer flex items-center justify-center gap-2 shadow-sm"
               >
-                {isDispatching ? 'Saving...' : 'Confirm Dispatch'}
+                {isDispatching ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>{isAr ? 'جارِ التعيين...' : 'Saving...'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Truck className="w-3.5 h-3.5" />
+                    <span>
+                      {isAr 
+                        ? `تأكيد إحالة ${recordsToDispatch.length} فاتورة` 
+                        : `Confirm Dispatch (${recordsToDispatch.length})`}
+                    </span>
+                  </>
+                )}
               </button>
             </div>
           </div>
