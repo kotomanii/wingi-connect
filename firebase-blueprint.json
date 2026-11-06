@@ -283,6 +283,27 @@
       },
       "required": ["clientId", "clientName", "amountDue", "dueDate", "status"]
     },
+    "invoice_history_entry": {
+      "title": "Invoice History Entry",
+      "description": "Chronological audit and event log for an invoice lifecycle (creation, payment, print, status, modification).",
+      "type": "object",
+      "properties": {
+        "invoiceId": { "type": "string" },
+        "invoiceRef": { "type": "string" },
+        "clientName": { "type": "string" },
+        "clientId": { "type": "string" },
+        "action": { "type": "string" },
+        "actionTitle": { "type": "string" },
+        "actionTitleAr": { "type": "string" },
+        "details": { "type": "string" },
+        "amountDue": { "type": "number" },
+        "amountPaid": { "type": "number" },
+        "paymentMethod": { "type": "string" },
+        "performedBy": { "type": "string" },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["invoiceId", "action", "timestamp"]
+    },
     "consumable_expense": {
       "title": "Consumable Expense",
       "description": "Log details of a product or consumable bought by a technician or accountant.",
@@ -690,6 +711,10 @@
     "/billing_records/{recordId}": {
       "schema": "billing_record",
       "description": "Financial and invoicing ledger for cleaning contracts."
+    },
+    "/invoice_history/{historyId}": {
+      "schema": "invoice_history_entry",
+      "description": "Chronological audit events, printings, payments, and lifecycle history for invoices."
     },
     "/consumables/{expenseId}": {
       "schema": "consumable_expense",

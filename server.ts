@@ -404,7 +404,8 @@ Extracted Generic Terms:
       if (snapshot.size === 0) {
         console.log(`[Web Push] broadcastPushNotification: Registry is currently empty (waiting for devices to open app).`);
       } else {
-        console.log(`[Web Push] broadcastPushNotification summary: sent=${sentCount}, failed/pruned=${failCount}, totalRegistered=${snapshot.size}`);
+        const skipped = Math.max(0, snapshot.size - sentCount - failCount);
+        console.log(`[Web Push] broadcastPushNotification summary: sent=${sentCount}, skipped(filtered by audience/sender)=${skipped}, failed/pruned=${failCount}, totalRegistered=${snapshot.size}`);
       }
       return { sentCount, failCount, total: snapshot.size };
     } catch (err: any) {

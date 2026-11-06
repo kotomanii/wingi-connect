@@ -42,6 +42,7 @@ import {
   matchesBillingPeriodBracket,
   getBillingPeriodForDay
 } from '../utils/paymentScheduleUtils';
+import { logInvoiceDispatched, logInvoicePayment } from '../utils/invoiceHistoryLogger';
 
 interface CollectingTeamExporterProps {
   clients: Client[];
@@ -89,6 +90,9 @@ export default function CollectingTeamExporter({
   
   // Filter by billing period interval in top bar
   const [periodBracketFilter, setPeriodBracketFilter] = useState<string>('all');
+  
+  // Filter by client type: all | contracted | unregistered
+  const [clientTypeFilter, setClientTypeFilter] = useState<'all' | 'contracted' | 'unregistered'>('all');
 
   // Dispatch batch period selection states: 'all' | 'bracket' | 'checkboxes' | 'range'
   const [dispatchPeriodMode, setDispatchPeriodMode] = useState<'all' | 'bracket' | 'checkboxes' | 'range'>('all');
@@ -171,13 +175,21 @@ export default function CollectingTeamExporter({
       const matchedClient = clients.find(c => c.id === r.clientId);
       const term = searchTerm.toLowerCase().trim();
 
-      // Search match
+      // Search match (including unregistered client location, phone, and serviceName)
       const matchesSearch = !term ||
         r.clientName.toLowerCase().includes(term) ||
         (matchedClient?.nameAr && matchedClient.nameAr.toLowerCase().includes(term)) ||
         (matchedClient?.phone && matchedClient.phone.includes(term)) ||
+        (r.clientPhone && r.clientPhone.includes(term)) ||
         (matchedClient?.location && matchedClient.location.toLowerCase().includes(term)) ||
+        (r.clientLocation && r.clientLocation.toLowerCase().includes(term)) ||
+        (r.serviceName && r.serviceName.toLowerCase().includes(term)) ||
         (r.billingPeriod && r.billingPeriod.toLowerCase().includes(term));
+
+      // Client type match (all | contracted | unregistered)
+      let matchesClientType = true;
+      if (clientTypeFilter === 'contracted') matchesClientType = !r.isUnregisteredClient;
+      if (clientTypeFilter === 'unregistered') matchesClientType = Boolean(r.isUnregisteredClient);
 
       // Status match
       const isLate = r.status === 'late' || (r.status === 'unpaid' && r.dueDate < todayStr);
@@ -203,9 +215,9 @@ export default function CollectingTeamExporter({
       else if (collectorFilter === 'not_dispatched') matchesCollector = !r.dispatchedToCollector;
       else if (collectorFilter !== 'all') matchesCollector = r.dispatchedToCollector === collectorFilter;
 
-      return matchesSearch && matchesStatus && matchesPeriod && matchesBracket && matchesCollector;
+      return matchesSearch && matchesClientType && matchesStatus && matchesPeriod && matchesBracket && matchesCollector;
     });
-  }, [outstandingRecords, clients, searchTerm, statusFilter, periodFilter, periodBracketFilter, collectorFilter, todayStr]);
+  }, [outstandingRecords, clients, searchTerm, statusFilter, clientTypeFilter, periodFilter, periodBracketFilter, collectorFilter, todayStr]);
 
   // Selected Records for Printing / Handover
   const selectedRecordsList = useMemo(() => {
@@ -319,6 +331,18 @@ export default function CollectingTeamExporter({
             dispatchedAt: nowIso,
             notes: `${rec.notes || ''}\n[Collection Dispatched] Handed to ${dispatchCollectorInput.trim()} on ${handoverDate}`.trim()
           });
+
+          // Log dispatch event to persistent audit trail
+          const updatedRec: BillingRecord = {
+            ...rec,
+            dispatchedToCollector: dispatchCollectorInput.trim(),
+            dispatchedAt: nowIso
+          };
+          logInvoiceDispatched(
+            updatedRec,
+            dispatchCollectorInput.trim(),
+            'Operations Dispatcher'
+          ).catch(err => console.warn('History dispatch logging warning:', err));
         }
       }
 
@@ -364,6 +388,24 @@ export default function CollectingTeamExporter({
             archivedAt: isPastMonth ? nowIso : (rec.archivedAt || null),
             notes: `${rec.notes || ''}\n[Collection Settled] Marked PAID on ${settlementDate} via ${settlementMethod}. Receipt Ref: ${receiptRef}`.trim()
           });
+
+          // Log payment settlement to persistent audit trail
+          const settledRec: BillingRecord = {
+            ...rec,
+            status: 'paid',
+            amountPaid: Number(rec.amountDue),
+            paidDate: settlementDate,
+            collectionMethod: settlementMethod,
+            collectionReceiptRef: receiptRef,
+            collectionSettledAt: nowIso
+          };
+          logInvoicePayment(
+            settledRec,
+            Number(rec.amountDue),
+            settlementMethod,
+            `Collector: ${rec.dispatchedToCollector || collectorName}`,
+            `Field collection settled. Voucher Ref: ${receiptRef}`
+          ).catch(err => console.warn('History payment logging warning:', err));
         }
       }
 
@@ -926,6 +968,40 @@ export default function CollectingTeamExporter({
                       </button>
                     </div>
 
+                    {/* Client Type Toggle: All / Contracted / Ad-hoc Unregistered */}
+                    <div className="flex bg-slate-100 p-0.5 rounded-xl text-xs font-bold border border-slate-200">
+                      <button
+                        type="button"
+                        onClick={() => setClientTypeFilter('all')}
+                        className={`px-2.5 py-1.5 rounded-lg cursor-pointer transition ${
+                          clientTypeFilter === 'all' ? 'bg-white text-slate-800 shadow-xs' : 'text-slate-500 hover:text-slate-700'
+                        }`}
+                        title={isAr ? 'عرض جميع الفواتير' : 'Show all bills'}
+                      >
+                        {isAr ? 'الكل' : 'All'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setClientTypeFilter('contracted')}
+                        className={`px-2.5 py-1.5 rounded-lg cursor-pointer transition ${
+                          clientTypeFilter === 'contracted' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-500 hover:text-slate-700'
+                        }`}
+                        title={isAr ? 'فواتير عملاء العقود المسجلين' : 'Contracted Clients'}
+                      >
+                        {isAr ? 'عقود' : 'Contracts'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setClientTypeFilter('unregistered')}
+                        className={`px-2.5 py-1.5 rounded-lg cursor-pointer transition ${
+                          clientTypeFilter === 'unregistered' ? 'bg-violet-600 text-white shadow-xs' : 'text-slate-500 hover:text-violet-700'
+                        }`}
+                        title={isAr ? 'فواتير عملاء غير مسجلين / حسب الطلب' : 'Ad-hoc / Unregistered Clients'}
+                      >
+                        {isAr ? 'غير مسجلين ✨' : 'Ad-hoc ✨'}
+                      </button>
+                    </div>
+
                     {/* Period dropdown */}
                     {availablePeriods.length > 0 && (
                       <select
@@ -1093,9 +1169,16 @@ export default function CollectingTeamExporter({
                               className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                             />
                             <div>
-                              <h4 className="text-xs font-black text-slate-900 uppercase tracking-wide">
-                                {isAr && matchedClient?.nameAr ? matchedClient.nameAr : record.clientName}
-                              </h4>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <h4 className="text-xs font-black text-slate-900 uppercase tracking-wide">
+                                  {isAr && matchedClient?.nameAr ? matchedClient.nameAr : record.clientName}
+                                </h4>
+                                {record.isUnregisteredClient && (
+                                  <span className="px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-wider bg-violet-100 text-violet-800 border border-violet-200">
+                                    {isAr ? 'عميل جديد (غير مسجل)' : 'New / Unregistered'}
+                                  </span>
+                                )}
+                              </div>
                               <p className="text-[10px] text-slate-400 font-mono">
                                 REF: #WNG-INV-{record.id ? record.id.substring(0, 8).toUpperCase() : 'TEMP'}
                               </p>
@@ -1111,18 +1194,24 @@ export default function CollectingTeamExporter({
                           </div>
                         </div>
 
-                        {/* Location / Phone */}
-                        <div className="text-[11px] text-slate-600 space-y-0.5 bg-slate-50 p-2.5 rounded-xl border border-slate-150">
-                          {matchedClient?.location && (
-                            <p className="flex items-center gap-1 text-slate-600 truncate">
-                              <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
-                              <span>{matchedClient.location}</span>
+                        {/* Location / Phone / Service Details */}
+                        <div className="text-[11px] text-slate-600 space-y-1 bg-slate-50 p-2.5 rounded-xl border border-slate-150">
+                          {record.serviceName && (
+                            <p className="flex items-center gap-1.5 text-violet-900 font-bold text-[10.5px]">
+                              <span>🔧</span>
+                              <span className="truncate">{record.serviceName}</span>
                             </p>
                           )}
-                          {matchedClient?.phone && (
+                          {(record.clientLocation || matchedClient?.location) && (
+                            <p className="flex items-center gap-1 text-slate-600 truncate">
+                              <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                              <span>{record.clientLocation || matchedClient?.location}</span>
+                            </p>
+                          )}
+                          {(record.clientPhone || matchedClient?.phone) && (
                             <p className="flex items-center gap-1 text-slate-600 font-mono text-[10px]">
                               <Phone className="w-3 h-3 text-slate-400 shrink-0" />
-                              <span>{matchedClient.phone}</span>
+                              <span>{record.clientPhone || matchedClient?.phone}</span>
                             </p>
                           )}
                           <p className="flex items-center justify-between text-[10px] pt-1 text-slate-500 border-t border-slate-200">
@@ -1181,9 +1270,10 @@ export default function CollectingTeamExporter({
               <div id="collector-print-receipts-area" ref={printAreaRef} className="hidden print:block space-y-8">
                 {selectedRecordsList.map((record, index) => {
                   const matchedClient = clients.find(c => c.id === record.clientId);
-                  const isVatClient = record.paysVat !== undefined
+                  const shouldShowTrn = record.showCompanyTrn !== false && record.isTaxIncluded !== false;
+                  const isVatClient = shouldShowTrn && (record.paysVat !== undefined
                     ? record.paysVat
-                    : Boolean(matchedClient?.vatNumber && matchedClient.vatNumber.trim() && matchedClient?.paysVat !== false);
+                    : Boolean(matchedClient?.vatNumber && matchedClient.vatNumber.trim() && matchedClient?.paysVat !== false));
                   
                   const totalAmount = record.amountDue;
                   const netAmount = isVatClient ? Math.round((totalAmount / 1.05) * 100) / 100 : totalAmount;
@@ -1210,12 +1300,14 @@ export default function CollectingTeamExporter({
                             </h1>
                             <p className="text-[9px] font-bold uppercase tracking-widest text-indigo-600">
                               {documentLang === 'ar'
-                                ? 'إيصال استلام وتحصيل نقدي وشيكات ميداني معتمد'
-                                : 'Official Field Collection Paid Receipt & Tax Invoice'}
+                                ? (shouldShowTrn ? 'إيصال استلام وتحصيل نقدي وشيكات ميداني معتمد وفاتورة ضريبية' : 'إيصال استلام وتحصيل نقدي وشيكات ميداني معتمد')
+                                : (shouldShowTrn ? 'Official Field Collection Paid Receipt & Tax Invoice' : 'Official Field Collection Paid Receipt')}
                             </p>
-                            <p className="text-[8.5px] font-mono text-slate-500">
-                              {documentLang === 'ar' ? `الرقم الضريبي للهيئة: ${companyTrn}` : `Company TRN: ${companyTrn}`}
-                            </p>
+                            {shouldShowTrn && (
+                              <p className="text-[8.5px] font-mono text-slate-500">
+                                {documentLang === 'ar' ? `الرقم الضريبي للهيئة: ${companyTrn}` : `Company TRN: ${companyTrn}`}
+                              </p>
+                            )}
                           </div>
                         </div>
 
@@ -1261,17 +1353,22 @@ export default function CollectingTeamExporter({
                             {documentLang === 'ar' ? 'الجهة المسددة (العميل):' : 'Billed & Settled Client:'}
                           </span>
                           <p className="font-black text-slate-900 uppercase text-sm">{record.clientName}</p>
+                          {record.isUnregisteredClient && (
+                            <span className="inline-block px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-wider bg-violet-100 text-violet-800 border border-violet-200">
+                              {documentLang === 'ar' ? 'عميل جديد (غير مسجل)' : 'New / Unregistered Client'}
+                            </span>
+                          )}
                           {matchedClient?.nameAr && (
                             <p className="text-xs font-bold text-emerald-800">{matchedClient.nameAr}</p>
                           )}
-                          {matchedClient?.location && (
-                            <p className="text-[10px] text-slate-500">📍 {matchedClient.location}</p>
+                          {(record.clientLocation || matchedClient?.location) && (
+                            <p className="text-[10px] text-slate-500">📍 {record.clientLocation || matchedClient?.location}</p>
                           )}
-                          {matchedClient?.phone && (
-                            <p className="text-[10px] text-slate-500 font-mono">📞 {matchedClient.phone}</p>
+                          {(record.clientPhone || matchedClient?.phone) && (
+                            <p className="text-[10px] text-slate-500 font-mono">📞 {record.clientPhone || matchedClient?.phone}</p>
                           )}
-                          {matchedClient?.vatNumber && (
-                            <p className="text-[9px] font-mono text-indigo-700">Customer TRN: {matchedClient.vatNumber}</p>
+                          {(record.clientTrn || matchedClient?.vatNumber) && (
+                            <p className="text-[9px] font-mono text-indigo-700">Customer TRN: {record.clientTrn || matchedClient?.vatNumber}</p>
                           )}
                         </div>
 
@@ -1317,11 +1414,17 @@ export default function CollectingTeamExporter({
                           <tr>
                             <td className="p-3 text-start">
                               <span className="font-bold block uppercase">
-                                {!matchedClient?.serviceType || matchedClient?.serviceType.toUpperCase() === 'GTC'
-                                  ? (documentLang === 'ar' ? 'تنظيف مصائد الدهون (Grease trap cleaning)' : 'Grease trap cleaning')
-                                  : matchedClient.serviceType}
+                                {record.serviceName || (
+                                  !matchedClient?.serviceType || matchedClient?.serviceType.toUpperCase() === 'GTC'
+                                    ? (documentLang === 'ar' ? 'تنظيف مصائد الدهون (Grease trap cleaning)' : 'Grease trap cleaning')
+                                    : matchedClient.serviceType
+                                )}
                               </span>
-                              <span className="text-[9px] text-slate-400 font-mono">
+                              {record.serviceDescription && (
+                                <p className="text-[10px] text-slate-600 font-normal mt-0.5">{record.serviceDescription}</p>
+                              )}
+                              <span className="text-[9px] text-slate-400 font-mono block mt-0.5">
+                                {record.serviceDate ? `${documentLang === 'ar' ? 'تاريخ الخدمة: ' : 'Service Date: '}${record.serviceDate} • ` : ''}
                                 Period Cycle: {record.billingPeriod} • Client ID: {record.clientId.slice(0, 10)}
                               </span>
                             </td>
@@ -1507,12 +1610,22 @@ export default function CollectingTeamExporter({
                           <tr key={rec.id || idx} className="hover:bg-slate-50">
                             <td className="p-2.5 font-mono text-center font-bold text-slate-400">{idx + 1}</td>
                             <td className="p-2.5">
-                              <span className="font-bold text-slate-800 uppercase block">{rec.clientName}</span>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-bold text-slate-800 uppercase block">{rec.clientName}</span>
+                                {rec.isUnregisteredClient && (
+                                  <span className="px-1 py-0.5 rounded text-[7.5px] font-black uppercase tracking-wider bg-violet-100 text-violet-800 border border-violet-200">
+                                    Ad-hoc
+                                  </span>
+                                )}
+                              </div>
+                              {rec.serviceName && (
+                                <span className="text-[9px] text-violet-700 font-semibold block">🔧 {rec.serviceName}</span>
+                              )}
                               <span className="text-[9px] text-slate-400 font-mono">Period: {rec.billingPeriod}</span>
                             </td>
                             <td className="p-2.5 text-[10px] text-slate-600">
-                              <span className="block truncate max-w-xs">{client?.location || '—'}</span>
-                              <span className="font-mono text-slate-400">{client?.phone || '—'}</span>
+                              <span className="block truncate max-w-xs">{rec.clientLocation || client?.location || '—'}</span>
+                              <span className="font-mono text-slate-400">{rec.clientPhone || client?.phone || '—'}</span>
                             </td>
                             <td className="p-2.5 text-right font-mono font-bold text-slate-900">
                               د.إ {rec.amountDue.toLocaleString()}
@@ -1776,9 +1889,10 @@ export default function CollectingTeamExporter({
       {previewVoucherRecord && (() => {
         const record = previewVoucherRecord;
         const matchedClient = clients.find(c => c.id === record.clientId);
-        const isVatClient = record.paysVat !== undefined
+        const shouldShowTrn = record.showCompanyTrn !== false && record.isTaxIncluded !== false;
+        const isVatClient = shouldShowTrn && (record.paysVat !== undefined
           ? record.paysVat
-          : Boolean(matchedClient?.vatNumber && matchedClient.vatNumber.trim() && matchedClient?.paysVat !== false);
+          : Boolean(matchedClient?.vatNumber && matchedClient.vatNumber.trim() && matchedClient?.paysVat !== false));
         
         const totalAmount = record.amountDue;
         const netAmount = isVatClient ? Math.round((totalAmount / 1.05) * 100) / 100 : totalAmount;
@@ -1889,12 +2003,14 @@ export default function CollectingTeamExporter({
                         </h1>
                         <p className="text-[8.5px] font-bold uppercase tracking-widest text-indigo-600">
                           {documentLang === 'ar'
-                            ? 'إيصال استلام وتحصيل نقدي وشيكات ميداني معتمد'
-                            : 'Official Field Collection Paid Receipt & Tax Invoice'}
+                            ? (shouldShowTrn ? 'إيصال استلام وتحصيل نقدي وشيكات ميداني معتمد وفاتورة ضريبية' : 'إيصال استلام وتحصيل نقدي وشيكات ميداني معتمد')
+                            : (shouldShowTrn ? 'Official Field Collection Paid Receipt & Tax Invoice' : 'Official Field Collection Paid Receipt')}
                         </p>
-                        <p className="text-[8px] font-mono text-slate-500">
-                          {documentLang === 'ar' ? `الرقم الضريبي للهيئة: ${companyTrn}` : `Company TRN: ${companyTrn}`}
-                        </p>
+                        {shouldShowTrn && (
+                          <p className="text-[8px] font-mono text-slate-500">
+                            {documentLang === 'ar' ? `الرقم الضريبي للهيئة: ${companyTrn}` : `Company TRN: ${companyTrn}`}
+                          </p>
+                        )}
                       </div>
                     </div>
 
@@ -1938,21 +2054,26 @@ export default function CollectingTeamExporter({
                       <p className="font-extrabold text-slate-900 text-sm">
                         {documentLang === 'ar' && matchedClient?.nameAr ? matchedClient.nameAr : record.clientName}
                       </p>
-                      {matchedClient?.location && (
+                      {record.isUnregisteredClient && (
+                        <span className="inline-block px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-wider bg-violet-100 text-violet-800 border border-violet-200">
+                          {documentLang === 'ar' ? 'عميل جديد (غير مسجل)' : 'New / Unregistered Client'}
+                        </span>
+                      )}
+                      {(record.clientLocation || matchedClient?.location) && (
                         <p className="text-slate-600 text-[10.5px] flex items-center gap-1">
                           <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
-                          <span>{matchedClient.location}</span>
+                          <span>{record.clientLocation || matchedClient?.location}</span>
                         </p>
                       )}
-                      {matchedClient?.phone && (
+                      {(record.clientPhone || matchedClient?.phone) && (
                         <p className="text-slate-600 font-mono text-[10.5px] flex items-center gap-1">
                           <Phone className="w-3 h-3 text-slate-400 shrink-0" />
-                          <span>{matchedClient.phone}</span>
+                          <span>{record.clientPhone || matchedClient?.phone}</span>
                         </p>
                       )}
-                      {isVatClient && matchedClient?.vatNumber && (
+                      {shouldShowTrn && (record.clientTrn || (isVatClient && matchedClient?.vatNumber)) && (
                         <p className="text-indigo-700 font-mono font-bold text-[10px]">
-                          TRN: {matchedClient.vatNumber}
+                          TRN: {record.clientTrn || matchedClient?.vatNumber}
                         </p>
                       )}
                     </div>
@@ -1995,9 +2116,19 @@ export default function CollectingTeamExporter({
                       <tbody className="divide-y divide-slate-100">
                         <tr>
                           <td className="py-2.5 text-start font-bold text-slate-800">
-                            {!matchedClient?.serviceType || matchedClient?.serviceType.toUpperCase() === 'GTC'
-                              ? (documentLang === 'ar' ? 'تنظيف مصائد الدهون (Grease trap cleaning)' : 'Grease trap cleaning')
-                              : matchedClient.serviceType}
+                            {record.serviceName || (
+                              !matchedClient?.serviceType || matchedClient?.serviceType.toUpperCase() === 'GTC'
+                                ? (documentLang === 'ar' ? 'تنظيف مصائد الدهون (Grease trap cleaning)' : 'Grease trap cleaning')
+                                : matchedClient.serviceType
+                            )}
+                            {record.serviceDescription && (
+                              <p className="text-[10px] text-slate-500 font-normal mt-0.5">{record.serviceDescription}</p>
+                            )}
+                            {record.serviceDate && (
+                              <p className="text-[9px] text-slate-400 font-mono mt-0.5">
+                                {documentLang === 'ar' ? 'تاريخ الخدمة: ' : 'Service Date: '}{record.serviceDate}
+                              </p>
+                            )}
                           </td>
                           <td className="py-2.5 text-center font-mono text-slate-600">{record.billingPeriod}</td>
                           <td className="py-2.5 text-end font-mono text-slate-700">د.إ {netAmount.toLocaleString()}</td>

@@ -16,6 +16,9 @@ service cloud.firestore {
     match /billing_records/{recordId} {
       allow read, write: if true;
     }
+    match /invoice_history/{historyId} {
+      allow read, write: if true;
+    }
     match /consumables/{expenseId} {
       allow read, write: if true;
     }

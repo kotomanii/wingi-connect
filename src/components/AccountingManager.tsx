@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { db, collection, addDoc, updateDoc, doc, deleteDoc } from '../firebase';
-import { Client, BillingRecord, BillingStatus } from '../types';
-import { DollarSign, Search, Calendar, Plus, Trash2, CheckCircle2, AlertTriangle, Clock, CreditCard, Sparkles, Receipt, RefreshCw, FileText, Download, X, Check, MessageSquare, MessageCircle, Upload, Folder, FolderArchive, Edit3, ArrowLeft, BarChart3, Filter, CheckSquare, Layers, PieChart, ExternalLink, ArrowRight, CornerUpLeft, ShieldCheck, ChevronRight, Printer, Truck, Users, PenTool, Eraser, Save, ChevronDown, ArrowUp, ArrowDown, ArrowUpDown, Share2 } from 'lucide-react';
+import { Client, BillingRecord, BillingStatus, InvoiceHistoryEntry } from '../types';
+import { DollarSign, Search, Calendar, Plus, Trash2, CheckCircle2, AlertTriangle, Clock, CreditCard, Sparkles, Receipt, RefreshCw, FileText, Download, X, Check, MessageSquare, MessageCircle, Upload, Folder, FolderArchive, Edit3, ArrowLeft, BarChart3, Filter, CheckSquare, Layers, PieChart, ExternalLink, ArrowRight, CornerUpLeft, ShieldCheck, ChevronRight, Printer, Truck, Users, PenTool, Eraser, Save, ChevronDown, ArrowUp, ArrowDown, ArrowUpDown, Share2, UserPlus, History } from 'lucide-react';
 import WingiLogo from './WingiLogo';
 import SearchableClientSelect from './SearchableClientSelect';
 import ClientStatementReport from './ClientStatementReport';
@@ -9,6 +9,17 @@ import CollectingTeamExporter from './CollectingTeamExporter';
 import SignaturePad from './SignaturePad';
 import { MunicipalLogBookModal } from './MunicipalLogBookModal';
 import DocumentShareModal from './DocumentShareModal';
+import UnregisteredInvoiceModal from './UnregisteredInvoiceModal';
+import InvoiceHistoryModal from './InvoiceHistoryModal';
+import { 
+  logInvoiceCreated, 
+  logInvoicePayment, 
+  logInvoiceUpdated, 
+  logInvoicePrinted, 
+  logInvoiceShared, 
+  logInvoiceDeleted,
+  fetchAllInvoiceHistory 
+} from '../utils/invoiceHistoryLogger';
 import { formatInvoiceRef } from '../utils/invoiceUtils';
 import { downloadElementAsPdf, sendWhatsAppWithPdf } from '../utils/pdfGenerator';
 import { useLanguage } from '../utils/LanguageContext';
@@ -96,6 +107,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
   
   // Create state for Invoice Modal
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showUnregisteredInvoiceModal, setShowUnregisteredInvoiceModal] = useState(false);
   const [selectedClientId, setSelectedClientId] = useState('');
   const [billingPeriod, setBillingPeriod] = useState(() => {
     const d = new Date();
@@ -236,12 +248,43 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
   } | null>(null);
 
   // View mode & Monthly Folder Archives state
-  const [accountingViewMode, setAccountingViewMode] = useState<'ledger' | 'monthly_folders' | 'analytics' | 'client_statement_report' | 'collector_field_invoices' | 'aged_receivables'>('ledger');
+  const [accountingViewMode, setAccountingViewMode] = useState<'ledger' | 'monthly_folders' | 'invoice_history' | 'analytics' | 'client_statement_report' | 'collector_field_invoices' | 'aged_receivables'>('ledger');
   const [statementInitialStatus, setStatementInitialStatus] = useState<'all' | 'paid' | 'unpaid' | 'late' | 'partial'>('all');
   const [selectedMonthFolder, setSelectedMonthFolder] = useState<string | null>(null);
   const [selectedFolderSearch, setSelectedFolderSearch] = useState('');
   const [selectedFolderStatus, setSelectedFolderStatus] = useState<'all' | BillingStatus>('all');
   const [selectedRecordIds, setSelectedRecordIds] = useState<string[]>([]);
+
+  // Invoice History Audit states
+  const [showInvoiceHistoryModal, setShowInvoiceHistoryModal] = useState(false);
+  const [historyModalRecord, setHistoryModalRecord] = useState<BillingRecord | null>(null);
+  const [globalInvoiceHistory, setGlobalInvoiceHistory] = useState<InvoiceHistoryEntry[]>([]);
+  const [isLoadingGlobalHistory, setIsLoadingGlobalHistory] = useState(false);
+  const [historySearchTerm, setHistorySearchTerm] = useState('');
+  const [historyActionFilter, setHistoryActionFilter] = useState<'all' | string>('all');
+  const [historyClientTypeFilter, setHistoryClientTypeFilter] = useState<'all' | 'contracted' | 'unregistered'>('all');
+  const [historyStatusFilter, setHistoryStatusFilter] = useState<'all' | 'paid' | 'unpaid' | 'late'>('all');
+  const [historyPeriodFilter, setHistoryPeriodFilter] = useState<'all' | string>('all');
+  const [historySubTab, setHistorySubTab] = useState<'invoices' | 'timeline'>('invoices');
+
+  // Load global audit history from Firestore
+  const loadGlobalHistory = React.useCallback(async () => {
+    setIsLoadingGlobalHistory(true);
+    try {
+      const records = await fetchAllInvoiceHistory();
+      setGlobalInvoiceHistory(records);
+    } catch (err) {
+      console.error('Failed to load global invoice history:', err);
+    } finally {
+      setIsLoadingGlobalHistory(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (accountingViewMode === 'invoice_history') {
+      loadGlobalHistory();
+    }
+  }, [accountingViewMode, loadGlobalHistory]);
 
   // Aged Receivables & Collections (30 / 60 / 90+ Days) state
   const [billingAgedFilter, setBillingAgedFilter] = useState<'all' | 'current' | '31-60' | '61-90' | '90+'>('all');
@@ -340,6 +383,29 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
         archivedAt: shouldArchive ? new Date().toISOString() : (editingRecord.archivedAt || null),
         updatedAt: new Date().toISOString()
       });
+
+      // Save audit history event
+      const updatedForHistory: BillingRecord = {
+        ...editingRecord,
+        clientId: editClientId,
+        clientName: client ? client.name : editingRecord.clientName,
+        amountDue: totalDueNum,
+        amountPaid: Number(editAmountPaid),
+        dueDate: editDueDate,
+        paidDate: editPaidDate || (finalStatus === 'paid' ? new Date().toISOString().split('T')[0] : ''),
+        billingPeriod: editBillingPeriod.trim(),
+        status: finalStatus,
+        paymentType: editPaymentType,
+        paysVat: true,
+        vatAmount: vatDueNum,
+        notes: editNotes.trim()
+      };
+      logInvoiceUpdated(
+        editingRecord,
+        updatedForHistory,
+        'Admin / Finance',
+        `Due ${totalDueNum} AED (VAT: ${vatDueNum} AED), Status: ${finalStatus}`
+      ).catch(err => console.warn('History log edit error:', err));
 
       setShowEditModal(false);
       setEditingRecord(null);
@@ -468,6 +534,23 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
       archiveBatch();
     }
   }, [billingRecords]);
+
+  // Fetch global invoice history when entering history mode
+  React.useEffect(() => {
+    if (accountingViewMode === 'invoice_history') {
+      setIsLoadingGlobalHistory(true);
+      fetchAllInvoiceHistory()
+        .then(entries => {
+          setGlobalInvoiceHistory(entries);
+        })
+        .catch(err => {
+          console.warn('Error fetching global invoice history:', err);
+        })
+        .finally(() => {
+          setIsLoadingGlobalHistory(false);
+        });
+    }
+  }, [accountingViewMode]);
 
   // Auto-Archive Finished Months handler
   const handleAutoArchiveFinishedMonths = async () => {
@@ -653,7 +736,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
       const origDueNum = Math.round((totalDueNum / 1.05) * 100) / 100;
       const vatDueNum = Math.round((totalDueNum - origDueNum) * 100) / 100;
 
-      await addDoc(recordsCol, {
+      const docRef = await addDoc(recordsCol, {
         clientId: selectedClientId,
         clientName: client.name,
         amountDue: totalDueNum,
@@ -667,6 +750,28 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
         notes: invoiceNotes.trim(),
         createdAt: new Date().toISOString()
       });
+
+      // Save initial creation event to persistent invoice history
+      const createdRecord: BillingRecord = {
+        id: docRef.id,
+        clientId: selectedClientId,
+        clientName: client.name,
+        amountDue: totalDueNum,
+        amountPaid: 0,
+        dueDate,
+        status: initialStatus,
+        paymentType,
+        billingPeriod,
+        paysVat: true,
+        vatAmount: vatDueNum,
+        notes: invoiceNotes.trim(),
+        createdAt: new Date().toISOString()
+      };
+      logInvoiceCreated(
+        createdRecord,
+        'Admin / Accounting',
+        `Created invoice for ${client.name} (Due: ${dueDate}, Amount: ${totalDueNum} AED)`
+      ).catch(err => console.warn('History log create error:', err));
 
       setShowCreateModal(false);
       setSelectedClientId('');
@@ -885,6 +990,23 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
         notes: `${activeRecord.notes || ''}\nPayment recorded on ${paidDate}`.trim()
       });
 
+      // Save payment event to persistent invoice history
+      const updatedPaymentRec: BillingRecord = {
+        ...activeRecord,
+        amountPaid: Number(amountPaid),
+        paidDate,
+        status: finalStatus
+      };
+      logInvoicePayment(
+        updatedPaymentRec,
+        Number(amountPaid),
+        'cash',
+        'Finance / Cashier',
+        hasFullyPaid 
+          ? `Settled in full (${Number(amountPaid)} AED)` 
+          : `Partial payment recorded (${Number(amountPaid)} AED of ${activeRecord.amountDue} AED)`
+      ).catch(err => console.warn('History log payment error:', err));
+
       setShowPaymentModal(false);
       setActiveRecord(null);
       triggerAlert('Receipt recorded and ledger statuses synchronized.', 'success');
@@ -899,6 +1021,14 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
   // Delete invoice
   const handleDeleteRecord = async (id: string) => {
     try {
+      const recToDelete = billingRecords.find(r => r.id === id);
+      if (recToDelete) {
+        await logInvoiceDeleted(
+          recToDelete,
+          'Admin / Accounting',
+          `Invoice ${formatInvoiceRef(recToDelete)} removed from active ledger.`
+        );
+      }
       await deleteDoc(doc(db, 'billing_records', id));
       triggerAlert('Billing invoice deleted successfully.', 'success');
       setDeleteRecordId(null);
@@ -1022,6 +1152,25 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
             <span>{isAr ? 'مجلدات الفواتير المكتملة والشهرية' : 'Monthly Archived Folders'}</span>
             <span className="ml-1 px-2 py-0.5 rounded-full text-[9px] bg-amber-500/20 text-amber-600 font-mono font-bold">
               {monthFolderKeys.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setAccountingViewMode('invoice_history');
+              setSelectedMonthFolder(null);
+            }}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold uppercase tracking-wider transition flex items-center gap-2 cursor-pointer ${
+              accountingViewMode === 'invoice_history'
+                ? 'bg-slate-900 text-white shadow-sm'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            <History className="w-4 h-4 text-purple-400" />
+            <span>{isAr ? 'سجل تاريخ الفواتير الشامل' : 'Invoice History & Audit'}</span>
+            <span className="ml-1 px-2 py-0.5 rounded-full text-[9px] bg-purple-500/20 text-purple-600 font-mono font-bold">
+              {billingRecords.length}
             </span>
           </button>
 
@@ -1825,6 +1974,19 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                                 <FileText className="w-4 h-4" />
                               </button>
 
+                              {/* View Invoice Audit History Button */}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setHistoryModalRecord(record);
+                                  setShowInvoiceHistoryModal(true);
+                                }}
+                                className="p-1.5 text-slate-500 hover:text-purple-600 hover:bg-purple-50 rounded-lg transition cursor-pointer"
+                                title={isAr ? 'عرض سجل وتاريخ الفاتورة' : 'View Invoice Audit History'}
+                              >
+                                <History className="w-4 h-4 text-purple-600" />
+                              </button>
+
                               {/* Record Payment Button */}
                               {currentStatus !== 'paid' && (
                                 <button
@@ -1855,6 +2017,682 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
               </table>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* VIEW MODE: COMPREHENSIVE INVOICE HISTORY & FULL AUDIT TRAIL */}
+      {accountingViewMode === 'invoice_history' && (
+        <div className="space-y-6 animate-fade-in">
+          {/* Header Banner */}
+          <div className="bg-gradient-to-r from-slate-900 via-purple-950 to-slate-900 rounded-3xl p-6 text-white shadow-xl border border-purple-900/40 relative overflow-hidden">
+            <div className="absolute top-0 right-0 w-96 h-96 bg-purple-500/10 rounded-full blur-3xl pointer-events-none"></div>
+            
+            <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
+              <div className="space-y-2">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-purple-500/20 border border-purple-400/30 text-purple-300 text-xs font-black uppercase tracking-wider">
+                  <ShieldCheck className="w-3.5 h-3.5 text-purple-400" />
+                  <span>{isAr ? 'الأرشيف المحاسبي والرقابي الدائم' : 'Immutable Financial Audit Trail'}</span>
+                </div>
+                <h2 className="text-xl md:text-2xl font-black tracking-tight text-white flex items-center gap-2.5">
+                  <History className="w-6 h-6 text-purple-400" />
+                  <span>{isAr ? 'سجل تاريخ الفواتير الشامل والرقابة المحاسبية' : 'Invoice History & Full Audit Trail'}</span>
+                </h2>
+                <p className="text-xs text-purple-200/80 max-w-2xl leading-relaxed">
+                  {isAr
+                    ? 'أرشيف رقمي موحد ومحفوظ سحابياً لجميع فواتير واشتراكات العملاء (المسجلين والفوريين بدون عقد)، مع توثيق زمني دقيق لكل عملية إنشاء، تعديل، تسوية دفع، إحالة للمناديب، وطباعة كشوفات.'
+                    : 'Unified cloud-persisted audit record of all client invoices (contracted & ad-hoc new clients), with complete chronological logging of creations, updates, settlements, collector dispatches, and print events.'}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={loadGlobalHistory}
+                  disabled={isLoadingGlobalHistory}
+                  className="px-4 py-2.5 bg-purple-900/60 hover:bg-purple-800 border border-purple-700/60 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer shadow-sm disabled:opacity-50"
+                  title="Refresh Audit Records"
+                >
+                  <RefreshCw className={`w-4 h-4 text-purple-300 ${isLoadingGlobalHistory ? 'animate-spin' : ''}`} />
+                  <span>{isAr ? 'تحديث السجل' : 'Refresh Audit'}</span>
+                </button>
+
+                {/* Sub-tab Switcher */}
+                <div className="bg-slate-800/80 p-1 rounded-xl flex items-center border border-purple-500/30">
+                  <button
+                    type="button"
+                    onClick={() => setHistorySubTab('invoices')}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                      historySubTab === 'invoices'
+                        ? 'bg-purple-600 text-white shadow-md'
+                        : 'text-purple-200 hover:text-white'
+                    }`}
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>{isAr ? 'جميع الفواتير والمستندات' : 'All Historical Invoices'}</span>
+                    <span className="px-1.5 py-0.2 rounded-full text-[9px] bg-black/30 font-mono">
+                      {billingRecords.length}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHistorySubTab('timeline')}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                      historySubTab === 'timeline'
+                        ? 'bg-purple-600 text-white shadow-md'
+                        : 'text-purple-200 hover:text-white'
+                    }`}
+                  >
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>{isAr ? 'سجل العمليات الزمني المباشر' : 'Live Audit Stream'}</span>
+                    <span className="px-1.5 py-0.2 rounded-full text-[9px] bg-black/30 font-mono">
+                      {globalInvoiceHistory.length}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* KPI Cards Strip */}
+            {(() => {
+              const totalBilledAllTime = billingRecords.reduce((acc, r) => acc + (Number(r.amountDue) || 0), 0);
+              const totalCollectedAllTime = billingRecords.reduce((acc, r) => acc + (Number(r.amountPaid) || 0), 0);
+              const adHocRecords = billingRecords.filter(r => r.isUnregisteredClient);
+              const adHocTotal = adHocRecords.reduce((acc, r) => acc + (Number(r.amountDue) || 0), 0);
+
+              return (
+                <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-4 gap-3 mt-6 pt-5 border-t border-purple-800/40">
+                  <div className="bg-slate-900/60 backdrop-blur-sm p-3.5 rounded-2xl border border-purple-500/20">
+                    <span className="text-[10px] text-purple-300 font-bold uppercase tracking-wider block">
+                      {isAr ? 'إجمالي الفواتير المسجلة' : 'Total Invoices Recorded'}
+                    </span>
+                    <span className="text-xl font-black text-white font-mono mt-0.5 block">
+                      {billingRecords.length}
+                    </span>
+                    <span className="text-[9px] text-purple-300/70 block mt-0.5">
+                      {billingRecords.filter(r => r.status === 'paid').length} {isAr ? 'مدفوعة بالكامل' : 'fully paid'}
+                    </span>
+                  </div>
+
+                  <div className="bg-slate-900/60 backdrop-blur-sm p-3.5 rounded-2xl border border-purple-500/20">
+                    <span className="text-[10px] text-purple-300 font-bold uppercase tracking-wider block">
+                      {isAr ? 'إجمالي المبالغ المفوترة' : 'Total Invoiced (All-Time)'}
+                    </span>
+                    <span className="text-xl font-black text-purple-300 font-mono mt-0.5 block">
+                      د.إ {totalBilledAllTime.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                    <span className="text-[9px] text-purple-300/70 block mt-0.5">
+                      {isAr ? 'شامل ضريبة القيمة المضافة' : 'VAT inclusive'}
+                    </span>
+                  </div>
+
+                  <div className="bg-slate-900/60 backdrop-blur-sm p-3.5 rounded-2xl border border-purple-500/20">
+                    <span className="text-[10px] text-emerald-400 font-bold uppercase tracking-wider block">
+                      {isAr ? 'إجمالي التحصيلات الفعلية' : 'Total Collected (All-Time)'}
+                    </span>
+                    <span className="text-xl font-black text-emerald-400 font-mono mt-0.5 block">
+                      د.إ {totalCollectedAllTime.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                    <span className="text-[9px] text-emerald-400/70 block mt-0.5">
+                      {totalBilledAllTime > 0 ? `${Math.round((totalCollectedAllTime / totalBilledAllTime) * 100)}% ${isAr ? 'نسبة التحصيل' : 'recovery rate'}` : '0%'}
+                    </span>
+                  </div>
+
+                  <div className="bg-slate-900/60 backdrop-blur-sm p-3.5 rounded-2xl border border-purple-500/20">
+                    <span className="text-[10px] text-amber-300 font-bold uppercase tracking-wider block flex items-center gap-1">
+                      <Sparkles className="w-3 h-3 text-amber-400" />
+                      <span>{isAr ? 'فواتير عملاء بدون عقد (فورية)' : 'Ad-hoc (No Contract)'}</span>
+                    </span>
+                    <span className="text-xl font-black text-amber-300 font-mono mt-0.5 block">
+                      {adHocRecords.length}
+                    </span>
+                    <span className="text-[9px] text-amber-300/70 block mt-0.5">
+                      د.إ {adHocTotal.toLocaleString()} {isAr ? 'إجمالي القيمة' : 'total value'}
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+
+          {/* SUB-TAB 1: ALL HISTORICAL INVOICES LEDGER & AUDIT */}
+          {historySubTab === 'invoices' && (
+            <div className="space-y-4">
+              {/* Search & Filter Toolbar */}
+              <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[260px]">
+                  {/* Search Input */}
+                  <div className="relative flex-1 min-w-[220px]">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      placeholder={isAr ? 'بحث برقم الفاتورة، اسم العميل، الموقع، الخدمة أو الهاتف...' : 'Search by Invoice #, client name, location, service, phone...'}
+                      value={historySearchTerm}
+                      onChange={(e) => setHistorySearchTerm(e.target.value)}
+                      className="w-full pl-9 pr-4 py-2 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                    />
+                    {historySearchTerm && (
+                      <button
+                        onClick={() => setHistorySearchTerm('')}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Client Type Filter */}
+                  <div className="flex bg-slate-100 p-1 rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => setHistoryClientTypeFilter('all')}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                        historyClientTypeFilter === 'all'
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-500 hover:text-slate-900'
+                      }`}
+                    >
+                      {isAr ? 'الكل' : 'All'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHistoryClientTypeFilter('contracted')}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                        historyClientTypeFilter === 'contracted'
+                          ? 'bg-white text-indigo-700 shadow-sm'
+                          : 'text-slate-500 hover:text-slate-900'
+                      }`}
+                    >
+                      {isAr ? 'اشتراكات وعقود' : 'Contracts'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHistoryClientTypeFilter('unregistered')}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1 ${
+                        historyClientTypeFilter === 'unregistered'
+                          ? 'bg-white text-amber-700 shadow-sm'
+                          : 'text-slate-500 hover:text-slate-900'
+                      }`}
+                    >
+                      <Sparkles className="w-3 h-3 text-amber-500" />
+                      <span>{isAr ? 'بدون عقد' : 'Ad-hoc'}</span>
+                    </button>
+                  </div>
+
+                  {/* Status Filter */}
+                  <div className="flex bg-slate-100 p-1 rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => setHistoryStatusFilter('all')}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                        historyStatusFilter === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+                      }`}
+                    >
+                      {isAr ? 'الكل' : 'All'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHistoryStatusFilter('paid')}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                        historyStatusFilter === 'paid' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-500'
+                      }`}
+                    >
+                      {isAr ? 'مدفوعة' : 'Paid'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHistoryStatusFilter('unpaid')}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                        historyStatusFilter === 'unpaid' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-500'
+                      }`}
+                    >
+                      {isAr ? 'غير مدفوعة' : 'Unpaid'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHistoryStatusFilter('late')}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                        historyStatusFilter === 'late' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-500'
+                      }`}
+                    >
+                      {isAr ? 'متأخرة' : 'Late'}
+                    </button>
+                  </div>
+
+                  {/* Billing Period Dropdown */}
+                  {(() => {
+                    const uniquePeriods = Array.from(new Set(billingRecords.map(r => r.billingPeriod).filter(Boolean)));
+                    return (
+                      <select
+                        value={historyPeriodFilter}
+                        onChange={(e) => setHistoryPeriodFilter(e.target.value)}
+                        className="py-1.5 px-3 border border-slate-200 rounded-xl text-xs bg-white text-slate-700 font-bold focus:outline-none focus:ring-2 focus:ring-purple-500"
+                      >
+                        <option value="all">{isAr ? 'جميع الفترات الشهرية' : 'All Billing Periods'}</option>
+                        {uniquePeriods.map(p => (
+                          <option key={p} value={p}>{p}</option>
+                        ))}
+                      </select>
+                    );
+                  })()}
+                </div>
+              </div>
+
+              {/* Invoices Table */}
+              {(() => {
+                const filtered = billingRecords.filter(rec => {
+                  // Search filter
+                  if (historySearchTerm.trim()) {
+                    const term = historySearchTerm.toLowerCase();
+                    const invoiceRef = formatInvoiceRef(rec).toLowerCase();
+                    const clientName = (rec.clientName || '').toLowerCase();
+                    const loc = (rec.clientLocation || '').toLowerCase();
+                    const sName = (rec.serviceName || '').toLowerCase();
+                    const phone = (rec.clientPhone || '').toLowerCase();
+                    const id = (rec.id || '').toLowerCase();
+                    if (!invoiceRef.includes(term) && !clientName.includes(term) && !loc.includes(term) && !sName.includes(term) && !phone.includes(term) && !id.includes(term)) {
+                      return false;
+                    }
+                  }
+
+                  // Client Type filter
+                  if (historyClientTypeFilter === 'contracted' && rec.isUnregisteredClient) return false;
+                  if (historyClientTypeFilter === 'unregistered' && !rec.isUnregisteredClient) return false;
+
+                  // Status filter
+                  if (historyStatusFilter !== 'all') {
+                    if (rec.status !== historyStatusFilter) return false;
+                  }
+
+                  // Period filter
+                  if (historyPeriodFilter !== 'all') {
+                    if (rec.billingPeriod !== historyPeriodFilter) return false;
+                  }
+
+                  return true;
+                });
+
+                if (filtered.length === 0) {
+                  return (
+                    <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center space-y-3">
+                      <div className="w-12 h-12 bg-purple-50 text-purple-600 rounded-2xl flex items-center justify-center mx-auto">
+                        <History className="w-6 h-6" />
+                      </div>
+                      <h4 className="text-sm font-black text-slate-800">
+                        {isAr ? 'لا توجد فواتير تطابق معايير البحث المحددة' : 'No Invoices Match the Selected Filter'}
+                      </h4>
+                      <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                        {isAr ? 'جرّب تغيير كلمات البحث أو إعادة ضبط خيارات التصفية لعرض السجلات.' : 'Try adjusting your search query or reset the filters to see records.'}
+                      </p>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs text-slate-600">
+                        <thead className="bg-slate-50/80 border-b border-slate-200 text-slate-700 uppercase font-black tracking-wider text-[10px]">
+                          <tr>
+                            <th className="px-5 py-3.5">{isAr ? 'رقم الفاتورة والتاريخ' : 'Invoice Ref & Date'}</th>
+                            <th className="px-5 py-3.5">{isAr ? 'العميل والخدمة' : 'Client & Service'}</th>
+                            <th className="px-5 py-3.5">{isAr ? 'الفترة والاستحقاق' : 'Period & Due'}</th>
+                            <th className={`px-5 py-3.5 ${isAr ? 'text-left' : 'text-right'}`}>{isAr ? 'المبلغ الأساسي' : 'Net (Excl. VAT)'}</th>
+                            <th className={`px-5 py-3.5 ${isAr ? 'text-left' : 'text-right'}`}>{isAr ? 'الضريبة' : 'VAT (5%)'}</th>
+                            <th className={`px-5 py-3.5 ${isAr ? 'text-left' : 'text-right'}`}>{isAr ? 'الإجمالي والمدفوع' : 'Total & Paid'}</th>
+                            <th className="px-5 py-3.5 text-center">{isAr ? 'الحالة' : 'Status'}</th>
+                            <th className="px-5 py-3.5 text-center">{isAr ? 'العمليات والتدقيق' : 'Actions & Audit'}</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {filtered.map(record => {
+                            const isPaid = record.status === 'paid';
+                            const isLate = record.status === 'late';
+                            const invRef = formatInvoiceRef(record);
+                            const netBase = record.amountDue - (record.vatAmount || 0);
+
+                            return (
+                              <tr key={record.id || Math.random()} className="hover:bg-purple-50/30 transition">
+                                <td className="px-5 py-4 font-mono">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="font-extrabold text-slate-900 bg-slate-100 px-2 py-0.5 rounded text-[11px] border border-slate-200">
+                                      {invRef}
+                                    </span>
+                                    {record.isUnregisteredClient ? (
+                                      <span className="inline-flex items-center gap-1 text-[9px] font-bold text-amber-700 bg-amber-50 border border-amber-200/70 px-1.5 py-0.5 rounded">
+                                        <Sparkles className="w-2.5 h-2.5 text-amber-500" />
+                                        <span>{isAr ? 'فوري / بدون عقد' : 'Ad-hoc'}</span>
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex items-center gap-1 text-[9px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200/70 px-1.5 py-0.5 rounded">
+                                        <span>{isAr ? 'عقد دوري' : 'Contract'}</span>
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span className="text-[10px] text-slate-400 block mt-1">
+                                    {record.invoiceDate || (record.createdAt ? record.createdAt.split('T')[0] : 'N/A')}
+                                  </span>
+                                </td>
+
+                                <td className="px-5 py-4">
+                                  <div className="font-bold text-slate-900 text-xs">
+                                    {record.clientName}
+                                  </div>
+                                  {record.clientPhone && (
+                                    <span className="text-[10px] text-slate-500 block font-mono">
+                                      📞 {record.clientPhone}
+                                    </span>
+                                  )}
+                                  {(record.serviceName || record.clientLocation) && (
+                                    <span className="text-[10px] text-purple-700 block mt-0.5 font-medium truncate max-w-xs">
+                                      📍 {record.clientLocation || ''} {record.serviceName ? `• ${record.serviceName}` : ''}
+                                    </span>
+                                  )}
+                                </td>
+
+                                <td className="px-5 py-4 text-xs font-mono">
+                                  <div className="font-bold text-slate-700">{record.billingPeriod || 'N/A'}</div>
+                                  <span className="text-[10px] text-slate-400 block mt-0.5">
+                                    Due: {record.dueDate}
+                                  </span>
+                                </td>
+
+                                <td className={`px-5 py-4 font-mono ${isAr ? 'text-left' : 'text-right'}`}>
+                                  <span className="font-semibold text-slate-700">
+                                    د.إ {netBase.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                  </span>
+                                </td>
+
+                                <td className={`px-5 py-4 font-mono ${isAr ? 'text-left' : 'text-right'}`}>
+                                  {record.paysVat === false ? (
+                                    <span className="text-[10px] text-slate-400 font-sans font-bold">{isAr ? 'معفى' : '0%'}</span>
+                                  ) : (
+                                    <span className="text-purple-700 font-bold">
+                                      د.إ {(record.vatAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </span>
+                                  )}
+                                </td>
+
+                                <td className={`px-5 py-4 font-mono ${isAr ? 'text-left' : 'text-right'}`}>
+                                  <div className="font-black text-slate-900 text-xs">
+                                    د.إ {Number(record.amountDue).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                  </div>
+                                  {Number(record.amountPaid) > 0 ? (
+                                    <span className="text-[10px] text-emerald-600 font-bold block mt-0.5">
+                                      Paid: د.إ {Number(record.amountPaid).toLocaleString()}
+                                    </span>
+                                  ) : (
+                                    <span className="text-[10px] text-slate-400 block mt-0.5">Unpaid</span>
+                                  )}
+                                </td>
+
+                                <td className="px-5 py-4 text-center">
+                                  <span className={`inline-block px-2.5 py-1 rounded-full text-[9px] font-black uppercase tracking-wider ${
+                                    isPaid
+                                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                      : isLate
+                                      ? 'bg-rose-100 text-rose-800 border border-rose-300 animate-pulse'
+                                      : 'bg-indigo-100 text-indigo-800 border border-indigo-300'
+                                  }`}>
+                                    {isPaid ? (isAr ? 'مدفوعة' : 'Paid') : isLate ? (isAr ? 'متأخرة' : 'Late') : (isAr ? 'غير مدفوعة' : 'Unpaid')}
+                                  </span>
+                                </td>
+
+                                <td className="px-5 py-4 text-center">
+                                  <div className="flex items-center justify-center gap-1.5">
+                                    {/* Open Full History Timeline Modal */}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setHistoryModalRecord(record);
+                                        setShowInvoiceHistoryModal(true);
+                                      }}
+                                      className="p-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 rounded-lg transition cursor-pointer border border-purple-200 shadow-xs"
+                                      title={isAr ? 'عرض سجل وتاريخ وتفاصيل الفاتورة الشامل' : 'View Full Invoice Audit Timeline'}
+                                    >
+                                      <History className="w-4 h-4 text-purple-700" />
+                                    </button>
+
+                                    {/* Print Invoice */}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setActivePrintRecord(record);
+                                        setInvoiceViewMode('client');
+                                        setShowInvoicePrintModal(true);
+                                        logInvoicePrinted(record, 'client_invoice', 'User / Accountant').catch(console.warn);
+                                      }}
+                                      className="p-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg transition cursor-pointer border border-indigo-200"
+                                      title={isAr ? 'طباعة / تصدير فاتورة الحساب' : 'Print / View Official Invoice'}
+                                    >
+                                      <FileText className="w-4 h-4 text-indigo-700" />
+                                    </button>
+
+                                    {/* Print as Paid Voucher */}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setActivePrintRecord(record);
+                                        setInvoiceViewMode('collection_receipt');
+                                        setShowInvoicePrintModal(true);
+                                        logInvoicePrinted(record, 'collection_receipt', 'User / Accountant').catch(console.warn);
+                                      }}
+                                      className="p-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg transition cursor-pointer border border-emerald-200"
+                                      title={isAr ? 'طباعة سند قبض مدفوع بالكامل' : 'Print Official Settled Paid Voucher'}
+                                    >
+                                      <Receipt className="w-4 h-4 text-emerald-700" />
+                                    </button>
+
+                                    {/* Share Button */}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const refCode = record.id ? record.id.substring(0, 8).toUpperCase() : 'TEMP';
+                                        setShareModalConfig({
+                                          isOpen: true,
+                                          title: `${invoiceLang === 'ar' ? 'فاتورة حساب' : 'Official Invoice'} #${refCode}`,
+                                          documentType: 'invoice',
+                                          clientName: record.clientName,
+                                          refCode: refCode,
+                                          shareUrl: `${window.location.origin}/invoice/${record.id || ''}`
+                                        });
+                                        logInvoiceShared(record, 'direct_link', 'User / Accountant').catch(console.warn);
+                                      }}
+                                      className="p-1.5 bg-teal-50 hover:bg-teal-100 text-teal-700 rounded-lg transition cursor-pointer border border-teal-200"
+                                      title={isAr ? 'مشاركة مستند الفاتورة' : 'Share Invoice'}
+                                    >
+                                      <Share2 className="w-4 h-4 text-teal-700" />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
+          {/* SUB-TAB 2: LIVE CHRONOLOGICAL TIMELINE / AUDIT STREAM */}
+          {historySubTab === 'timeline' && (
+            <div className="space-y-4">
+              {/* Timeline Actions Filter */}
+              <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-black text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                    <Filter className="w-3.5 h-3.5 text-purple-600" />
+                    <span>{isAr ? 'تصفية حسب نوع العملية:' : 'Filter Action:'}</span>
+                  </span>
+
+                  {[
+                    { id: 'all', label: isAr ? 'جميع العمليات' : 'All Events' },
+                    { id: 'created', label: isAr ? 'إنشاء الفاتورة' : 'Created' },
+                    { id: 'payment_received', label: isAr ? 'تسوية ودفعات' : 'Paid & Settled' },
+                    { id: 'updated', label: isAr ? 'تعديل البيانات' : 'Updated' },
+                    { id: 'dispatched_to_collector', label: isAr ? 'إحالة للمناديب' : 'Dispatched' },
+                    { id: 'printed', label: isAr ? 'طباعة وحفظ' : 'Printed' },
+                    { id: 'shared', label: isAr ? 'مشاركة' : 'Shared' },
+                    { id: 'deleted', label: isAr ? 'حذف' : 'Deleted' }
+                  ].map(action => (
+                    <button
+                      key={action.id}
+                      type="button"
+                      onClick={() => setHistoryActionFilter(action.id)}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                        historyActionFilter === action.id
+                          ? 'bg-purple-600 text-white shadow-sm'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {action.label}
+                    </button>
+                  ))}
+                </div>
+
+                <span className="text-xs text-slate-500 font-mono">
+                  {globalInvoiceHistory.length} {isAr ? 'حدث مسجل' : 'events logged'}
+                </span>
+              </div>
+
+              {/* Event Stream List */}
+              {(() => {
+                const filteredEvents = globalInvoiceHistory.filter(e => {
+                  if (historyActionFilter !== 'all' && e.action !== historyActionFilter) return false;
+                  if (historySearchTerm.trim()) {
+                    const term = historySearchTerm.toLowerCase();
+                    const ref = (e.invoiceRef || '').toLowerCase();
+                    const client = (e.clientName || '').toLowerCase();
+                    const details = (e.details || '').toLowerCase();
+                    const actor = (e.performedBy || '').toLowerCase();
+                    if (!ref.includes(term) && !client.includes(term) && !details.includes(term) && !actor.includes(term)) {
+                      return false;
+                    }
+                  }
+                  return true;
+                });
+
+                if (filteredEvents.length === 0) {
+                  return (
+                    <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center space-y-3">
+                      <div className="w-12 h-12 bg-purple-50 text-purple-600 rounded-2xl flex items-center justify-center mx-auto">
+                        <Clock className="w-6 h-6" />
+                      </div>
+                      <h4 className="text-sm font-black text-slate-800">
+                        {isAr ? 'لا توجد عمليات مسجلة تطابق التصفية' : 'No Audit Events Found'}
+                      </h4>
+                      <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                        {isAr ? 'يتم توثيق كل عملية إنشاء، تعديل، سداد، أو طباعة فواتير تلقائياً فور حدوثها.' : 'Any invoice creation, payment, update, dispatch, or print action is automatically logged here.'}
+                      </p>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="space-y-3">
+                    {filteredEvents.map((entry, idx) => {
+                      const isCreation = entry.action === 'created';
+                      const isPayment = entry.action === 'payment_recorded' || entry.action === 'settled';
+                      const isDispatch = entry.action === 'dispatched';
+                      const isPrint = entry.action === 'printed';
+                      const isUpdate = entry.action === 'updated';
+                      const isDelete = entry.action === 'deleted';
+                      const isShare = entry.action === 'shared';
+
+                      const badgeBg = isPayment
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        : isCreation
+                        ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                        : isDispatch
+                        ? 'bg-purple-50 text-purple-800 border-purple-200'
+                        : isPrint
+                        ? 'bg-sky-50 text-sky-800 border-sky-200'
+                        : isDelete
+                        ? 'bg-rose-50 text-rose-800 border-rose-200'
+                        : 'bg-amber-50 text-amber-800 border-amber-200';
+
+                      return (
+                        <div
+                          key={entry.id || `${entry.invoiceId}_${entry.timestamp}_${idx}`}
+                          className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm hover:shadow-md transition flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                        >
+                          <div className="flex items-start gap-3.5">
+                            <div className={`p-2.5 rounded-xl border shrink-0 ${badgeBg}`}>
+                              {isPayment && <CheckCircle2 className="w-5 h-5 text-emerald-600" />}
+                              {isCreation && <FileText className="w-5 h-5 text-indigo-600" />}
+                              {isDispatch && <Truck className="w-5 h-5 text-purple-600" />}
+                              {isPrint && <Printer className="w-5 h-5 text-sky-600" />}
+                              {isUpdate && <Edit3 className="w-5 h-5 text-amber-600" />}
+                              {isDelete && <Trash2 className="w-5 h-5 text-rose-600" />}
+                              {isShare && <Share2 className="w-5 h-5 text-teal-600" />}
+                            </div>
+
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-extrabold text-slate-900 text-xs font-mono bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                                  {entry.invoiceRef}
+                                </span>
+                                <span className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full border ${badgeBg}`}>
+                                  {entry.action.replace(/_/g, ' ')}
+                                </span>
+                                <span className="font-bold text-slate-800 text-xs">
+                                  {entry.clientName}
+                                </span>
+                              </div>
+
+                              <p className="text-xs text-slate-600 leading-relaxed font-medium">
+                                {isAr && entry.detailsAr ? entry.detailsAr : entry.details}
+                              </p>
+
+                              <div className="flex items-center gap-3 text-[10px] text-slate-400 font-mono pt-0.5">
+                                <span className="flex items-center gap-1">
+                                  <Clock className="w-3 h-3" />
+                                  <span>{new Date(entry.timestamp).toLocaleString(isAr ? 'ar-AE' : 'en-US')}</span>
+                                </span>
+                                {entry.performedBy && (
+                                  <span className="flex items-center gap-1">
+                                    <span>👤 {entry.performedBy}</span>
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Quick Action Button */}
+                          <div className="shrink-0 flex items-center gap-2 sm:self-center">
+                            {(() => {
+                              const matchedInvoice = billingRecords.find(r => r.id === entry.invoiceId);
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (matchedInvoice) {
+                                      setHistoryModalRecord(matchedInvoice);
+                                      setShowInvoiceHistoryModal(true);
+                                    } else {
+                                      // If invoice deleted or archived, show modal with this history entry
+                                      setHistoryModalRecord(null);
+                                      setShowInvoiceHistoryModal(true);
+                                    }
+                                  }}
+                                  className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-sm"
+                                >
+                                  <History className="w-3.5 h-3.5 text-purple-300" />
+                                  <span>{isAr ? 'عرض السجل' : 'Timeline'}</span>
+                                </button>
+                              );
+                            })()}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </div>
+          )}
         </div>
       )}
 
@@ -2408,6 +3246,16 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
               </button>
 
               <button
+                type="button"
+                onClick={() => setShowUnregisteredInvoiceModal(true)}
+                className="px-4 py-2.5 bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 text-white rounded-xl text-[10px] font-black uppercase tracking-widest transition flex items-center gap-1.5 cursor-pointer shadow-sm active:scale-95"
+                title={isAr ? 'إنشاء فاتورة فورية لعميل جديد غير مسجل أو بدون عقد' : 'Generate on-demand invoice for a new/unregistered client'}
+              >
+                <UserPlus className="w-4 h-4 text-violet-200" />
+                <span>{isAr ? 'فاتورة عميل غير مسجل (جديد) ✨' : 'Ad-hoc Invoice (Unregistered) ✨'}</span>
+              </button>
+
+              <button
                 onClick={() => {
                   setShowCreateModal(true);
                   if (clients.length > 0) handleClientSelect(clients[0].id || '');
@@ -2519,12 +3367,23 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                             <span className="font-bold text-slate-800 uppercase tracking-wide">
                               {isAr && matchedClient?.nameAr ? matchedClient.nameAr : record.clientName}
                             </span>
+                            {record.isUnregisteredClient && (
+                              <span className="inline-flex items-center gap-1 text-[8px] font-black uppercase text-violet-800 bg-violet-100 border border-violet-200 px-1.5 py-0.5 rounded">
+                                <span>✨</span>
+                                <span>{isAr ? 'عميل غير مسجل' : 'Ad-hoc'}</span>
+                              </span>
+                            )}
                             {matchedClient?.nameAr && !isAr && (
                               <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200/60 font-sans">
                                 {matchedClient.nameAr}
                               </span>
                             )}
                           </div>
+                          {record.serviceName && (
+                            <span className="text-[9.5px] font-bold text-violet-900 block mt-0.5 truncate max-w-xs">
+                              🔧 {record.serviceName}
+                            </span>
+                          )}
                           {matchedClient?.isFranchise ? (
                             <div className="flex flex-wrap items-center gap-1.5 mt-1">
                               <span className="inline-flex items-center gap-1 text-[9px] font-black text-cyan-800 bg-cyan-50 px-2 py-0.5 rounded-md border border-cyan-200 uppercase tracking-wider">
@@ -2537,9 +3396,12 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                               )}
                             </div>
                           ) : (
-                            matchedClient?.location && (
-                              <span className="text-[9px] text-slate-500 block">📍 {matchedClient.location}</span>
+                            (record.clientLocation || matchedClient?.location) && (
+                              <span className="text-[9px] text-slate-500 block truncate max-w-xs">📍 {record.clientLocation || matchedClient?.location}</span>
                             )
+                          )}
+                          {record.clientPhone && (
+                            <span className="text-[9px] font-mono text-slate-500 block">📞 {record.clientPhone}</span>
                           )}
                           <span className="text-[9px] font-mono font-bold text-slate-500 block mt-0.5">
                             REF: #{formatInvoiceRef(record)}
@@ -2561,7 +3423,9 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                             د.إ {Number(record.amountDue).toLocaleString()}
                           </span>
                           <span className="text-[9px] text-slate-400 block font-sans font-medium mt-0.5">
-                            {isAr ? 'الأصل:' : 'Base:'} {(Math.round((record.amountDue / 1.05) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} + {isAr ? 'ضريبة:' : 'VAT:'} {(Math.round((record.amountDue - (record.amountDue / 1.05)) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            {record.showCompanyTrn === false || record.isTaxIncluded === false
+                              ? (isAr ? 'بدون ضريبة / غير خاضع' : 'Tax Excluded (Non-VAT)')
+                              : `${isAr ? 'الأصل:' : 'Base:'} ${(Math.round((record.amountDue / 1.05) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} + ${isAr ? 'ضريبة:' : 'VAT:'} ${(Math.round((record.amountDue - (record.amountDue / 1.05)) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                           </span>
                         </td>
                         <td className={`px-5 py-4 ${isAr ? 'text-left' : 'text-right'} font-bold font-mono text-emerald-600`}>
@@ -2617,6 +3481,19 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                               title="Print / Export Statement Invoice"
                             >
                               <FileText className="w-4 h-4" />
+                            </button>
+
+                            {/* View Invoice Audit History Button */}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setHistoryModalRecord(record);
+                                setShowInvoiceHistoryModal(true);
+                              }}
+                              className="p-1.5 text-slate-500 hover:text-purple-600 hover:bg-purple-50 rounded-lg transition cursor-pointer"
+                              title={isAr ? 'عرض سجل وتاريخ الفاتورة' : 'View Invoice Audit History'}
+                            >
+                              <History className="w-4 h-4 text-purple-600" />
                             </button>
 
                             {currentStatus !== 'paid' && onSendWhatsApp && (
@@ -2696,6 +3573,24 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                 className="text-slate-400 hover:text-white transition p-1 cursor-pointer rounded"
               >
                 &times;
+              </button>
+            </div>
+
+            {/* Quick Switch to Unregistered / Ad-hoc Generator */}
+            <div className="bg-gradient-to-r from-violet-50 to-indigo-50 border-b border-violet-100 px-6 py-2.5 flex items-center justify-between text-xs">
+              <span className="text-violet-900 font-semibold text-[11px]">
+                {isAr ? 'عميل جديد غير مسجل أو بدون عقد؟' : 'Client not registered or has no contract?'}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCreateModal(false);
+                  setShowUnregisteredInvoiceModal(true);
+                }}
+                className="text-violet-700 font-bold hover:text-violet-950 underline text-[11px] cursor-pointer flex items-center gap-1 transition"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>{isAr ? 'فاتورة عميل غير مسجل ✨' : 'Ad-hoc Invoice ✨'}</span>
               </button>
             </div>
 
@@ -3341,6 +4236,19 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                 <button
                   type="button"
                   onClick={() => {
+                    if (!activePrintRecord) return;
+                    setHistoryModalRecord(activePrintRecord);
+                    setShowInvoiceHistoryModal(true);
+                  }}
+                  className="px-3 py-1.5 bg-purple-700 hover:bg-purple-600 text-white rounded-lg cursor-pointer transition flex items-center gap-1.5 text-xs font-bold shadow-sm"
+                  title="View Invoice Audit History"
+                >
+                  <History className="w-4 h-4" />
+                  <span>{invoiceLang === 'ar' ? 'سجل الفاتورة' : 'History'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
                     setShowInvoicePrintModal(false);
                     setActivePrintRecord(null);
                   }}
@@ -3674,13 +4582,14 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                     </p>
                     {(() => {
                       const matchedClient = clients.find(c => c.id === activePrintRecord.clientId);
-                      const isVatClient = activePrintRecord.paysVat !== undefined 
+                      const shouldShowCompanyTrn = activePrintRecord.showCompanyTrn !== false && (activePrintRecord.isTaxIncluded !== false || activePrintRecord.paysVat === true);
+                      const isVatClient = shouldShowCompanyTrn && (activePrintRecord.paysVat !== undefined 
                         ? activePrintRecord.paysVat 
-                        : Boolean(matchedClient?.vatNumber && matchedClient.vatNumber.trim() && matchedClient?.paysVat !== false);
+                        : Boolean(matchedClient?.vatNumber && matchedClient.vatNumber.trim() && matchedClient?.paysVat !== false));
                       
                       const trnNumber = localStorage.getItem('wingi_setting_company_trn') || '100483928100003';
                       
-                      if (isVatClient) {
+                      if (isVatClient && shouldShowCompanyTrn) {
                         return (
                           <div className="mt-1 pb-1">
                             <p className="text-[9px] font-mono font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 inline-block">
@@ -3688,9 +4597,9 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                                 ? `الرقم الضريبي الموحد للهيئة (TRN): ${trnNumber}` 
                                 : `UAE FTA Tax Registration No (TRN): ${trnNumber}`}
                             </p>
-                            {matchedClient?.vatNumber && (
+                            {(activePrintRecord.clientTrn || matchedClient?.vatNumber) && (
                               <p className="text-[8.5px] font-mono text-slate-500 mt-0.5">
-                                {invoiceLang === 'ar' ? 'الرقم الضريبي للعميل' : 'Customer TRN'}: {matchedClient.vatNumber}
+                                {invoiceLang === 'ar' ? 'الرقم الضريبي للعميل' : 'Customer TRN'}: {activePrintRecord.clientTrn || matchedClient?.vatNumber}
                               </p>
                             )}
                           </div>
@@ -3699,7 +4608,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                       
                       return (
                         <div className="mt-1 pb-1">
-                          <span className="text-[8.5px] font-bold uppercase tracking-wider text-slate-400 bg-slate-100 px-2 py-0.5 rounded border border-slate-200 inline-block">
+                          <span className="text-[8.5px] font-bold uppercase tracking-wider text-slate-500 bg-slate-100 px-2 py-0.5 rounded border border-slate-200 inline-block">
                             {invoiceLang === 'ar' ? 'فاتورة تجارية (غير خاضعة لضريبة القيمة المضافة)' : 'Commercial Non-VAT Invoice'}
                           </span>
                         </div>
@@ -3803,6 +4712,11 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                   <div className="space-y-1 text-xs">
                     <div className="flex items-center gap-2 flex-wrap">
                       <p className="font-extrabold text-slate-800 uppercase tracking-wide">{activePrintRecord.clientName}</p>
+                      {activePrintRecord.isUnregisteredClient && (
+                        <span className="text-[9px] font-black uppercase text-violet-800 bg-violet-100 px-2 py-0.5 rounded border border-violet-300">
+                          {invoiceLang === 'ar' ? 'عميل جديد (غير مسجل)' : 'New / Unregistered Client'}
+                        </span>
+                      )}
                       {(() => {
                         const matchedClient = clients.find(c => c.id === activePrintRecord.clientId);
                         return matchedClient?.nameAr ? (
@@ -3839,8 +4753,13 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                       </p>
                     )}
                     <p className="text-slate-500 font-medium mt-1">
-                      {clients.find(c => c.id === activePrintRecord.clientId)?.location || (invoiceLang === 'ar' ? 'العنوان الرسمي المعتمد في السجلات والملف المحاسبي.' : 'Official Address registered on billing ledger profiles.')}
+                      {activePrintRecord.clientLocation || clients.find(c => c.id === activePrintRecord.clientId)?.location || (invoiceLang === 'ar' ? 'العنوان الرسمي المعتمد في السجلات والملف المحاسبي.' : 'Official Address registered on billing ledger profiles.')}
                     </p>
+                    {activePrintRecord.clientPhone && (
+                      <p className="text-slate-500 font-mono text-[10.5px]">
+                        📞 {activePrintRecord.clientPhone}
+                      </p>
+                    )}
 
 
                   </div>
@@ -3865,9 +4784,17 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                         {invoiceLang === 'ar' ? 'تاريخ الفاتورة' : 'Invoice Date'}
                       </span>
                       <span className="font-mono font-bold text-slate-800">
-                        {activePrintRecord.createdAt ? activePrintRecord.createdAt.substring(0, 10) : new Date().toISOString().substring(0, 10)}
+                        {activePrintRecord.invoiceDate || (activePrintRecord.createdAt ? activePrintRecord.createdAt.substring(0, 10) : new Date().toISOString().substring(0, 10))}
                       </span>
                     </div>
+                    {activePrintRecord.serviceDate && (
+                      <div>
+                        <span className="block text-[8px] font-bold uppercase text-violet-600">
+                          {invoiceLang === 'ar' ? 'تاريخ الخدمة الميدانية' : 'Service Date'}
+                        </span>
+                        <span className="font-mono font-bold text-violet-900">{activePrintRecord.serviceDate}</span>
+                      </div>
+                    )}
                     <div>
                       <span className="block text-[8px] font-bold uppercase text-slate-400">
                         {invoiceLang === 'ar' ? 'تاريخ استحقاق السداد' : 'Payment Due Date'}
@@ -3886,10 +4813,11 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
 
               {/* Ledger Summary Tables */}
               {(() => {
+                const isTaxIncl = activePrintRecord.showCompanyTrn !== false && (activePrintRecord.isTaxIncluded !== false || activePrintRecord.paysVat === true);
                 const totalAmount = Number(activePrintRecord.amountDue) || 0;
-                // Tax included: Base = Total / 1.05, VAT = Total - Base
-                const netAmount = Math.round((totalAmount / 1.05) * 100) / 100;
-                const vatAmount = Math.round((totalAmount - netAmount) * 100) / 100;
+                // Tax included: Base = Total / 1.05, VAT = Total - Base. If tax excluded: Base = Total, VAT = 0
+                const netAmount = isTaxIncl ? Math.round((totalAmount / 1.05) * 100) / 100 : totalAmount;
+                const vatAmount = isTaxIncl ? Math.round((totalAmount - netAmount) * 100) / 100 : 0;
                 const paidAmount = invoiceViewMode === 'collection_receipt' ? totalAmount : (Number(activePrintRecord.amountPaid) || 0);
                 const balanceRemaining = invoiceViewMode === 'collection_receipt' ? 0 : Math.max(0, totalAmount - paidAmount);
                 
@@ -3898,11 +4826,15 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                     <div className="flex items-center justify-between border-b border-indigo-100 pb-1">
                       <h4 className="text-[9px] font-bold uppercase tracking-widest text-indigo-600">
                         {invoiceLang === 'ar' 
-                          ? (invoiceViewMode === 'accountant' ? 'تفصيل خطوط المطالبة والمطابقة المحاسبية والضريبية (شامل الضريبة)' : 'ملخص تفاصيل الفوترة والخدمة المنجزة (شامل الضريبة)') 
-                          : (invoiceViewMode === 'accountant' ? 'Accounting & Tax Line Item Breakdown (Tax Included)' : 'Service & Billing Summary (Tax Included)')}
+                          ? (invoiceViewMode === 'accountant' ? 'تفصيل خطوط المطالبة والمطابقة المحاسبية والضريبية' : 'ملخص تفاصيل الفوترة والخدمة المنجزة') 
+                          : (invoiceViewMode === 'accountant' ? 'Accounting & Tax Line Item Breakdown' : 'Service & Billing Summary')}
                       </h4>
-                      <span className="text-[9px] font-bold text-emerald-700 font-mono bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                        {invoiceLang === 'ar' ? 'جميع المبالغ والأسعار شاملة ضريبة 5%' : 'All Amounts & Prices Include 5% VAT'}
+                      <span className={`text-[9px] font-bold font-mono px-2 py-0.5 rounded border ${
+                        isTaxIncl ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-slate-600 bg-slate-100 border-slate-300'
+                      }`}>
+                        {isTaxIncl 
+                          ? (invoiceLang === 'ar' ? 'جميع المبالغ والأسعار شاملة ضريبة 5%' : 'All Amounts & Prices Include 5% VAT')
+                          : (invoiceLang === 'ar' ? 'السعر غير خاضع للضريبة / معفي' : 'Tax Excluded / Non-VAT Service')}
                       </span>
                     </div>
                     
@@ -3921,15 +4853,21 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                         <tr className="font-medium text-slate-800">
                           <td className="px-3.5 py-3 text-start">
                             <span className="font-bold block uppercase tracking-wide">
-                              {invoiceLang === 'ar' 
+                              {activePrintRecord.serviceName || (invoiceLang === 'ar' 
                                 ? (invoiceViewMode === 'accountant' 
                                   ? 'عقد خدمات سحب النفايات وتنظيف مصائد الدهون الدوري' 
                                   : 'خدمات سحب وتنظيف مصائد الدهون والشبكات والتعقيم') 
                                 : (invoiceViewMode === 'accountant' 
                                   ? 'Grease Trap & Drainage Cleaning Contract Subscription' 
-                                  : 'Grease Trap Maintenance & Cleaning Service')}
+                                  : 'Grease Trap Maintenance & Cleaning Service'))}
                             </span>
-                            <span className="text-[9px] text-slate-400 block mt-0.5">
+                            {activePrintRecord.serviceDescription && (
+                              <p className="text-[10px] text-slate-600 font-normal mt-0.5 leading-relaxed">
+                                {activePrintRecord.serviceDescription}
+                              </p>
+                            )}
+                            <span className="text-[9px] text-slate-400 block mt-0.5 font-mono">
+                              {activePrintRecord.serviceDate ? `${invoiceLang === 'ar' ? 'تاريخ الخدمة: ' : 'Service Date: '}${activePrintRecord.serviceDate} • ` : ''}
                               {invoiceLang === 'ar' ? 'دورة الفوترة والعمليات المجدولة: ' : 'Recurring operations billing cycle: '} {activePrintRecord.billingPeriod}
                             </span>
                           </td>
@@ -4898,6 +5836,36 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
           shareUrl={shareModalConfig.shareUrl}
           language={invoiceLang}
           elementId="invoice-print-area"
+        />
+      )}
+
+      {/* UNREGISTERED / AD-HOC CLIENT INVOICE GENERATOR MODAL */}
+      {showUnregisteredInvoiceModal && (
+        <UnregisteredInvoiceModal
+          isOpen={showUnregisteredInvoiceModal}
+          onClose={() => setShowUnregisteredInvoiceModal(false)}
+          onCreated={(createdRecord, printAsPaid) => {
+            setActivePrintRecord(createdRecord);
+            setInvoiceViewMode(printAsPaid ? 'collection_receipt' : 'client');
+            setShowInvoicePrintModal(true);
+          }}
+        />
+      )}
+
+      {/* INVOICE HISTORY & AUDIT MODAL */}
+      {showInvoiceHistoryModal && (
+        <InvoiceHistoryModal
+          isOpen={showInvoiceHistoryModal}
+          onClose={() => {
+            setShowInvoiceHistoryModal(false);
+            setHistoryModalRecord(null);
+          }}
+          record={historyModalRecord}
+          onOpenInvoicePreview={(rec) => {
+            setActivePrintRecord(rec);
+            setInvoiceViewMode('client');
+            setShowInvoicePrintModal(true);
+          }}
         />
       )}
 

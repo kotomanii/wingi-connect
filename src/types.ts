@@ -258,6 +258,59 @@ export interface BillingRecord {
   extraServiceTime?: string;
   extraServiceId?: string;
   netAmountExclTax?: number;
+
+  // Non-registered / Ad-hoc Client Invoice fields
+  isUnregisteredClient?: boolean; // True for clients with no contract / not in client register
+  clientLocation?: string; // Address / Location of the unregistered client
+  clientPhone?: string; // Phone number / WhatsApp
+  clientTrn?: string; // Client TRN (optional)
+  serviceName?: string; // Service Name (e.g. "Grease Trap Cleaning & Waste Removal")
+  serviceDescription?: string; // Service information / description
+  serviceDate?: string; // Date of service (YYYY-MM-DD)
+  invoiceDate?: string; // Date of invoice (YYYY-MM-DD)
+  isTaxIncluded?: boolean; // True: Price includes 5% VAT; False: Tax excluded / exempt
+  unitPrice?: number; // Base price
+  totalAmountExclVat?: number; // Net amount excluding VAT
+  showCompanyTrn?: boolean; // If tax excluded, must be false (don't show our company TRN)
+
+  // Chronological Audit & History Log for this invoice
+  history?: InvoiceHistoryEntry[];
+}
+
+export type InvoiceHistoryAction = 
+  | 'created' 
+  | 'updated' 
+  | 'payment_recorded' 
+  | 'status_changed' 
+  | 'dispatched' 
+  | 'settled' 
+  | 'printed' 
+  | 'shared' 
+  | 'signed' 
+  | 'archived' 
+  | 'restored' 
+  | 'deleted';
+
+export interface InvoiceHistoryEntry {
+  id?: string;
+  invoiceId: string;
+  invoiceRef: string;
+  clientName: string;
+  clientId: string;
+  isUnregisteredClient?: boolean;
+  action: InvoiceHistoryAction;
+  actionTitle: string;
+  actionTitleAr: string;
+  details: string;
+  detailsAr?: string;
+  amountDue?: number;
+  amountPaid?: number;
+  paymentMethod?: string;
+  billingPeriod?: string;
+  serviceName?: string;
+  performedBy?: string;
+  timestamp: string; // ISO string
+  snapshot?: Partial<BillingRecord>;
 }
 
 export interface ExtraService {
