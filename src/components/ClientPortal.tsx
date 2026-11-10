@@ -307,7 +307,6 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
     };
   }
   const [isSyncingLogs, setIsSyncingLogs] = useState<boolean>(false);
-  const [isInitialPortalSyncing, setIsInitialPortalSyncing] = useState<boolean>(false);
   const [isRefreshingCloud, setIsRefreshingCloud] = useState<boolean>(false);
   const [syncStatusMsg, setSyncStatusMsg] = useState<string | null>(null);
   const [showServiceMenuModal, setShowServiceMenuModal] = useState<boolean>(false);
@@ -455,27 +454,8 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
 
   // Automatically sync all cloud & Firestore records when a client signs in
   useEffect(() => {
-    if (!activeClient?.id) {
-      setIsInitialPortalSyncing(false);
-      return;
-    }
-    let cancelled = false;
-    setIsInitialPortalSyncing(true);
-    const runInitialSync = async () => {
-      const startTime = Date.now();
-      await triggerCloudSync(true);
-      const elapsed = Date.now() - startTime;
-      const remaining = Math.max(0, 750 - elapsed);
-      setTimeout(() => {
-        if (!cancelled) {
-          setIsInitialPortalSyncing(false);
-        }
-      }, remaining);
-    };
-    runInitialSync();
-    return () => {
-      cancelled = true;
-    };
+    if (!activeClient?.id) return;
+    triggerCloudSync(true);
   }, [activeClient?.id]);
 
   const renderTabRefreshButton = (customLabel?: string, extraClassName?: string) => (
@@ -3100,43 +3080,6 @@ const contractChunkCache = new Map<string, string>();
       {/* Service Menu & Brochure Export Modal */}
       {showServiceMenuModal && (
         <ServiceMenuExporter mode="view_only" onClose={() => setShowServiceMenuModal(false)} />
-      )}
-
-      {/* Full-Screen Animated Cloud Sync Gate on Client Sign-In */}
-      {activeClient && isInitialPortalSyncing && (
-        <div className="fixed inset-0 z-[100] bg-slate-950/95 backdrop-blur-md flex flex-col items-center justify-center p-6 text-white animate-fade-in">
-          <div className="max-w-md w-full bg-slate-900/90 border border-indigo-500/30 rounded-3xl p-8 shadow-2xl text-center space-y-6">
-            <div className="relative w-24 h-24 mx-auto flex items-center justify-center">
-              <div className="absolute inset-0 rounded-full border-4 border-indigo-500/20"></div>
-              <div className="absolute inset-0 rounded-full border-4 border-t-indigo-400 border-r-emerald-400 border-b-transparent border-l-transparent animate-spin"></div>
-              <div className="w-14 h-14 rounded-2xl bg-indigo-600/20 border border-indigo-400/30 flex items-center justify-center">
-                <ShieldCheck className="w-8 h-8 text-emerald-400 animate-pulse" />
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <h2 className="text-xl font-black tracking-tight text-white">
-                {language === 'ar' ? 'جاري مزامنة بوابة العميل' : 'Syncing Your Client Portal'}
-              </h2>
-              <p className="text-xs text-slate-300 leading-relaxed">
-                {language === 'ar'
-                  ? 'يتم الآن تحميل ومزامنة شهادات المطابقة، الفواتير، وجداول الخدمة مباشرة من السحابة...'
-                  : 'Loading and syncing your compliance certificates, invoices, and service records from the cloud database...'}
-              </p>
-            </div>
-
-            <div className="space-y-2.5 text-left rtl:text-right bg-slate-950/60 border border-slate-800 rounded-2xl p-4 text-xs">
-              <div className="flex items-center gap-2.5 text-emerald-400 font-semibold">
-                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                <span>{language === 'ar' ? 'الاتصال بقاعدة البيانات السحابية (Firestore)...' : 'Connecting to Cloud Database (Firestore)...'}</span>
-              </div>
-              <div className="flex items-center gap-2.5 text-indigo-300 font-semibold">
-                <Award className="w-4 h-4 animate-pulse shrink-0" />
-                <span>{language === 'ar' ? 'جلب شهادات المطابقة وسجلات الخدمة...' : 'Fetching Compliance Certificates & Service Logs...'}</span>
-              </div>
-            </div>
-          </div>
-        </div>
       )}
 
       {/* Main Content Area */}

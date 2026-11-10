@@ -401,11 +401,9 @@ Extracted Generic Terms:
       });
 
       await Promise.all(promises);
-      if (snapshot.size === 0) {
-        console.log(`[Web Push] broadcastPushNotification: Registry is currently empty (waiting for devices to open app).`);
-      } else {
+      if (failCount > 0) {
         const skipped = Math.max(0, snapshot.size - sentCount - failCount);
-        console.log(`[Web Push] broadcastPushNotification summary: sent=${sentCount}, skipped(filtered by audience/sender)=${skipped}, failed/pruned=${failCount}, totalRegistered=${snapshot.size}`);
+        console.warn(`[Web Push] broadcastPushNotification summary: sent=${sentCount}, skipped(filtered by audience/sender)=${skipped}, failed/pruned=${failCount}, totalRegistered=${snapshot.size}`);
       }
       return { sentCount, failCount, total: snapshot.size };
     } catch (err: any) {
