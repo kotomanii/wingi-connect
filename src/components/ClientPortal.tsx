@@ -307,6 +307,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
     };
   }
   const [isSyncingLogs, setIsSyncingLogs] = useState<boolean>(false);
+  const [isInitialPortalSyncing, setIsInitialPortalSyncing] = useState<boolean>(false);
   const [isRefreshingCloud, setIsRefreshingCloud] = useState<boolean>(false);
   const [syncStatusMsg, setSyncStatusMsg] = useState<string | null>(null);
   const [showServiceMenuModal, setShowServiceMenuModal] = useState<boolean>(false);
@@ -381,18 +382,42 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
     try {
       if (activeClient?.id) {
         const activeCid = (activeClient.id || '').trim();
+        const rawNum = activeCid.toUpperCase().replace(/^CL[-_\s]*/i, '').replace(/[-_\s]/g, '');
+        const possibleIds = Array.from(new Set([
+          activeCid,
+          activeCid.toUpperCase(),
+          activeCid.toLowerCase(),
+          activeCid.replace(/[-_\s]/g, ''),
+          rawNum,
+          `CL_${rawNum}`,
+          `CL-${rawNum}`,
+          `CL${rawNum}`
+        ].filter(Boolean))).slice(0, 10) as string[];
+
         const logsCol = collection(db, 'service_logs');
-        
-        // Fast targeted getDocs query
-        const q1 = query(logsCol, where('clientId', '==', activeCid));
-        const snap = await getDocs(q1);
-        const fetchedLogs: ServiceLog[] = [];
-        snap.forEach(docSnap => {
-          const data = docSnap.data() as Record<string, any>;
-          const item = { id: docSnap.id, ...data } as ServiceLog;
-          fetchedLogs.push(item);
+        const queries: Promise<any>[] = [
+          getDocs(query(logsCol, where('clientId', 'in', possibleIds)))
+        ];
+
+        const targetName = (activeClient.branchName || activeClient.name || '').trim();
+        if (targetName) {
+          queries.push(getDocs(query(logsCol, where('clientName', '==', targetName))));
+        }
+
+        const snapshots = await Promise.allSettled(queries);
+        const fetchedMap = new Map<string, ServiceLog>();
+
+        snapshots.forEach(res => {
+          if (res.status === 'fulfilled' && res.value) {
+            res.value.forEach((docSnap: any) => {
+              const data = docSnap.data() as Record<string, any>;
+              const item = { id: docSnap.id, ...data } as ServiceLog;
+              fetchedMap.set(docSnap.id, item);
+            });
+          }
         });
 
+        const fetchedLogs = Array.from(fetchedMap.values());
         if (fetchedLogs.length > 0) {
           setRealtimePortalLogs(prev => {
             const map = new Map<string, ServiceLog>();
@@ -427,6 +452,31 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
       }, 600);
     }
   };
+
+  // Automatically sync all cloud & Firestore records when a client signs in
+  useEffect(() => {
+    if (!activeClient?.id) {
+      setIsInitialPortalSyncing(false);
+      return;
+    }
+    let cancelled = false;
+    setIsInitialPortalSyncing(true);
+    const runInitialSync = async () => {
+      const startTime = Date.now();
+      await triggerCloudSync(true);
+      const elapsed = Date.now() - startTime;
+      const remaining = Math.max(0, 750 - elapsed);
+      setTimeout(() => {
+        if (!cancelled) {
+          setIsInitialPortalSyncing(false);
+        }
+      }, remaining);
+    };
+    runInitialSync();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeClient?.id]);
 
   const renderTabRefreshButton = (customLabel?: string, extraClassName?: string) => (
     <button
@@ -3052,6 +3102,43 @@ const contractChunkCache = new Map<string, string>();
         <ServiceMenuExporter mode="view_only" onClose={() => setShowServiceMenuModal(false)} />
       )}
 
+      {/* Full-Screen Animated Cloud Sync Gate on Client Sign-In */}
+      {activeClient && isInitialPortalSyncing && (
+        <div className="fixed inset-0 z-[100] bg-slate-950/95 backdrop-blur-md flex flex-col items-center justify-center p-6 text-white animate-fade-in">
+          <div className="max-w-md w-full bg-slate-900/90 border border-indigo-500/30 rounded-3xl p-8 shadow-2xl text-center space-y-6">
+            <div className="relative w-24 h-24 mx-auto flex items-center justify-center">
+              <div className="absolute inset-0 rounded-full border-4 border-indigo-500/20"></div>
+              <div className="absolute inset-0 rounded-full border-4 border-t-indigo-400 border-r-emerald-400 border-b-transparent border-l-transparent animate-spin"></div>
+              <div className="w-14 h-14 rounded-2xl bg-indigo-600/20 border border-indigo-400/30 flex items-center justify-center">
+                <ShieldCheck className="w-8 h-8 text-emerald-400 animate-pulse" />
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <h2 className="text-xl font-black tracking-tight text-white">
+                {language === 'ar' ? 'جاري مزامنة بوابة العميل' : 'Syncing Your Client Portal'}
+              </h2>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                {language === 'ar'
+                  ? 'يتم الآن تحميل ومزامنة شهادات المطابقة، الفواتير، وجداول الخدمة مباشرة من السحابة...'
+                  : 'Loading and syncing your compliance certificates, invoices, and service records from the cloud database...'}
+              </p>
+            </div>
+
+            <div className="space-y-2.5 text-left rtl:text-right bg-slate-950/60 border border-slate-800 rounded-2xl p-4 text-xs">
+              <div className="flex items-center gap-2.5 text-emerald-400 font-semibold">
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                <span>{language === 'ar' ? 'الاتصال بقاعدة البيانات السحابية (Firestore)...' : 'Connecting to Cloud Database (Firestore)...'}</span>
+              </div>
+              <div className="flex items-center gap-2.5 text-indigo-300 font-semibold">
+                <Award className="w-4 h-4 animate-pulse shrink-0" />
+                <span>{language === 'ar' ? 'جلب شهادات المطابقة وسجلات الخدمة...' : 'Fetching Compliance Certificates & Service Logs...'}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Main Content Area */}
       <main className={`flex-1 max-w-6xl mx-auto w-full px-4 py-8 z-10 flex flex-col justify-center ${selectedCertificateLog ? 'no-print' : ''}`}>
         {!activeClient ? (
@@ -3597,25 +3684,7 @@ const contractChunkCache = new Map<string, string>();
                     {outstandingInvoicesCount} <span className="text-xs font-normal text-slate-500">{language === 'ar' ? 'فواتير' : 'Bills'}</span>
                   </span>
                 </div>
-                <div className="bg-slate-50 border border-slate-200 p-3.5 rounded-2xl text-left min-w-[140px] shadow-sm">
-                  <span className="text-[8px] font-black text-slate-450 font-mono uppercase tracking-widest block">
-                    {language === 'ar' ? 'الرصيد المعلق' : 'Pending Balance'}
-                  </span>
-                  <span className={`text-base font-black mt-1 block ${outstandingBalance > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-emerald-600'}`}>
-                    {outstandingBalance.toLocaleString()} {language === 'ar' ? 'د.إ' : 'AED'}
-                  </span>
-                </div>
               </div>
-            </div>
-
-            {/* Dynamic Pending Balance Bar (Client Facing: Prepaid Deductions or Postpaid Settlement) */}
-            <div className="my-3 no-print">
-              <ClientBalanceBar
-                client={activeClient}
-                serviceLogs={clientLogs}
-                billingRecords={clientBills}
-                variant="expanded"
-              />
             </div>
 
             {/* Live Management Broadcast Announcement Banner for Clients */}
@@ -4956,76 +5025,6 @@ const contractChunkCache = new Map<string, string>();
 
               {activeTab === 'billing' && (
                 <div className="space-y-4 animate-fade-in">
-                  {/* Dynamic Pending Balance Bar */}
-                  <div className="no-print">
-                    <ClientBalanceBar
-                      client={activeClient}
-                      serviceLogs={clientLogs}
-                      billingRecords={clientBills}
-                      variant="expanded"
-                    />
-                  </div>
-
-                  {/* System Explanation Card for Billing & Advance vs Postpaid Mechanics */}
-                  <div className={`p-4 sm:p-5 rounded-2xl border ${
-                    activeClient.paymentTiming === 'prepaid' || activeClient.isPrepaidUpfront
-                      ? 'bg-emerald-50/70 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800'
-                      : 'bg-indigo-50/70 dark:bg-indigo-950/20 border-indigo-200 dark:border-indigo-800'
-                  } space-y-3 no-print`}>
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2">
-                        <Sparkles className={`w-5 h-5 ${
-                          activeClient.paymentTiming === 'prepaid' || activeClient.isPrepaidUpfront
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : 'text-indigo-600 dark:text-indigo-400'
-                        }`} />
-                        <h4 className="font-extrabold text-sm text-slate-900 dark:text-white">
-                          {language === 'ar' ? 'كيف يعمل نظام الرصيد المعلق والفوترة في حسابك؟' : 'How Your Balance & Invoicing System Works'}
-                        </h4>
-                      </div>
-                      <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider font-mono ${
-                        activeClient.paymentTiming === 'prepaid' || activeClient.isPrepaidUpfront
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-indigo-600 text-white'
-                      }`}>
-                        {activeClient.paymentTiming === 'prepaid' || activeClient.isPrepaidUpfront
-                          ? (language === 'ar' ? 'حساب مسبق الدفع (Upfront)' : 'Prepaid Upfront Account')
-                          : (language === 'ar' ? 'حساب دفع آجل (Postpaid)' : 'Postpaid Account')}
-                      </span>
-                    </div>
-
-                    <div className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed space-y-2">
-                      {(activeClient.paymentTiming === 'prepaid' || activeClient.isPrepaidUpfront) ? (
-                        <>
-                          <p>
-                            {language === 'ar'
-                              ? `لقد دفعت مقدماً مقابل تغطية (${activeClient.lastPaymentCoveredMonths || 1} أشهر). يتم إصدار فاتورة مجمعة واحدة فقط عن فترة الدفع المسبق، ولا يتم إصدار أي فواتير شهرية خلال الأشهر المغطاة حتى ${activeClient.paidThroughDate || 'نهاية الفترة'}.`
-                              : `You paid upfront covering (${activeClient.lastPaymentCoveredMonths || 1} months). A single consolidated invoice was issued for your advance payment, and monthly invoices are skipped through ${activeClient.paidThroughDate || 'the end of your covered period'}.`}
-                          </p>
-                          <p className="flex items-center gap-1.5 font-bold text-emerald-800 dark:text-emerald-300">
-                            <CheckCircle2 className="w-4 h-4 shrink-0" />
-                            {language === 'ar'
-                              ? `بعد إتمام كل زيارة خدمة، يتم خصم رسوم الخدمة (${activeClient.pricePerClean || 150} د.إ) تلقائياً من رصيدك في شريط الرصيد أعلاه.`
-                              : `After each completed service visit, the service fee (${activeClient.pricePerClean || 150} AED) is automatically deducted from your balance bar above.`}
-                          </p>
-                        </>
-                      ) : (
-                        <>
-                          <p>
-                            {language === 'ar'
-                              ? `نظامك مفعل على الدفع الآجل (Postpaid). يبدأ رصيدك عند 0 د.إ. بعد كل خدمة مكتملة، يتحول الرصيد إلى قيمة سالبة (Negative Balance) ويزداد بالسالب مع كل زيارة منفذة.`
-                              : `Your facility is configured on Postpaid billing. Your balance starts at 0 AED. After each completed service, your balance reflects as negative debt and increases in negative after each visit.`}
-                          </p>
-                          <p className="flex items-center gap-1.5 font-bold text-indigo-900 dark:text-indigo-300">
-                            <Clock className="w-4 h-4 shrink-0" />
-                            {language === 'ar'
-                              ? `يتم تجميع كافة الخدمات المنفذة في فاتورة شهرية واحدة وفقاً لتاريخ الاستحقاق المحدد لك، وبمجرد سداد الفاتورة يعود الرصيد المعلق فوراً إلى صفر (0 د.إ).`
-                              : `All completed services are gathered into one consolidated monthly invoice based on your due date. Once you pay the balance, it instantly turns into zero (0 AED).`}
-                          </p>
-                        </>
-                      )}
-                    </div>
-                  </div>
                   {/* Franchise Consolidated/Unified Billing Information */}
                   {activeClient.isFranchise && activeClient.billingResponsible === 'franchise_level' && (
                     <div className={`${seniorMode ? 'bg-amber-50 dark:bg-[#201D1A] border-2 border-amber-350 dark:border-amber-900' : 'bg-slate-900/10 border border-slate-900'} rounded-2xl p-4`}>
