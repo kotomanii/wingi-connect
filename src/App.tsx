@@ -42,16 +42,11 @@ import EmployeeAwaitingAccessView from './components/EmployeeAwaitingAccessView'
 import AppTourModal, { isDeviceTourRemembered } from './components/AppTourModal';
 import { syncQueuedData, getQueuedConsumables, getQueuedServiceLogs } from './utils/OfflineSync';
 import { isPushSupported, subscribeDeviceToPush } from './utils/pushNotifications';
+import PasswordDeleteConfirmModal from './components/PasswordDeleteConfirmModal';
+
+import { deduplicateProfiles, getCanonicalEmail, isOwnerEmail, PRIMARY_OWNER_EMAIL } from './utils/userPrivacy';
 
 const AVAILABLE_PROFILES: UserProfile[] = [
-  {
-    id: 'p1_alt',
-    name: 'Ahmed Hussein',
-    role: 'owner',
-    email: 'itsjustahmed@gmail.com',
-    avatarColor: 'bg-indigo-600',
-    passcode: '8888'
-  },
   {
     id: 'p1',
     name: 'Ahmed Hussein',
@@ -114,15 +109,16 @@ export default function App() {
   const [userProfiles, setUserProfiles] = useState<UserProfile[]>([]);
   const [profilesLoading, setProfilesLoading] = useState(true);
 
-  // Combined list of Firestore profiles + predefined accounts
+  // Combined & deduplicated list of Firestore profiles + predefined accounts
   const allManagedProfiles = useMemo(() => {
     const list = [...userProfiles];
     AVAILABLE_PROFILES.forEach(p => {
-      if (!list.some(existing => (existing.email && existing.email.toLowerCase() === p.email.toLowerCase()) || existing.id === p.id)) {
+      const pCanon = getCanonicalEmail(p.email);
+      if (!list.some(existing => getCanonicalEmail(existing.email) === pCanon || existing.id === p.id)) {
         list.push(p);
       }
     });
-    return list;
+    return deduplicateProfiles(list);
   }, [userProfiles]);
 
   // Instant local cache hydration to prevent cold Firestore delay on startup
@@ -416,6 +412,8 @@ export default function App() {
       timeOut: q.logPayload.timeOut,
       beforeMedia: q.logPayload.beforeMedia,
       afterMedia: q.logPayload.afterMedia,
+      beforeMediaMeta: q.logPayload.beforeMediaMeta,
+      afterMediaMeta: q.logPayload.afterMediaMeta,
       beforePicture: q.logPayload.beforePicture,
       afterPicture: q.logPayload.afterPicture,
       clientSigneeName: q.logPayload.clientSigneeName,
@@ -601,19 +599,6 @@ export default function App() {
   const [isOpsNavOpen, setIsOpsNavOpen] = useState<boolean>(false);
   const [isExportCenterOpen, setIsExportCenterOpen] = useState<boolean>(false);
   const [exportCenterInitialTab, setExportCenterInitialTab] = useState<ExportReportType>('clients');
-
-  // Global listener to trigger export center modal from any sub-component
-  useEffect(() => {
-    const handleOpenExportCenter = (e: Event) => {
-      const customEvent = e as CustomEvent<{ tab?: ExportReportType }>;
-      if (customEvent.detail?.tab) {
-        setExportCenterInitialTab(customEvent.detail.tab);
-      }
-      setIsExportCenterOpen(true);
-    };
-    window.addEventListener('wingi-open-export-center', handleOpenExportCenter);
-    return () => window.removeEventListener('wingi-open-export-center', handleOpenExportCenter);
-  }, []);
 
   // Real-time unread messages listener across team channels & direct messages
   useEffect(() => {
@@ -1155,8 +1140,9 @@ export default function App() {
             }
           }
         } else {
-          let hasItz = false;
-          let hasIts = false;
+          let hasOwnerDoc = false;
+          const seenCanonicalDocs = new Map<string, { id: string; isPrimaryEmail: boolean }>();
+
           for (const docSnap of snapshot.docs) {
             const data = docSnap.data() as any;
             const emailLower = (data.email || '').toLowerCase().trim();
@@ -1170,45 +1156,51 @@ export default function App() {
               'sarah.jenkins@wingiconnect.com',
               'robert.vance@wingiconnect.com'
             ];
-            const isObsoleteId = ['p0', 'p2', 'p3', 'p4'].includes(docSnap.id);
+            const isObsoleteId = ['p0', 'p1_alt', 'p2', 'p3', 'p4'].includes(docSnap.id);
             if (obsoleteEmails.includes(emailLower) || isObsoleteId) {
               const docRef = doc(db, 'user_profiles', docSnap.id);
               await deleteDoc(docRef);
               continue;
             }
 
-            if (emailLower === 'itzjustahmed@gmail.com') {
-              hasItz = true;
-              if (data.role !== 'owner' || data.name !== 'Ahmed Hussein') {
-                const docRef = doc(db, 'user_profiles', docSnap.id);
-                await updateDoc(docRef, { role: 'owner', name: 'Ahmed Hussein', password: 'Ahmed271025' });
+            const canonicalEmail = getCanonicalEmail(emailLower);
+            if (canonicalEmail) {
+              const existing = seenCanonicalDocs.get(canonicalEmail);
+              const isPrimaryOwner = emailLower === PRIMARY_OWNER_EMAIL;
+              if (existing) {
+                // Keep primary owner email or first existing record; remove duplicate doc
+                if (isPrimaryOwner && !existing.isPrimaryEmail) {
+                  await deleteDoc(doc(db, 'user_profiles', existing.id));
+                  seenCanonicalDocs.set(canonicalEmail, { id: docSnap.id, isPrimaryEmail: true });
+                } else {
+                  await deleteDoc(doc(db, 'user_profiles', docSnap.id));
+                  continue;
+                }
+              } else {
+                seenCanonicalDocs.set(canonicalEmail, { id: docSnap.id, isPrimaryEmail: isPrimaryOwner });
               }
             }
-            if (emailLower === 'itsjustahmed@gmail.com') {
-              hasIts = true;
-              if (data.role !== 'owner' || data.name !== 'Ahmed Hussein') {
+
+            if (isOwnerEmail(emailLower)) {
+              hasOwnerDoc = true;
+              if (data.role !== 'owner' || data.name !== 'Ahmed Hussein' || emailLower !== PRIMARY_OWNER_EMAIL) {
                 const docRef = doc(db, 'user_profiles', docSnap.id);
-                await updateDoc(docRef, { role: 'owner', name: 'Ahmed Hussein', password: 'Ahmed271025' });
+                await updateDoc(docRef, {
+                  role: 'owner',
+                  name: 'Ahmed Hussein',
+                  email: PRIMARY_OWNER_EMAIL,
+                  password: data.password || 'Ahmed271025'
+                });
               }
             }
           }
 
-          // Self-heal: ensure both ownership profiles exist in Firestore
-          if (!hasItz) {
+          // Self-heal: ensure single primary ownership profile exists in Firestore
+          if (!hasOwnerDoc) {
             await addDoc(profilesCollection, {
               name: 'Ahmed Hussein',
               role: 'owner',
-              email: 'itzjustahmed@gmail.com',
-              avatarColor: 'bg-indigo-600',
-              passcode: '8888',
-              password: 'Ahmed271025'
-            });
-          }
-          if (!hasIts) {
-            await addDoc(profilesCollection, {
-              name: 'Ahmed Hussein',
-              role: 'owner',
-              email: 'itsjustahmed@gmail.com',
+              email: PRIMARY_OWNER_EMAIL,
               avatarColor: 'bg-indigo-600',
               passcode: '8888',
               password: 'Ahmed271025'
@@ -1233,7 +1225,7 @@ export default function App() {
             ...data,
           });
         });
-        setUserProfiles(profileData);
+        setUserProfiles(deduplicateProfiles(profileData));
         setProfilesLoading(false);
       },
       (error) => {
@@ -1680,6 +1672,25 @@ export default function App() {
       return true;
     }
 
+    // Reports & VAT Export Center is strictly visible to employees granted explicit access via Operations Hub Access
+    if (tab === 'reports_vat_export') {
+      if (currentUserPermissionsProfile && currentUserPermissionsProfile.permissions) {
+        const rule = currentUserPermissionsProfile.permissions[tab];
+        if (rule) {
+          if (rule.status === 'locked') {
+            return false;
+          } else if (rule.status === 'unlocked') {
+            if (rule.accessType === 'temporary' && rule.expiresAt) {
+              return new Date(rule.expiresAt).getTime() > Date.now();
+            }
+            return true;
+          }
+        }
+      }
+      const activeGrant = getActiveTabGrant(tab);
+      return Boolean(activeGrant);
+    }
+
     // IT Administrator clearance
     if (isIT) {
       return true;
@@ -1715,6 +1726,22 @@ export default function App() {
     // For regular employees: If not explicitly granted, ACCESS IS STRICTLY DENIED!
     return false;
   };
+
+  // Global listener to trigger export center modal from any sub-component (gated by Operations Hub Access)
+  useEffect(() => {
+    const handleOpenExportCenter = (e: Event) => {
+      if (!isTabAllowed('reports_vat_export')) {
+        return;
+      }
+      const customEvent = e as CustomEvent<{ tab?: ExportReportType }>;
+      if (customEvent.detail?.tab) {
+        setExportCenterInitialTab(customEvent.detail.tab);
+      }
+      setIsExportCenterOpen(true);
+    };
+    window.addEventListener('wingi-open-export-center', handleOpenExportCenter);
+    return () => window.removeEventListener('wingi-open-export-center', handleOpenExportCenter);
+  }, [currentUser, employeeTabPermissions, tabAccessGrants, currentUserPermissionsProfile]);
 
   // Keep track of navigation stack when the active tab is verified as allowed
   useEffect(() => {
@@ -2653,20 +2680,22 @@ export default function App() {
             </button>
 
             {/* Direct Official Reports & UAE VAT Export Center Button */}
-            <button
-              type="button"
-              data-tour="emp-export-center-btn"
-              onClick={() => {
-                setExportCenterInitialTab('clients');
-                setIsExportCenterOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-600 hover:from-emerald-700 hover:to-indigo-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider shadow-sm transition active:scale-95 cursor-pointer border border-emerald-400/40"
-              title={language === 'ar' ? 'مركز تنزيل وتصدير التقارير والإقرارات الضريبية (PDF / Excel / ضريبة الإمارات)' : 'Official Reports & UAE VAT Export Center (PDF / Excel / FTA VAT201)'}
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{language === 'ar' ? 'تصدير التقارير والضريبة' : 'Reports & VAT Export'}</span>
-              <span className="px-1.5 py-0.2 rounded bg-black/25 text-[8px] font-mono font-bold tracking-tight">VAT201</span>
-            </button>
+            {isTabAllowed('reports_vat_export') && (
+              <button
+                type="button"
+                data-tour="emp-export-center-btn"
+                onClick={() => {
+                  setExportCenterInitialTab('clients');
+                  setIsExportCenterOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-600 hover:from-emerald-700 hover:to-indigo-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider shadow-sm transition active:scale-95 cursor-pointer border border-emerald-400/40"
+                title={language === 'ar' ? 'مركز تنزيل وتصدير التقارير والإقرارات الضريبية (PDF / Excel / ضريبة الإمارات)' : 'Official Reports & UAE VAT Export Center (PDF / Excel / FTA VAT201)'}
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{language === 'ar' ? 'تصدير التقارير والضريبة' : 'Reports & VAT Export'}</span>
+                <span className="px-1.5 py-0.2 rounded bg-black/25 text-[8px] font-mono font-bold tracking-tight">VAT201</span>
+              </button>
+            )}
 
             {/* Direct Settings Shortcut Button */}
             <button
@@ -2895,7 +2924,7 @@ export default function App() {
                       )}
 
                       {/* Category 2: Business & Resources */}
-                      {['accounting', 'income_split', 'owner_payment_schedule', 'expenses', 'logistics', 'sales_desk', 'templates'].some(t => isTabAllowed(t as any)) && (
+                      {['accounting', 'income_split', 'owner_payment_schedule', 'expenses', 'logistics', 'sales_desk', 'templates', 'reports_vat_export'].some(t => isTabAllowed(t as any)) && (
                         <div className="space-y-2">
                           <span className="text-[10px] font-black uppercase tracking-widest text-slate-450 dark:text-slate-400 block font-mono px-1">
                             {language === 'ar' ? 'الأعمال والموارد' : 'Business & Resources'}
@@ -3049,18 +3078,20 @@ export default function App() {
                               </button>
                             )}
                             {/* Official Export & UAE VAT Filing Center */}
-                            <button
-                              onClick={() => { setExportCenterInitialTab('clients'); setIsExportCenterOpen(true); setIsOpsNavOpen(false); }}
-                              className="w-full px-3.5 py-2.5 rounded-2xl text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-between border bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 border-emerald-500/30 shadow-xs"
-                            >
-                              <span className="flex items-center gap-2 truncate">
-                                <Download className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                                <span className="truncate">{language === 'ar' ? 'مركز تصدير التقارير والضريبة' : 'Reports & VAT Export Center'}</span>
-                              </span>
-                              <span className="text-[8px] px-1.5 py-0.5 rounded-md font-black uppercase tracking-wider bg-emerald-600 text-white font-mono shrink-0">
-                                FTA
-                              </span>
-                            </button>
+                            {isTabAllowed('reports_vat_export') && (
+                              <button
+                                onClick={() => { setExportCenterInitialTab('clients'); setIsExportCenterOpen(true); setIsOpsNavOpen(false); }}
+                                className="w-full px-3.5 py-2.5 rounded-2xl text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-between border bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 border-emerald-500/30 shadow-xs"
+                              >
+                                <span className="flex items-center gap-2 truncate">
+                                  <Download className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                                  <span className="truncate">{language === 'ar' ? 'مركز تصدير التقارير والضريبة' : 'Reports & VAT Export Center'}</span>
+                                </span>
+                                <span className="text-[8px] px-1.5 py-0.5 rounded-md font-black uppercase tracking-wider bg-emerald-600 text-white font-mono shrink-0">
+                                  FTA
+                                </span>
+                              </button>
+                            )}
                           </div>
                         </div>
                       )}
@@ -3536,6 +3567,7 @@ export default function App() {
                     isLoading={isLoading}
                     userRole={currentUser.role}
                     onSendWhatsApp={handleSendWhatsAppTrigger}
+                    canExportReports={isTabAllowed('reports_vat_export')}
                   />
                 </div>
               </div>
@@ -3566,6 +3598,7 @@ export default function App() {
                   userRole={currentUser.role}
                   onSendWhatsApp={handleSendWhatsAppTrigger}
                   initialViewMode="a7_cards"
+                  canExportReports={isTabAllowed('reports_vat_export')}
                 />
               </div>
             )}
@@ -3587,7 +3620,7 @@ export default function App() {
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                   {/* Left Column: Spacious Interactive Calendar view */}
                   <div className="lg:col-span-2">
-                    <CalendarView clients={clients} offDays={offDays} serviceLogs={fullyMergedServiceLogs} userRole={currentUser.role} />
+                    <CalendarView clients={clients} offDays={offDays} serviceLogs={fullyMergedServiceLogs} userRole={currentUser.role} currentUser={currentUser} />
                   </div>
 
                   {/* Right Column: Administrative instructions & Summary metrics */}
@@ -3656,6 +3689,7 @@ export default function App() {
                   serviceLogs={fullyMergedServiceLogs}
                   billingRecords={billingRecords}
                   userRole={currentUser.role}
+                  canExportReports={isTabAllowed('reports_vat_export')}
                 />
               </div>
             )}
@@ -3667,6 +3701,7 @@ export default function App() {
                   serviceLogs={fullyMergedServiceLogs}
                   clients={clients}
                   userRole={currentUser.role}
+                  currentUser={currentUser}
                   onSendWhatsApp={handleSendWhatsAppTrigger}
                 />
               </div>
@@ -3678,6 +3713,8 @@ export default function App() {
                   clients={clients}
                   billingRecords={billingRecords}
                   serviceLogs={fullyMergedServiceLogs}
+                  currentUser={currentUser}
+                  canExportReports={isTabAllowed('reports_vat_export')}
                   onSendWhatsApp={handleSendWhatsAppTrigger}
                 />
               </div>
@@ -3733,6 +3770,7 @@ export default function App() {
                 <ConsumablesView
                   currentUser={currentUser}
                   hasExtraAccess={isTabAllowed('expenses')}
+                  canExportReports={isTabAllowed('reports_vat_export')}
                 />
               </div>
             )}
@@ -3773,13 +3811,13 @@ export default function App() {
 
             {activeMainTab === 'sales_desk' && (
               <div className="animate-fade-in">
-                <SalesManager currentUser={currentUser} clients={clients} />
+                <SalesManager currentUser={currentUser} clients={clients} canExportReports={isTabAllowed('reports_vat_export')} />
               </div>
             )}
 
             {activeMainTab === 'templates' && (
               <div className="animate-fade-in">
-                <TemplateStudio />
+                <TemplateStudio currentUser={currentUser} />
               </div>
             )}
 
@@ -3791,6 +3829,7 @@ export default function App() {
                   serviceLogs={fullyMergedServiceLogs}
                   currentUser={currentUser}
                   language={language}
+                  canExportReports={isTabAllowed('reports_vat_export')}
                   onOpenServiceRequestModal={() => setIsServiceRequestModalOpen(true)}
                   onSendWhatsApp={handleSendWhatsAppTrigger}
                 />
@@ -3820,16 +3859,18 @@ export default function App() {
       </main>
       </div>
 
-      {/* Official Data & UAE VAT Export Center Modal */}
-      <DataExportCenterModal
-        isOpen={isExportCenterOpen}
-        onClose={() => setIsExportCenterOpen(false)}
-        initialTab={exportCenterInitialTab}
-        clients={clients}
-        serviceLogs={serviceLogs}
-        billingRecords={billingRecords}
-        currentUser={currentUser}
-      />
+      {/* Official Data & UAE VAT Export Center Modal (strictly gated by Operations Hub Access) */}
+      {isTabAllowed('reports_vat_export') && (
+        <DataExportCenterModal
+          isOpen={isExportCenterOpen}
+          onClose={() => setIsExportCenterOpen(false)}
+          initialTab={exportCenterInitialTab}
+          clients={clients}
+          serviceLogs={serviceLogs}
+          billingRecords={billingRecords}
+          currentUser={currentUser}
+        />
+      )}
 
       {/* Service Request Modal for Employees */}
       <ServiceRequestModal
@@ -3866,6 +3907,7 @@ export default function App() {
         <TemplateStudio
           isOpenInWindow={true}
           onCloseWindow={() => setShowTemplateWindowModal(false)}
+          currentUser={currentUser}
         />
       )}
 
@@ -3945,6 +3987,9 @@ export default function App() {
 
       {/* Global Floating Scroll Navigation Button */}
       <FloatingScrollButton disabled={isFloatingChatOpen || activeMainTab === 'messages' || activeMainTab === 'team_chat'} />
+
+      {/* Global Account Password Confirmation Modal for Permanent Deletions */}
+      <PasswordDeleteConfirmModal currentUser={currentUser} />
     </div>
   );
 }

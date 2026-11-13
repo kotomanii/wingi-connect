@@ -17,6 +17,15 @@
           "type": "string",
           "description": "The cleaning service location/address."
         },
+        "numberOfTraps": {
+          "type": "number",
+          "description": "Number of grease traps at this client facility (defaults to 1)."
+        },
+        "trapLabels": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Optional custom names/locations for each grease trap."
+        },
         "frequency": {
           "type": "string",
           "enum": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"],
@@ -187,6 +196,16 @@
           "type": "array",
           "items": { "type": "string" },
           "description": "Array of base64 strings or URIs for after pictures/videos."
+        },
+        "beforeMediaMeta": {
+          "type": "array",
+          "items": { "type": "object" },
+          "description": "Per-photo metadata (timestamp, fileName, trapNumber, trapLabel) for beforeMedia."
+        },
+        "afterMediaMeta": {
+          "type": "array",
+          "items": { "type": "object" },
+          "description": "Per-photo metadata (timestamp, fileName, trapNumber, trapLabel) for afterMedia."
         },
         "clientSignature": {
           "type": "string",
@@ -693,6 +712,27 @@
         "updatedBy": { "type": "string" }
       },
       "required": ["employeeId", "permissions", "updatedAt"]
+    },
+    "passcode_action_audit": {
+      "title": "Security & Deletion Action Audit",
+      "description": "Immutable audit log of all permanent deletions and security-confirmed actions across the platform.",
+      "type": "object",
+      "properties": {
+        "timestamp": { "type": "string", "format": "date-time" },
+        "actionType": { "type": "string" },
+        "actionTitleEn": { "type": "string" },
+        "actionTitleAr": { "type": "string" },
+        "entityType": { "type": "string" },
+        "entityId": { "type": "string" },
+        "entityLabel": { "type": "string" },
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "userRole": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "verifiedPasscodeMasked": { "type": "string" },
+        "changeSummary": { "type": "string" }
+      },
+      "required": ["timestamp", "actionType", "entityType", "entityId", "userName"]
     }
   },
   "firestore": {
@@ -771,6 +811,10 @@
     "/employee_tab_permissions/{docId}": {
       "schema": "employee_tab_permission_profile",
       "description": "Custom tab locking and unlocking permissions matrix per employee."
+    },
+    "/passcode_actions_history/{auditId}": {
+      "schema": "passcode_action_audit",
+      "description": "Immutable Actions History audit log for all password-confirmed deletions and security operations."
     }
   }
 }

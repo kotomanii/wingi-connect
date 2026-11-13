@@ -4,6 +4,7 @@ import { Client, ServiceLog, ServiceLogStatus, BillingRecord, BillingStatus } fr
 import { useLanguage } from '../utils/LanguageContext';
 import WingiLogo from './WingiLogo';
 import PhotoInspectionGallery, { InspectionPhotoItem } from './PhotoInspectionGallery';
+import { resolveMediaTrapInfo, getTrapShortBadge } from '../utils/trapUtils';
 import { 
   History, 
   Search, 
@@ -56,9 +57,10 @@ interface ArchiveManagerProps {
   serviceLogs: ServiceLog[];
   billingRecords?: BillingRecord[];
   userRole?: string;
+  canExportReports?: boolean;
 }
 
-export default function ArchiveManager({ clients, serviceLogs, billingRecords = [], userRole }: ArchiveManagerProps) {
+export default function ArchiveManager({ clients, serviceLogs, billingRecords = [], userRole, canExportReports = false }: ArchiveManagerProps) {
   const { language } = useLanguage();
   const isRtl = language === 'ar';
 
@@ -216,6 +218,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
       ].filter(Boolean))) as string[];
 
       beforeList.forEach((url, i) => {
+        const trapInfo = resolveMediaTrapInfo(record, 'before', url, i);
         items.push({
           url,
           type: 'before',
@@ -224,11 +227,14 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
           gps: '📍 24.1302° N, 55.8023° E • Al Ain, UAE',
           logId: record.id,
           clientName: record.clientName,
-          locationName: record.locationName
+          locationName: record.locationName,
+          trapNumber: trapInfo.trapNumber,
+          trapLabel: trapInfo.trapLabel
         });
       });
 
       afterList.forEach((url, i) => {
+        const trapInfo = resolveMediaTrapInfo(record, 'after', url, i);
         items.push({
           url,
           type: 'after',
@@ -237,7 +243,9 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
           gps: '📍 24.1302° N, 55.8023° E • Al Ain, UAE',
           logId: record.id,
           clientName: record.clientName,
-          locationName: record.locationName
+          locationName: record.locationName,
+          trapNumber: trapInfo.trapNumber,
+          trapLabel: trapInfo.trapLabel
         });
       });
     }
@@ -693,17 +701,19 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
           <span className="text-[10px] font-bold text-slate-500 bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-xl uppercase tracking-wider font-mono">
             {t.systemStatus}
           </span>
-          <button
-            type="button"
-            onClick={() => {
-              window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'archive' } }));
-            }}
-            className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition cursor-pointer select-none flex items-center gap-2 shadow-sm border border-indigo-400/40"
-            title={isRtl ? 'تصدير أرشيف الامتثال وسجلات النظافة (Excel / PDF)' : 'Export Compliance Archive & Cleanings (Excel / PDF)'}
-          >
-            <Download className="w-4 h-4 text-white" />
-            <span>{isRtl ? 'تصدير شامل (Excel / PDF)' : 'Export Archive (Excel / PDF)'}</span>
-          </button>
+          {canExportReports && (
+            <button
+              type="button"
+              onClick={() => {
+                window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'archive' } }));
+              }}
+              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition cursor-pointer select-none flex items-center gap-2 shadow-sm border border-indigo-400/40"
+              title={isRtl ? 'تصدير أرشيف الامتثال وسجلات النظافة (Excel / PDF)' : 'Export Compliance Archive & Cleanings (Excel / PDF)'}
+            >
+              <Download className="w-4 h-4 text-white" />
+              <span>{isRtl ? 'تصدير شامل (Excel / PDF)' : 'Export Archive (Excel / PDF)'}</span>
+            </button>
+          )}
           <button
             onClick={handleExportCSV}
             disabled={archiveTab === 'logs' ? processedLogs.length === 0 : processedBills.length === 0}
@@ -1685,26 +1695,34 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
 
                           {beforeImages.length > 0 ? (
                             <div className={`grid ${beforeImages.length === 1 ? 'grid-cols-1' : beforeImages.length === 2 ? 'grid-cols-2' : 'grid-cols-2 md:grid-cols-3'} gap-3`}>
-                              {beforeImages.map((imgSrc, i) => (
-                                <div 
-                                  key={i} 
-                                  onClick={() => openPhotoGallery(selectedRecord, imgSrc, `Before Photo #${i + 1}`)}
-                                  className="group relative h-48 sm:h-56 w-full bg-slate-900 rounded-xl overflow-hidden border border-slate-200 flex items-center justify-center p-1.5 cursor-pointer shadow-sm hover:border-indigo-500 hover:shadow-md transition print:h-48"
-                                >
-                                  <img
-                                    src={imgSrc}
-                                    alt={`Before cleaning proof ${i + 1}`}
-                                    className="object-contain max-h-full max-w-full w-auto h-auto rounded-lg select-none"
-                                    referrerPolicy="no-referrer"
-                                  />
-                                  <div className="absolute bottom-2 left-2 bg-slate-950/85 backdrop-blur-sm text-amber-300 font-mono text-[8.5px] font-extrabold px-2 py-0.5 rounded-md border border-slate-800 flex items-center gap-1">
-                                    <span>BEFORE #{i + 1}</span>
+                              {beforeImages.map((imgSrc, i) => {
+                                const trapInfo = resolveMediaTrapInfo(selectedRecord, 'before', imgSrc, i);
+                                return (
+                                  <div 
+                                    key={i} 
+                                    onClick={() => openPhotoGallery(selectedRecord, imgSrc, `Before Photo #${i + 1}`)}
+                                    className="group relative h-48 sm:h-56 w-full bg-slate-900 rounded-xl overflow-hidden border border-slate-200 flex items-center justify-center p-1.5 cursor-pointer shadow-sm hover:border-indigo-500 hover:shadow-md transition print:h-48"
+                                  >
+                                    <img
+                                      src={imgSrc}
+                                      alt={`Before cleaning proof ${i + 1}`}
+                                      className="object-contain max-h-full max-w-full w-auto h-auto rounded-lg select-none"
+                                      referrerPolicy="no-referrer"
+                                    />
+                                    <div className="absolute bottom-2 left-2 bg-slate-950/85 backdrop-blur-sm text-amber-300 font-mono text-[8.5px] font-extrabold px-2 py-0.5 rounded-md border border-slate-800 flex items-center gap-1">
+                                      <span>BEFORE #{i + 1}</span>
+                                    </div>
+                                    {trapInfo.trapNumber && (
+                                      <div className="absolute top-2 left-2 bg-indigo-600/95 text-white font-mono text-[8.5px] font-black px-2 py-0.5 rounded-md shadow">
+                                        🛢️ {getTrapShortBadge(trapInfo.trapNumber, isRtl, trapInfo.trapLabel)}
+                                      </div>
+                                    )}
+                                    <div className="absolute top-2 right-2 bg-indigo-600/90 text-white text-[9px] font-black px-2 py-0.5 rounded-md opacity-0 group-hover:opacity-100 transition shadow no-print">
+                                      🔍 Zoom
+                                    </div>
                                   </div>
-                                  <div className="absolute top-2 right-2 bg-indigo-600/90 text-white text-[9px] font-black px-2 py-0.5 rounded-md opacity-0 group-hover:opacity-100 transition shadow no-print">
-                                    🔍 Zoom
-                                  </div>
-                                </div>
-                              ))}
+                                );
+                              })}
                             </div>
                           ) : (
                             <div className="h-24 w-full rounded-xl bg-slate-100 border border-dashed border-slate-300 flex flex-col items-center justify-center text-slate-400 text-[10px]">
@@ -1728,26 +1746,34 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
 
                           {afterImages.length > 0 ? (
                             <div className={`grid ${afterImages.length === 1 ? 'grid-cols-1' : afterImages.length === 2 ? 'grid-cols-2' : 'grid-cols-2 md:grid-cols-3'} gap-3`}>
-                              {afterImages.map((imgSrc, i) => (
-                                <div 
-                                  key={i} 
-                                  onClick={() => openPhotoGallery(selectedRecord, imgSrc, `After Photo #${i + 1}`)}
-                                  className="group relative h-48 sm:h-56 w-full bg-slate-900 rounded-xl overflow-hidden border border-slate-200 flex items-center justify-center p-1.5 cursor-pointer shadow-sm hover:border-indigo-500 hover:shadow-md transition print:h-48"
-                                >
-                                  <img
-                                    src={imgSrc}
-                                    alt={`After cleaning proof ${i + 1}`}
-                                    className="object-contain max-h-full max-w-full w-auto h-auto rounded-lg select-none"
-                                    referrerPolicy="no-referrer"
-                                  />
-                                  <div className="absolute bottom-2 left-2 bg-slate-950/85 backdrop-blur-sm text-emerald-300 font-mono text-[8.5px] font-extrabold px-2 py-0.5 rounded-md border border-slate-800 flex items-center gap-1">
-                                    <span>AFTER #{i + 1}</span>
+                              {afterImages.map((imgSrc, i) => {
+                                const trapInfo = resolveMediaTrapInfo(selectedRecord, 'after', imgSrc, i);
+                                return (
+                                  <div 
+                                    key={i} 
+                                    onClick={() => openPhotoGallery(selectedRecord, imgSrc, `After Photo #${i + 1}`)}
+                                    className="group relative h-48 sm:h-56 w-full bg-slate-900 rounded-xl overflow-hidden border border-slate-200 flex items-center justify-center p-1.5 cursor-pointer shadow-sm hover:border-indigo-500 hover:shadow-md transition print:h-48"
+                                  >
+                                    <img
+                                      src={imgSrc}
+                                      alt={`After cleaning proof ${i + 1}`}
+                                      className="object-contain max-h-full max-w-full w-auto h-auto rounded-lg select-none"
+                                      referrerPolicy="no-referrer"
+                                    />
+                                    <div className="absolute bottom-2 left-2 bg-slate-950/85 backdrop-blur-sm text-emerald-300 font-mono text-[8.5px] font-extrabold px-2 py-0.5 rounded-md border border-slate-800 flex items-center gap-1">
+                                      <span>AFTER #{i + 1}</span>
+                                    </div>
+                                    {trapInfo.trapNumber && (
+                                      <div className="absolute top-2 left-2 bg-emerald-600/95 text-white font-mono text-[8.5px] font-black px-2 py-0.5 rounded-md shadow">
+                                        🛢️ {getTrapShortBadge(trapInfo.trapNumber, isRtl, trapInfo.trapLabel)}
+                                      </div>
+                                    )}
+                                    <div className="absolute top-2 right-2 bg-indigo-600/90 text-white text-[9px] font-black px-2 py-0.5 rounded-md opacity-0 group-hover:opacity-100 transition shadow no-print">
+                                      🔍 Zoom
+                                    </div>
                                   </div>
-                                  <div className="absolute top-2 right-2 bg-indigo-600/90 text-white text-[9px] font-black px-2 py-0.5 rounded-md opacity-0 group-hover:opacity-100 transition shadow no-print">
-                                    🔍 Zoom
-                                  </div>
-                                </div>
-                              ))}
+                                );
+                              })}
                             </div>
                           ) : (
                             <div className="h-24 w-full rounded-xl bg-slate-100 border border-dashed border-slate-300 flex flex-col items-center justify-center text-slate-400 text-[10px]">

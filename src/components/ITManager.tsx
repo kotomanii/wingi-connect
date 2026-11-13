@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
-import { db, handleFirestoreError, OperationType, collection, addDoc, updateDoc, deleteDoc, doc, onSnapshot, query } from '../firebase';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { db, handleFirestoreError, OperationType, collection, addDoc, updateDoc, deleteDoc, doc, onSnapshot, query, getDocs, where } from '../firebase';
 import { UserProfile, UserRole, PendingSignup } from '../types';
+import { deduplicateProfiles, getCanonicalEmail, isOwnerEmail, isOwnerUser, maskEmailForViewer, shouldHideEmailForViewer } from '../utils/userPrivacy';
 import SearchableClientSelect from './SearchableClientSelect';
 import { useLanguage } from '../utils/LanguageContext';
 import { 
@@ -41,6 +42,7 @@ import ITClientActivityDesk from './ITClientActivityDesk';
 import TabAccessGrantsManager from './TabAccessGrantsManager';
 import ITActionsHistoryDesk from './ITActionsHistoryDesk';
 import { runVapidPushHandshakeDiagnostic, testDeviceBackgroundPush, VapidHandshakeDiagnosticResult } from '../utils/pushNotifications';
+import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 
 interface ITManagerProps {
   profiles: UserProfile[];
@@ -67,6 +69,102 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
   const { theme } = useLanguage();
   const [activeSubTab, setActiveSubTab] = useState<ITActiveTab>('tab_access_grants');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'approved' | 'declined'>('all');
+
+  // Deduplicated directory accounts so Active Accounts never shows duplicates
+  const uniqueProfiles = useMemo(() => deduplicateProfiles(profiles), [profiles]);
+
+  // IT Console Hub Dropdown Menu state & viewport-safe fixed positioning
+  const [isConsoleMenuOpen, setIsConsoleMenuOpen] = useState(false);
+  const consoleTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const consoleMenuRef = useRef<HTMLDivElement | null>(null);
+  const [consoleMenuStyle, setConsoleMenuStyle] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+    width: number;
+    maxHeight: number;
+  }>({ top: 80, left: 16, width: 288, maxHeight: 420 });
+
+  const updateConsoleMenuPosition = useCallback(() => {
+    const trigger = consoleTriggerRef.current;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const padding = 12;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const width = Math.min(296, vw - padding * 2);
+
+    // Align right edge to trigger right edge when space allows, always clamped within screen bounds
+    let left = rect.right - width;
+    if (left < padding) left = rect.left;
+    if (left + width > vw - padding) left = vw - width - padding;
+    if (left < padding) left = padding;
+
+    const spaceBelow = vh - rect.bottom - padding;
+    const spaceAbove = rect.top - padding;
+
+    if (spaceBelow >= 340 || spaceBelow >= spaceAbove) {
+      setConsoleMenuStyle({
+        top: Math.max(padding, rect.bottom + 8),
+        left,
+        width,
+        maxHeight: Math.max(200, spaceBelow - 12),
+      });
+    } else {
+      setConsoleMenuStyle({
+        bottom: Math.max(padding, vh - rect.top + 8),
+        left,
+        width,
+        maxHeight: Math.max(200, spaceAbove - 12),
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isConsoleMenuOpen) return;
+    updateConsoleMenuPosition();
+
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        consoleMenuRef.current?.contains(target) ||
+        consoleTriggerRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setIsConsoleMenuOpen(false);
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsConsoleMenuOpen(false);
+    };
+    const handleReposition = () => updateConsoleMenuPosition();
+
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    window.addEventListener('resize', handleReposition);
+    window.addEventListener('scroll', handleReposition, true);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+      window.removeEventListener('resize', handleReposition);
+      window.removeEventListener('scroll', handleReposition, true);
+    };
+  }, [isConsoleMenuOpen, updateConsoleMenuPosition]);
+
+  // Listen to direct subtab navigation events (e.g. clicking New Account Clearance alert)
+  useEffect(() => {
+    const handleSubTabEvent = (e: any) => {
+      const targetSubTab = e?.detail as ITActiveTab | undefined;
+      if (targetSubTab) {
+        setActiveSubTab(targetSubTab);
+        if (targetSubTab === 'pending') {
+          setStatusFilter('pending');
+        }
+      }
+    };
+    window.addEventListener('wingi_open_it_subtab', handleSubTabEvent);
+    return () => window.removeEventListener('wingi_open_it_subtab', handleSubTabEvent);
+  }, []);
 
   // Custom Roles & Access Builder state
   const [customRoles, setCustomRoles] = useState<any[]>(() => {
@@ -367,6 +465,14 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
   };
 
   const handleEditClick = (profile: UserProfile) => {
+    const targetIsOwner = isOwnerEmail(profile.email) || (profile.role || '').toLowerCase() === 'owner';
+    if (targetIsOwner && !isOwnerUser(currentUser)) {
+      showCustomAlert(
+        'Protected Executive Account',
+        'For privacy and security, the Owner email and credentials cannot be viewed or edited by employees.'
+      );
+      return;
+    }
     setEditingProfile(profile);
     setName(profile.name);
     setEmail(profile.email);
@@ -379,12 +485,16 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
   // Create or Update Profile
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    
+    if (submitting) return;
+
+    const cleanEmail = email.trim().toLowerCase();
+    const canonicalEmail = getCanonicalEmail(cleanEmail);
+
     if (!name.trim()) {
       setFeedback({ type: 'error', message: 'User Name cannot be empty.' });
       return;
     }
-    if (!email.trim() || !email.includes('@')) {
+    if (!cleanEmail || !cleanEmail.includes('@')) {
       setFeedback({ type: 'error', message: 'A valid email address is required.' });
       return;
     }
@@ -398,12 +508,28 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
 
     try {
       if (editingProfile) {
+        const targetIsOwner = isOwnerEmail(editingProfile.email) || (editingProfile.role || '').toLowerCase() === 'owner';
+        if (targetIsOwner && !isOwnerUser(currentUser)) {
+          setFeedback({ type: 'error', message: 'Employees are not permitted to modify the Owner account.' });
+          setSubmitting(false);
+          return;
+        }
+
+        const duplicateOther = uniqueProfiles.some(
+          p => p.id !== editingProfile.id && getCanonicalEmail(p.email) === canonicalEmail
+        );
+        if (duplicateOther) {
+          setFeedback({ type: 'error', message: 'Another active account already uses this email address.' });
+          setSubmitting(false);
+          return;
+        }
+
         // Update existing profile
         const profileRef = doc(db, 'user_profiles', editingProfile.id);
         try {
           await updateDoc(profileRef, {
             name: name.trim(),
-            email: email.trim().toLowerCase(),
+            email: cleanEmail,
             role,
             passcode
           });
@@ -412,13 +538,26 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
         }
         setFeedback({ type: 'success', message: `Profile for "${name}" successfully updated!` });
       } else {
+        // Prevent duplicate accounts across local directory AND Firestore
+        const existsLocally = uniqueProfiles.some(
+          p => getCanonicalEmail(p.email) === canonicalEmail
+        );
+        const existingRemote = await getDocs(
+          query(collection(db, 'user_profiles'), where('email', '==', cleanEmail))
+        );
+        if (existsLocally || !existingRemote.empty) {
+          setFeedback({ type: 'error', message: 'Duplicate prevented: an active account with this email already exists.' });
+          setSubmitting(false);
+          return;
+        }
+
         // Create new profile
         const randomColor = AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
         const profilesRef = collection(db, 'user_profiles');
         try {
           await addDoc(profilesRef, {
             name: name.trim(),
-            email: email.trim().toLowerCase(),
+            email: cleanEmail,
             role,
             passcode,
             avatarColor: randomColor,
@@ -440,8 +579,8 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
     }
   };
 
-  // Revoke active user account profile
-  const handleDeleteProfile = async (profileId: string, profileName: string) => {
+  // Revoke active user account profile (Account Password Required + Actions History Logged)
+  const handleDeleteProfile = async (profileId: string, profileName: string, profileEmail?: string, profileRole?: string) => {
     if (profileId === currentUserId) {
       showCustomAlert(
         "Security Breach Prevented",
@@ -450,23 +589,48 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
       return;
     }
 
-    showCustomConfirm(
-      "Confirm Profile Deletion",
-      `Are you sure you want to permanently delete user profile "${profileName}"? This suspends all corporate authorizations instantaneously.`,
-      async () => {
-        try {
-          await deleteDoc(doc(db, 'user_profiles', profileId));
-          showCustomAlert("Profile Deleted", `User profile "${profileName}" has been successfully deleted.`);
-        } catch (err: any) {
-          try {
-            handleFirestoreError(err, OperationType.DELETE, `user_profiles/${profileId}`);
-          } catch (formattedErr: any) {
-            showCustomAlert("Error", `Profile deletion failed: ${formattedErr.message}`);
-          }
-        }
-      },
-      'rose'
-    );
+    if (isOwnerEmail(profileEmail) || (profileRole || '').toLowerCase() === 'owner') {
+      showCustomAlert(
+        "Protected Executive Account",
+        "The Owner account cannot be deleted from the directory."
+      );
+      return;
+    }
+
+    const actor: UserProfile = currentUser || {
+      id: currentUserId,
+      name: 'IT Admin Desk',
+      email: '',
+      role: 'it',
+      avatarColor: 'bg-indigo-600'
+    };
+
+    const confirmed = await requestPasswordDeletion({
+      currentUser: actor,
+      actionType: 'USER_PROFILE_DELETE',
+      entityType: 'user_profile',
+      entityId: profileId,
+      entityLabel: `${profileName} (${profileRole || 'Staff'})`,
+      changeSummary: `Permanently deleted employee profile "${profileName}" (role: ${profileRole || 'N/A'}) from IT Admin Desk`,
+      beforeSnapshot: {
+        id: profileId,
+        name: profileName,
+        role: profileRole || 'N/A',
+        email: profileEmail && !isOwnerEmail(profileEmail) ? profileEmail : '[Protected]'
+      }
+    });
+    if (!confirmed) return;
+
+    try {
+      await deleteDoc(doc(db, 'user_profiles', profileId));
+      showCustomAlert("Profile Deleted", `User profile "${profileName}" has been permanently deleted and logged in Actions History.`);
+    } catch (err: any) {
+      try {
+        handleFirestoreError(err, OperationType.DELETE, `user_profiles/${profileId}`);
+      } catch (formattedErr: any) {
+        showCustomAlert("Error", `Profile deletion failed: ${formattedErr.message}`);
+      }
+    }
   };
 
   // --- ACTIONS FOR PENIDNG REQUESTS ---
@@ -567,68 +731,79 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
 
           <div className="relative inline-block text-left">
             <button
+              ref={consoleTriggerRef}
               type="button"
-              onClick={() => {
-                const menuEl = document.getElementById('it_admin_dropdown_popover');
-                if (menuEl) {
-                  menuEl.classList.toggle('hidden');
-                }
-              }}
+              onClick={() => setIsConsoleMenuOpen((prev) => !prev)}
+              aria-expanded={isConsoleMenuOpen}
               className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white dark:bg-purple-600 dark:hover:bg-purple-500 rounded-2xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2.5 border border-slate-700 shadow-md active:scale-95"
               title="IT Admin Console Hub Menu"
             >
               <Shield className="w-4 h-4 text-purple-300 animate-pulse" />
               <span className="font-extrabold">IT Console Hub</span>
-              <ChevronDown className="w-3.5 h-3.5" />
+              <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${isConsoleMenuOpen ? 'rotate-180' : ''}`} />
             </button>
 
-            {/* Popover List Dropdown */}
-            <div id="it_admin_dropdown_popover" className="hidden absolute right-0 mt-2 w-72 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl z-50 p-3 space-y-2 animate-fade-in text-left">
-              <div className="px-2 pb-2 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                <span className="text-xs font-black uppercase tracking-widest text-slate-800 dark:text-slate-200 font-mono">
-                  IT Security Hub
-                </span>
-                <span className="bg-purple-50 dark:bg-purple-950 text-purple-600 dark:text-purple-400 text-[9px] font-mono font-black px-2 py-0.5 rounded-full border border-purple-200 dark:border-purple-800">
-                  Menu
-                </span>
+            {/* Popover List Dropdown - Fixed & Viewport Clamped for 100% visibility */}
+            {isConsoleMenuOpen && (
+              <div
+                ref={consoleMenuRef}
+                id="it_admin_dropdown_popover"
+                style={{
+                  position: 'fixed',
+                  top: consoleMenuStyle.top !== undefined ? `${consoleMenuStyle.top}px` : undefined,
+                  bottom: consoleMenuStyle.bottom !== undefined ? `${consoleMenuStyle.bottom}px` : undefined,
+                  left: `${consoleMenuStyle.left}px`,
+                  width: `${consoleMenuStyle.width}px`,
+                  maxHeight: `${consoleMenuStyle.maxHeight}px`,
+                }}
+                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl z-[250] p-3 space-y-2 animate-fade-in text-left overflow-y-auto overscroll-contain"
+              >
+                <div className="px-2 pb-2 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between sticky top-0 bg-white dark:bg-slate-900 z-10">
+                  <span className="text-xs font-black uppercase tracking-widest text-slate-800 dark:text-slate-200 font-mono">
+                    IT Security Hub
+                  </span>
+                  <span className="bg-purple-50 dark:bg-purple-950 text-purple-600 dark:text-purple-400 text-[9px] font-mono font-black px-2 py-0.5 rounded-full border border-purple-200 dark:border-purple-800">
+                    Menu
+                  </span>
+                </div>
+                <div className="flex flex-col gap-1">
+                  {[
+                    { id: 'tab_access_grants', label: 'Operations Hub Access', icon: Key, color: 'text-amber-500' },
+                    { id: 'actions_history', label: 'Actions History (Passcode Audit)', icon: History, color: 'text-purple-500' },
+                    { id: 'qr_scans', label: 'QR Scans Telemetry', icon: QrCode, color: 'text-indigo-600' },
+                    { id: 'client_activity', label: 'Client Session & Audits', icon: Activity, color: 'text-emerald-500' },
+                    { id: 'directory', label: 'Active Team Directory', icon: UserCheck, color: 'text-slate-600' },
+                    { id: 'pending', label: `Pending Signups (${pendingRequests.filter(r => (r.status || 'pending') === 'pending').length})`, icon: Clock, color: 'text-amber-500' },
+                    { id: 'presence', label: 'Live Team Presence', icon: Wifi, color: 'text-emerald-500' },
+                    { id: 'overview_list', label: 'Master Overview List', icon: Layers, color: 'text-indigo-600' },
+                    { id: 'broadcast', label: 'Push Broadcaster', icon: Radio, color: 'text-rose-500' },
+                    { id: 'custom_roles', label: 'Custom Roles & Access', icon: Shield, color: 'text-purple-600' },
+                  ].map((item) => {
+                    const IconComponent = item.icon;
+                    return (
+                      <button
+                        type="button"
+                        key={item.id}
+                        onClick={() => {
+                          setActiveSubTab(item.id as ITActiveTab);
+                          setIsConsoleMenuOpen(false);
+                        }}
+                        className={`w-full px-3.5 py-2.5 rounded-2xl text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-between border ${
+                          activeSubTab === item.id
+                            ? 'bg-purple-600 text-white border-purple-500 shadow-md'
+                            : 'bg-slate-50 dark:bg-slate-950/40 border-slate-150 dark:border-slate-800 hover:bg-slate-100 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 text-left">
+                          <IconComponent className={`w-3.5 h-3.5 shrink-0 ${activeSubTab === item.id ? 'text-white' : item.color}`} />
+                          <span>{item.label}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <div className="flex flex-col gap-1">
-                {[
-                  { id: 'tab_access_grants', label: 'Operations Hub Access', icon: Key, color: 'text-amber-500' },
-                  { id: 'actions_history', label: 'Actions History (Passcode Audit)', icon: History, color: 'text-purple-500' },
-                  { id: 'qr_scans', label: 'QR Scans Telemetry', icon: QrCode, color: 'text-indigo-600' },
-                  { id: 'client_activity', label: 'Client Session & Audits', icon: Activity, color: 'text-emerald-500' },
-                  { id: 'directory', label: 'Active Team Directory', icon: UserCheck, color: 'text-slate-600' },
-                  { id: 'pending', label: `Pending Signups (${pendingRequests.filter(r => (r.status || 'pending') === 'pending').length})`, icon: Clock, color: 'text-amber-500' },
-                  { id: 'presence', label: 'Live Team Presence', icon: Wifi, color: 'text-emerald-500' },
-                  { id: 'overview_list', label: 'Master Overview List', icon: Layers, color: 'text-indigo-600' },
-                  { id: 'broadcast', label: 'Push Broadcaster', icon: Radio, color: 'text-rose-500' },
-                  { id: 'custom_roles', label: 'Custom Roles & Access', icon: Shield, color: 'text-purple-600' },
-                ].map((item) => {
-                  const IconComponent = item.icon;
-                  return (
-                    <button
-                      key={item.id}
-                      onClick={() => {
-                        setActiveSubTab(item.id as ITActiveTab);
-                        const menuEl = document.getElementById('it_admin_dropdown_popover');
-                        if (menuEl) menuEl.classList.add('hidden');
-                      }}
-                      className={`w-full px-3.5 py-2.5 rounded-2xl text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-between border ${
-                        activeSubTab === item.id
-                          ? 'bg-purple-600 text-white border-purple-500 shadow-md'
-                          : 'bg-slate-50 dark:bg-slate-950/40 border-slate-150 dark:border-slate-800 hover:bg-slate-100 text-slate-700 dark:text-slate-300'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2">
-                        <IconComponent className={`w-3.5 h-3.5 ${activeSubTab === item.id ? 'text-white' : item.color}`} />
-                        <span>{item.label}</span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            )}
           </div>
         </div>
       </div>
@@ -831,7 +1006,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
       {/* VIEW SUB TAB: OPERATIONS HUB ACCESS GRANTS */}
       {activeSubTab === 'tab_access_grants' && (
         <TabAccessGrantsManager
-          profiles={profiles}
+          profiles={uniqueProfiles}
           currentUserId={currentUserId}
           currentUserName={currentUser?.name || "IT Admin Desk"}
           currentUser={currentUser}
@@ -841,7 +1016,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
 
       {/* VIEW SUB TAB: ACTIONS HISTORY (PASSCODE AUDIT LEDGER) */}
       {activeSubTab === 'actions_history' && (
-        <ITActionsHistoryDesk />
+        <ITActionsHistoryDesk currentUser={currentUser} />
       )}
 
       {activeSubTab === 'overview_list' && (
@@ -881,7 +1056,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                       pendingRequests.map((req) => (
                         <tr key={req.id} className="hover:bg-slate-50/80 transition">
                           <td className="p-3.5 font-bold text-slate-800">{req.name}</td>
-                          <td className="p-3.5 text-slate-600 font-mono text-[11px]">{req.email}</td>
+                          <td className="p-3.5 text-slate-600 font-mono text-[11px]">{maskEmailForViewer(req.email, req.role, currentUser)}</td>
                           <td className="p-3.5"><span className="px-2 py-0.5 bg-purple-50 text-purple-800 border border-purple-200 rounded-lg text-[10px] font-bold uppercase">{req.role}</span></td>
                           <td className="p-3.5">
                             <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase ${req.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : req.status === 'declined' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'}`}>
@@ -900,7 +1075,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => handleDeclineRequest(req.id, req.name)}
+                                  onClick={() => handleDeclineRequest(req.id!, req.name)}
                                   className="px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[10px] font-bold uppercase cursor-pointer"
                                 >
                                   Decline
@@ -917,7 +1092,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
             </div>
 
             <div className="space-y-4 pt-4">
-              <h5 className="text-[11px] font-black uppercase tracking-wider text-slate-700">Active Team Directory ({profiles.length})</h5>
+              <h5 className="text-[11px] font-black uppercase tracking-wider text-slate-700">Active Team Directory ({uniqueProfiles.length})</h5>
               <div className="overflow-x-auto border border-slate-200 rounded-2xl">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
@@ -929,7 +1104,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {profiles.map((p) => (
+                    {uniqueProfiles.map((p) => (
                       <tr key={p.id} className="hover:bg-slate-50/80 transition">
                         <td className="p-3.5 font-bold text-slate-800 flex items-center gap-2">
                           <div className="w-7 h-7 rounded-full bg-indigo-600 text-white flex items-center justify-center text-[10px] font-bold">
@@ -937,7 +1112,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                           </div>
                           <span>{p.name}</span>
                         </td>
-                        <td className="p-3.5 text-slate-600 font-mono text-[11px]">{p.email}</td>
+                        <td className="p-3.5 text-slate-600 font-mono text-[11px]">{maskEmailForViewer(p.email, p.role, currentUser)}</td>
                         <td className="p-3.5"><span className="px-2 py-0.5 bg-indigo-50 text-indigo-800 border border-indigo-200 rounded-lg text-[10px] font-bold uppercase">{p.role}</span></td>
                         <td className="p-3.5 text-slate-600 font-medium">{(p as any).department || 'Operations'}</td>
                       </tr>
@@ -1087,11 +1262,26 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                         </span>
                         <button
                           type="button"
-                          onClick={() => {
-                            if (confirm(`Are you sure you want to delete custom role "${role.name}"?`)) {
-                              const updated = customRoles.filter(r => r.id !== role.id);
-                              saveCustomRolesToStorage(updated);
-                            }
+                          onClick={async () => {
+                            const actor: UserProfile = currentUser || {
+                              id: currentUserId,
+                              name: 'IT Admin Desk',
+                              email: '',
+                              role: 'it',
+                              avatarColor: 'bg-indigo-600'
+                            };
+                            const confirmed = await requestPasswordDeletion({
+                              currentUser: actor,
+                              actionType: 'CUSTOM_ROLE_DELETE',
+                              entityType: 'custom_role',
+                              entityId: role.id,
+                              entityLabel: role.name,
+                              changeSummary: `Deleted custom clearance role "${role.name}"`,
+                              beforeSnapshot: role
+                            });
+                            if (!confirmed) return;
+                            const updated = customRoles.filter(r => r.id !== role.id);
+                            saveCustomRolesToStorage(updated);
                           }}
                           className="text-slate-400 hover:text-rose-600 transition p-1 cursor-pointer"
                           title="Delete Role"
@@ -1290,7 +1480,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                 <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-0.5">Current authorized sessions in cloud datastore</p>
               </div>
               <span className="text-[10px] font-extrabold text-purple-700 bg-purple-50 border border-purple-100 px-3 py-1 rounded-full uppercase tracking-wider font-mono">
-                {profiles.length} Active Accounts
+                {uniqueProfiles.length} Active Accounts
               </span>
             </div>
 
@@ -1299,7 +1489,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                 <RefreshCw className="w-6 h-6 animate-spin text-purple-550" />
                 Synchronizing team ledger with Firestore...
               </div>
-            ) : profiles.length === 0 ? (
+            ) : uniqueProfiles.length === 0 ? (
               <div className="p-12 text-center text-slate-450 text-xs font-medium">
                 No authorized profiles found. Click "Initialize Single Account" to provision.
               </div>
@@ -1316,9 +1506,11 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {profiles.map((profile) => {
+                    {uniqueProfiles.map((profile) => {
                       const isSelf = profile.id === currentUserId;
-                      const profilePasscode = profile.passcode || '----';
+                      const profileIsOwner = isOwnerEmail(profile.email) || (profile.role || '').toLowerCase() === 'owner';
+                      const hideEmail = shouldHideEmailForViewer(profile.email, profile.role, currentUser);
+                      const profilePasscode = hideEmail ? '••••' : (profile.passcode || '----');
 
                       return (
                         <tr key={profile.id} className="hover:bg-slate-50/50 transition">
@@ -1346,7 +1538,9 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                             </div>
                           </td>
                           <td className="px-6 py-4.5">
-                            <span className="text-xs font-bold font-mono text-slate-450" style={theme === 'dark' ? { color: '#000000' } : undefined}>{profile.email}</span>
+                            <span className="text-xs font-bold font-mono text-slate-450" style={theme === 'dark' ? { color: '#000000' } : undefined}>
+                              {maskEmailForViewer(profile.email, profile.role, currentUser)}
+                            </span>
                           </td>
                           <td className="px-6 py-4.5 text-center">
                             <span className={`text-[9px] font-black uppercase tracking-wider px-2 py-1 rounded-md inline-block border ${
@@ -1369,21 +1563,24 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                             <div className="flex items-center justify-end gap-2">
                               <button
                                 type="button"
+                                disabled={profileIsOwner && !isOwnerUser(currentUser)}
                                 onClick={() => handleEditClick(profile)}
-                                className="p-1.5 text-slate-500 hover:text-purple-650 hover:bg-purple-50 border border-slate-200 hover:border-purple-100 rounded-lg transition cursor-pointer"
-                                title="Edit details"
+                                className={`p-1.5 text-slate-500 hover:text-purple-650 hover:bg-purple-50 border border-slate-200 hover:border-purple-100 rounded-lg transition ${
+                                  profileIsOwner && !isOwnerUser(currentUser) ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'
+                                }`}
+                                title={profileIsOwner && !isOwnerUser(currentUser) ? 'Protected Owner Account' : 'Edit details'}
                               >
                                 <Edit2 className="w-3.5 h-3.5" />
                               </button>
                               
                               <button
                                 type="button"
-                                disabled={isSelf}
-                                onClick={() => handleDeleteProfile(profile.id, profile.name)}
+                                disabled={isSelf || profileIsOwner}
+                                onClick={() => handleDeleteProfile(profile.id, profile.name, profile.email, profile.role)}
                                 className={`p-1.5 text-slate-400 hover:text-rose-650 hover:bg-rose-50 border border-slate-200 hover:border-rose-100 rounded-lg transition ${
-                                  isSelf ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'
+                                  isSelf || profileIsOwner ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'
                                 }`}
-                                title={isSelf ? 'Cannot delete current IT session' : 'Revoke profile'}
+                                title={profileIsOwner ? 'Owner account is protected' : isSelf ? 'Cannot delete current IT session' : 'Revoke profile'}
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -1522,7 +1719,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
 
                             {/* Email */}
                             <td className="px-6 py-4.5">
-                              <span className="text-xs font-bold font-mono text-slate-450">{req.email}</span>
+                              <span className="text-xs font-bold font-mono text-slate-450">{maskEmailForViewer(req.email, req.role, currentUser)}</span>
                             </td>
 
                             {/* Role Requested */}
@@ -1717,7 +1914,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                                 </div>
                                 <div>
                                   <span className="block text-xs font-bold text-slate-800">{req.name}</span>
-                                  <span className="text-xs font-bold font-mono text-slate-450">{req.email}</span>
+                                  <span className="text-xs font-bold font-mono text-slate-450">{maskEmailForViewer(req.email, req.role, currentUser)}</span>
                                 </div>
                               </div>
                             </td>

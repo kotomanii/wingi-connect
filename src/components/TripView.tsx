@@ -38,6 +38,7 @@ import {
 import { downloadElementAsPdf, sendWhatsAppWithPdf } from '../utils/pdfGenerator';
 import { Client, ServiceLog, OffDay, UserProfile } from '../types';
 import WingiLogo from './WingiLogo';
+import { getClientTrapCount, resolveMediaTrapInfo, getTrapShortBadge } from '../utils/trapUtils';
 import { useOfflineSync } from '../utils/OfflineSync';
 
 interface TripViewProps {
@@ -1093,39 +1094,90 @@ export default function TripView({
                         {selectedStopForCert.status === 'done' ? (certLang === 'ar' ? 'مكتمل' : 'Certified') : selectedStopForCert.status}
                       </span>
                     </div>
+                    {getClientTrapCount(selectedStopForCert.client) > 1 && (
+                      <div className="col-span-2">
+                        <span className="block text-[8px] font-bold uppercase text-slate-400 font-sans">
+                          {certLang === 'ar' ? 'عدد مصائد الدهون' : 'Grease Traps'}
+                        </span>
+                        <span className="font-bold text-indigo-700">
+                          🛢️ {getClientTrapCount(selectedStopForCert.client)} {certLang === 'ar' ? 'مصائد دهون' : 'Traps'}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
 
               {/* Photos Proof */}
-              <div className="space-y-2">
-                <h4 className="text-[9px] font-bold uppercase tracking-widest text-indigo-600 border-b border-indigo-100 pb-1">
-                  {certLang === 'ar' ? 'إثبات الخدمة بالصور الرقمية' : 'Service Media Proof'}
-                </h4>
-                <div className="grid grid-cols-2 gap-3 text-center text-[9px] font-bold text-slate-500">
-                  <div className="border border-slate-200 rounded-xl p-2 bg-slate-50">
-                    <span className="block mb-1">{certLang === 'ar' ? 'قبل التنظيف' : 'BEFORE CLEANING'}</span>
-                    {selectedStopForCert.log?.beforePicture ? (
-                      <img src={selectedStopForCert.log.beforePicture} alt="Before" className="w-full aspect-video object-cover rounded-lg" />
-                    ) : (
-                      <div className="aspect-video bg-slate-100 rounded-lg flex items-center justify-center text-slate-400">
-                        {certLang === 'ar' ? 'لا يوجد صور' : 'No photo uploaded'}
-                      </div>
-                    )}
-                  </div>
+              {(() => {
+                const beforeImages = Array.from(new Set([
+                  selectedStopForCert.log?.beforePicture,
+                  ...(selectedStopForCert.log?.beforeMedia || [])
+                ].filter(Boolean))) as string[];
+                const afterImages = Array.from(new Set([
+                  selectedStopForCert.log?.afterPicture,
+                  ...(selectedStopForCert.log?.afterMedia || [])
+                ].filter(Boolean))) as string[];
 
-                  <div className="border border-slate-200 rounded-xl p-2 bg-slate-50">
-                    <span className="block mb-1">{certLang === 'ar' ? 'بعد التنظيف' : 'AFTER CLEANING'}</span>
-                    {selectedStopForCert.log?.afterPicture ? (
-                      <img src={selectedStopForCert.log.afterPicture} alt="After" className="w-full aspect-video object-cover rounded-lg" />
-                    ) : (
-                      <div className="aspect-video bg-slate-100 rounded-lg flex items-center justify-center text-slate-400">
-                        {certLang === 'ar' ? 'لا يوجد صور' : 'No photo uploaded'}
+                return (
+                  <div className="space-y-2">
+                    <h4 className="text-[9px] font-bold uppercase tracking-widest text-indigo-600 border-b border-indigo-100 pb-1">
+                      {certLang === 'ar' ? 'إثبات الخدمة بالصور الرقمية' : 'Service Media Proof'} ({beforeImages.length + afterImages.length})
+                    </h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-center text-[9px] font-bold text-slate-500">
+                      <div className="border border-slate-200 rounded-xl p-2 bg-slate-50 space-y-1.5">
+                        <span className="block">{certLang === 'ar' ? 'قبل التنظيف' : 'BEFORE CLEANING'} ({beforeImages.length})</span>
+                        {beforeImages.length > 0 ? (
+                          <div className={`grid ${beforeImages.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-1.5`}>
+                            {beforeImages.map((src, idx) => {
+                              const trapInfo = resolveMediaTrapInfo(selectedStopForCert.log, 'before', src, idx);
+                              return (
+                                <div key={idx} className="relative">
+                                  <img src={src} alt={`Before ${idx + 1}`} className="w-full aspect-video object-cover rounded-lg" />
+                                  {trapInfo.trapNumber && (
+                                    <span className="absolute top-1 left-1 bg-indigo-600/95 text-white text-[7.5px] font-black font-mono px-1.5 py-0.5 rounded shadow">
+                                      🛢️ {getTrapShortBadge(trapInfo.trapNumber, certLang === 'ar', trapInfo.trapLabel)}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div className="aspect-video bg-slate-100 rounded-lg flex items-center justify-center text-slate-400">
+                            {certLang === 'ar' ? 'لا يوجد صور' : 'No photo uploaded'}
+                          </div>
+                        )}
                       </div>
-                    )}
+
+                      <div className="border border-slate-200 rounded-xl p-2 bg-slate-50 space-y-1.5">
+                        <span className="block">{certLang === 'ar' ? 'بعد التنظيف' : 'AFTER CLEANING'} ({afterImages.length})</span>
+                        {afterImages.length > 0 ? (
+                          <div className={`grid ${afterImages.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-1.5`}>
+                            {afterImages.map((src, idx) => {
+                              const trapInfo = resolveMediaTrapInfo(selectedStopForCert.log, 'after', src, idx);
+                              return (
+                                <div key={idx} className="relative">
+                                  <img src={src} alt={`After ${idx + 1}`} className="w-full aspect-video object-cover rounded-lg" />
+                                  {trapInfo.trapNumber && (
+                                    <span className="absolute top-1 left-1 bg-emerald-600/95 text-white text-[7.5px] font-black font-mono px-1.5 py-0.5 rounded shadow">
+                                      🛢️ {getTrapShortBadge(trapInfo.trapNumber, certLang === 'ar', trapInfo.trapLabel)}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div className="aspect-video bg-slate-100 rounded-lg flex items-center justify-center text-slate-400">
+                            {certLang === 'ar' ? 'لا يوجد صور' : 'No photo uploaded'}
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
+                );
+              })()}
 
               {/* Official Footer */}
               <div className="pt-4 border-t border-slate-200 flex items-center justify-between text-[8px] font-mono text-slate-400">

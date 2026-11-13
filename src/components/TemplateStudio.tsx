@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { db, collection, addDoc, updateDoc, doc, deleteDoc, getDocs, onSnapshot } from '../firebase';
-import { DocumentTemplate, TemplateType, Client } from '../types';
+import { DocumentTemplate, TemplateType, Client, UserProfile } from '../types';
 import { 
   FileText, Sparkles, Plus, Trash2, Edit3, Save, Copy, Download, 
   Eye, Check, RefreshCw, Upload, Maximize2, Minimize2, X, Wand2, 
@@ -10,10 +10,12 @@ import {
 import { useLanguage } from '../utils/LanguageContext';
 import WingiLogo from './WingiLogo';
 import { downloadElementAsPdf } from '../utils/pdfGenerator';
+import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 
 interface TemplateStudioProps {
   isOpenInWindow?: boolean;
   onCloseWindow?: () => void;
+  currentUser?: UserProfile;
 }
 
 const DEFAULT_TEMPLATES: DocumentTemplate[] = [
@@ -148,7 +150,7 @@ Date: {{contractDate}}`
   }
 ];
 
-export default function TemplateStudio({ isOpenInWindow, onCloseWindow }: TemplateStudioProps) {
+export default function TemplateStudio({ isOpenInWindow, onCloseWindow, currentUser }: TemplateStudioProps) {
   const { language } = useLanguage();
   const isAr = language === 'ar';
 
@@ -524,13 +526,30 @@ export default function TemplateStudio({ isOpenInWindow, onCloseWindow }: Templa
   // Delete Template
   const handleDeleteTemplate = async (templateId: string) => {
     if (templateId.startsWith('default-')) {
-      alert(isAr ? 'لا يمكن حذف القوالب الافتراضية للنظام.' : 'System default templates cannot be deleted.');
+      setSaveMessage(isAr ? 'لا يمكن حذف القوالب الافتراضية للنظام.' : 'System default templates cannot be deleted.');
+      setTimeout(() => setSaveMessage(null), 3000);
       return;
     }
 
-    if (!window.confirm(isAr ? 'هل أنت تأكد من حذف هذا القالب؟' : 'Are you sure you want to delete this template?')) {
-      return;
-    }
+    const templateToDelete = templates.find(t => t.id === templateId);
+    const actor: UserProfile = currentUser || {
+      id: 'template_usr',
+      name: 'Staff Member',
+      email: '',
+      role: 'manager',
+      avatarColor: 'bg-indigo-600'
+    };
+
+    const confirmed = await requestPasswordDeletion({
+      currentUser: actor,
+      actionType: 'TEMPLATE_DELETE',
+      entityType: 'document_template',
+      entityId: templateId,
+      entityLabel: templateToDelete?.title || templateId,
+      changeSummary: `Deleted custom document template "${templateToDelete?.title || templateId}"`,
+      beforeSnapshot: templateToDelete || { id: templateId }
+    });
+    if (!confirmed) return;
 
     try {
       await deleteDoc(doc(db, 'document_templates', templateId));
@@ -539,6 +558,8 @@ export default function TemplateStudio({ isOpenInWindow, onCloseWindow }: Templa
       if (remaining.length > 0) {
         setSelectedTemplateId(remaining[0].id!);
       }
+      setSaveMessage(isAr ? 'تم حذف القالب وتوثيق العملية.' : 'Template deleted and logged in Actions History.');
+      setTimeout(() => setSaveMessage(null), 3000);
     } catch (err) {
       console.error("Delete Error:", err);
     }

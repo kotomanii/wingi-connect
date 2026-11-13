@@ -40,8 +40,10 @@ import {
   Square,
   Save,
   HelpCircle,
-  ShieldAlert
+  ShieldAlert,
+  FileSpreadsheet
 } from 'lucide-react';
+import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 import { 
   db, 
   handleFirestoreError, 
@@ -58,6 +60,7 @@ import {
   where,
   onSnapshot 
 } from '../firebase';
+import { deduplicateProfiles, getCanonicalEmail, maskEmailForViewer, shouldHideEmailForViewer } from '../utils/userPrivacy';
 import { 
   TabAccessGrant, 
   UserProfile, 
@@ -230,6 +233,16 @@ export const OPERATIONS_HUB_MODULES: HubModuleMeta[] = [
     color: 'text-amber-600 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800',
     description: 'Executive payment cycle schedules, client payment window tracking.' 
   },
+  { 
+    id: 'reports_vat_export', 
+    label: 'Reports & VAT Export Center', 
+    labelAr: 'مركز تصدير التقارير والضريبة',
+    category: 'Business & Resources', 
+    categoryAr: 'الأعمال والموارد',
+    icon: FileSpreadsheet, 
+    color: 'text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800',
+    description: 'Download and export official company reports, PDFs, Excel ledgers, and UAE FTA VAT201 filings.' 
+  },
 
   // Category 3: Channels & Administration
   { 
@@ -295,6 +308,10 @@ export const getRoleDefaultPermission = (tabId: string, role: string): 'unlocked
   
   if (tabId === 'owner_payment_schedule') {
     return normRole === 'owner' ? 'unlocked' : 'locked';
+  }
+
+  if (tabId === 'reports_vat_export') {
+    return ['owner', 'admin'].includes(normRole) ? 'unlocked' : 'locked';
   }
   
   if (tabId === 'accounting' || tabId === 'income_split' || tabId === 'expenses') {
@@ -418,7 +435,7 @@ export default function TabAccessGrantsManager({
   // Global feedback message
   const [feedbackMsg, setFeedbackMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  // Pre-seed default employee profiles list if empty
+  // Pre-seed default employee profiles list if empty & deduplicate
   const allProfiles = useMemo(() => {
     const list = [...profiles];
     const defaultAccounts: UserProfile[] = [
@@ -430,12 +447,13 @@ export default function TabAccessGrantsManager({
     ];
 
     defaultAccounts.forEach(acc => {
-      if (!list.some(p => p.id === acc.id || (p.email && p.email.toLowerCase() === acc.email.toLowerCase()))) {
+      const accCanon = getCanonicalEmail(acc.email);
+      if (!list.some(p => p.id === acc.id || getCanonicalEmail(p.email) === accCanon)) {
         list.push(acc);
       }
     });
 
-    return list;
+    return deduplicateProfiles(list);
   }, [profiles]);
 
   // Selected Employee metadata
@@ -1249,32 +1267,43 @@ export default function TabAccessGrantsManager({
     );
   };
 
-  // Delete grant record from Ledger (Owner / IT Password Required)
-  const handleDeleteGrant = (grantId: string, employeeName: string) => {
-    requestPasswordVerification(
-      async () => {
-        try {
-          await deleteDoc(doc(db, 'tab_access_grants', grantId));
-          const updated = grants.filter(g => g.id !== grantId);
-          setGrants(updated);
-          try {
-            localStorage.setItem('wingi_tab_access_grants', JSON.stringify(updated));
-            window.dispatchEvent(new CustomEvent('wingi_tab_access_grants_updated', { detail: updated }));
-          } catch (_) {}
-
-          setFeedbackMsg({ type: 'success', text: 'Grant record deleted.' });
-          if (onGrantChanged) onGrantChanged();
-        } catch (err: any) {
-          console.error('Failed to delete grant:', err);
-          try {
-            handleFirestoreError(err, OperationType.DELETE, `tab_access_grants/${grantId}`);
-          } catch (_) {}
-        }
+  // Delete grant record from Ledger (Account Password Required + Actions History Audited)
+  const handleDeleteGrant = async (grantId: string, employeeName: string) => {
+    const targetGrant = grants.find(g => g.id === grantId);
+    const confirmed = await requestPasswordDeletion({
+      currentUser: currentUser || {
+        id: currentUserId,
+        name: currentUserName || 'Administrator',
+        role: 'owner',
+        email: '',
+        avatarColor: 'bg-indigo-600'
       },
-      language === 'ar'
-        ? `تأكيد كلمة المرور لحذف سجل صلاحية الموظف ${employeeName}`
-        : `Verify Password to Delete Grant Record for ${employeeName}`
-    );
+      actionType: 'ACCESS_GRANT_DELETE',
+      entityType: 'tab_access_grant',
+      entityId: grantId,
+      entityLabel: targetGrant ? `${targetGrant.employeeName} — ${targetGrant.tabLabel}` : employeeName,
+      changeSummary: `Deleted Operations Hub access grant record for ${employeeName}${targetGrant ? ` (${targetGrant.tabLabel})` : ''}`,
+      beforeSnapshot: targetGrant || { id: grantId, employeeName }
+    });
+    if (!confirmed) return;
+
+    try {
+      await deleteDoc(doc(db, 'tab_access_grants', grantId));
+      const updated = grants.filter(g => g.id !== grantId);
+      setGrants(updated);
+      try {
+        localStorage.setItem('wingi_tab_access_grants', JSON.stringify(updated));
+        window.dispatchEvent(new CustomEvent('wingi_tab_access_grants_updated', { detail: updated }));
+      } catch (_) {}
+
+      setFeedbackMsg({ type: 'success', text: 'Grant record permanently deleted and logged in Actions History.' });
+      if (onGrantChanged) onGrantChanged();
+    } catch (err: any) {
+      console.error('Failed to delete grant:', err);
+      try {
+        handleFirestoreError(err, OperationType.DELETE, `tab_access_grants/${grantId}`);
+      } catch (_) {}
+    }
   };
 
   // Filtered Modules for Matrix
@@ -1322,7 +1351,8 @@ export default function TabAccessGrantsManager({
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       const matchName = (grant.employeeName || '').toLowerCase().includes(q);
-      const matchEmail = (grant.employeeEmail || '').toLowerCase().includes(q);
+      const hideGrantEmail = shouldHideEmailForViewer(grant.employeeEmail, grant.employeeRole, currentUser);
+      const matchEmail = !hideGrantEmail && (grant.employeeEmail || '').toLowerCase().includes(q);
       const matchTab = (grant.tabLabel || grant.tab || '').toLowerCase().includes(q);
       const matchRole = (grant.employeeRole || '').toLowerCase().includes(q);
       return matchName || matchEmail || matchTab || matchRole;
@@ -1503,7 +1533,7 @@ export default function TabAccessGrantsManager({
                   <optgroup label="Individual Employee Profiles">
                     {allProfiles.map(p => (
                       <option key={p.id} value={p.id}>
-                        {p.name} — [{p.role.toUpperCase()}] ({p.email})
+                        {p.name} — [{p.role.toUpperCase()}]{shouldHideEmailForViewer(p.email, p.role, currentUser) ? '' : ` (${p.email})`}
                       </option>
                     ))}
                   </optgroup>
@@ -1521,7 +1551,7 @@ export default function TabAccessGrantsManager({
                       {selectedEmp.name}
                     </span>
                     <span className="text-[10px] text-slate-400 font-mono truncate block">
-                      {selectedEmp.email}
+                      {maskEmailForViewer(selectedEmp.email, selectedEmp.role, currentUser, language === 'ar')}
                     </span>
                   </div>
                 </div>
@@ -1903,7 +1933,9 @@ export default function TabAccessGrantsManager({
                             {grant.employeeName}
                           </span>
                           <span>•</span>
-                          <span className="font-mono text-slate-400">{grant.employeeEmail}</span>
+                          <span className="font-mono text-slate-400">
+                            {maskEmailForViewer(grant.employeeEmail, grant.employeeRole, currentUser, language === 'ar')}
+                          </span>
                           <span>•</span>
                           <span className="uppercase text-[9px] px-1 rounded bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 font-bold">
                             {grant.employeeRole}
@@ -1992,7 +2024,7 @@ export default function TabAccessGrantsManager({
                 {extendingGrant.tabLabel}
               </span>
               <span className="text-[11px] text-slate-400 block font-mono">
-                Employee: {extendingGrant.employeeName} ({extendingGrant.employeeEmail})
+                Employee: {extendingGrant.employeeName} ({maskEmailForViewer(extendingGrant.employeeEmail, extendingGrant.employeeRole, currentUser, language === 'ar')})
               </span>
             </div>
 

@@ -46,6 +46,7 @@ import { Client, ClientAllocation, ExpenseCategory, UserProfile, BillingRecord }
 import { useLanguage } from '../utils/LanguageContext';
 import { canViewFinancials, formatMoney } from '../utils/roleUtils';
 import { compareClientsByPaymentPeriod, formatPaymentPeriodDisplay, isClientPaidUpfrontForCurrentPeriod } from '../utils/paymentScheduleUtils';
+import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 
 interface IncomeSplitManagerProps {
   clients: Client[];
@@ -466,13 +467,22 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
   };
 
   const handleDeleteAllocation = async (allocId: string) => {
-    if (!window.confirm(isAr ? 'هل أنت متأكد من حذف هذا المخصص؟' : 'Are you sure you want to delete this allocation?')) {
-      return;
-    }
+    const alloc = allocations.find(a => a.id === allocId);
+    const confirmed = await requestPasswordDeletion({
+      currentUser,
+      actionType: 'ALLOCATION_DELETE',
+      entityType: 'financial_allocation',
+      entityId: allocId,
+      entityLabel: alloc ? `${alloc.targetPurpose || alloc.category} — ${alloc.clientName || ''}` : allocId,
+      changeSummary: `Deleted financial allocation "${alloc?.targetPurpose || allocId}" (${alloc?.actualExpenseAmount ?? alloc?.allocatedAmount ?? 0} AED)`,
+      beforeSnapshot: alloc || { id: allocId }
+    });
+    if (!confirmed) return;
+
     try {
       await deleteDoc(doc(db, 'financial_allocations', allocId));
       setFeedbackMessage({
-        text: isAr ? 'تم حذف بند المصروف بنجاح' : 'Expense allocation deleted successfully',
+        text: isAr ? 'تم حذف بند المصروف بنجاح وتوثيقه في سجل الإجراءات' : 'Expense allocation deleted and recorded in Actions History',
         type: 'success'
       });
       setTimeout(() => setFeedbackMessage(null), 4000);

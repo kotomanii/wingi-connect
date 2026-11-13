@@ -10,6 +10,7 @@ import ClientProfileModal from './ClientProfileModal';
 import WingiLogo from './WingiLogo';
 import ClientBalanceBar from './ClientBalanceBar';
 import RecordUpfrontPaymentModal from './RecordUpfrontPaymentModal';
+import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 
 interface ClientListProps {
   clients: Client[];
@@ -22,9 +23,10 @@ interface ClientListProps {
   userRole?: string;
   onSendWhatsApp?: (client: Client, preselectedTemplate?: 'service_completed' | 'service_scheduled' | 'onboarding' | 'payment_reminder' | 'portal_instructions' | 'portal_direct_link' | 'feedback_request' | 'compliance_alert' | 'custom') => void;
   initialViewMode?: 'detailed' | 'grid' | 'list' | 'a7_cards';
+  canExportReports?: boolean;
 }
 
-export default function ClientList({ clients, serviceLogs = [], billingRecords = [], currentUser, onEdit, onDelete, isLoading, userRole = 'owner', onSendWhatsApp, initialViewMode = 'list' }: ClientListProps) {
+export default function ClientList({ clients, serviceLogs = [], billingRecords = [], currentUser, onEdit, onDelete, isLoading, userRole = 'owner', onSendWhatsApp, initialViewMode = 'list', canExportReports = false }: ClientListProps) {
   const { language } = useLanguage();
   const isAr = language === 'ar';
 
@@ -257,21 +259,44 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
 
   const canEditOrDelete = ['owner', 'manager', 'sales', 'it', 'admin'].includes((userRole || '').toLowerCase());
 
-  const handleDeleteConfirm = (id: string, name?: string) => {
-    setClientToDelete({ id, name: name || 'this client' });
-  };
+  const handleDeleteConfirm = async (id: string, name?: string) => {
+    const clientObj = clients.find(c => c.id === id);
+    const label = name || clientObj?.name || 'this client';
+    const actor: UserProfile = currentUser || {
+      id: 'auth_usr',
+      name: 'Staff Member',
+      email: '',
+      avatarColor: 'bg-indigo-600',
+      role: (userRole as any) || 'owner'
+    };
 
-  const handleExecuteDelete = async () => {
-    if (!clientToDelete) return;
-    setDeletingId(clientToDelete.id);
+    const confirmed = await requestPasswordDeletion({
+      currentUser: actor,
+      actionType: 'CLIENT_DELETE',
+      entityType: 'client',
+      entityId: id,
+      entityLabel: label,
+      changeSummary: `Permanently deleted client account "${label}" (ID: ${id})`,
+      beforeSnapshot: clientObj || { id, name: label }
+    });
+    if (!confirmed) return;
+
+    setDeletingId(id);
     try {
-      await onDelete(clientToDelete.id);
+      await onDelete(id);
       setClientToDelete(null);
     } catch (err) {
       console.error('Delete error:', err);
     } finally {
       setDeletingId(null);
     }
+  };
+
+  const handleExecuteDelete = async () => {
+    if (!clientToDelete) return;
+    const target = clientToDelete;
+    setClientToDelete(null);
+    await handleDeleteConfirm(target.id, target.name);
   };
 
   return (
@@ -343,17 +368,19 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                 <Key className="w-3.5 h-3.5" />
                 <span>{isAr ? 'بطاقات A7' : 'A7 Cards'}</span>
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'clients' } }));
-                }}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition cursor-pointer select-none"
-                title={isAr ? 'تصدير قائمة العملاء (Excel / PDF)' : 'Export Clients List (Excel / PDF)'}
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>{isAr ? 'تصدير (Excel / PDF)' : 'Export Clients'}</span>
-              </button>
+              {canExportReports && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'clients' } }));
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition cursor-pointer select-none"
+                  title={isAr ? 'تصدير قائمة العملاء (Excel / PDF)' : 'Export Clients List (Excel / PDF)'}
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'تصدير (Excel / PDF)' : 'Export Clients'}</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -744,6 +771,11 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                       <Clock className="w-3.5 h-3.5 mr-1.5 text-sky-500" />
                       {getFrequencyLabel(client.frequency)}
                     </span>
+                    {(client.numberOfTraps || 1) > 1 && (
+                      <span className="inline-flex items-center text-xs font-black bg-amber-50 text-amber-800 border border-amber-200 px-2.5 py-1 rounded-lg font-mono">
+                        🛢️ {client.numberOfTraps} {isAr ? 'مصائد دهون' : 'Grease Traps'}
+                      </span>
+                    )}
                     {canViewFinancials(userRole) && (() => {
                       const isTaxIncluded = client.monthlyAmountTaxType === 'tax_included';
                       const fTimes = parseInt(String(client.frequency), 10) || 1;
@@ -1048,8 +1080,13 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                         );
                       })()}
                     </div>
-                    <div className="flex items-center justify-between text-[10px] text-slate-500 font-medium">
+                    <div className="flex items-center justify-between text-[10px] text-slate-500 font-medium gap-1.5 flex-wrap">
                       <span className="font-bold text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded">{getFrequencyLabel(client.frequency)}</span>
+                      {(client.numberOfTraps || 1) > 1 && (
+                        <span className="font-black text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded font-mono">
+                          🛢️ {client.numberOfTraps} {isAr ? 'مصائد' : 'Traps'}
+                        </span>
+                      )}
                       <span className="capitalize text-slate-400">{client.paymentTiming || 'prepaid'}</span>
                     </div>
                     {/* Grid view compact balance bar */}
@@ -1193,6 +1230,11 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                             <span className="bg-indigo-50 text-indigo-700 font-bold px-1.5 py-0.5 rounded border border-indigo-100">
                               PIN: {client.passcode || '1111'}
                             </span>
+                            {(client.numberOfTraps || 1) > 1 && (
+                              <span className="bg-amber-50 text-amber-800 font-black px-1.5 py-0.5 rounded border border-amber-200">
+                                🛢️ {client.numberOfTraps} {isAr ? 'مصائد' : 'Traps'}
+                              </span>
+                            )}
                             {client.isFranchise && (
                               <span className="bg-cyan-50 text-cyan-800 font-bold px-1.5 py-0.5 rounded border border-cyan-200 flex items-center gap-1">
                                 <Building className="w-3 h-3" />

@@ -33,16 +33,19 @@ import {
 } from '../utils/paymentScheduleUtils';
 import RecordUpfrontPaymentModal from './RecordUpfrontPaymentModal';
 import { calculateClientBalance, shouldSkipMonthlyInvoiceForClient, calculateAgedReceivables, generateWhatsAppDebtDemandNotice } from '../utils/clientBalanceUtils';
-import { ServiceLog } from '../types';
+import { ServiceLog, UserProfile } from '../types';
+import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 
 interface AccountingManagerProps {
   clients: Client[];
   billingRecords: BillingRecord[];
   serviceLogs?: ServiceLog[];
+  currentUser?: UserProfile;
+  canExportReports?: boolean;
   onSendWhatsApp?: (client: Client, template: 'service_completed' | 'service_scheduled' | 'onboarding' | 'payment_reminder' | 'portal_instructions' | 'feedback_request' | 'compliance_alert' | 'custom') => void;
 }
 
-export default function AccountingManager({ clients, billingRecords, serviceLogs = [], onSendWhatsApp }: AccountingManagerProps) {
+export default function AccountingManager({ clients, billingRecords, serviceLogs = [], currentUser, canExportReports = false, onSendWhatsApp }: AccountingManagerProps) {
   const { language, isRtl } = useLanguage();
   const isAr = language === 'ar';
   const [searchTerm, setSearchTerm] = useState('');
@@ -613,25 +616,53 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
     }
   };
 
-  // Bulk delete selected records
+  // Bulk delete selected records (Password Confirmed + Actions History Logged)
   const handleBulkDeleteRecords = async (ids: string[]) => {
     if (ids.length === 0) return;
-    setShowConfirmModal({
-      title: 'Bulk Delete Invoices',
-      message: `Are you sure you want to permanently delete ${ids.length} selected invoice(s)? This action cannot be undone.`,
-      onConfirm: async () => {
-        try {
-          for (const id of ids) {
-            await deleteDoc(doc(db, 'billing_records', id));
-          }
-          triggerAlert(`Successfully deleted ${ids.length} invoice(s).`, 'success');
-          setSelectedRecordIds([]);
-        } catch (err) {
-          console.error('Error deleting invoices:', err);
-          triggerAlert('Failed to bulk delete invoices.', 'error');
-        }
-      }
+    const recordsToDelete = billingRecords.filter(r => ids.includes(r.id));
+    const actorUser: UserProfile = currentUser || {
+      id: 'accounting_usr',
+      name: 'Accounting Desk',
+      email: '',
+      role: 'accountant',
+      avatarColor: 'bg-indigo-600'
+    };
+
+    const confirmed = await requestPasswordDeletion({
+      currentUser: actorUser,
+      actionType: 'BILLING_DELETE',
+      entityType: 'billing_record',
+      entityId: ids.join(','),
+      entityLabel: `${ids.length} Billing Invoice(s)`,
+      changeSummary: `Bulk permanent deletion of ${ids.length} invoice(s): ${recordsToDelete.map(r => formatInvoiceRef(r)).slice(0, 5).join(', ')}`,
+      beforeSnapshot: recordsToDelete.map(r => ({
+        id: r.id,
+        invoiceRef: formatInvoiceRef(r),
+        clientName: r.clientName,
+        amountDue: r.amountDue,
+        status: r.status
+      }))
     });
+    if (!confirmed) return;
+
+    try {
+      for (const id of ids) {
+        const rec = billingRecords.find(r => r.id === id);
+        if (rec) {
+          await logInvoiceDeleted(
+            rec,
+            actorUser.name || 'Admin / Accounting',
+            `Bulk delete: Invoice ${formatInvoiceRef(rec)} removed from active ledger.`
+          );
+        }
+        await deleteDoc(doc(db, 'billing_records', id));
+      }
+      triggerAlert(`Successfully deleted ${ids.length} invoice(s) and recorded in Actions History.`, 'success');
+      setSelectedRecordIds([]);
+    } catch (err) {
+      console.error('Error deleting invoices:', err);
+      triggerAlert('Failed to bulk delete invoices.', 'error');
+    }
   };
 
   // Bulk mark paid selected records
@@ -1018,20 +1049,40 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
     }
   };
 
-  // Delete invoice
+  // Delete invoice (Password Confirmed + Actions History Logged)
   const handleDeleteRecord = async (id: string) => {
+    const recToDelete = billingRecords.find(r => r.id === id);
+    const actorUser: UserProfile = currentUser || {
+      id: 'accounting_usr',
+      name: 'Accounting Desk',
+      email: '',
+      role: 'accountant',
+      avatarColor: 'bg-indigo-600'
+    };
+
+    setDeleteRecordId(null);
+
+    const confirmed = await requestPasswordDeletion({
+      currentUser: actorUser,
+      actionType: 'BILLING_DELETE',
+      entityType: 'billing_record',
+      entityId: id,
+      entityLabel: recToDelete ? `${formatInvoiceRef(recToDelete)} — ${recToDelete.clientName}` : id,
+      changeSummary: `Deleted billing invoice ${recToDelete ? formatInvoiceRef(recToDelete) : id} (${recToDelete?.amountDue || 0} AED)`,
+      beforeSnapshot: recToDelete || { id }
+    });
+    if (!confirmed) return;
+
     try {
-      const recToDelete = billingRecords.find(r => r.id === id);
       if (recToDelete) {
         await logInvoiceDeleted(
           recToDelete,
-          'Admin / Accounting',
+          actorUser.name || 'Admin / Accounting',
           `Invoice ${formatInvoiceRef(recToDelete)} removed from active ledger.`
         );
       }
       await deleteDoc(doc(db, 'billing_records', id));
-      triggerAlert('Billing invoice deleted successfully.', 'success');
-      setDeleteRecordId(null);
+      triggerAlert('Billing invoice deleted successfully and logged in Actions History.', 'success');
     } catch (err) {
       console.error('Error removing invoice:', err);
       triggerAlert('Failed to delete billing entry.', 'error');
@@ -1276,18 +1327,20 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
           </button>
 
           {/* Official UAE VAT 201 & Tax Invoices Export Button */}
-          <button
-            type="button"
-            onClick={() => {
-              window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'invoices_monthly' } }));
-            }}
-            className="px-3.5 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-black rounded-xl text-[10px] uppercase tracking-wider transition flex items-center justify-center gap-1.5 shadow-sm cursor-pointer border border-emerald-400/30"
-            title={isAr ? 'تصدير إقرارات وفواتير ضريبة القيمة المضافة UAE VAT 201' : 'Official UAE VAT 201 Tax Invoices & Reports Export'}
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>{isAr ? 'تصدير ضريبي معتمد (UAE VAT Export)' : 'UAE VAT 201 Export'}</span>
-            <span className="text-[8px] px-1 py-0.2 rounded bg-black/25 font-mono font-black">FTA</span>
-          </button>
+          {canExportReports && (
+            <button
+              type="button"
+              onClick={() => {
+                window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'invoices_monthly' } }));
+              }}
+              className="px-3.5 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-black rounded-xl text-[10px] uppercase tracking-wider transition flex items-center justify-center gap-1.5 shadow-sm cursor-pointer border border-emerald-400/30"
+              title={isAr ? 'تصدير إقرارات وفواتير ضريبة القيمة المضافة UAE VAT 201' : 'Official UAE VAT 201 Tax Invoices & Reports Export'}
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{isAr ? 'تصدير ضريبي معتمد (UAE VAT Export)' : 'UAE VAT 201 Export'}</span>
+              <span className="text-[8px] px-1 py-0.2 rounded bg-black/25 font-mono font-black">FTA</span>
+            </button>
+          )}
 
           {/* Quick Actions Dropdown Toggle */}
           <div className="relative">
@@ -1308,22 +1361,24 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
 
             {/* Dropdown Menu List */}
             <div id="accounting-actions-dropdown" className="hidden absolute right-0 mt-2 w-64 bg-white border border-slate-200 rounded-2xl shadow-xl z-50 p-2 space-y-1 animate-fade-in">
-              <button
-                type="button"
-                onClick={() => {
-                  window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'invoices_history' } }));
-                  document.getElementById('accounting-actions-dropdown')?.classList.add('hidden');
-                }}
-                className="w-full text-start px-3 py-2.5 hover:bg-emerald-50 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-2.5 transition cursor-pointer border-b border-slate-100"
-              >
-                <div className="p-1.5 bg-emerald-100 text-emerald-800 rounded-lg">
-                  <Download className="w-4 h-4" />
-                </div>
-                <div>
-                  <span className="block text-[11px] font-black text-emerald-900">{isAr ? 'تصدير ضريبة القيمة المضافة UAE VAT 201' : 'UAE VAT 201 Tax Invoices Export'}</span>
-                  <span className="block text-[9px] text-slate-500 font-normal">{isAr ? 'تنزيل Excel / PDF / CSV جاهز لبرامج المحاسبة' : 'Download Excel / PDF / Accounting CSV'}</span>
-                </div>
-              </button>
+              {canExportReports && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'invoices_history' } }));
+                    document.getElementById('accounting-actions-dropdown')?.classList.add('hidden');
+                  }}
+                  className="w-full text-start px-3 py-2.5 hover:bg-emerald-50 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-2.5 transition cursor-pointer border-b border-slate-100"
+                >
+                  <div className="p-1.5 bg-emerald-100 text-emerald-800 rounded-lg">
+                    <Download className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <span className="block text-[11px] font-black text-emerald-900">{isAr ? 'تصدير ضريبة القيمة المضافة UAE VAT 201' : 'UAE VAT 201 Tax Invoices Export'}</span>
+                    <span className="block text-[9px] text-slate-500 font-normal">{isAr ? 'تنزيل Excel / PDF / CSV جاهز لبرامج المحاسبة' : 'Download Excel / PDF / Accounting CSV'}</span>
+                  </div>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -2786,16 +2841,18 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
             </div>
 
             <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'aged_receivables' } }));
-                }}
-                className="px-4 py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-black rounded-xl text-xs uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer shadow-sm"
-              >
-                <Download className="w-4 h-4" />
-                {isAr ? 'تصدير إكسل و PDF في مركز التقارير' : 'Export Excel/PDF in Center'}
-              </button>
+              {canExportReports && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'aged_receivables' } }));
+                  }}
+                  className="px-4 py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-black rounded-xl text-xs uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer shadow-sm"
+                >
+                  <Download className="w-4 h-4" />
+                  {isAr ? 'تصدير إكسل و PDF في مركز التقارير' : 'Export Excel/PDF in Center'}
+                </button>
+              )}
 
               <button
                 type="button"

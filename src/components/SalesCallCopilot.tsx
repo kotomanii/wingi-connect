@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Lead, Client, LeadActivity, SalesCallSession, TranscriptLine } from '../types';
+import { Lead, Client, LeadActivity, SalesCallSession, TranscriptLine, UserProfile } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
@@ -48,6 +48,7 @@ import { db, collection, addDoc, onSnapshot, handleFirestoreError, OperationType
 interface SalesCallCopilotProps {
   leads: Lead[];
   clients: Client[];
+  currentUser?: UserProfile | any;
   onUpdateLead?: (updatedLead: Lead) => void;
   onAddActivity?: (activity: Omit<LeadActivity, 'id'>) => void;
 }
@@ -55,11 +56,24 @@ interface SalesCallCopilotProps {
 export default function SalesCallCopilot({
   leads,
   clients,
+  currentUser,
   onUpdateLead,
   onAddActivity
 }: SalesCallCopilotProps) {
   const { language } = useLanguage();
   const isAr = language === 'ar';
+
+  const actorName = currentUser?.name || 'Sales Team';
+  const actorId = currentUser?.id || '';
+  const actorRole = currentUser?.role || 'sales';
+
+  const [copilotNotice, setCopilotNotice] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null);
+  const showCopilotNotice = (text: string, type: 'success' | 'error' | 'info' = 'info') => {
+    setCopilotNotice({ text, type });
+    setTimeout(() => {
+      setCopilotNotice(prev => (prev?.text === text ? null : prev));
+    }, 4500);
+  };
 
   // Selected Lead / Client
   const [selectedLeadId, setSelectedLeadId] = useState<string>('');
@@ -174,7 +188,7 @@ export default function SalesCallCopilot({
   // Start Call Function
   const handleStartCall = async () => {
     if (!customCompany && !activeLead) {
-      alert(isAr ? 'الرجاء اختيار عميل أو إدخال اسم الشركة لبدء المكالمة' : 'Please select a lead or enter company name');
+      showCopilotNotice(isAr ? 'الرجاء اختيار عميل أو إدخال اسم الشركة لبدء المكالمة' : 'Please select a lead or enter company name', 'error');
       return;
     }
 
@@ -414,7 +428,7 @@ export default function SalesCallCopilot({
           companyName: customCompany || activeLead?.companyName || 'Prospect Client',
           contactPerson: customContact || activeLead?.contactPerson || 'Decision Maker',
           phone: customPhone || activeLead?.phone || '+971 50 000 0000',
-          salesperson: activeLead?.salesPerson || 'Sales Director',
+          salesperson: currentUser?.name || activeLead?.salesPerson || 'Sales Team',
           date: new Date().toISOString(),
           durationSeconds: callDuration,
           callType: 'real_call',
@@ -472,22 +486,27 @@ export default function SalesCallCopilot({
       onUpdateLead(updatedLead);
     }
 
-    // Add Lead Activity Log
+    // Add Lead Activity Log attributed to current employee
     if (onAddActivity) {
       onAddActivity({
         leadId: selectedLeadId || 'call_lead',
         companyName: postCallReport.companyName,
         date: new Date().toISOString().split('T')[0],
         type: 'Call',
-        notes: `🤖 AI Call Copilot Session Logged. Win Probability: ${postCallReport.winProbability}%. Summary: ${postCallReport.executiveSummary}`,
+        notes: `AI Call Copilot Session Logged (${actorName}). Win Probability: ${postCallReport.winProbability}%. Summary: ${postCallReport.executiveSummary}`,
         nextFollowUp: postCallReport.nextSteps?.[0] || 'Send follow-up quotation',
-        createdBy: 'Sales AI Copilot'
+        createdBy: `${actorName} (AI Copilot)`,
+        performedByName: actorName,
+        performedById: actorId,
+        performedByRole: actorRole
       });
     }
 
-    alert(isAr 
-      ? `✅ تم مزامنة نتائج المكالمة بنجاح مع منظومة المبيعات CRM! (نسبة نجاح الصفقة: ${postCallReport.winProbability}%)`
-      : `✅ Call results synchronized with Sales Suite CRM! (Deal Win Probability: ${postCallReport.winProbability}%)`
+    showCopilotNotice(
+      isAr
+        ? `تم مزامنة نتائج المكالمة بنجاح مع منظومة المبيعات CRM بواسطة ${actorName}! (نسبة نجاح الصفقة: ${postCallReport.winProbability}%)`
+        : `Call results synchronized with Sales Suite CRM by ${actorName}! (Deal Win Probability: ${postCallReport.winProbability}%)`,
+      'success'
     );
   };
 
@@ -508,7 +527,7 @@ export default function SalesCallCopilot({
   // Copy text helper
   const handleCopyText = (text: string, label: string) => {
     navigator.clipboard.writeText(text);
-    alert(isAr ? `تم نسخ ${label} إلى الحافظة!` : `Copied ${label} to clipboard!`);
+    showCopilotNotice(isAr ? `تم نسخ ${label} إلى الحافظة!` : `Copied ${label} to clipboard!`, 'success');
   };
 
   // Format Duration seconds to MM:SS
@@ -571,6 +590,25 @@ export default function SalesCallCopilot({
           </div>
         </div>
       </div>
+
+      {copilotNotice && (
+        <div className={`px-4 py-3 rounded-2xl border text-xs font-bold flex items-center justify-between gap-3 ${
+          copilotNotice.type === 'success'
+            ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
+            : copilotNotice.type === 'error'
+            ? 'bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-300'
+            : 'bg-indigo-50 dark:bg-indigo-950/30 border-indigo-200 dark:border-indigo-800 text-indigo-800 dark:text-indigo-300'
+        }`}>
+          <span>{copilotNotice.text}</span>
+          <button
+            type="button"
+            onClick={() => setCopilotNotice(null)}
+            className="text-current opacity-60 hover:opacity-100 cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {activeTab === 'copilot' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -1235,6 +1273,7 @@ export default function SalesCallCopilot({
 
                   <div className="flex items-center justify-between text-[11px] text-slate-500 font-bold pt-1">
                     <span>⏱️ {formatDuration(session.durationSeconds)}</span>
+                    <span>👤 {session.salesperson || actorName}</span>
                     <span>📝 {session.transcript?.length || 0} transcript lines</span>
                   </div>
                 </div>

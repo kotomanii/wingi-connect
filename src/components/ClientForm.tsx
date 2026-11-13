@@ -82,6 +82,8 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
   const [location, setLocation] = useState('');
   const [frequency, setFrequency] = useState<CleaningFrequency>('1');
   const [serviceType, setServiceType] = useState<ServiceType>('GTC');
+  const [numberOfTraps, setNumberOfTraps] = useState<number>(1);
+  const [trapLabels, setTrapLabels] = useState<string[]>([]);
   const [duration, setDuration] = useState('3 Months');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -164,6 +166,8 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
       setLocation(initialClient.location || '');
       setFrequency(initialClient.frequency || '1');
       setServiceType(initialClient.serviceType || 'GTC');
+      setNumberOfTraps(Math.max(1, Number(initialClient.numberOfTraps) || 1));
+      setTrapLabels(initialClient.trapLabels || []);
       setDuration(initialClient.duration || '3 Months');
       setStartDate(initialClient.startDate || '');
       setEndDate(initialClient.endDate || '');
@@ -225,6 +229,8 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
       setLocation('');
       setFrequency('1');
       setServiceType('GTC');
+      setNumberOfTraps(1);
+      setTrapLabels([]);
       setDuration('3 Months');
       setLatitude(undefined);
       setLongitude(undefined);
@@ -602,6 +608,8 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
       location: location.trim(),
       frequency,
       serviceType,
+      numberOfTraps: Math.max(1, Number(numberOfTraps) || 1),
+      trapLabels: trapLabels.slice(0, Math.max(1, Number(numberOfTraps) || 1)).map(l => l.trim()),
       duration,
       startDate: finalStartDate,
       endDate: finalEndDate,
@@ -1062,6 +1070,84 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
             </div>
           );
         })()}
+
+        {/* Grease Traps Identification & Multi-Trap Setup */}
+        <div id="client-grease-traps-section" className="p-4 bg-amber-50/40 border border-amber-200/80 rounded-2xl space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-amber-950">
+                {isAr ? 'عدد مصائد الدهون (Grease Traps)' : 'Number of Grease Traps'}
+              </label>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {isAr
+                  ? 'حدد عدد مصائد الدهون لدى العميل لتمييز وتصنيف صور قبل وبعد لكل مصيدة عند تسجيل الزيارة.'
+                  : 'Identify how many grease traps this client has so visit photos can be tagged per trap (#1, #2, etc.).'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setNumberOfTraps(prev => Math.max(1, prev - 1))}
+                className="w-9 h-9 rounded-xl bg-white border border-amber-200 text-amber-900 font-black text-base hover:bg-amber-100 transition cursor-pointer"
+                aria-label="Decrease traps"
+              >
+                -
+              </button>
+              <input
+                id="client-number-of-traps-input"
+                type="number"
+                min={1}
+                max={30}
+                value={numberOfTraps}
+                onChange={(e) => {
+                  const val = Math.max(1, Math.min(30, parseInt(e.target.value, 10) || 1));
+                  setNumberOfTraps(val);
+                }}
+                className="w-16 py-2 text-center bg-white border border-amber-300 rounded-xl font-mono font-black text-sm text-amber-950 focus:outline-none focus:ring-2 focus:ring-amber-500/30"
+              />
+              <button
+                type="button"
+                onClick={() => setNumberOfTraps(prev => Math.min(30, prev + 1))}
+                className="w-9 h-9 rounded-xl bg-white border border-amber-200 text-amber-900 font-black text-base hover:bg-amber-100 transition cursor-pointer"
+                aria-label="Increase traps"
+              >
+                +
+              </button>
+              <span className="px-2.5 py-1.5 rounded-xl bg-amber-100 text-amber-900 border border-amber-200 text-xs font-extrabold font-mono">
+                {numberOfTraps} {isAr ? (numberOfTraps === 1 ? 'مصيدة' : 'مصائد') : (numberOfTraps === 1 ? 'Trap' : 'Traps')}
+              </span>
+            </div>
+          </div>
+
+          {numberOfTraps > 1 && (
+            <div className="pt-2 border-t border-amber-200/60 space-y-2 animate-fade-in">
+              <span className="block text-[10px] font-black uppercase tracking-wider text-amber-800">
+                {isAr ? 'مسميات / مواقع المصائد (اختياري لسهولة التمييز عند رفع الصور):' : 'Optional Trap Names / Locations (Helps identify each trap when importing photos):'}
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {Array.from({ length: numberOfTraps }, (_, idx) => (
+                  <div key={idx} className="flex items-center gap-2 bg-white border border-amber-200/80 rounded-xl px-2.5 py-1.5">
+                    <span className="text-[10px] font-black font-mono bg-amber-600 text-white px-2 py-0.5 rounded-lg shrink-0">
+                      #{idx + 1}
+                    </span>
+                    <input
+                      type="text"
+                      value={trapLabels[idx] || ''}
+                      onChange={(e) => {
+                        const updated = [...trapLabels];
+                        while (updated.length < numberOfTraps) updated.push('');
+                        updated[idx] = e.target.value;
+                        setTrapLabels(updated);
+                      }}
+                      placeholder={isAr ? `مثال: المطبخ الرئيسي / الخارجي` : `e.g. Main Kitchen / Outdoor`}
+                      className="w-full text-xs text-slate-800 bg-transparent focus:outline-none placeholder:text-slate-400 font-medium"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
 
         {/* Row 4: Contract configuration */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">

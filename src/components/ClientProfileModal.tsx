@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Client, ServiceLog, BillingRecord, UserProfile, ServiceType, CleaningFrequency, ContractStatus, BillingStatus, ServiceLogStatus, ExtraService } from '../types';
+import { Client, ServiceLog, BillingRecord, UserProfile, ServiceType, CleaningFrequency, ContractStatus, BillingStatus, ServiceLogStatus, ExtraService, VisitMediaMeta } from '../types';
 import { db, doc, updateDoc, deleteDoc, addDoc, collection, getDocs, onSnapshot } from '../firebase';
 import { useLanguage } from '../utils/LanguageContext';
 import { generateSecurePortalUrl } from '../utils/portalAuth';
 import { WINGI_COMPANY_INFO } from '../utils/exportEngine';
 import { formatInvoiceRef } from '../utils/invoiceUtils';
+import { getClientTrapCount, getTrapDisplayLabel, resolveMediaTrapInfo, getTrapShortBadge } from '../utils/trapUtils';
 import { 
   X, Check, AlertCircle, Trash2, Edit3, Plus, CreditCard, ClipboardList, 
   Sparkles, Calendar, Clock, Phone, MapPin, Building, ShieldCheck, ShieldAlert, 
@@ -17,6 +18,7 @@ import ClientBalanceBar from './ClientBalanceBar';
 import RecordUpfrontPaymentModal from './RecordUpfrontPaymentModal';
 import { calculateClientBalance, shouldSkipMonthlyInvoiceForClient } from '../utils/clientBalanceUtils';
 import { getClientPaymentPeriodNumbers } from '../utils/paymentScheduleUtils';
+import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 
 interface ClientProfileModalProps {
   client: Client;
@@ -213,6 +215,12 @@ export default function ClientProfileModal({
   const [newLogSignee, setNewLogSignee] = useState('');
   const [newLogBeforeImg, setNewLogBeforeImg] = useState('');
   const [newLogAfterImg, setNewLogAfterImg] = useState('');
+  const [newLogBeforeMedia, setNewLogBeforeMedia] = useState<string[]>([]);
+  const [newLogAfterMedia, setNewLogAfterMedia] = useState<string[]>([]);
+  const [newLogBeforeMeta, setNewLogBeforeMeta] = useState<VisitMediaMeta[]>([]);
+  const [newLogAfterMeta, setNewLogAfterMeta] = useState<VisitMediaMeta[]>([]);
+  const [newLogActiveBeforeTrap, setNewLogActiveBeforeTrap] = useState<number>(1);
+  const [newLogActiveAfterTrap, setNewLogActiveAfterTrap] = useState<number>(1);
 
   // Edit Client Profile Form State
   const initialMonthlyBase = client.monthlyAmountExclTax || Math.round((client.pricePerClean || 150) * (parseInt(String(client.frequency), 10) || 1) * 100) / 100;
@@ -450,18 +458,120 @@ export default function ClientProfileModal({
   // EXECUTE DELETE INVOICE
   const handleExecuteDeleteInvoice = async () => {
     if (!isAuthorizedRole || !invoiceToDelete?.id) return;
+    const targetInv = invoiceToDelete;
+    setInvoiceToDelete(null);
+
+    const confirmed = await requestPasswordDeletion({
+      currentUser,
+      actionType: 'BILLING_DELETE',
+      entityType: 'billing_record',
+      entityId: targetInv.id,
+      entityLabel: `${formatInvoiceRef(targetInv)} — ${client.name}`,
+      changeSummary: `Deleted billing invoice ${formatInvoiceRef(targetInv)} for ${client.name} (${targetInv.amountDue} AED)`,
+      beforeSnapshot: targetInv
+    });
+    if (!confirmed) return;
+
     setIsProcessing(true);
     try {
-      const docRef = doc(db, 'billing_records', invoiceToDelete.id);
+      const docRef = doc(db, 'billing_records', targetInv.id);
       await deleteDoc(docRef);
       showNotice(isAr ? 'تم حذف الفاتورة بنجاح' : 'Invoice deleted successfully', 'success');
-      setInvoiceToDelete(null);
     } catch (err: any) {
       console.error('Failed to delete invoice:', err);
       showNotice(err.message || 'Delete failed', 'error');
     } finally {
       setIsProcessing(false);
     }
+  };
+
+  const compressProfilePhoto = (base64Str: string, maxDim = 800, quality = 0.6): Promise<string> => {
+    return new Promise((resolve) => {
+      if (!base64Str || !base64Str.startsWith('data:image/')) {
+        resolve(base64Str);
+        return;
+      }
+      const img = document.createElement('img');
+      img.onload = () => {
+        let w = img.width;
+        let h = img.height;
+        if (w > maxDim || h > maxDim) {
+          if (w > h) {
+            h = Math.round((h * maxDim) / w);
+            w = maxDim;
+          } else {
+            w = Math.round((w * maxDim) / h);
+            h = maxDim;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL('image/jpeg', quality));
+        } else {
+          resolve(base64Str);
+        }
+      };
+      img.onerror = () => resolve(base64Str);
+      img.src = base64Str;
+    });
+  };
+
+  const handleNewLogMediaUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    side: 'before' | 'after',
+    explicitTrap?: number
+  ) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    const trapNum = explicitTrap || (side === 'before' ? newLogActiveBeforeTrap : newLogActiveAfterTrap) || 1;
+    const customLabel = client.trapLabels?.[trapNum - 1]?.trim();
+
+    const addedUrls: string[] = [];
+    const addedMeta: VisitMediaMeta[] = [];
+
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      const reader = new FileReader();
+      const rawUrl = await new Promise<string>((resolve) => {
+        reader.onloadend = () => resolve(reader.result as string);
+        reader.readAsDataURL(file);
+      });
+      const compressed = file.type.startsWith('image/')
+        ? await compressProfilePhoto(rawUrl, 800, 0.6)
+        : rawUrl;
+      const d = new Date(file.lastModified || Date.now());
+      const hh = d.getHours();
+      const mm = d.getMinutes();
+      const time24 = `${hh.toString().padStart(2, '0')}:${mm.toString().padStart(2, '0')}`;
+      const period = hh >= 12 ? 'PM' : 'AM';
+      const h12 = hh % 12 === 0 ? 12 : hh % 12;
+      const time12 = `${h12.toString().padStart(2, '0')}:${mm.toString().padStart(2, '0')} ${period}`;
+
+      addedUrls.push(compressed);
+      addedMeta.push({
+        time24,
+        time12,
+        fullDateTime: d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+        fileName: file.name,
+        trapNumber: trapNum,
+        ...(customLabel ? { trapLabel: customLabel } : {}),
+      });
+    }
+
+    if (side === 'before') {
+      setNewLogBeforeMedia((prev) => [...prev, ...addedUrls]);
+      setNewLogBeforeMeta((prev) => [...prev, ...addedMeta]);
+      if (!newLogBeforeImg && addedUrls[0]) setNewLogBeforeImg(addedUrls[0]);
+    } else {
+      setNewLogAfterMedia((prev) => [...prev, ...addedUrls]);
+      setNewLogAfterMeta((prev) => [...prev, ...addedMeta]);
+      if (!newLogAfterImg && addedUrls[0]) setNewLogAfterImg(addedUrls[0]);
+    }
+    e.target.value = '';
   };
 
   // ADD NEW SERVICE LOG
@@ -471,6 +581,8 @@ export default function ClientProfileModal({
     setIsProcessing(true);
     try {
       const logsColl = collection(db, 'service_logs');
+      const finalBeforeList = newLogBeforeMedia.length > 0 ? newLogBeforeMedia : (newLogBeforeImg ? [newLogBeforeImg] : []);
+      const finalAfterList = newLogAfterMedia.length > 0 ? newLogAfterMedia : (newLogAfterImg ? [newLogAfterImg] : []);
       await addDoc(logsColl, {
         clientId: client.id,
         clientName: client.name,
@@ -482,8 +594,10 @@ export default function ClientProfileModal({
         timeOut: newLogTimeOut,
         comments: newLogComments,
         clientSigneeName: newLogSignee || undefined,
-        beforePicture: newLogBeforeImg || undefined,
-        afterPicture: newLogAfterImg || undefined,
+        beforePicture: finalBeforeList[0] || undefined,
+        afterPicture: finalAfterList[0] || undefined,
+        ...(finalBeforeList.length > 0 ? { beforeMedia: finalBeforeList, beforeMediaMeta: newLogBeforeMeta } : {}),
+        ...(finalAfterList.length > 0 ? { afterMedia: finalAfterList, afterMediaMeta: newLogAfterMeta } : {}),
         updatedAt: new Date().toISOString()
       });
       showNotice(isAr ? 'تم تسجيل تقرير الخدمة بنجاح!' : 'Service log recorded successfully!', 'success');
@@ -492,6 +606,10 @@ export default function ClientProfileModal({
       setNewLogSignee('');
       setNewLogBeforeImg('');
       setNewLogAfterImg('');
+      setNewLogBeforeMedia([]);
+      setNewLogAfterMedia([]);
+      setNewLogBeforeMeta([]);
+      setNewLogAfterMeta([]);
     } catch (err: any) {
       console.error('Failed to create service log:', err);
       showNotice(err.message || 'Failed to save service log', 'error');
@@ -523,17 +641,31 @@ export default function ClientProfileModal({
     }
   };
 
-  // EXECUTE DELETE SERVICE LOG (Direct Firestore Delete without window.confirm)
+  // EXECUTE DELETE SERVICE LOG (Password Confirmed + Actions History Logged)
   const handleExecuteDeleteServiceLog = async () => {
     if (!isAuthorizedRole || !logToDelete?.id) return;
+    const targetLog = logToDelete;
+    setLogToDelete(null);
+
+    const confirmed = await requestPasswordDeletion({
+      currentUser,
+      actionType: 'SERVICE_LOG_DELETE',
+      entityType: 'service_log',
+      entityId: targetLog.id,
+      entityLabel: `${client.name} — ${targetLog.rescheduledDate || targetLog.originalDate || 'Service Log'}`,
+      changeSummary: `Deleted service log (${targetLog.status}) for ${client.name} dated ${targetLog.rescheduledDate || targetLog.originalDate || 'N/A'}`,
+      beforeSnapshot: targetLog
+    });
+    if (!confirmed) return;
+
     setIsProcessing(true);
     try {
       // Save for undo
       try {
-        localStorage.setItem('wingi_last_deleted_log', JSON.stringify(logToDelete));
+        localStorage.setItem('wingi_last_deleted_log', JSON.stringify(targetLog));
       } catch (e) {}
 
-      const docRef = doc(db, 'service_logs', logToDelete.id);
+      const docRef = doc(db, 'service_logs', targetLog.id);
       await deleteDoc(docRef);
       showNotice(
         isAr 
@@ -541,7 +673,6 @@ export default function ClientProfileModal({
           : 'Service log deleted successfully. You can undo this deletion.', 
         'success'
       );
-      setLogToDelete(null);
     } catch (err: any) {
       console.error('Failed to delete service log:', err);
       showNotice(err.message || 'Delete failed', 'error');
@@ -580,6 +711,8 @@ export default function ClientProfileModal({
         serviceType: editFormData.serviceType,
         frequency: editFormData.frequency,
         trapCapacity: Number(editFormData.trapCapacity) || 0,
+        numberOfTraps: Math.max(1, Number(editFormData.numberOfTraps) || 1),
+        trapLabels: (editFormData.trapLabels || []).slice(0, Math.max(1, Number(editFormData.numberOfTraps) || 1)).map(l => (l || '').trim()),
         startDate: editFormData.startDate,
         endDate: editFormData.endDate,
         duration: editFormData.duration,
@@ -743,6 +876,19 @@ export default function ClientProfileModal({
   // DELETE EXTRA SERVICE
   const handleDeleteExtraService = async (extra: ExtraService) => {
     if (!isAuthorizedRole || !extra.id) return;
+    setExtraToDelete(null);
+
+    const confirmed = await requestPasswordDeletion({
+      currentUser,
+      actionType: 'EXTRA_SERVICE_DELETE',
+      entityType: 'extra_service',
+      entityId: extra.id,
+      entityLabel: `${extra.serviceName} — ${client.name}`,
+      changeSummary: `Deleted extra service "${extra.serviceName}" (${extra.totalPrice} AED) for ${client.name}`,
+      beforeSnapshot: extra
+    });
+    if (!confirmed) return;
+
     setIsProcessing(true);
     try {
       await deleteDoc(doc(db, 'extra_services', extra.id));
@@ -752,7 +898,6 @@ export default function ClientProfileModal({
         } catch (_) {}
       }
       showNotice(isAr ? 'تم حذف الخدمة الإضافية وفاتورتها بنجاح' : 'Extra service and its invoice deleted', 'success');
-      setExtraToDelete(null);
     } catch (err: any) {
       console.error('Failed to delete extra service:', err);
       showNotice(err.message || 'Delete failed', 'error');
@@ -788,6 +933,19 @@ export default function ClientProfileModal({
   // EXECUTE DELETE ENTIRE CLIENT PROFILE
   const handleExecuteDeleteClientAccount = async () => {
     if (!isAuthorizedRole || !client.id) return;
+    setShowDeleteClientConfirm(false);
+
+    const confirmed = await requestPasswordDeletion({
+      currentUser,
+      actionType: 'CLIENT_DELETE',
+      entityType: 'client',
+      entityId: client.id,
+      entityLabel: client.name,
+      changeSummary: `Permanently deleted client account "${client.name}" from 360° Profile Modal`,
+      beforeSnapshot: client
+    });
+    if (!confirmed) return;
+
     setIsProcessing(true);
     try {
       const docRef = doc(db, 'clients', client.id);
@@ -795,7 +953,6 @@ export default function ClientProfileModal({
       if (onClientDeleted) {
         onClientDeleted(client.id);
       }
-      setShowDeleteClientConfirm(false);
       onClose();
     } catch (err: any) {
       console.error('Failed to delete client:', err);
@@ -1282,6 +1439,22 @@ export default function ClientProfileModal({
                   <div>
                     <span className="text-slate-400 font-bold block">{isAr ? 'سعة المصيدة' : 'Trap Capacity'}</span>
                     <span className="font-bold text-slate-800 dark:text-slate-200 mt-0.5 block">{client.trapCapacity || 0} {isAr ? 'لتر' : 'Litres'}</span>
+                  </div>
+
+                  <div>
+                    <span className="text-slate-400 font-bold block">{isAr ? 'عدد مصائد الدهون' : 'Number of Grease Traps'}</span>
+                    <span className="font-black text-amber-700 dark:text-amber-300 mt-0.5 inline-flex items-center gap-1.5 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-0.5 rounded-lg border border-amber-200 dark:border-amber-800 font-mono">
+                      🛢️ {getClientTrapCount(client)} {isAr ? (getClientTrapCount(client) === 1 ? 'مصيدة' : 'مصائد') : (getClientTrapCount(client) === 1 ? 'Trap' : 'Traps')}
+                    </span>
+                    {client.trapLabels && client.trapLabels.some(l => l && l.trim()) && (
+                      <div className="flex flex-wrap gap-1 mt-1.5">
+                        {Array.from({ length: getClientTrapCount(client) }, (_, i) => (
+                          <span key={i} className="text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-1.5 py-0.5 rounded font-mono">
+                            #{i + 1}{client.trapLabels?.[i] ? `: ${client.trapLabels[i]}` : ''}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   <div>
@@ -2005,6 +2178,132 @@ export default function ClientProfileModal({
                     />
                   </div>
 
+                  {/* Trap-Tagged Visit Photos Upload */}
+                  {newLogStatus === 'done' && (() => {
+                    const trapCount = getClientTrapCount(client);
+                    return (
+                      <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[10.5px] font-black uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                            <Camera className="w-3.5 h-3.5 text-indigo-600" />
+                            {isAr ? 'استيراد صور الزيارة (مصنفة برقم المصيدة)' : 'Import Visit Photos (Tagged by Grease Trap #)'}
+                          </span>
+                          <span className="text-[10px] font-mono font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-md border border-amber-200">
+                            {trapCount} {isAr ? 'مصائد مسجلة' : (trapCount === 1 ? 'Trap Registered' : 'Traps Registered')}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          {/* Before Photos */}
+                          <div className="space-y-2 bg-white dark:bg-slate-900 p-3 rounded-xl border border-slate-200 dark:border-slate-700">
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <span className="text-[10px] font-black uppercase text-amber-700">
+                                {isAr ? `صور قبل التنظيف (${newLogBeforeMedia.length})` : `Before Photos (${newLogBeforeMedia.length})`}
+                              </span>
+                              {trapCount > 1 && (
+                                <select
+                                  value={newLogActiveBeforeTrap}
+                                  onChange={(e) => setNewLogActiveBeforeTrap(Number(e.target.value) || 1)}
+                                  className="text-[10px] font-bold bg-amber-50 border border-amber-200 text-amber-900 rounded-lg px-2 py-0.5"
+                                >
+                                  {Array.from({ length: trapCount }, (_, idx) => (
+                                    <option key={idx + 1} value={idx + 1}>
+                                      {getTrapDisplayLabel(client, idx + 1, isAr)}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              {newLogBeforeMedia.map((url, idx) => (
+                                <div key={idx} className="relative w-20 h-16 rounded-lg overflow-hidden border border-slate-200 bg-slate-950">
+                                  <img src={url} alt={`Before ${idx + 1}`} className="w-full h-full object-cover" />
+                                  <span className="absolute top-0.5 left-0.5 bg-indigo-600 text-white text-[8px] font-black font-mono px-1 rounded">
+                                    T#{newLogBeforeMeta[idx]?.trapNumber || 1}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setNewLogBeforeMedia(prev => prev.filter((_, i) => i !== idx));
+                                      setNewLogBeforeMeta(prev => prev.filter((_, i) => i !== idx));
+                                    }}
+                                    className="absolute top-0.5 right-0.5 bg-black/70 text-white rounded-full p-0.5 hover:bg-rose-600 cursor-pointer"
+                                  >
+                                    <X className="w-2.5 h-2.5" />
+                                  </button>
+                                </div>
+                              ))}
+                              <label className="w-24 h-16 border-2 border-dashed border-amber-300 hover:border-indigo-500 rounded-lg flex flex-col items-center justify-center text-center cursor-pointer text-[9px] font-bold text-slate-600 hover:text-indigo-600 bg-amber-50/30">
+                                <Plus className="w-3.5 h-3.5 mb-0.5" />
+                                <span>{trapCount > 1 ? (isAr ? `مصيدة #${newLogActiveBeforeTrap}` : `Trap #${newLogActiveBeforeTrap}`) : (isAr ? 'إضافة صورة' : 'Add Photo')}</span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  multiple
+                                  onChange={(e) => handleNewLogMediaUpload(e, 'before')}
+                                  className="hidden"
+                                />
+                              </label>
+                            </div>
+                          </div>
+
+                          {/* After Photos */}
+                          <div className="space-y-2 bg-white dark:bg-slate-900 p-3 rounded-xl border border-slate-200 dark:border-slate-700">
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <span className="text-[10px] font-black uppercase text-emerald-700">
+                                {isAr ? `صور بعد التنظيف (${newLogAfterMedia.length})` : `After Photos (${newLogAfterMedia.length})`}
+                              </span>
+                              {trapCount > 1 && (
+                                <select
+                                  value={newLogActiveAfterTrap}
+                                  onChange={(e) => setNewLogActiveAfterTrap(Number(e.target.value) || 1)}
+                                  className="text-[10px] font-bold bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-lg px-2 py-0.5"
+                                >
+                                  {Array.from({ length: trapCount }, (_, idx) => (
+                                    <option key={idx + 1} value={idx + 1}>
+                                      {getTrapDisplayLabel(client, idx + 1, isAr)}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              {newLogAfterMedia.map((url, idx) => (
+                                <div key={idx} className="relative w-20 h-16 rounded-lg overflow-hidden border border-slate-200 bg-slate-950">
+                                  <img src={url} alt={`After ${idx + 1}`} className="w-full h-full object-cover" />
+                                  <span className="absolute top-0.5 left-0.5 bg-indigo-600 text-white text-[8px] font-black font-mono px-1 rounded">
+                                    T#{newLogAfterMeta[idx]?.trapNumber || 1}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setNewLogAfterMedia(prev => prev.filter((_, i) => i !== idx));
+                                      setNewLogAfterMeta(prev => prev.filter((_, i) => i !== idx));
+                                    }}
+                                    className="absolute top-0.5 right-0.5 bg-black/70 text-white rounded-full p-0.5 hover:bg-rose-600 cursor-pointer"
+                                  >
+                                    <X className="w-2.5 h-2.5" />
+                                  </button>
+                                </div>
+                              ))}
+                              <label className="w-24 h-16 border-2 border-dashed border-emerald-300 hover:border-indigo-500 rounded-lg flex flex-col items-center justify-center text-center cursor-pointer text-[9px] font-bold text-slate-600 hover:text-indigo-600 bg-emerald-50/30">
+                                <Plus className="w-3.5 h-3.5 mb-0.5" />
+                                <span>{trapCount > 1 ? (isAr ? `مصيدة #${newLogActiveAfterTrap}` : `Trap #${newLogActiveAfterTrap}`) : (isAr ? 'إضافة صورة' : 'Add Photo')}</span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  multiple
+                                  onChange={(e) => handleNewLogMediaUpload(e, 'after')}
+                                  className="hidden"
+                                />
+                              </label>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   <div className="flex justify-end gap-2 pt-2">
                     <button
                       type="button"
@@ -2095,6 +2394,38 @@ export default function ClientProfileModal({
                           {log.comments}
                         </p>
                       )}
+
+                      {(() => {
+                        const bList = Array.from(new Set([log.beforePicture, ...(log.beforeMedia || [])].filter(Boolean))) as string[];
+                        const aList = Array.from(new Set([log.afterPicture, ...(log.afterMedia || [])].filter(Boolean))) as string[];
+                        if (bList.length === 0 && aList.length === 0) return null;
+                        return (
+                          <div className="flex flex-wrap gap-2 pt-1">
+                            {bList.map((url, idx) => {
+                              const info = resolveMediaTrapInfo(log, 'before', url, idx);
+                              return (
+                                <div key={`b-${idx}`} className="relative w-16 h-12 rounded-lg overflow-hidden border border-amber-200 bg-slate-950">
+                                  <img src={url} alt={`Before ${idx + 1}`} className="w-full h-full object-cover" />
+                                  <span className="absolute bottom-0 inset-x-0 bg-amber-600/90 text-white text-[7px] font-black text-center">
+                                    {info.trapNumber ? getTrapShortBadge(info.trapNumber, isAr) : (isAr ? 'قبل' : 'BEFORE')}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                            {aList.map((url, idx) => {
+                              const info = resolveMediaTrapInfo(log, 'after', url, idx);
+                              return (
+                                <div key={`a-${idx}`} className="relative w-16 h-12 rounded-lg overflow-hidden border border-emerald-200 bg-slate-950">
+                                  <img src={url} alt={`After ${idx + 1}`} className="w-full h-full object-cover" />
+                                  <span className="absolute bottom-0 inset-x-0 bg-emerald-600/90 text-white text-[7px] font-black text-center">
+                                    {info.trapNumber ? getTrapShortBadge(info.trapNumber, isAr) : (isAr ? 'بعد' : 'AFTER')}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
 
                       <div className="flex flex-wrap items-center justify-between text-[11px] text-slate-400 pt-1">
                         {log.clientSigneeName && (
@@ -2370,6 +2701,49 @@ export default function ClientProfileModal({
                     className="w-full p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl"
                   />
                 </div>
+
+                {/* Number of Grease Traps */}
+                <div>
+                  <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">{isAr ? 'عدد مصائد الدهون' : 'Number of Grease Traps'}</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="30"
+                    value={editFormData.numberOfTraps || 1}
+                    onChange={(e) => {
+                      const val = Math.max(1, Math.min(30, parseInt(e.target.value, 10) || 1));
+                      setEditFormData({ ...editFormData, numberOfTraps: val });
+                    }}
+                    className="w-full p-2.5 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-xl font-mono font-bold"
+                  />
+                </div>
+
+                {(editFormData.numberOfTraps || 1) > 1 && (
+                  <div className="sm:col-span-2 lg:col-span-3 p-3 bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800 rounded-xl space-y-2">
+                    <label className="font-bold text-amber-900 dark:text-amber-200 block text-[11px]">
+                      {isAr ? 'مسميات / مواقع مصائد الدهون (اختياري):' : 'Grease Trap Labels / Locations (Optional):'}
+                    </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                      {Array.from({ length: Math.max(1, editFormData.numberOfTraps || 1) }, (_, idx) => (
+                        <div key={idx} className="flex items-center gap-1.5 bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1">
+                          <span className="text-[10px] font-black font-mono bg-amber-600 text-white px-1.5 py-0.5 rounded">#{idx + 1}</span>
+                          <input
+                            type="text"
+                            value={editFormData.trapLabels?.[idx] || ''}
+                            onChange={(e) => {
+                              const nextLabels = [...(editFormData.trapLabels || [])];
+                              while (nextLabels.length < (editFormData.numberOfTraps || 1)) nextLabels.push('');
+                              nextLabels[idx] = e.target.value;
+                              setEditFormData({ ...editFormData, trapLabels: nextLabels });
+                            }}
+                            placeholder={isAr ? `مصيدة #${idx + 1}` : `Trap #${idx + 1} location`}
+                            className="w-full text-xs bg-transparent focus:outline-none"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* Contract Start Date */}
                 <div>

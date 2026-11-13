@@ -18,6 +18,8 @@ export interface Client {
   email?: string;
   location: string;
   trapCapacity?: number;
+  numberOfTraps?: number;
+  trapLabels?: string[];
   frequency: CleaningFrequency | string;
   serviceType: ServiceType;
   duration: string;
@@ -102,6 +104,8 @@ export interface ServiceLog {
   afterPicture?: string; // Base64 of proof photograph
   beforeMedia?: string[]; // Multiple base64 images/videos
   afterMedia?: string[]; // Multiple base64 images/videos
+  beforeMediaMeta?: VisitMediaMeta[]; // Metadata including timestamp and grease trap tag per beforeMedia item
+  afterMediaMeta?: VisitMediaMeta[]; // Metadata including timestamp and grease trap tag per afterMedia item
   comments?: string;
   updatedAt?: string; // ISO string
   clientSignature?: string; // Base64 signature image data
@@ -120,7 +124,16 @@ export interface ServiceLog {
   notifyManagement?: boolean;
   notifyClient?: boolean;
   damagePhotos?: string[]; // Multiple base64 or URL photos of damage/issues detected during the visit
-  damageMediaMeta?: { time12: string; time24: string; fileName: string; fullDateTime: string }[];
+  damageMediaMeta?: VisitMediaMeta[];
+}
+
+export interface VisitMediaMeta {
+  time12: string;
+  time24: string;
+  fileName: string;
+  fullDateTime: string;
+  trapNumber?: number;
+  trapLabel?: string;
 }
 
 export interface EmployeeChatMessage {
@@ -332,7 +345,7 @@ export interface ExtraService {
   createdBy?: string;
 }
 
-export type UserRole = 'owner' | 'manager' | 'accountant' | 'technician' | 'it' | 'admin' | 'sales' | 'operator';
+export type UserRole = 'owner' | 'manager' | 'accountant' | 'technician' | 'it' | 'admin' | 'sales' | 'operator' | (string & {});
 
 export interface UserProfile {
   id: string;
@@ -419,6 +432,16 @@ export interface WhatsAppLog {
   language?: 'en' | 'ar';
 }
 
+export interface LeadActionHistoryEntry {
+  action: string;
+  actionAr?: string;
+  performedByName: string;
+  performedById?: string;
+  performedByRole?: string;
+  timestamp: string;
+  details?: string;
+}
+
 export interface Lead {
   id?: string;
   companyName: string;
@@ -432,6 +455,10 @@ export interface Lead {
   lastContact: string;
   nextAction: string;
   salesPerson: string;
+  registeredByName?: string;
+  registeredById?: string;
+  registeredByRole?: string;
+  actionHistory?: LeadActionHistoryEntry[];
   createdAt?: string;
   notes?: string;
   lostReason?: string;
@@ -443,6 +470,7 @@ export interface Lead {
     terms: string;
     contractDuration: string;
     sentAt: string;
+    sentBy?: string;
   };
 }
 
@@ -451,11 +479,14 @@ export interface LeadActivity {
   leadId: string;
   companyName: string;
   date: string;
-  type: 'Call' | 'Visit' | 'WhatsApp' | 'Email' | 'Meeting';
+  type: 'Call' | 'Visit' | 'WhatsApp' | 'Email' | 'Meeting' | 'Stage Change' | 'Quotation' | 'Lead Registered';
   notes: string;
   nextFollowUp?: string;
   createdAt?: string;
   createdBy: string;
+  performedByName?: string;
+  performedById?: string;
+  performedByRole?: string;
 }
 
 export interface SalesSetting {

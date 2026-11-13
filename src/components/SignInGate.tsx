@@ -25,6 +25,7 @@ import {
 import { UserProfile, UserRole, PendingSignup } from '../types';
 import WingiLogo from './WingiLogo';
 import { useLanguage } from '../utils/LanguageContext';
+import { getCanonicalEmail, isOwnerEmail, IT_ADMIN_EMAIL } from '../utils/userPrivacy';
 
 interface SignInGateProps {
   availableProfiles: UserProfile[];
@@ -69,7 +70,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
   const [signupFirstName, setSignupFirstName] = useState('');
   const [signupLastName, setSignupLastName] = useState('');
   const [signupEmail, setSignupEmail] = useState('');
-  const [signupRole, setSignupRole] = useState<UserRole>('technician');
+  const [signupRole, setSignupRole] = useState<string>('');
   const [signupPassword, setSignupPassword] = useState('');
   const [signupConfirmPassword, setSignupConfirmPassword] = useState('');
 
@@ -201,10 +202,13 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
     setLoading(true);
 
     try {
-      // 1. Check in availableProfiles prop passed from parent App
-      const propMatch = availableProfiles?.find(p => p.email && p.email.trim().toLowerCase() === normEmail);
+      // 1. Check in availableProfiles prop passed from parent App (including owner email aliases)
+      const canonicalNorm = getCanonicalEmail(normEmail);
+      const propMatch = availableProfiles?.find(
+        p => p.email && (p.email.trim().toLowerCase() === normEmail || getCanonicalEmail(p.email) === canonicalNorm)
+      );
       if (propMatch) {
-        setMatchingProfile(propMatch);
+        setMatchingProfile({ ...propMatch, email: normEmail });
         setAuthState('signin_password');
         setLoading(false);
         return;
@@ -228,8 +232,8 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
         return;
       }
 
-      // 3. Query Firestore for existing active profile matching email strictly
-      const q = query(collection(db, 'user_profiles'), where('email', '==', normEmail));
+      // 3. Query Firestore for existing active profile matching email or canonical alias
+      const q = query(collection(db, 'user_profiles'), where('email', '==', canonicalNorm || normEmail));
       const querySnapshot = await getDocs(q);
 
       if (!querySnapshot.empty) {
@@ -271,11 +275,12 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
       }
 
       const normEmail = matchingProfile.email.toLowerCase();
-      const isOwner = normEmail === 'itzjustahmed@gmail.com' || normEmail === 'itsjustahmed@gmail.com';
+      const canonicalNorm = getCanonicalEmail(normEmail);
+      const isOwner = isOwnerEmail(normEmail);
       const seedAccount = DEFAULT_SEED_ACCOUNTS.find(s => s.email.toLowerCase() === normEmail);
 
       // Check real Firestore records for registered profile passwords
-      const querySnapshot = await getDocs(query(collection(db, 'user_profiles'), where('email', '==', normEmail))).catch(() => ({ empty: true, docs: [] } as any));
+      const querySnapshot = await getDocs(query(collection(db, 'user_profiles'), where('email', '==', canonicalNorm || normEmail))).catch(() => ({ empty: true, docs: [] } as any));
       
       let storedPassword = seedAccount?.password || seedAccount?.passcode || 'Password1';
       let storedPasscode = seedAccount?.passcode || '1111';
@@ -302,7 +307,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
         onSignInSuccess({
           id: profileId,
           name: storedName,
-          email: normEmail,
+          email: canonicalNorm || normEmail,
           role: storedRole,
           avatarColor: matchingProfile.avatarColor || 'bg-indigo-600',
           passcode: storedPasscode,
@@ -323,23 +328,47 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
   // --- SIGN UP PETITION FORM REGISTRATION ---
   const handleSignUpSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setErrorMsg(null);
     setInfoMsg(null);
 
-    if (!signupFirstName.trim() || !signupLastName.trim()) {
+    const cleanFirst = signupFirstName.trim();
+    const cleanLast = signupLastName.trim();
+    const cleanEmail = signupEmail.trim().toLowerCase();
+    const cleanRole = signupRole.trim();
+
+    if (!cleanFirst || !cleanLast) {
       setErrorMsg('First name and last name are required.');
       return;
     }
-    if (!signupEmail.trim() || !signupEmail.includes('@')) {
+    if (!cleanEmail || !cleanEmail.includes('@')) {
       setErrorMsg('Please input a valid corporate email structure.');
+      return;
+    }
+    if (!cleanRole) {
+      setErrorMsg('Please type in your aspirant corporate role.');
       return;
     }
 
     setLoading(true);
 
     try {
-      // 1. Audit if email already exists as active or pending
-      const qActive = query(collection(db, 'user_profiles'), where('email', '==', signupEmail.trim().toLowerCase()));
+      const canonicalEmail = getCanonicalEmail(cleanEmail);
+
+      // 1. Audit if email already exists in local profiles, seed accounts, or Firestore user_profiles
+      const existsInAvailable = availableProfiles?.some(
+        p => p.email && (p.email.trim().toLowerCase() === cleanEmail || getCanonicalEmail(p.email) === canonicalEmail)
+      );
+      const existsInSeeds = DEFAULT_SEED_ACCOUNTS.some(
+        s => s.email.toLowerCase() === cleanEmail || getCanonicalEmail(s.email) === canonicalEmail
+      );
+      if (existsInAvailable || existsInSeeds) {
+        setErrorMsg('An active corporate profile already exists with this email address. Please sign in instead.');
+        setLoading(false);
+        return;
+      }
+
+      const qActive = query(collection(db, 'user_profiles'), where('email', '==', cleanEmail));
       const sActive = await getDocs(qActive);
       if (!sActive.empty) {
         setErrorMsg('An active team profile already exists with this institutional email address.');
@@ -347,26 +376,76 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
         return;
       }
 
-      // 2. Add as pending authorization signup token
-      const randomColor = ['bg-indigo-600', 'bg-emerald-600', 'bg-amber-600', 'bg-sky-600', 'bg-purple-600'][Math.floor(Math.random() * 5)];
-      const signupDoc = await addDoc(collection(db, 'pending_signups'), {
-        name: `${signupFirstName.trim()} ${signupLastName.trim()}`,
-        email: signupEmail.trim().toLowerCase(),
-        role: signupRole,
-        password: '',
-        avatarColor: randomColor,
-        status: 'pending',
-        requestedAt: new Date().toISOString(),
-        otp: Math.floor(100000 + Math.random() * 900000).toString() // Pre-generate OTP code
+      // 2. Check if a clearance request for this email is already pending/approved to avoid duplicate requests
+      const qExistingPending = query(collection(db, 'pending_signups'), where('email', '==', cleanEmail));
+      const sExistingPending = await getDocs(qExistingPending);
+      let existingPendingId: string | null = null;
+      let existingApprovedOtp: string | null = null;
+
+      sExistingPending.forEach((docSnap) => {
+        const d = docSnap.data() as any;
+        if (d.status === 'approved' && !existingApprovedOtp) {
+          existingPendingId = docSnap.id;
+          existingApprovedOtp = d.otp || '123456';
+        } else if ((d.status === 'pending' || !d.status) && !existingPendingId) {
+          existingPendingId = docSnap.id;
+        }
       });
 
+      if (existingApprovedOtp && existingPendingId) {
+        setActivePendingSignupId(existingPendingId);
+        localStorage.setItem('wingi_pending_signup_id', existingPendingId);
+        setOtpSent(existingApprovedOtp);
+        localStorage.setItem('wingi_pending_otp_code', existingApprovedOtp);
+        setAuthState('verify_otp');
+        setInfoMsg('Your account clearance is already approved! Enter the OTP below to finish setting your password.');
+        setLoading(false);
+        return;
+      }
+
+      let signupIdToUse = existingPendingId;
+      if (existingPendingId) {
+        await updateDoc(doc(db, 'pending_signups', existingPendingId), {
+          name: `${cleanFirst} ${cleanLast}`,
+          role: cleanRole,
+          requestedAt: new Date().toISOString()
+        });
+      } else {
+        // 3. Add as pending authorization signup token
+        const randomColor = ['bg-indigo-600', 'bg-emerald-600', 'bg-amber-600', 'bg-sky-600', 'bg-purple-600'][Math.floor(Math.random() * 5)];
+        const signupDoc = await addDoc(collection(db, 'pending_signups'), {
+          name: `${cleanFirst} ${cleanLast}`,
+          email: cleanEmail,
+          role: cleanRole,
+          password: '',
+          avatarColor: randomColor,
+          status: 'pending',
+          requestedAt: new Date().toISOString(),
+          otp: Math.floor(100000 + Math.random() * 900000).toString() // Pre-generate OTP code
+        });
+        signupIdToUse = signupDoc.id;
+      }
+
       // Show secure state UI
-      setActivePendingSignupId(signupDoc.id);
-      localStorage.setItem('wingi_pending_signup_id', signupDoc.id);
+      if (signupIdToUse) {
+        setActivePendingSignupId(signupIdToUse);
+        localStorage.setItem('wingi_pending_signup_id', signupIdToUse);
+      }
       setAuthState('pending_auth');
 
-      // Automatically dispatch / trigger native email client dispatch for better UX
-      const autoMailto = generateMailtoLink(signupDoc.id);
+      // Best-effort push notification to Owner & IT devices
+      fetch('/api/send-push', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          audience: 'employees',
+          title: 'New Account Clearance Request',
+          body: `${cleanFirst} ${cleanLast} (${cleanRole}) requested corporate account clearance.`
+        })
+      }).catch(() => {});
+
+      // Automatically dispatch / trigger native email client dispatch to it@wingico.com
+      const autoMailto = generateMailtoLink(signupIdToUse);
       window.location.href = autoMailto;
 
     } catch (err: any) {
@@ -377,7 +456,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
     }
   };
 
-  // Helper to pre-compose email payload to the owner's Gmail account mailbox
+  // Helper to pre-compose email payload strictly to IT Support (it@wingico.com)
   const generateMailtoLink = (pendingId?: string | null) => {
     const idToUse = pendingId || activePendingSignupId;
     if (!idToUse) return '#';
@@ -385,21 +464,21 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
     const approveUrl = `${origin}/?approve_id=${idToUse}`;
     const rejectUrl = `${origin}/?reject_id=${idToUse}`;
     const fullName = `${signupFirstName.trim()} ${signupLastName.trim()}`;
-    const requestedRoleStr = signupRole.toUpperCase();
+    const requestedRoleStr = (signupRole.trim() || 'STAFF').toUpperCase();
 
     const subject = `[Wingi Connect] Access Authorization Request - ${fullName}`;
-    const body = `Hello Ahmed Hussein,\n\n` +
+    const body = `Hello IT Administrator,\n\n` +
       `A new candidate is requesting authorized access clearance for the Wingi Connect operations desk:\n\n` +
       `• Candidate Name: ${fullName}\n` +
       `• Requested Role: ${requestedRoleStr}\n` +
       `• Registered Email: ${signupEmail.trim().toLowerCase()}\n\n` +
-      `Please review this action and click one of the secure links below to approve or decline the request directly from your real Gmail account mailbox:\n\n` +
+      `Please review this action and click one of the secure links below to approve or decline the request:\n\n` +
       `👉 APPROVE REGISTRATION & DISPATCH OTP:\n${approveUrl}\n\n` +
       `❌ REJECT/DECLINE REGISTRATION:\n${rejectUrl}\n\n` +
       `Sincerely,\n` +
       `Wingi Connect Security Dispatcher`;
 
-    return `mailto:itzjustahmed@gmail.com,itsjustahmed@gmail.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    return `mailto:${IT_ADMIN_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   };
 
   const handleOwnerApproveDirect = async () => {
@@ -499,16 +578,35 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
         return;
       }
 
-      // Build & Provision the new active enterprise user profile in Firestore!
-      const newProfileRef = await addDoc(collection(db, 'user_profiles'), {
-        name: matchingDocData.name,
-        email: matchingDocData.email,
-        role: matchingDocData.role,
-        password: newPassword,
-        avatarColor: matchingDocData.avatarColor || 'bg-indigo-600',
-        passcode: '1111', // default passcode fallback
-        createdAt: new Date().toISOString()
-      });
+      // Prevent duplicate account creation in user_profiles
+      const targetEmail = (matchingDocData.email || '').trim().toLowerCase();
+      const existingProfileSnap = await getDocs(
+        query(collection(db, 'user_profiles'), where('email', '==', targetEmail))
+      );
+
+      let provisionedProfileId = '';
+      if (!existingProfileSnap.empty) {
+        const existingDoc = existingProfileSnap.docs[0];
+        provisionedProfileId = existingDoc.id;
+        await updateDoc(doc(db, 'user_profiles', existingDoc.id), {
+          name: matchingDocData.name,
+          role: matchingDocData.role,
+          password: newPassword,
+          avatarColor: matchingDocData.avatarColor || 'bg-indigo-600'
+        });
+      } else {
+        // Build & Provision the new active enterprise user profile in Firestore!
+        const newProfileRef = await addDoc(collection(db, 'user_profiles'), {
+          name: matchingDocData.name,
+          email: targetEmail,
+          role: matchingDocData.role,
+          password: newPassword,
+          avatarColor: matchingDocData.avatarColor || 'bg-indigo-600',
+          passcode: '1111', // default passcode fallback
+          createdAt: new Date().toISOString()
+        });
+        provisionedProfileId = newProfileRef.id;
+      }
 
       // Clear local memory states
       localStorage.removeItem('wingi_pending_signup_id');
@@ -519,9 +617,9 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
 
       setTimeout(() => {
         onSignInSuccess({
-          id: newProfileRef.id,
+          id: provisionedProfileId,
           name: matchingDocData.name,
-          email: matchingDocData.email,
+          email: targetEmail,
           role: matchingDocData.role,
           avatarColor: matchingDocData.avatarColor || 'bg-indigo-600',
           passcode: '1111'
@@ -543,10 +641,6 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
   const gateInputPasswordClass = theme === 'dark'
     ? 'w-full pl-4 pr-10 py-3.5 bg-slate-950 border border-slate-800 focus:border-indigo-550 rounded-xl text-xs font-semibold text-white outline-none transition'
     : 'w-full pl-4 pr-10 py-3.5 bg-white border border-slate-200 focus:border-indigo-650 rounded-xl text-xs font-semibold text-slate-850 outline-none transition';
-
-  const gateSelectClass = theme === 'dark'
-    ? 'w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 focus:border-indigo-550 rounded-xl text-xs font-semibold text-white outline-none cursor-pointer transition'
-    : 'w-full px-3.5 py-2.5 bg-white border border-slate-200 focus:border-indigo-650 rounded-xl text-xs font-semibold text-slate-850 outline-none cursor-pointer transition';
 
   return (
     <div className={`min-h-screen ${theme === 'dark' ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-800'} flex flex-col justify-between p-4 md:p-8 relative overflow-hidden font-sans select-none`} dir={isRtl ? 'rtl' : 'ltr'}>
@@ -1087,18 +1181,15 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                   {/* Role requested */}
                   <div className="space-y-1">
                     <label className="block text-[8px] font-black uppercase tracking-widest text-slate-400">Aspirant Corporate Role (RBAC Target)</label>
-                    <select
+                    <input
+                      type="text"
+                      required
+                      maxLength={50}
                       value={signupRole}
-                      onChange={(e) => setSignupRole(e.target.value as UserRole)}
-                      className={gateSelectClass}
-                    >
-                      <option value="technician">Technician (Proof logs, scheduled visits)</option>
-                      <option value="sales">Sales Executive (Quotations, client deals, contracts)</option>
-                      <option value="accountant">Accountant (Invoices, operational financial ledger)</option>
-                      <option value="manager">Manager (Facility schedules, client registry creator)</option>
-                      <option value="owner">Full Business Owner (Unrestricted operational administrator)</option>
-                      <option value="it">IT Specialist (Security control, dynamic system debugger)</option>
-                    </select>
+                      onChange={(e) => setSignupRole(e.target.value)}
+                      placeholder="Type your role (e.g. Technician, Sales Executive, Accountant)"
+                      className={gateInputClass}
+                    />
                   </div>
 
                   <button
@@ -1138,7 +1229,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                       Your registration request has been successfully recorded in the Cloud database.
                     </p>
                     <p>
-                      To obtain authorized clearance, please send the pre-composed approval email to the Owner's real Gmail account mailbox.
+                      To obtain authorized clearance, please send the pre-composed approval email to the IT Administrator ({IT_ADMIN_EMAIL}).
                     </p>
                     <div className="pt-2">
                       <a
@@ -1146,7 +1237,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                         className="w-full py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs uppercase tracking-wider rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer shadow-lg active:scale-95 text-center block"
                       >
                         <Mail className="w-4 h-4" />
-                        Send Request to Owner (Open Gmail)
+                        Send Request to IT ({IT_ADMIN_EMAIL})
                       </a>
                     </div>
                   </div>
@@ -1166,12 +1257,12 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                           const approveUrl = `${origin}/?approve_id=${activePendingSignupId}`;
                           const rejectUrl = `${origin}/?reject_id=${activePendingSignupId}`;
                           const fullName = `${signupFirstName.trim()} ${signupLastName.trim()}`;
-                          const textToCopy = `Hello Ahmed Hussein,\n\n` +
+                          const textToCopy = `Hello IT Administrator,\n\n` +
                             `A new candidate is requesting authorized access clearance for the Wingi Connect operations desk:\n\n` +
                             `• Candidate Name: ${fullName}\n` +
-                            `• Requested Role: ${signupRole.toUpperCase()}\n` +
+                            `• Requested Role: ${(signupRole.trim() || 'STAFF').toUpperCase()}\n` +
                             `• Registered Email: ${signupEmail.trim().toLowerCase()}\n\n` +
-                            `Please review this action and click one of the secure links below to approve or decline the request directly from your real Gmail account mailbox:\n\n` +
+                            `Please review this action and click one of the secure links below to approve or decline the request:\n\n` +
                             `👉 APPROVE REGISTRATION & DISPATCH OTP:\n${approveUrl}\n\n` +
                             `❌ REJECT/DECLINE REGISTRATION:\n${rejectUrl}\n\n` +
                             `Sincerely,\n` +
@@ -1194,7 +1285,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                     <div className="space-y-1 text-[9.5px]">
                       <div className="flex gap-2">
                         <span className="text-slate-500 select-none">To:</span>
-                        <span className={`font-mono font-bold select-all ${theme === 'dark' ? 'text-slate-300' : 'text-slate-750'}`}>itzjustahmed@gmail.com, itsjustahmed@gmail.com</span>
+                        <span className={`font-mono font-bold select-all ${theme === 'dark' ? 'text-slate-300' : 'text-slate-750'}`}>{IT_ADMIN_EMAIL}</span>
                       </div>
                       <div className="flex gap-2">
                         <span className="text-slate-500 select-none">Subject:</span>
@@ -1203,7 +1294,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                     </div>
 
                     <p className="text-[9.5px] text-slate-500 leading-normal">
-                      *Simply click the copy link above and email it manually if your system does not automatically configure mailto: links. Once approved by the Owner from Gmail, this terminal will instantly unlock and route you to OTP validation.
+                      *Simply click the copy link above and email it manually if your system does not automatically configure mailto: links. Once approved by IT Administration or the Owner, this terminal will instantly unlock and route you to OTP validation.
                     </p>
                   </div>
 

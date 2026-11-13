@@ -1,8 +1,9 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import ExifReader from 'exifreader';
 import { db, handleFirestoreError, OperationType, collection, addDoc, updateDoc, doc, setDoc, query, where, getDocs, deleteDoc, onSnapshot } from '../firebase';
-import { Client, OffDay, ServiceLog, ServiceLogStatus } from '../types';
+import { Client, OffDay, ServiceLog, ServiceLogStatus, VisitMediaMeta, UserProfile } from '../types';
 import { getQueuedServiceLogs, saveQueuedServiceLogs, QueuedServiceLog } from '../utils/OfflineSync';
+import { getClientTrapCount, getTrapDisplayLabel, getTrapShortBadge, buildAlignedMediaMeta, resolveMediaTrapInfo } from '../utils/trapUtils';
 import { useLanguage } from '../utils/LanguageContext';
 import { Calendar, User, Clock, CheckCircle, XCircle, RefreshCw, X, Camera, Upload, AlertTriangle, CalendarOff, MessageSquare, PenTool, Check, FileText, Download, Route, MapPin, Sparkles, ClipboardList, History, Search, Plus, ChevronLeft, ChevronRight, Grid, List, Maximize2, ArrowLeft, Phone, Bell, Send, ShieldAlert, Trash2, ChevronDown, Eye, Info } from 'lucide-react';
 import WingiLogo from './WingiLogo';
@@ -11,6 +12,7 @@ import { downloadElementAsPdf, sendWhatsAppWithPdf } from '../utils/pdfGenerator
 import { canViewFinancials } from '../utils/roleUtils';
 import TemplateStudio from './TemplateStudio';
 import { MunicipalLogBookModal } from './MunicipalLogBookModal';
+import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 
 // Safe date-only local parsing helper to prevent negative offset timezone shift bugs
 const parseLocalDate = (dateStr: string | null | undefined): Date => {
@@ -129,6 +131,7 @@ interface CalendarViewProps {
   offDays: OffDay[];
   serviceLogs: ServiceLog[];
   userRole?: string;
+  currentUser?: UserProfile;
 }
 
 interface ScheduledClean {
@@ -143,7 +146,7 @@ interface ScheduledClean {
   log?: ServiceLog;
 }
 
-export default function CalendarView({ clients, offDays, serviceLogs, userRole = 'owner' }: CalendarViewProps) {
+export default function CalendarView({ clients, offDays, serviceLogs, userRole = 'owner', currentUser }: CalendarViewProps) {
   const { language } = useLanguage();
   const [selectedService, setSelectedService] = useState<ScheduledClean | null>(null);
   const [showModal, setShowModal] = useState(false);
@@ -237,11 +240,13 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
   };
 
   const handleDeleteAllSchedules = async () => {
-    if (!confirm(
-      language === 'ar'
-        ? '⚠️ هل أنت متأكد تماماً من حذف جميع الجداول والمواعيد غير المكتملة نهائياً من النظام؟'
-        : '⚠️ Are you sure you want to permanently delete all uncompleted schedules from the system?'
-    )) return;
+    const actor: UserProfile = currentUser || {
+      id: 'calendar_usr',
+      name: 'Schedule Operations',
+      email: '',
+      role: (userRole as any) || 'owner',
+      avatarColor: 'bg-indigo-600'
+    };
 
     setIsDeletingAutoSchedules(true);
     setCustomScheduleSuccess(null);
@@ -249,15 +254,31 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     try {
       const serviceLogsRef = collection(db, 'service_logs');
       const snapshot = await getDocs(serviceLogsRef);
-      let deletedCount = 0;
-
-      for (const docSnap of snapshot.docs) {
+      const docsToDelete = snapshot.docs.filter(docSnap => {
         const data = docSnap.data();
         const status = (data.status || 'pending').toString().toLowerCase();
-        // Skip schedules marked done, completed, or signed
-        if (status === 'done' || status === 'completed' || data.isSigned || data.clientSignature) {
-          continue;
+        return !(status === 'done' || status === 'completed' || data.isSigned || data.clientSignature);
+      });
+
+      const confirmed = await requestPasswordDeletion({
+        currentUser: actor,
+        actionType: 'SERVICE_LOG_DELETE',
+        entityType: 'service_log',
+        entityId: 'bulk_uncompleted_all',
+        entityLabel: `All Uncompleted Schedules (${docsToDelete.length} records)`,
+        changeSummary: `Bulk permanent deletion of all ${docsToDelete.length} uncompleted service schedules from Calendar & Schedule Ops`,
+        beforeSnapshot: {
+          count: docsToDelete.length,
+          ids: docsToDelete.slice(0, 20).map(d => d.id)
         }
+      });
+      if (!confirmed) {
+        setIsDeletingAutoSchedules(false);
+        return;
+      }
+
+      let deletedCount = 0;
+      for (const docSnap of docsToDelete) {
         await deleteDoc(doc(db, 'service_logs', docSnap.id));
         deletedCount++;
       }
@@ -272,7 +293,9 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       );
     } catch (err) {
       console.error('Error deleting all schedules:', err);
-      alert('Failed to delete all schedules.');
+      setCustomScheduleSuccess(
+        language === 'ar' ? 'فشل حذف الجداول غير المكتملة.' : 'Failed to delete all schedules.'
+      );
     } finally {
       setIsDeletingAutoSchedules(false);
     }
@@ -350,6 +373,8 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       timeOut: item.logPayload.timeOut,
       beforeMedia: item.logPayload.beforeMedia,
       afterMedia: item.logPayload.afterMedia,
+      beforeMediaMeta: item.logPayload.beforeMediaMeta,
+      afterMediaMeta: item.logPayload.afterMediaMeta,
       beforePicture: item.logPayload.beforePicture,
       afterPicture: item.logPayload.afterPicture,
       clientSigneeName: item.logPayload.clientSigneeName,
@@ -449,8 +474,12 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
   const [afterPicture, setAfterPicture] = useState('');
   const [beforeMedia, setBeforeMedia] = useState<string[]>([]);
   const [afterMedia, setAfterMedia] = useState<string[]>([]);
-  const [beforeMediaMeta, setBeforeMediaMeta] = useState<{ time24: string; time12: string; fullDateTime: string; fileName: string }[]>([]);
-  const [afterMediaMeta, setAfterMediaMeta] = useState<{ time24: string; time12: string; fullDateTime: string; fileName: string }[]>([]);
+  const [beforeMediaMeta, setBeforeMediaMeta] = useState<VisitMediaMeta[]>([]);
+  const [afterMediaMeta, setAfterMediaMeta] = useState<VisitMediaMeta[]>([]);
+  const [selectedBeforeTrap, setSelectedBeforeTrap] = useState<number>(1);
+  const [selectedAfterTrap, setSelectedAfterTrap] = useState<number>(1);
+  const [selectedDamageTrap, setSelectedDamageTrap] = useState<number>(1);
+  const [jobCardTrapFilter, setJobCardTrapFilter] = useState<number | 'all'>('all');
   const [comments, setComments] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -473,7 +502,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
   const [notifyManagement, setNotifyManagement] = useState(true);
   const [notifyClient, setNotifyClient] = useState(true);
   const [damageMedia, setDamageMedia] = useState<string[]>([]);
-  const [damageMediaMeta, setDamageMediaMeta] = useState<{ time12: string; time24: string; fullDateTime: string; fileName: string }[]>([]);
+  const [damageMediaMeta, setDamageMediaMeta] = useState<VisitMediaMeta[]>([]);
 
   // Large Media Upload Warning Pop-up State
   const [largeMediaWarning, setLargeMediaWarning] = useState<{
@@ -944,10 +973,16 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       setRescheduledDate(service.log.rescheduledDate || '');
       setBeforePicture(service.log.beforePicture || '');
       setAfterPicture(service.log.afterPicture || '');
-      setBeforeMedia(service.log.beforeMedia || (service.log.beforePicture ? [service.log.beforePicture] : []));
-      setAfterMedia(service.log.afterMedia || (service.log.afterPicture ? [service.log.afterPicture] : []));
-      setBeforeMediaMeta([]);
-      setAfterMediaMeta([]);
+      const initialBefore = service.log.beforeMedia || (service.log.beforePicture ? [service.log.beforePicture] : []);
+      const initialAfter = service.log.afterMedia || (service.log.afterPicture ? [service.log.afterPicture] : []);
+      setBeforeMedia(initialBefore);
+      setAfterMedia(initialAfter);
+      setBeforeMediaMeta(buildAlignedMediaMeta(initialBefore, service.log.beforeMediaMeta));
+      setAfterMediaMeta(buildAlignedMediaMeta(initialAfter, service.log.afterMediaMeta));
+      setSelectedBeforeTrap(1);
+      setSelectedAfterTrap(1);
+      setSelectedDamageTrap(1);
+      setJobCardTrapFilter('all');
       setComments(service.log.comments || '');
       setClientSigneeName(service.log.clientSigneeName || '');
       setClientSignature(service.log.clientSignature || '');
@@ -974,6 +1009,10 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       setAfterMedia([]);
       setBeforeMediaMeta([]);
       setAfterMediaMeta([]);
+      setSelectedBeforeTrap(1);
+      setSelectedAfterTrap(1);
+      setSelectedDamageTrap(1);
+      setJobCardTrapFilter('all');
       setDamageMedia([]);
       setDamageMediaMeta([]);
       setComments('');
@@ -1013,6 +1052,10 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     setAfterMedia([]);
     setBeforeMediaMeta([]);
     setAfterMediaMeta([]);
+    setSelectedBeforeTrap(1);
+    setSelectedAfterTrap(1);
+    setSelectedDamageTrap(1);
+    setJobCardTrapFilter('all');
     setComments('');
     setClientSigneeName('');
     setClientSignature('');
@@ -1084,7 +1127,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
   };
 
   // Compress image to ensure it fits into Firestore's 1MB document limit
-  const compressImage = (base64Str: string, maxDim = 800, quality = 0.6, lastModified?: number, fileName?: string): Promise<string> => {
+  const compressImage = (base64Str: string, maxDim = 800, quality = 0.6, lastModified?: number, fileName?: string, trapTag?: string): Promise<string> => {
     return new Promise((resolve) => {
       if (!base64Str || !base64Str.startsWith('data:image/')) {
         resolve(base64Str);
@@ -1113,19 +1156,24 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
         if (ctx) {
           ctx.drawImage(img, 0, 0, width, height);
 
-          // Bake/type device date/time info directly into the image
-          if (lastModified) {
-            const date = new Date(lastModified);
-            const formattedDate = date.toLocaleDateString('en-US', {
-              year: 'numeric',
-              month: 'short',
-              day: 'numeric',
-              hour: '2-digit',
-              minute: '2-digit',
-              hour12: true
-            });
+          // Bake/type device date/time and optional grease trap tag directly into the image
+          if (lastModified || trapTag) {
+            let formattedDate = '';
+            if (lastModified) {
+              const date = new Date(lastModified);
+              formattedDate = date.toLocaleDateString('en-US', {
+                year: 'numeric',
+                month: 'short',
+                day: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: true
+              });
+            }
             
-            const timestampText = `📷 ${formattedDate}${fileName ? ` (${fileName})` : ''}`;
+            const trapPrefix = trapTag ? `🛢️ ${trapTag}` : '';
+            const timePart = formattedDate ? `📷 ${formattedDate}${fileName ? ` (${fileName})` : ''}` : '';
+            const timestampText = [trapPrefix, timePart].filter(Boolean).join(' • ');
             
             // Set up font styling (dynamic size depending on image dimensions)
             const fontSize = Math.max(10, Math.min(14, Math.round(width / 50)));
@@ -1149,7 +1197,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
             const safeY = Math.max(margin, y);
             
             // Draw background semi-transparent rounded rectangle (capsule)
-            ctx.fillStyle = 'rgba(15, 23, 42, 0.8)'; // deep slate with 80% opacity
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.85)'; // deep slate with 85% opacity
             ctx.beginPath();
             if (ctx.roundRect) {
               ctx.roundRect(safeX, safeY, rectWidth, rectHeight, 6);
@@ -1262,12 +1310,29 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
   };
 
   // Handle files
-  const handleMediaUpload = async (e: React.ChangeEvent<HTMLInputElement>, type: 'before' | 'after' | 'damage') => {
+  const handleMediaUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    type: 'before' | 'after' | 'damage',
+    explicitTrapNumber?: number
+  ) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
+    const targetCid = isNewLogForm ? newLogClientId : selectedService?.client?.id;
+    const activeClientForLog = clients.find(c => c.id === targetCid) || selectedService?.client;
+    const clientTrapCount = getClientTrapCount(activeClientForLog);
+    const trapNum =
+      explicitTrapNumber ??
+      (type === 'before' ? selectedBeforeTrap : type === 'after' ? selectedAfterTrap : selectedDamageTrap) ??
+      1;
+    const customTrapLabel = activeClientForLog?.trapLabels?.[trapNum - 1]?.trim();
+    const trapWatermarkTag =
+      clientTrapCount > 1 || trapNum > 1
+        ? `Trap #${trapNum}${customTrapLabel ? ` (${customTrapLabel})` : ''}`
+        : undefined;
+
     const newMedia: string[] = [];
-    const newMeta: { time24: string; time12: string; fullDateTime: string; fileName: string }[] = [];
+    const newMeta: VisitMediaMeta[] = [];
     const maxImgSize = 15 * 1024 * 1024; // 15MB allowed because we compress client-side
     const maxVidSize = 700 * 1024; // 700KB to fit inside Firestore 1MB document size limit
 
@@ -1294,8 +1359,13 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
         continue;
       }
 
-      // Extract precise snapped timestamp from EXIF / filename / device metadata
-      const meta = await extractPhotoSnappedTime(file);
+      // Extract precise snapped timestamp from EXIF / filename / device metadata and attach Trap # tag
+      const extracted = await extractPhotoSnappedTime(file);
+      const meta: VisitMediaMeta = {
+        ...extracted,
+        trapNumber: trapNum,
+        ...(customTrapLabel ? { trapLabel: customTrapLabel } : {}),
+      };
       newMeta.push(meta);
 
       uploadedFilesMeta.push({ name: file.name, formattedDate: meta.fullDateTime });
@@ -1310,30 +1380,34 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
       let base64String = await readPromise;
       if (!isVideo) {
-        // Compress the image before adding to the payload and bake the device metadata timestamp on it
-        base64String = await compressImage(base64String, 800, 0.6, file.lastModified, file.name);
+        // Compress the image before adding to the payload and bake the trap tag + device metadata timestamp
+        base64String = await compressImage(base64String, 800, 0.6, file.lastModified, file.name, trapWatermarkTag);
       }
       newMedia.push(base64String);
     }
 
     if (newMedia.length > 0) {
       if (type === 'before') {
+        const alignedExisting = buildAlignedMediaMeta(beforeMedia, beforeMediaMeta);
         setBeforeMedia((prev) => [...prev, ...newMedia]);
-        setBeforeMediaMeta((prev) => [...prev, ...newMeta]);
-        if (newMeta[0]?.time24) {
+        setBeforeMediaMeta([...alignedExisting, ...newMeta]);
+        if (newMeta[0]?.time24 && (!timeIn || timeIn === '00:00')) {
           setTimeIn(newMeta[0].time24);
         }
       } else if (type === 'after') {
+        const alignedExisting = buildAlignedMediaMeta(afterMedia, afterMediaMeta);
         setAfterMedia((prev) => [...prev, ...newMedia]);
-        setAfterMediaMeta((prev) => [...prev, ...newMeta]);
-        if (newMeta[0]?.time24) {
+        setAfterMediaMeta([...alignedExisting, ...newMeta]);
+        if (newMeta[0]?.time24 && (!timeOut || timeOut === '08:00')) {
           setTimeOut(newMeta[0].time24);
         }
       } else if (type === 'damage') {
+        const alignedExisting = buildAlignedMediaMeta(damageMedia, damageMediaMeta);
         setDamageMedia((prev) => [...prev, ...newMedia]);
-        setDamageMediaMeta((prev) => [...prev, ...newMeta]);
+        setDamageMediaMeta([...alignedExisting, ...newMeta]);
       }
     }
+    e.target.value = '';
   };
 
   // Submit log
@@ -1378,6 +1452,8 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
         logPayload.timeOut = timeOut;
         logPayload.beforeMedia = beforeMedia;
         logPayload.afterMedia = afterMedia;
+        logPayload.beforeMediaMeta = buildAlignedMediaMeta(beforeMedia, beforeMediaMeta);
+        logPayload.afterMediaMeta = buildAlignedMediaMeta(afterMedia, afterMediaMeta);
         logPayload.beforePicture = beforeMedia.find(m => m.startsWith('data:image/')) || beforeMedia[0] || '';
         logPayload.afterPicture = afterMedia.find(m => m.startsWith('data:image/')) || afterMedia[0] || '';
         logPayload.isSigned = isSigned;
@@ -1506,9 +1582,32 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
   const handleDeleteLog = async () => {
     if (!selectedService || !selectedService.log?.id) return;
+    const docIdToDelete = selectedService.log.id;
+    const targetLog = selectedService.log;
+    const targetClientName = selectedService.client?.name || 'Client';
+    const actor: UserProfile = currentUser || {
+      id: 'calendar_usr',
+      name: 'Schedule Operations',
+      email: '',
+      role: (userRole as any) || 'owner',
+      avatarColor: 'bg-indigo-600'
+    };
+
+    setShowDeleteConfirm(false);
+
+    const confirmed = await requestPasswordDeletion({
+      currentUser: actor,
+      actionType: 'SERVICE_LOG_DELETE',
+      entityType: 'service_log',
+      entityId: docIdToDelete,
+      entityLabel: `${targetClientName} — ${targetLog.rescheduledDate || targetLog.originalDate || selectedService.currentDateStr}`,
+      changeSummary: `Deleted service schedule / log (${targetLog.status}) for ${targetClientName} on ${targetLog.rescheduledDate || targetLog.originalDate || selectedService.currentDateStr}`,
+      beforeSnapshot: targetLog
+    });
+    if (!confirmed) return;
+
     setIsDeleting(true);
     try {
-      const docIdToDelete = selectedService.log.id;
       const serviceLogsRef = doc(db, 'service_logs', docIdToDelete);
       await deleteDoc(serviceLogsRef);
 
@@ -1517,10 +1616,14 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       setIsNewLogForm(false);
       setShowDeleteConfirm(false);
       
-      alert(language === 'ar' ? 'تم حذف تقرير الخدمة بنجاح.' : 'Service log successfully deleted.');
+      setCustomScheduleSuccess(
+        language === 'ar' ? 'تم حذف تقرير الخدمة بنجاح وتوثيق العملية.' : 'Service log deleted and recorded in Actions History.'
+      );
     } catch (err) {
       console.error('Error deleting service log:', err);
-      alert('Failed to delete service log.');
+      setCustomScheduleSuccess(
+        language === 'ar' ? 'فشل حذف تقرير الخدمة.' : 'Failed to delete service log.'
+      );
     } finally {
       setIsDeleting(false);
     }
@@ -1680,11 +1783,13 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
   // Function to delete routing group schedule and auto-generated visits from database
   const handlePurgeAutoGeneratedSchedules = async () => {
-    if (!confirm(
-      language === 'ar'
-        ? '⚠️ هل أنت متأكد من حذف وإزالة الجداول والمواعيد التلقائية غير المكتملة من النظام؟'
-        : '⚠️ Are you sure you want to delete uncompleted auto-generated schedules and visits?'
-    )) return;
+    const actor: UserProfile = currentUser || {
+      id: 'calendar_usr',
+      name: 'Schedule Operations',
+      email: '',
+      role: (userRole as any) || 'owner',
+      avatarColor: 'bg-indigo-600'
+    };
 
     setIsDeletingAutoSchedules(true);
     setCustomScheduleSuccess(null);
@@ -1692,15 +1797,31 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     try {
       const serviceLogsRef = collection(db, 'service_logs');
       const snapshot = await getDocs(serviceLogsRef);
-      let deletedCount = 0;
-
-      for (const docSnap of snapshot.docs) {
+      const docsToDelete = snapshot.docs.filter(docSnap => {
         const data = docSnap.data();
         const status = (data.status || 'pending').toString().toLowerCase();
-        // Skip schedules marked done, completed, or signed
-        if (status === 'done' || status === 'completed' || data.isSigned || data.clientSignature) {
-          continue;
+        return !(status === 'done' || status === 'completed' || data.isSigned || data.clientSignature);
+      });
+
+      const confirmed = await requestPasswordDeletion({
+        currentUser: actor,
+        actionType: 'SERVICE_LOG_DELETE',
+        entityType: 'service_log',
+        entityId: 'bulk_auto_generated',
+        entityLabel: `Uncompleted Auto-Generated Schedules (${docsToDelete.length} records)`,
+        changeSummary: `Purged ${docsToDelete.length} uncompleted auto-generated service schedules`,
+        beforeSnapshot: {
+          count: docsToDelete.length,
+          ids: docsToDelete.slice(0, 20).map(d => d.id)
         }
+      });
+      if (!confirmed) {
+        setIsDeletingAutoSchedules(false);
+        return;
+      }
+
+      let deletedCount = 0;
+      for (const docSnap of docsToDelete) {
         await deleteDoc(doc(db, 'service_logs', docSnap.id));
         deletedCount++;
       }
@@ -1715,7 +1836,9 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       );
     } catch (err) {
       console.error('Error purging auto-generated schedules:', err);
-      alert('Failed to delete auto-generated schedules.');
+      setCustomScheduleSuccess(
+        language === 'ar' ? 'فشل حذف الجداول التلقائية.' : 'Failed to delete auto-generated schedules.'
+      );
     } finally {
       setIsDeletingAutoSchedules(false);
     }
@@ -3714,6 +3837,11 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                             <span className="text-slate-500 font-bold">
                               {language === 'ar' ? `صورة قبل ${idx + 1}:` : `Before #${idx + 1}:`}
                             </span>
+                            {meta.trapNumber && (
+                              <span className="text-[9.5px] font-black font-mono bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded">
+                                {language === 'ar' ? `مصيدة #${meta.trapNumber}` : `Trap #${meta.trapNumber}`}
+                              </span>
+                            )}
                             <strong className="text-indigo-700 font-mono font-bold text-xs">{meta.time12}</strong>
                             <button
                               type="button"
@@ -3729,6 +3857,11 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                             <span className="text-slate-500 font-bold">
                               {language === 'ar' ? `صورة بعد ${idx + 1}:` : `After #${idx + 1}:`}
                             </span>
+                            {meta.trapNumber && (
+                              <span className="text-[9.5px] font-black font-mono bg-emerald-100 text-emerald-700 px-1.5 py-0.5 rounded">
+                                {language === 'ar' ? `مصيدة #${meta.trapNumber}` : `Trap #${meta.trapNumber}`}
+                              </span>
+                            )}
                             <strong className="text-indigo-700 font-mono font-bold text-xs">{meta.time12}</strong>
                             <button
                               type="button"
@@ -3771,141 +3904,328 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                     </div>
                   </div>
 
-                  {/* Proof of Service (Before & After Pictures/Videos) */}
-                  <div className="space-y-3 p-3.5 bg-slate-50 border border-slate-250/70 rounded-xl">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5 border-b border-slate-200 pb-2 mb-2">
-                      <Camera className="w-4 h-4 text-slate-400" />
-                      {language === 'ar' ? 'إثبات تقديم الخدمة (صور / فيديوهات)' : 'Proof of Service Uploads (Images/Videos)'}
-                    </p>
+                  {/* Proof of Service (Before & After Pictures/Videos Tagged by Grease Trap #) */}
+                  {(() => {
+                    const targetCid = isNewLogForm ? newLogClientId : selectedService?.client?.id;
+                    const activeClientForLog = clients.find(c => c.id === targetCid) || selectedService?.client;
+                    const clientTrapCount = getClientTrapCount(activeClientForLog);
+                    const trapIndices = Array.from({ length: clientTrapCount }, (_, i) => i + 1);
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      {/* Before Media */}
-                      <div className="space-y-2">
-                        <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                          {language === 'ar' ? `إثبات قبل التنظيف (${beforeMedia.length} ملفات)` : `Before Proof (${beforeMedia.length} files)`}
-                        </span>
-                        <div className="grid grid-cols-2 gap-2">
-                          {beforeMedia.map((media, idx) => (
-                            <div key={idx} className="relative aspect-video w-full border border-slate-200 rounded-lg overflow-hidden bg-slate-950 group">
-                              {isVideoUrl(media) ? (
-                                <video src={media} controls className="w-full h-full object-cover" />
-                              ) : (
-                                <img src={media} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                              )}
-                              {beforeMediaMeta[idx] && (
-                                <div className="absolute bottom-0 inset-x-0 bg-slate-950/85 backdrop-blur-xs text-white text-[9px] px-1.5 py-1 flex items-center justify-between font-mono z-10 border-t border-slate-800">
-                                  <span className="flex items-center gap-1 truncate text-slate-200">
-                                    <Clock className="w-3 h-3 text-emerald-400 shrink-0" />
-                                    <span className="font-bold">{beforeMediaMeta[idx].time12}</span>
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => setTimeIn(beforeMediaMeta[idx].time24)}
-                                    className="text-[8px] bg-indigo-600 hover:bg-indigo-500 px-1.5 py-0.5 rounded text-white font-sans font-extrabold shrink-0 cursor-pointer"
-                                    title={language === 'ar' ? 'تعيين كوقت دخول' : 'Set as Time In'}
+                    const updateMediaTrapTag = (side: 'before' | 'after', idx: number, trapNumber: number) => {
+                      const customLabel = activeClientForLog?.trapLabels?.[trapNumber - 1]?.trim();
+                      if (side === 'before') {
+                        const aligned = buildAlignedMediaMeta(beforeMedia, beforeMediaMeta);
+                        aligned[idx] = {
+                          ...aligned[idx],
+                          trapNumber,
+                          ...(customLabel ? { trapLabel: customLabel } : { trapLabel: undefined }),
+                        };
+                        setBeforeMediaMeta(aligned);
+                      } else {
+                        const aligned = buildAlignedMediaMeta(afterMedia, afterMediaMeta);
+                        aligned[idx] = {
+                          ...aligned[idx],
+                          trapNumber,
+                          ...(customLabel ? { trapLabel: customLabel } : { trapLabel: undefined }),
+                        };
+                        setAfterMediaMeta(aligned);
+                      }
+                    };
+
+                    return (
+                      <div className="space-y-3 p-3.5 bg-slate-50 border border-slate-250/70 rounded-xl">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                            <Camera className="w-4 h-4 text-slate-400" />
+                            {language === 'ar' ? 'إثبات تقديم الخدمة (صور / فيديوهات مصنفة برقم المصيدة)' : 'Proof of Service Uploads (Tagged by Grease Trap #)'}
+                          </p>
+                          <span className={`text-[10px] font-mono font-black px-2.5 py-0.5 rounded-full border ${
+                            clientTrapCount > 1
+                              ? 'bg-amber-100 text-amber-900 border-amber-300'
+                              : 'bg-slate-100 text-slate-600 border-slate-200'
+                          }`}>
+                            🛢️ {clientTrapCount} {language === 'ar' ? (clientTrapCount === 1 ? 'مصيدة دهون' : 'مصائد دهون') : (clientTrapCount === 1 ? 'Grease Trap' : 'Grease Traps')}
+                          </span>
+                        </div>
+
+                        {clientTrapCount > 1 && (
+                          <div className="p-2.5 bg-amber-50/80 border border-amber-200 rounded-xl space-y-1.5">
+                            <span className="block text-[9.5px] font-black uppercase tracking-wider text-amber-900">
+                              {language === 'ar' ? 'حالة التوثيق حسب رقم مصيدة الدهون:' : 'Multi-Trap Photo Coverage Checklist:'}
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {trapIndices.map(tNum => {
+                                const hasBefore = beforeMediaMeta.some(m => m.trapNumber === tNum);
+                                const hasAfter = afterMediaMeta.some(m => m.trapNumber === tNum);
+                                return (
+                                  <div
+                                    key={tNum}
+                                    className={`px-2 py-1 rounded-lg border text-[10px] font-bold font-mono flex items-center gap-1.5 ${
+                                      hasBefore && hasAfter
+                                        ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                                        : 'bg-white border-amber-200 text-slate-700'
+                                    }`}
                                   >
-                                    {language === 'ar' ? 'دخول' : 'Set In'}
-                                  </button>
-                                </div>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setBeforeMedia(beforeMedia.filter((_, i) => i !== idx));
-                                  setBeforeMediaMeta(beforeMediaMeta.filter((_, i) => i !== idx));
-                                }}
-                                className="absolute top-1.5 right-1.5 p-1 bg-black/65 hover:bg-rose-600 rounded-full text-white transition cursor-pointer z-10"
-                                title="Remove file"
-                              >
-                                <X className="w-3 h-3" />
-                              </button>
+                                    <span>{getTrapDisplayLabel(activeClientForLog, tNum, language === 'ar')}</span>
+                                    <span className={hasBefore ? 'text-amber-600' : 'text-slate-300'}>
+                                      {hasBefore ? '✓B' : '○B'}
+                                    </span>
+                                    <span className={hasAfter ? 'text-emerald-600' : 'text-slate-300'}>
+                                      {hasAfter ? '✓A' : '○A'}
+                                    </span>
+                                  </div>
+                                );
+                              })}
                             </div>
-                          ))}
-                          
-                          {/* Dotted Upload Card for Before */}
-                          <label className="border-2 border-dashed border-slate-250 hover:border-indigo-500 rounded-lg p-2 bg-white hover:bg-indigo-50/20 flex flex-col items-center justify-center text-center transition cursor-pointer aspect-video group">
-                            <Upload className="w-4 h-4 text-slate-400 group-hover:text-indigo-600 transition-colors" />
-                            <span className="text-[8px] text-slate-500 group-hover:text-indigo-700 font-bold uppercase tracking-wider mt-1">
-                              {language === 'ar' ? 'إضافة وسائط' : 'Add Media'}
-                            </span>
-                            <span className="text-[7px] text-slate-400">
-                              {language === 'ar' ? 'صورة أو فيديو' : 'Pic or Video'}
-                            </span>
-                            <input
-                              type="file"
-                              accept="image/*,video/*"
-                              multiple
-                              onChange={(e) => handleMediaUpload(e, 'before')}
-                              className="hidden"
-                            />
-                          </label>
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          {/* Before Media */}
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                                {language === 'ar' ? `إثبات قبل التنظيف (${beforeMedia.length} ملفات)` : `Before Proof (${beforeMedia.length} files)`}
+                              </span>
+                              {clientTrapCount > 1 && (
+                                <span className="text-[9.5px] font-extrabold text-amber-700 font-mono">
+                                  {language === 'ar' ? `الرفع للمصيدة #${selectedBeforeTrap}` : `Importing to Trap #${selectedBeforeTrap}`}
+                                </span>
+                              )}
+                            </div>
+
+                            {clientTrapCount > 1 && (
+                              <div className="flex flex-wrap gap-1 bg-white p-1.5 rounded-xl border border-amber-200/80">
+                                {trapIndices.map(tNum => (
+                                  <button
+                                    key={tNum}
+                                    type="button"
+                                    onClick={() => setSelectedBeforeTrap(tNum)}
+                                    className={`px-2 py-1 rounded-lg text-[10px] font-black font-mono transition cursor-pointer ${
+                                      selectedBeforeTrap === tNum
+                                        ? 'bg-amber-600 text-white shadow-2xs'
+                                        : 'bg-slate-50 text-slate-600 hover:bg-amber-50'
+                                    }`}
+                                  >
+                                    {getTrapDisplayLabel(activeClientForLog, tNum, language === 'ar')}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+
+                            <div className="grid grid-cols-2 gap-2">
+                              {beforeMedia.map((media, idx) => {
+                                const assignedTrap = beforeMediaMeta[idx]?.trapNumber || 1;
+                                const assignedLabel = beforeMediaMeta[idx]?.trapLabel || activeClientForLog?.trapLabels?.[assignedTrap - 1];
+                                return (
+                                  <div key={idx} className="relative aspect-video w-full border border-slate-200 rounded-lg overflow-hidden bg-slate-950 group">
+                                    {isVideoUrl(media) ? (
+                                      <video src={media} controls className="w-full h-full object-cover" />
+                                    ) : (
+                                      <img src={media} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                                    )}
+
+                                    {/* Grease Trap # Badge / Reassign Dropdown */}
+                                    <div className="absolute top-1.5 left-1.5 z-10">
+                                      {clientTrapCount > 1 ? (
+                                        <select
+                                          value={assignedTrap}
+                                          onChange={(e) => updateMediaTrapTag('before', idx, Number(e.target.value) || 1)}
+                                          className="bg-amber-600/95 hover:bg-amber-500 text-white font-mono text-[9px] font-black px-1.5 py-0.5 rounded-md border border-amber-300/60 shadow-sm cursor-pointer focus:outline-none"
+                                          title={language === 'ar' ? 'تغيير رقم المصيدة' : 'Change Grease Trap #'}
+                                        >
+                                          {trapIndices.map(tNum => (
+                                            <option key={tNum} value={tNum} className="bg-slate-900 text-white">
+                                              {getTrapDisplayLabel(activeClientForLog, tNum, language === 'ar')}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      ) : (
+                                        <span className="bg-slate-950/80 text-amber-300 font-mono text-[8.5px] font-black px-1.5 py-0.5 rounded border border-amber-500/40">
+                                          {getTrapShortBadge(assignedTrap, language === 'ar', assignedLabel)}
+                                        </span>
+                                      )}
+                                    </div>
+
+                                    {beforeMediaMeta[idx]?.time12 && (
+                                      <div className="absolute bottom-0 inset-x-0 bg-slate-950/85 backdrop-blur-xs text-white text-[9px] px-1.5 py-1 flex items-center justify-between font-mono z-10 border-t border-slate-800">
+                                        <span className="flex items-center gap-1 truncate text-slate-200">
+                                          <Clock className="w-3 h-3 text-emerald-400 shrink-0" />
+                                          <span className="font-bold">{beforeMediaMeta[idx].time12}</span>
+                                        </span>
+                                        {beforeMediaMeta[idx]?.time24 && (
+                                          <button
+                                            type="button"
+                                            onClick={() => setTimeIn(beforeMediaMeta[idx].time24)}
+                                            className="text-[8px] bg-indigo-600 hover:bg-indigo-500 px-1.5 py-0.5 rounded text-white font-sans font-extrabold shrink-0 cursor-pointer"
+                                            title={language === 'ar' ? 'تعيين كوقت دخول' : 'Set as Time In'}
+                                          >
+                                            {language === 'ar' ? 'دخول' : 'Set In'}
+                                          </button>
+                                        )}
+                                      </div>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setBeforeMedia(beforeMedia.filter((_, i) => i !== idx));
+                                        setBeforeMediaMeta(buildAlignedMediaMeta(beforeMedia, beforeMediaMeta).filter((_, i) => i !== idx));
+                                      }}
+                                      className="absolute top-1.5 right-1.5 p-1 bg-black/65 hover:bg-rose-600 rounded-full text-white transition cursor-pointer z-10"
+                                      title="Remove file"
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                              
+                              {/* Dotted Upload Card for Before */}
+                              <label className="border-2 border-dashed border-slate-250 hover:border-amber-500 rounded-lg p-2 bg-white hover:bg-amber-50/30 flex flex-col items-center justify-center text-center transition cursor-pointer aspect-video group">
+                                <Upload className="w-4 h-4 text-slate-400 group-hover:text-amber-600 transition-colors" />
+                                <span className="text-[8px] text-slate-600 group-hover:text-amber-800 font-black uppercase tracking-wider mt-1">
+                                  {clientTrapCount > 1
+                                    ? (language === 'ar' ? `إضافة للمصيدة #${selectedBeforeTrap}` : `Add for Trap #${selectedBeforeTrap}`)
+                                    : (language === 'ar' ? 'إضافة وسائط' : 'Add Media')}
+                                </span>
+                                <span className="text-[7px] text-slate-400">
+                                  {language === 'ar' ? 'صورة أو فيديو' : 'Pic or Video'}
+                                </span>
+                                <input
+                                  type="file"
+                                  accept="image/*,video/*"
+                                  multiple
+                                  onChange={(e) => handleMediaUpload(e, 'before')}
+                                  className="hidden"
+                                />
+                              </label>
+                            </div>
+                          </div>
+
+                          {/* After Media */}
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                                {language === 'ar' ? `إثبات بعد التنظيف (${afterMedia.length} ملفات)` : `After Proof (${afterMedia.length} files)`}
+                              </span>
+                              {clientTrapCount > 1 && (
+                                <span className="text-[9.5px] font-extrabold text-emerald-700 font-mono">
+                                  {language === 'ar' ? `الرفع للمصيدة #${selectedAfterTrap}` : `Importing to Trap #${selectedAfterTrap}`}
+                                </span>
+                              )}
+                            </div>
+
+                            {clientTrapCount > 1 && (
+                              <div className="flex flex-wrap gap-1 bg-white p-1.5 rounded-xl border border-emerald-200/80">
+                                {trapIndices.map(tNum => (
+                                  <button
+                                    key={tNum}
+                                    type="button"
+                                    onClick={() => setSelectedAfterTrap(tNum)}
+                                    className={`px-2 py-1 rounded-lg text-[10px] font-black font-mono transition cursor-pointer ${
+                                      selectedAfterTrap === tNum
+                                        ? 'bg-emerald-600 text-white shadow-2xs'
+                                        : 'bg-slate-50 text-slate-600 hover:bg-emerald-50'
+                                    }`}
+                                  >
+                                    {getTrapDisplayLabel(activeClientForLog, tNum, language === 'ar')}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+
+                            <div className="grid grid-cols-2 gap-2">
+                              {afterMedia.map((media, idx) => {
+                                const assignedTrap = afterMediaMeta[idx]?.trapNumber || 1;
+                                const assignedLabel = afterMediaMeta[idx]?.trapLabel || activeClientForLog?.trapLabels?.[assignedTrap - 1];
+                                return (
+                                  <div key={idx} className="relative aspect-video w-full border border-slate-200 rounded-lg overflow-hidden bg-slate-950 group">
+                                    {isVideoUrl(media) ? (
+                                      <video src={media} controls className="w-full h-full object-cover" />
+                                    ) : (
+                                      <img src={media} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                                    )}
+
+                                    {/* Grease Trap # Badge / Reassign Dropdown */}
+                                    <div className="absolute top-1.5 left-1.5 z-10">
+                                      {clientTrapCount > 1 ? (
+                                        <select
+                                          value={assignedTrap}
+                                          onChange={(e) => updateMediaTrapTag('after', idx, Number(e.target.value) || 1)}
+                                          className="bg-emerald-600/95 hover:bg-emerald-500 text-white font-mono text-[9px] font-black px-1.5 py-0.5 rounded-md border border-emerald-300/60 shadow-sm cursor-pointer focus:outline-none"
+                                          title={language === 'ar' ? 'تغيير رقم المصيدة' : 'Change Grease Trap #'}
+                                        >
+                                          {trapIndices.map(tNum => (
+                                            <option key={tNum} value={tNum} className="bg-slate-900 text-white">
+                                              {getTrapDisplayLabel(activeClientForLog, tNum, language === 'ar')}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      ) : (
+                                        <span className="bg-slate-950/80 text-emerald-300 font-mono text-[8.5px] font-black px-1.5 py-0.5 rounded border border-emerald-500/40">
+                                          {getTrapShortBadge(assignedTrap, language === 'ar', assignedLabel)}
+                                        </span>
+                                      )}
+                                    </div>
+
+                                    {afterMediaMeta[idx]?.time12 && (
+                                      <div className="absolute bottom-0 inset-x-0 bg-slate-950/85 backdrop-blur-xs text-white text-[9px] px-1.5 py-1 flex items-center justify-between font-mono z-10 border-t border-slate-800">
+                                        <span className="flex items-center gap-1 truncate text-slate-200">
+                                          <Clock className="w-3 h-3 text-emerald-400 shrink-0" />
+                                          <span className="font-bold">{afterMediaMeta[idx].time12}</span>
+                                        </span>
+                                        {afterMediaMeta[idx]?.time24 && (
+                                          <button
+                                            type="button"
+                                            onClick={() => setTimeOut(afterMediaMeta[idx].time24)}
+                                            className="text-[8px] bg-indigo-600 hover:bg-indigo-500 px-1.5 py-0.5 rounded text-white font-sans font-extrabold shrink-0 cursor-pointer"
+                                            title={language === 'ar' ? 'تعيين كوقت خروج' : 'Set as Time Out'}
+                                          >
+                                            {language === 'ar' ? 'خروج' : 'Set Out'}
+                                          </button>
+                                        )}
+                                      </div>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setAfterMedia(afterMedia.filter((_, i) => i !== idx));
+                                        setAfterMediaMeta(buildAlignedMediaMeta(afterMedia, afterMediaMeta).filter((_, i) => i !== idx));
+                                      }}
+                                      className="absolute top-1.5 right-1.5 p-1 bg-black/65 hover:bg-rose-600 rounded-full text-white transition cursor-pointer z-10"
+                                      title="Remove file"
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                              
+                              {/* Dotted Upload Card for After */}
+                              <label className="border-2 border-dashed border-slate-250 hover:border-emerald-500 rounded-lg p-2 bg-white hover:bg-emerald-50/30 flex flex-col items-center justify-center text-center transition cursor-pointer aspect-video group">
+                                <Upload className="w-4 h-4 text-slate-400 group-hover:text-emerald-600 transition-colors" />
+                                <span className="text-[8px] text-slate-600 group-hover:text-emerald-800 font-black uppercase tracking-wider mt-1">
+                                  {clientTrapCount > 1
+                                    ? (language === 'ar' ? `إضافة للمصيدة #${selectedAfterTrap}` : `Add for Trap #${selectedAfterTrap}`)
+                                    : (language === 'ar' ? 'إضافة وسائط' : 'Add Media')}
+                                </span>
+                                <span className="text-[7px] text-slate-400">
+                                  {language === 'ar' ? 'صورة أو فيديو' : 'Pic or Video'}
+                                </span>
+                                <input
+                                  type="file"
+                                  accept="image/*,video/*"
+                                  multiple
+                                  onChange={(e) => handleMediaUpload(e, 'after')}
+                                  className="hidden"
+                                />
+                              </label>
+                            </div>
+                          </div>
                         </div>
                       </div>
-
-                      {/* After Media */}
-                      <div className="space-y-2">
-                        <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                          {language === 'ar' ? `إثبات بعد التنظيف (${afterMedia.length} ملفات)` : `After Proof (${afterMedia.length} files)`}
-                        </span>
-                        <div className="grid grid-cols-2 gap-2">
-                          {afterMedia.map((media, idx) => (
-                            <div key={idx} className="relative aspect-video w-full border border-slate-200 rounded-lg overflow-hidden bg-slate-950 group">
-                              {isVideoUrl(media) ? (
-                                <video src={media} controls className="w-full h-full object-cover" />
-                              ) : (
-                                <img src={media} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                              )}
-                              {afterMediaMeta[idx] && (
-                                <div className="absolute bottom-0 inset-x-0 bg-slate-950/85 backdrop-blur-xs text-white text-[9px] px-1.5 py-1 flex items-center justify-between font-mono z-10 border-t border-slate-800">
-                                  <span className="flex items-center gap-1 truncate text-slate-200">
-                                    <Clock className="w-3 h-3 text-emerald-400 shrink-0" />
-                                    <span className="font-bold">{afterMediaMeta[idx].time12}</span>
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => setTimeOut(afterMediaMeta[idx].time24)}
-                                    className="text-[8px] bg-indigo-600 hover:bg-indigo-500 px-1.5 py-0.5 rounded text-white font-sans font-extrabold shrink-0 cursor-pointer"
-                                    title={language === 'ar' ? 'تعيين كوقت خروج' : 'Set as Time Out'}
-                                  >
-                                    {language === 'ar' ? 'خروج' : 'Set Out'}
-                                  </button>
-                                </div>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setAfterMedia(afterMedia.filter((_, i) => i !== idx));
-                                  setAfterMediaMeta(afterMediaMeta.filter((_, i) => i !== idx));
-                                }}
-                                className="absolute top-1.5 right-1.5 p-1 bg-black/65 hover:bg-rose-600 rounded-full text-white transition cursor-pointer z-10"
-                                title="Remove file"
-                              >
-                                <X className="w-3 h-3" />
-                              </button>
-                            </div>
-                          ))}
-                          
-                          {/* Dotted Upload Card for After */}
-                          <label className="border-2 border-dashed border-slate-250 hover:border-indigo-500 rounded-lg p-2 bg-white hover:bg-indigo-50/20 flex flex-col items-center justify-center text-center transition cursor-pointer aspect-video group">
-                            <Upload className="w-4 h-4 text-slate-400 group-hover:text-indigo-600 transition-colors" />
-                            <span className="text-[8px] text-slate-500 group-hover:text-indigo-700 font-bold uppercase tracking-wider mt-1">
-                              {language === 'ar' ? 'إضافة وسائط' : 'Add Media'}
-                            </span>
-                            <span className="text-[7px] text-slate-400">
-                              {language === 'ar' ? 'صورة أو فيديو' : 'Pic or Video'}
-                            </span>
-                            <input
-                              type="file"
-                              accept="image/*,video/*"
-                              multiple
-                              onChange={(e) => handleMediaUpload(e, 'after')}
-                              className="hidden"
-                            />
-                          </label>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
+                    );
+                  })()}
 
                   {/* Client Signature & Sign-off */}
                   <div className="space-y-3 p-3.5 bg-slate-50 border border-slate-250/70 rounded-xl">
@@ -4232,54 +4552,93 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                       </div>
 
                       {/* Damage Photo Upload Input & Trigger */}
-                      <input
-                        type="file"
-                        multiple
-                        accept="image/*"
-                        onChange={(e) => handleMediaUpload(e, 'damage')}
-                        className="hidden"
-                        id="damage-photos-input"
-                      />
-                      
-                      <div className="flex flex-wrap gap-2">
-                        <label
-                          htmlFor="damage-photos-input"
-                          className="flex items-center gap-2 px-3 py-2 bg-white hover:bg-rose-100/60 border-2 border-dashed border-rose-300 rounded-xl text-xs font-bold text-rose-900 transition cursor-pointer shadow-2xs"
-                        >
-                          <Camera className="w-4 h-4 text-rose-600" />
-                          <span>{language === 'ar' ? 'إرفاق صور العطل / الكسر' : 'Add Damage Photos'}</span>
-                        </label>
-                      </div>
+                      {(() => {
+                        const targetCid = isNewLogForm ? newLogClientId : selectedService?.client?.id;
+                        const activeClientForLog = clients.find(c => c.id === targetCid) || selectedService?.client;
+                        const clientTrapCount = getClientTrapCount(activeClientForLog);
+                        const trapIndices = Array.from({ length: clientTrapCount }, (_, i) => i + 1);
+                        return (
+                          <>
+                            <input
+                              type="file"
+                              multiple
+                              accept="image/*"
+                              onChange={(e) => handleMediaUpload(e, 'damage')}
+                              className="hidden"
+                              id="damage-photos-input"
+                            />
+                            
+                            {clientTrapCount > 1 && (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-[9.5px] font-bold text-rose-900">
+                                  {language === 'ar' ? 'اختر المصيدة المصابة:' : 'Tag damage photo to:'}
+                                </span>
+                                {trapIndices.map(tNum => (
+                                  <button
+                                    key={tNum}
+                                    type="button"
+                                    onClick={() => setSelectedDamageTrap(tNum)}
+                                    className={`px-2 py-0.5 rounded-lg text-[10px] font-black font-mono transition cursor-pointer ${
+                                      selectedDamageTrap === tNum
+                                        ? 'bg-rose-600 text-white shadow-2xs'
+                                        : 'bg-white border border-rose-200 text-rose-900 hover:bg-rose-50'
+                                    }`}
+                                  >
+                                    {getTrapDisplayLabel(activeClientForLog, tNum, language === 'ar')}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
 
-                      {/* Damage Photos Previews */}
-                      {damageMedia.length > 0 && (
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
-                          {damageMedia.map((photo, pIdx) => (
-                            <div key={pIdx} className="relative group rounded-xl overflow-hidden border border-rose-300 bg-rose-900/10 aspect-video shadow-2xs">
-                              <img
-                                src={photo}
-                                alt={`Damage ${pIdx + 1}`}
-                                onClick={() => setPhotoInspectorModal({ isOpen: true, photoUrl: photo, caption: `Damage Report Photo #${pIdx + 1}` })}
-                                className="w-full h-full object-cover cursor-pointer hover:opacity-95 transition"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setDamageMedia(damageMedia.filter((_, i) => i !== pIdx));
-                                  setDamageMediaMeta(damageMediaMeta.filter((_, i) => i !== pIdx));
-                                }}
-                                className="absolute top-1 right-1 p-1 bg-black/70 hover:bg-rose-600 rounded-full text-white transition cursor-pointer z-10"
-                                title="Delete Photo"
+                            <div className="flex flex-wrap gap-2">
+                              <label
+                                htmlFor="damage-photos-input"
+                                className="flex items-center gap-2 px-3 py-2 bg-white hover:bg-rose-100/60 border-2 border-dashed border-rose-300 rounded-xl text-xs font-bold text-rose-900 transition cursor-pointer shadow-2xs"
                               >
-                                <X className="w-3.5 h-3.5" />
-                              </button>
-                              <span className="absolute bottom-1 left-1 px-1.5 py-0.5 bg-black/60 text-white text-[8px] font-mono rounded">
-                                #{pIdx + 1}
-                              </span>
+                                <Camera className="w-4 h-4 text-rose-600" />
+                                <span>
+                                  {clientTrapCount > 1
+                                    ? (language === 'ar' ? `إرفاق صورة عطل (مصيدة #${selectedDamageTrap})` : `Add Damage Photo (Trap #${selectedDamageTrap})`)
+                                    : (language === 'ar' ? 'إرفاق صور العطل / الكسر' : 'Add Damage Photos')}
+                                </span>
+                              </label>
                             </div>
-                          ))}
-                        </div>
-                      )}
+
+                            {/* Damage Photos Previews */}
+                            {damageMedia.length > 0 && (
+                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                                {damageMedia.map((photo, pIdx) => {
+                                  const dTrap = damageMediaMeta[pIdx]?.trapNumber;
+                                  return (
+                                    <div key={pIdx} className="relative group rounded-xl overflow-hidden border border-rose-300 bg-rose-900/10 aspect-video shadow-2xs">
+                                      <img
+                                        src={photo}
+                                        alt={`Damage ${pIdx + 1}`}
+                                        onClick={() => setPhotoInspectorModal({ isOpen: true, photoUrl: photo, caption: `Damage Report Photo #${pIdx + 1}${dTrap ? ` - Trap #${dTrap}` : ''}` })}
+                                        className="w-full h-full object-cover cursor-pointer hover:opacity-95 transition"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setDamageMedia(damageMedia.filter((_, i) => i !== pIdx));
+                                          setDamageMediaMeta(damageMediaMeta.filter((_, i) => i !== pIdx));
+                                        }}
+                                        className="absolute top-1 right-1 p-1 bg-black/70 hover:bg-rose-600 rounded-full text-white transition cursor-pointer z-10"
+                                        title="Delete Photo"
+                                      >
+                                        <X className="w-3.5 h-3.5" />
+                                      </button>
+                                      <span className="absolute bottom-1 left-1 px-1.5 py-0.5 bg-black/70 text-white text-[8px] font-mono rounded">
+                                        {dTrap ? getTrapShortBadge(dTrap, language === 'ar', damageMediaMeta[pIdx]?.trapLabel) : `#${pIdx + 1}`}
+                                      </span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()}
                     </div>
 
                     {/* Instant Notification Toggles */}
@@ -4649,85 +5008,143 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
               {/* Proof of Service (Before & After Pictures/Videos) */}
               <div className="space-y-3">
-                <h4 className="text-[9px] font-bold uppercase tracking-widest text-indigo-600 border-b border-indigo-100 pb-1">
-                  {jobCardLang === 'ar' ? 'الصور والوسائط الرقمية لإثبات جودة الخدمة (قبل وبعد)' : 'Before & After Service Proof Media'}
-                </h4>
-
                 {(() => {
-                  const beforeImages = Array.from(new Set([
+                  const rawBefore = Array.from(new Set([
                     selectedService.log?.beforePicture,
                     ...(selectedService.log?.beforeMedia || [])
                   ].filter(Boolean))) as string[];
 
-                  const afterImages = Array.from(new Set([
+                  const rawAfter = Array.from(new Set([
                     selectedService.log?.afterPicture,
                     ...(selectedService.log?.afterMedia || [])
                   ].filter(Boolean))) as string[];
 
+                  const availableCardTraps = Array.from(new Set([
+                    ...(selectedService.log?.beforeMediaMeta || []).map(m => m.trapNumber).filter((n): n is number => !!n),
+                    ...(selectedService.log?.afterMediaMeta || []).map(m => m.trapNumber).filter((n): n is number => !!n),
+                  ])).sort((a, b) => a - b);
+
+                  const beforeImages = jobCardTrapFilter === 'all'
+                    ? rawBefore
+                    : rawBefore.filter((media, idx) => resolveMediaTrapInfo(selectedService.log, 'before', media, idx).trapNumber === jobCardTrapFilter);
+
+                  const afterImages = jobCardTrapFilter === 'all'
+                    ? rawAfter
+                    : rawAfter.filter((media, idx) => resolveMediaTrapInfo(selectedService.log, 'after', media, idx).trapNumber === jobCardTrapFilter);
+
                   return (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 font-sans">
-                      {/* Before */}
-                      <div className="border border-slate-200 rounded-xl p-3 bg-slate-50 flex flex-col space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[9px] font-black uppercase text-amber-700 tracking-wide font-sans">
-                            {jobCardLang === 'ar' ? 'حالة الموقع قبل بدء العمل' : 'BEFORE OPERATIONS'} ({beforeImages.length})
-                          </span>
-                        </div>
-                        {beforeImages.length > 0 ? (
-                          <div className={`grid ${beforeImages.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2`}>
-                            {beforeImages.map((media, idx) => (
-                              <div key={idx} className="h-44 sm:h-52 w-full bg-slate-900 border border-slate-200 rounded-lg overflow-hidden flex items-center justify-center p-1 relative">
-                                {isVideoUrl(media) ? (
-                                  <video src={media} controls className="w-full h-full object-contain" />
-                                ) : (
-                                  <img src={media} alt={`Before clean ${idx + 1}`} className="w-full h-full object-contain select-none" referrerPolicy="no-referrer" />
-                                )}
-                                <span className="absolute bottom-1.5 left-1.5 bg-slate-950/80 text-amber-300 text-[8px] font-mono font-black px-1.5 py-0.5 rounded">
-                                  BEFORE #{idx + 1}
-                                </span>
-                              </div>
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100 pb-1.5">
+                        <h4 className="text-[9px] font-bold uppercase tracking-widest text-indigo-600">
+                          {jobCardLang === 'ar' ? 'الصور والوسائط الرقمية لإثبات جودة الخدمة (قبل وبعد)' : 'Before & After Service Proof Media'}
+                        </h4>
+                        {availableCardTraps.length > 1 && (
+                          <div className="flex flex-wrap items-center gap-1 no-print">
+                            <button
+                              type="button"
+                              onClick={() => setJobCardTrapFilter('all')}
+                              className={`px-2 py-0.5 rounded-md text-[9px] font-black font-mono cursor-pointer transition ${
+                                jobCardTrapFilter === 'all' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                              }`}
+                            >
+                              {jobCardLang === 'ar' ? 'الكل' : 'All Traps'}
+                            </button>
+                            {availableCardTraps.map(tNum => (
+                              <button
+                                key={tNum}
+                                type="button"
+                                onClick={() => setJobCardTrapFilter(tNum)}
+                                className={`px-2 py-0.5 rounded-md text-[9px] font-black font-mono cursor-pointer transition ${
+                                  jobCardTrapFilter === tNum ? 'bg-amber-600 text-white' : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
+                                }`}
+                              >
+                                {jobCardLang === 'ar' ? `مصيدة #${tNum}` : `Trap #${tNum}`}
+                              </button>
                             ))}
-                          </div>
-                        ) : (
-                          <div className="h-28 w-full bg-white border border-dashed border-slate-200 rounded-lg flex flex-col items-center justify-center text-slate-400">
-                            <span className="text-[10px] font-bold uppercase tracking-wider">
-                              {jobCardLang === 'ar' ? 'لا يوجد صور قبل العمل' : 'No proof uploaded'}
-                            </span>
                           </div>
                         )}
                       </div>
 
-                      {/* After */}
-                      <div className="border border-slate-200 rounded-xl p-3 bg-slate-50 flex flex-col space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[9px] font-black uppercase text-emerald-700 tracking-wide font-sans">
-                            {jobCardLang === 'ar' ? 'حالة الموقع بعد اكتمال الخدمة' : 'AFTER OPERATIONS'} ({afterImages.length})
-                          </span>
-                        </div>
-                        {afterImages.length > 0 ? (
-                          <div className={`grid ${afterImages.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2`}>
-                            {afterImages.map((media, idx) => (
-                              <div key={idx} className="h-44 sm:h-52 w-full bg-slate-900 border border-slate-200 rounded-lg overflow-hidden flex items-center justify-center p-1 relative">
-                                {isVideoUrl(media) ? (
-                                  <video src={media} controls className="w-full h-full object-contain" />
-                                ) : (
-                                  <img src={media} alt={`After clean ${idx + 1}`} className="w-full h-full object-contain select-none" referrerPolicy="no-referrer" />
-                                )}
-                                <span className="absolute bottom-1.5 left-1.5 bg-slate-950/80 text-emerald-300 text-[8px] font-mono font-black px-1.5 py-0.5 rounded">
-                                  AFTER #{idx + 1}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        ) : (
-                          <div className="h-28 w-full bg-white border border-dashed border-slate-200 rounded-lg flex flex-col items-center justify-center text-slate-400">
-                            <span className="text-[10px] font-bold uppercase tracking-wider">
-                              {jobCardLang === 'ar' ? 'لا يوجد صور بعد العمل' : 'No proof uploaded'}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 font-sans">
+                        {/* Before */}
+                        <div className="border border-slate-200 rounded-xl p-3 bg-slate-50 flex flex-col space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[9px] font-black uppercase text-amber-700 tracking-wide font-sans">
+                              {jobCardLang === 'ar' ? 'حالة الموقع قبل بدء العمل' : 'BEFORE OPERATIONS'} ({beforeImages.length})
                             </span>
                           </div>
-                        )}
+                          {beforeImages.length > 0 ? (
+                            <div className={`grid ${beforeImages.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2`}>
+                              {beforeImages.map((media, idx) => {
+                                const trapInfo = resolveMediaTrapInfo(selectedService.log, 'before', media, idx);
+                                return (
+                                  <div key={idx} className="h-44 sm:h-52 w-full bg-slate-900 border border-slate-200 rounded-lg overflow-hidden flex items-center justify-center p-1 relative">
+                                    {isVideoUrl(media) ? (
+                                      <video src={media} controls className="w-full h-full object-contain" />
+                                    ) : (
+                                      <img src={media} alt={`Before clean ${idx + 1}`} className="w-full h-full object-contain select-none" referrerPolicy="no-referrer" />
+                                    )}
+                                    {trapInfo.trapNumber && (
+                                      <span className="absolute top-1.5 left-1.5 bg-amber-600/95 text-white text-[8px] font-mono font-black px-1.5 py-0.5 rounded shadow">
+                                        {getTrapShortBadge(trapInfo.trapNumber, jobCardLang === 'ar', trapInfo.trapLabel)}
+                                      </span>
+                                    )}
+                                    <span className="absolute bottom-1.5 left-1.5 bg-slate-950/80 text-amber-300 text-[8px] font-mono font-black px-1.5 py-0.5 rounded">
+                                      BEFORE #{idx + 1}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <div className="h-28 w-full bg-white border border-dashed border-slate-200 rounded-lg flex flex-col items-center justify-center text-slate-400">
+                              <span className="text-[10px] font-bold uppercase tracking-wider">
+                                {jobCardLang === 'ar' ? 'لا يوجد صور قبل العمل' : 'No proof uploaded'}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* After */}
+                        <div className="border border-slate-200 rounded-xl p-3 bg-slate-50 flex flex-col space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[9px] font-black uppercase text-emerald-700 tracking-wide font-sans">
+                              {jobCardLang === 'ar' ? 'حالة الموقع بعد اكتمال الخدمة' : 'AFTER OPERATIONS'} ({afterImages.length})
+                            </span>
+                          </div>
+                          {afterImages.length > 0 ? (
+                            <div className={`grid ${afterImages.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2`}>
+                              {afterImages.map((media, idx) => {
+                                const trapInfo = resolveMediaTrapInfo(selectedService.log, 'after', media, idx);
+                                return (
+                                  <div key={idx} className="h-44 sm:h-52 w-full bg-slate-900 border border-slate-200 rounded-lg overflow-hidden flex items-center justify-center p-1 relative">
+                                    {isVideoUrl(media) ? (
+                                      <video src={media} controls className="w-full h-full object-contain" />
+                                    ) : (
+                                      <img src={media} alt={`After clean ${idx + 1}`} className="w-full h-full object-contain select-none" referrerPolicy="no-referrer" />
+                                    )}
+                                    {trapInfo.trapNumber && (
+                                      <span className="absolute top-1.5 left-1.5 bg-emerald-600/95 text-white text-[8px] font-mono font-black px-1.5 py-0.5 rounded shadow">
+                                        {getTrapShortBadge(trapInfo.trapNumber, jobCardLang === 'ar', trapInfo.trapLabel)}
+                                      </span>
+                                    )}
+                                    <span className="absolute bottom-1.5 left-1.5 bg-slate-950/80 text-emerald-300 text-[8px] font-mono font-black px-1.5 py-0.5 rounded">
+                                      AFTER #{idx + 1}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <div className="h-28 w-full bg-white border border-dashed border-slate-200 rounded-lg flex flex-col items-center justify-center text-slate-400">
+                              <span className="text-[10px] font-bold uppercase tracking-wider">
+                                {jobCardLang === 'ar' ? 'لا يوجد صور بعد العمل' : 'No proof uploaded'}
+                              </span>
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    </div>
+                    </>
                   );
                 })()}
               </div>

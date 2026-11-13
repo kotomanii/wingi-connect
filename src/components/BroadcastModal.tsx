@@ -27,8 +27,10 @@ import {
 import { db, collection, addDoc, getDocs, onSnapshot, query, orderBy, limit, deleteDoc, doc } from '../firebase';
 import { UserProfile, Client, BroadcastRecord, EmployeeChatMessage } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
+import { deduplicateProfiles, shouldHideEmailForViewer } from '../utils/userPrivacy';
 import { compressImage } from '../utils/imageUtils';
 import { dispatchPushForBroadcast } from '../utils/pushNotifications';
+import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 
 interface BroadcastModalProps {
   isOpen: boolean;
@@ -107,13 +109,13 @@ export default function BroadcastModal({
   const allContacts: ContactItem[] = useMemo(() => {
     const list: ContactItem[] = [];
 
-    // 1. Employees
-    userProfiles.forEach((emp) => {
+    // 1. Employees (deduplicated)
+    deduplicateProfiles(userProfiles).forEach((emp) => {
       const id = emp.id || emp.email || emp.name;
       list.push({
         id: `emp_${id}`,
         name: emp.name || 'Team Member',
-        email: emp.email,
+        email: shouldHideEmailForViewer(emp.email, emp.role, currentUser) ? undefined : emp.email,
         phone: (emp as any).phone,
         category: 'employee',
         roleOrBranch: emp.role?.toUpperCase() || 'STAFF',
@@ -137,7 +139,7 @@ export default function BroadcastModal({
     });
 
     return list;
-  }, [userProfiles, clients, isAr]);
+  }, [userProfiles, clients, isAr, currentUser]);
 
   // Filtered contacts based on search query and category
   const filteredContacts = useMemo(() => {
@@ -456,9 +458,21 @@ export default function BroadcastModal({
     }
   };
 
-  // Delete broadcast record
+  // Delete broadcast record (Password Confirmed + Actions History Logged)
   const handleDeleteBroadcast = async (broadcastId?: string) => {
     if (!broadcastId) return;
+    const targetBroadcast = broadcastHistory.find((b) => b.id === broadcastId);
+    const confirmed = await requestPasswordDeletion({
+      currentUser,
+      actionType: 'BROADCAST_DELETE',
+      entityType: 'broadcast',
+      entityId: broadcastId,
+      entityLabel: targetBroadcast?.title || 'Broadcast Announcement',
+      changeSummary: `Deleted broadcast announcement "${targetBroadcast?.title || broadcastId}"`,
+      beforeSnapshot: targetBroadcast || { id: broadcastId }
+    });
+    if (!confirmed) return;
+
     try {
       await deleteDoc(doc(db, 'broadcasts', broadcastId));
       setBroadcastHistory((prev) => prev.filter((b) => b.id !== broadcastId));

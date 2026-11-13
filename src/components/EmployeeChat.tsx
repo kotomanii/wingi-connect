@@ -36,6 +36,7 @@ import {
 import { db, collection, onSnapshot, addDoc, doc, query, limit } from '../firebase';
 import { EmployeeChatMessage, UserProfile, Client, BroadcastRecord, ServiceLog, BillingRecord } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
+import { deduplicateProfiles, maskEmailForViewer, shouldHideEmailForViewer } from '../utils/userPrivacy';
 import { compressImage } from '../utils/imageUtils';
 import { isPushSupported, getNotificationPermission, subscribeDeviceToPush, dispatchPushForMessage } from '../utils/pushNotifications';
 import BroadcastModal from './BroadcastModal';
@@ -205,18 +206,10 @@ export default function EmployeeChat({
 
   // Derive unique team members
   const allEmployees = useMemo(() => {
-    const list: UserProfile[] = [];
-    const seen = new Set<string>();
-    const addSafe = (u: UserProfile) => {
-      const key = (u.email || u.id || u.name).toLowerCase();
-      if (!seen.has(key)) {
-        seen.add(key);
-        list.push(u);
-      }
-    };
-    if (currentUser) addSafe(currentUser);
-    userProfiles.forEach(addSafe);
-    return list;
+    const combined: UserProfile[] = [];
+    if (currentUser) combined.push(currentUser);
+    combined.push(...userProfiles);
+    return deduplicateProfiles(combined);
   }, [currentUser, userProfiles]);
 
   // Permission check for Broadcasting announcements
@@ -236,9 +229,43 @@ export default function EmployeeChat({
     );
   }, [currentUser]);
 
+  // Detect Sales Role (restricted to employee-to-employee messaging & team broadcasts/announcements only)
+  const isSalesRole = useMemo(() => {
+    if (!currentUser) return false;
+    const role = (currentUser.role || '').toLowerCase();
+    const email = (currentUser.email || '').toLowerCase();
+    if (
+      ['owner', 'admin', 'it', 'it_manager'].includes(role) ||
+      email.includes('itzjustahmed@gmail.com') ||
+      email.includes('itsjustahmed@gmail.com') ||
+      email === 'it@wingico.com'
+    ) {
+      return false;
+    }
+    return role.includes('sales');
+  }, [currentUser]);
+
+  // Enforce Sales Team messaging restrictions whenever user/view changes
+  useEffect(() => {
+    if (isSalesRole) {
+      if (mainViewMode === 'contracts') {
+        setMainViewMode('chats');
+      }
+      if (sidebarFilterTab !== 'team') {
+        setSidebarFilterTab('team');
+      }
+      if (selectedClient) {
+        setSelectedClient(null);
+      }
+      if (announcementFilter === 'clients') {
+        setAnnouncementFilter('all');
+      }
+    }
+  }, [isSalesRole, mainViewMode, sidebarFilterTab, selectedClient, announcementFilter]);
+
   // Compute conversation key deterministically (NO ROOMS: only Client or DM)
   const currentChannelKey = useMemo(() => {
-    if (selectedClient && selectedClient.id) {
+    if (!isSalesRole && selectedClient && selectedClient.id) {
       return selectedClient.id;
     }
     if (selectedDmUser) {
@@ -246,10 +273,17 @@ export default function EmployeeChat({
       return `dm_${ids[0]}_${ids[1]}`;
     }
     return '';
-  }, [selectedClient, selectedDmUser, currentUser]);
+  }, [isSalesRole, selectedClient, selectedDmUser, currentUser]);
 
-  // Set default selection to first client if none selected
+  // Set default selection: Sales defaults strictly to a team colleague; others default to first client
   useEffect(() => {
+    if (isSalesRole) {
+      if (!selectedDmUser && allEmployees.length > 1) {
+        const other = allEmployees.find(e => (e.id || e.email) !== (currentUser.id || currentUser.email));
+        if (other) setSelectedDmUser(other);
+      }
+      return;
+    }
     if (!selectedClient && !selectedDmUser) {
       if (clients && clients.length > 0) {
         setSelectedClient(clients[0]);
@@ -258,7 +292,7 @@ export default function EmployeeChat({
         if (other) setSelectedDmUser(other);
       }
     }
-  }, [clients, allEmployees]);
+  }, [isSalesRole, clients, allEmployees, currentUser, selectedClient, selectedDmUser]);
 
   // Real-time Firestore sync for chat_messages
   useEffect(() => {
@@ -321,16 +355,26 @@ export default function EmployeeChat({
               localStorage.setItem('wingi_cached_broadcasts', JSON.stringify(list));
             } catch (_) {}
 
-            const latestDoc = list[0];
-            const ageHours = (Date.now() - new Date(latestDoc.timestamp).getTime()) / (1000 * 60 * 60);
-            if (ageHours <= 72 && (latestDoc.audienceType === 'all_employees' || latestDoc.audienceType === 'all_clients' || latestDoc.audienceType === 'selected_contacts')) {
-              setActiveBroadcastBanner(latestDoc);
+            const visibleList = isSalesRole
+              ? list.filter(b => b.audienceType !== 'all_clients')
+              : list;
+            const latestDoc = visibleList[0];
+            if (latestDoc) {
+              const ageHours = (Date.now() - new Date(latestDoc.timestamp).getTime()) / (1000 * 60 * 60);
+              if (ageHours <= 72 && (latestDoc.audienceType === 'all_employees' || latestDoc.audienceType === 'all_clients' || latestDoc.audienceType === 'selected_contacts')) {
+                setActiveBroadcastBanner(latestDoc);
+              } else {
+                setActiveBroadcastBanner(null);
+              }
             } else {
               setActiveBroadcastBanner(null);
             }
           } else {
-            setBroadcastsList(DEFAULT_OFFICIAL_ANNOUNCEMENTS);
-            setActiveBroadcastBanner(DEFAULT_OFFICIAL_ANNOUNCEMENTS[0]);
+            const visibleDefaults = isSalesRole
+              ? DEFAULT_OFFICIAL_ANNOUNCEMENTS.filter(b => b.audienceType !== 'all_clients')
+              : DEFAULT_OFFICIAL_ANNOUNCEMENTS;
+            setBroadcastsList(visibleDefaults);
+            setActiveBroadcastBanner(visibleDefaults[0] || null);
           }
         },
         (err) => {
@@ -345,12 +389,12 @@ export default function EmployeeChat({
       unsubscribe();
       window.removeEventListener('wingi-new-broadcast', handleBroadcastEvent);
     };
-  }, []);
+  }, [isSalesRole]);
 
   // Filter messages for current active chat
   const channelMessages = useMemo(() => {
     return messages.filter((m) => {
-      if (selectedClient) {
+      if (!isSalesRole && selectedClient) {
         const cId = selectedClient.id || '';
         const cEmail = selectedClient.email || '';
         const cName = (selectedClient.name || '').toLowerCase();
@@ -450,21 +494,30 @@ export default function EmployeeChat({
       return list;
     }
     const q = sidebarSearchQuery.toLowerCase().trim();
-    return list.filter(e => 
-      (e.name && e.name.toLowerCase().includes(q)) ||
-      (e.email && e.email.toLowerCase().includes(q)) ||
-      (e.role && e.role.toLowerCase().includes(q))
-    );
+    return list.filter(e => {
+      const hideEmail = shouldHideEmailForViewer(e.email, e.role, currentUser);
+      return (
+        (e.name && e.name.toLowerCase().includes(q)) ||
+        (!hideEmail && e.email && e.email.toLowerCase().includes(q)) ||
+        (e.role && e.role.toLowerCase().includes(q))
+      );
+    });
   }, [allEmployees, currentUser, sidebarSearchQuery]);
 
-  // Filter Announcements
+  // Filter Announcements (Sales team receives team/company broadcasts only, never client-only notices)
+  const visibleBroadcasts = useMemo(() => {
+    return isSalesRole
+      ? broadcastsList.filter(b => b.audienceType !== 'all_clients')
+      : broadcastsList;
+  }, [broadcastsList, isSalesRole]);
+
   const filteredAnnouncements = useMemo(() => {
-    let list = broadcastsList;
+    let list = visibleBroadcasts;
     if (announcementFilter === 'urgent') {
       list = list.filter(b => b.priority === 'urgent');
     } else if (announcementFilter === 'employees') {
       list = list.filter(b => b.audienceType === 'all_employees');
-    } else if (announcementFilter === 'clients') {
+    } else if (!isSalesRole && announcementFilter === 'clients') {
       list = list.filter(b => b.audienceType === 'all_clients');
     }
     if (!inChatSearchQuery.trim()) return list;
@@ -475,7 +528,7 @@ export default function EmployeeChat({
       (b.message && b.message.toLowerCase().includes(q)) ||
       (b.senderName && b.senderName.toLowerCase().includes(q))
     );
-  }, [broadcastsList, announcementFilter, inChatSearchQuery]);
+  }, [visibleBroadcasts, announcementFilter, inChatSearchQuery, isSalesRole]);
 
   // Filter Full Clients & Contracts List for Workspace 3
   const filteredContractsList = useMemo(() => {
@@ -520,16 +573,18 @@ export default function EmployeeChat({
     return { total, activeCount, expiredCount, totalMonthlyValue, totalVat, grossTotal };
   }, [clients]);
 
-  // Send Message
+  // Send Message (Blocked from messaging clients when isSalesRole)
   const handleSendMessage = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (isSalesRole && !selectedDmUser) return;
+    if (isSalesRole && selectedClient) return;
     const text = inputText.trim();
     if (!text && !attachedImage) return;
 
     setIsSending(true);
 
-    const recipientId = selectedClient?.id || selectedDmUser?.id;
-    const recipientName = selectedClient?.name || selectedDmUser?.name;
+    const recipientId = !isSalesRole ? (selectedClient?.id || selectedDmUser?.id) : selectedDmUser?.id;
+    const recipientName = !isSalesRole ? (selectedClient?.name || selectedDmUser?.name) : selectedDmUser?.name;
 
     const rawMsg: EmployeeChatMessage = {
       channelId: currentChannelKey,
@@ -645,29 +700,31 @@ export default function EmployeeChat({
           >
             <Radio className="w-3.5 h-3.5 text-amber-300" />
             <span>{isAr ? 'التعاميم الرسمية' : 'Official Announcements'}</span>
-            {broadcastsList.length > 0 && (
+            {visibleBroadcasts.length > 0 && (
               <span className="px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold bg-amber-500/20 text-amber-300">
-                {broadcastsList.length}
+                {visibleBroadcasts.length}
               </span>
             )}
           </button>
 
-          {/* TAB 3: 📋 FULL CLIENTS & CONTRACT STATUS LIST */}
-          <button
-            type="button"
-            onClick={() => setMainViewMode('contracts')}
-            className={`py-1.5 px-3 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer relative shrink-0 ${
-              mainViewMode === 'contracts'
-                ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/30'
-                : 'text-slate-400 hover:text-white hover:bg-slate-900'
-            }`}
-          >
-            <ClipboardList className="w-3.5 h-3.5 text-emerald-300" />
-            <span>{isAr ? 'سجل العملاء والعقود الشامل' : 'Full Clients & Contracts'}</span>
-            <span className="px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold bg-emerald-500/20 text-emerald-300">
-              {clients.length}
-            </span>
-          </button>
+          {/* TAB 3: 📋 FULL CLIENTS & CONTRACT STATUS LIST (Hidden for Sales role) */}
+          {!isSalesRole && (
+            <button
+              type="button"
+              onClick={() => setMainViewMode('contracts')}
+              className={`py-1.5 px-3 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer relative shrink-0 ${
+                mainViewMode === 'contracts'
+                  ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/30'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-900'
+              }`}
+            >
+              <ClipboardList className="w-3.5 h-3.5 text-emerald-300" />
+              <span>{isAr ? 'سجل العملاء والعقود الشامل' : 'Full Clients & Contracts'}</span>
+              <span className="px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold bg-emerald-500/20 text-emerald-300">
+                {clients.length}
+              </span>
+            </button>
+          )}
         </div>
 
         {/* Action icons (New Broadcast, Sound, Floating Controls) */}
@@ -760,7 +817,11 @@ export default function EmployeeChat({
                   type="text"
                   value={sidebarSearchQuery}
                   onChange={(e) => setSidebarSearchQuery(e.target.value)}
-                  placeholder={isAr ? 'ابحث عن عميل بالاسم أو "ALL" للكل...' : 'Search client, contract, or type "ALL"...'}
+                  placeholder={
+                    isSalesRole
+                      ? (isAr ? 'ابحث عن زميل أو عضو في الفريق...' : 'Search colleague or team member...')
+                      : (isAr ? 'ابحث عن عميل بالاسم أو "ALL" للكل...' : 'Search client, contract, or type "ALL"...')
+                  }
                   className="w-full pl-9 pr-8 py-2 text-xs rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-none focus:border-indigo-500 font-medium text-slate-900 dark:text-white"
                 />
                 {sidebarSearchQuery && (
@@ -776,64 +837,68 @@ export default function EmployeeChat({
 
               {/* QUICK FILTER PILLS: ALL, CLIENTS, ACTIVE, EXPIRED, TEAM */}
               <div className="flex items-center gap-1 text-[10px] font-black uppercase tracking-wider overflow-x-auto no-scrollbar pt-0.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSidebarFilterTab('all');
-                    setSidebarSearchQuery('');
-                  }}
-                  className={`py-1 px-2.5 rounded-lg text-center transition cursor-pointer shrink-0 ${
-                    sidebarFilterTab === 'all'
-                      ? 'bg-indigo-600 text-white shadow-xs font-black'
-                      : 'text-slate-500 hover:text-slate-900 dark:hover:text-white bg-slate-100 dark:bg-slate-800/60'
-                  }`}
-                >
-                  {isAr ? 'الكل' : 'ALL'}
-                </button>
+                {!isSalesRole && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSidebarFilterTab('all');
+                        setSidebarSearchQuery('');
+                      }}
+                      className={`py-1 px-2.5 rounded-lg text-center transition cursor-pointer shrink-0 ${
+                        sidebarFilterTab === 'all'
+                          ? 'bg-indigo-600 text-white shadow-xs font-black'
+                          : 'text-slate-500 hover:text-slate-900 dark:hover:text-white bg-slate-100 dark:bg-slate-800/60'
+                      }`}
+                    >
+                      {isAr ? 'الكل' : 'ALL'}
+                    </button>
 
-                <button
-                  type="button"
-                  onClick={() => setSidebarFilterTab('clients')}
-                  className={`py-1 px-2.5 rounded-lg text-center transition cursor-pointer flex items-center gap-1 shrink-0 ${
-                    sidebarFilterTab === 'clients'
-                      ? 'bg-indigo-600 text-white shadow-xs font-black'
-                      : 'text-slate-500 hover:text-slate-900 dark:hover:text-white bg-slate-100 dark:bg-slate-800/60'
-                  }`}
-                >
-                  <Building2 className="w-2.5 h-2.5" />
-                  <span>{isAr ? 'العملاء' : 'Clients'}</span>
-                  {clients.length > 0 && (
-                    <span className="text-[9px] px-1 rounded-full bg-slate-200 dark:bg-slate-700 font-mono">
-                      {clients.length}
-                    </span>
-                  )}
-                </button>
+                    <button
+                      type="button"
+                      onClick={() => setSidebarFilterTab('clients')}
+                      className={`py-1 px-2.5 rounded-lg text-center transition cursor-pointer flex items-center gap-1 shrink-0 ${
+                        sidebarFilterTab === 'clients'
+                          ? 'bg-indigo-600 text-white shadow-xs font-black'
+                          : 'text-slate-500 hover:text-slate-900 dark:hover:text-white bg-slate-100 dark:bg-slate-800/60'
+                      }`}
+                    >
+                      <Building2 className="w-2.5 h-2.5" />
+                      <span>{isAr ? 'العملاء' : 'Clients'}</span>
+                      {clients.length > 0 && (
+                        <span className="text-[9px] px-1 rounded-full bg-slate-200 dark:bg-slate-700 font-mono">
+                          {clients.length}
+                        </span>
+                      )}
+                    </button>
 
-                <button
-                  type="button"
-                  onClick={() => setSidebarFilterTab('active_contracts')}
-                  className={`py-1 px-2 rounded-lg text-center transition cursor-pointer flex items-center gap-1 shrink-0 ${
-                    sidebarFilterTab === 'active_contracts'
-                      ? 'bg-emerald-600 text-white shadow-xs font-black'
-                      : 'text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100'
-                  }`}
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                  <span>{isAr ? 'سارية' : 'Active'}</span>
-                </button>
+                    <button
+                      type="button"
+                      onClick={() => setSidebarFilterTab('active_contracts')}
+                      className={`py-1 px-2 rounded-lg text-center transition cursor-pointer flex items-center gap-1 shrink-0 ${
+                        sidebarFilterTab === 'active_contracts'
+                          ? 'bg-emerald-600 text-white shadow-xs font-black'
+                          : 'text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100'
+                      }`}
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                      <span>{isAr ? 'سارية' : 'Active'}</span>
+                    </button>
 
-                <button
-                  type="button"
-                  onClick={() => setSidebarFilterTab('expired_contracts')}
-                  className={`py-1 px-2 rounded-lg text-center transition cursor-pointer flex items-center gap-1 shrink-0 ${
-                    sidebarFilterTab === 'expired_contracts'
-                      ? 'bg-rose-600 text-white shadow-xs font-black'
-                      : 'text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100'
-                  }`}
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-                  <span>{isAr ? 'منتهية' : 'Expired'}</span>
-                </button>
+                    <button
+                      type="button"
+                      onClick={() => setSidebarFilterTab('expired_contracts')}
+                      className={`py-1 px-2 rounded-lg text-center transition cursor-pointer flex items-center gap-1 shrink-0 ${
+                        sidebarFilterTab === 'expired_contracts'
+                          ? 'bg-rose-600 text-white shadow-xs font-black'
+                          : 'text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100'
+                      }`}
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+                      <span>{isAr ? 'منتهية' : 'Expired'}</span>
+                    </button>
+                  </>
+                )}
 
                 <button
                   type="button"
@@ -851,12 +916,18 @@ export default function EmployeeChat({
                   </span>
                 </button>
               </div>
+              {isSalesRole && (
+                <div className="px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 text-[10px] font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+                  <span>{isAr ? 'المبيعات: المراسلة متاحة مع الموظفين والتعاميم فقط' : 'Sales Team: Employee Messaging & Announcements Only'}</span>
+                </div>
+              )}
             </div>
 
             {/* CONVERSATION LIST (CLIENTS + TEAM ONLY) */}
             <div className="p-2 space-y-3">
-              {/* SECTION: CLIENT CONVERSATIONS */}
-              {(sidebarFilterTab === 'all' || sidebarFilterTab === 'clients' || sidebarFilterTab === 'active_contracts' || sidebarFilterTab === 'expired_contracts') && (
+              {/* SECTION: CLIENT CONVERSATIONS (Hidden for Sales role) */}
+              {!isSalesRole && (sidebarFilterTab === 'all' || sidebarFilterTab === 'clients' || sidebarFilterTab === 'active_contracts' || sidebarFilterTab === 'expired_contracts') && (
                 <div className="space-y-1">
                   <div className="flex items-center justify-between px-2 pt-1 pb-0.5">
                     <span className="text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400 flex items-center gap-1">
@@ -1069,7 +1140,7 @@ export default function EmployeeChat({
                 </button>
 
                 {/* Selected Client Header with Full Financials & Contract Status */}
-                {selectedClient ? (
+                {!isSalesRole && selectedClient ? (
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-600 to-indigo-600 flex items-center justify-center text-xs font-black text-white shrink-0 shadow-xs">
                       {selectedClient.name.charAt(0).toUpperCase()}
@@ -1132,7 +1203,7 @@ export default function EmployeeChat({
                         {selectedDmUser.name}
                       </span>
                       <span className="text-[10px] font-mono text-slate-400 uppercase font-bold">
-                        [{selectedDmUser.role || 'Team Member'}] • {selectedDmUser.email || ''}
+                        [{selectedDmUser.role || 'Team Member'}] • {maskEmailForViewer(selectedDmUser.email, selectedDmUser.role, currentUser, isAr)}
                       </span>
                     </div>
                   </div>
@@ -1145,7 +1216,7 @@ export default function EmployeeChat({
 
               {/* Action Buttons: 360 Client File & In-chat search input */}
               <div className="flex items-center gap-1.5 shrink-0">
-                {selectedClient && (
+                {!isSalesRole && selectedClient && (
                   <button
                     type="button"
                     onClick={() => setProfileModalClient(selectedClient)}
@@ -1436,7 +1507,7 @@ export default function EmployeeChat({
                     : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800'
                 }`}
               >
-                {isAr ? 'جميع التعاميم' : 'All Announcements'} ({broadcastsList.length})
+                {isAr ? 'جميع التعاميم' : 'All Announcements'} ({visibleBroadcasts.length})
               </button>
               <button
                 type="button"
@@ -1460,17 +1531,19 @@ export default function EmployeeChat({
               >
                 <span>👥 {isAr ? 'فريق العمل' : 'For Team'}</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setAnnouncementFilter('clients')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
-                  announcementFilter === 'clients'
-                    ? 'bg-emerald-600 text-white shadow-xs font-black'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800'
-                }`}
-              >
-                <span>🏢 {isAr ? 'العملاء' : 'For Clients'}</span>
-              </button>
+              {!isSalesRole && (
+                <button
+                  type="button"
+                  onClick={() => setAnnouncementFilter('clients')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                    announcementFilter === 'clients'
+                      ? 'bg-emerald-600 text-white shadow-xs font-black'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span>🏢 {isAr ? 'العملاء' : 'For Clients'}</span>
+                </button>
+              )}
             </div>
 
             <div className="relative w-full sm:w-56">

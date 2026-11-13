@@ -16,6 +16,8 @@ export interface QueuedServiceLog {
     timeOut?: string;
     beforeMedia?: string[];
     afterMedia?: string[];
+    beforeMediaMeta?: any[];
+    afterMediaMeta?: any[];
     beforePicture?: string;
     afterPicture?: string;
     isSigned?: boolean;

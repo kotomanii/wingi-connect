@@ -91,6 +91,15 @@ service cloud.firestore {
     match /employee_tab_permissions/{docId} {
       allow read, write: if true;
     }
+    match /passcode_actions_history/{auditId} {
+      allow read, write: if true;
+    }
+    match /extra_services/{extraId} {
+      allow read, write: if true;
+    }
+    match /system_metadata/{metaId} {
+      allow read, write: if true;
+    }
     match /test/{testId} {
       allow read, write: if true;
     }

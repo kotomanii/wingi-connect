@@ -52,10 +52,12 @@ import { getQueuedConsumables, saveQueuedConsumables } from '../utils/OfflineSyn
 import { canViewFinancials } from '../utils/roleUtils';
 import PasscodeVerificationModal from './PasscodeVerificationModal';
 import { logPasscodeAction } from '../utils/passcodeAuditLogger';
+import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 
 interface ConsumablesViewProps {
   currentUser: UserProfile;
   hasExtraAccess?: boolean;
+  canExportReports?: boolean;
 }
 
 const CATEGORIES = [
@@ -191,7 +193,7 @@ const DEFAULT_INVENTORY_SEED: Omit<InventoryItem, 'id'>[] = [
   }
 ];
 
-export default function ConsumablesView({ currentUser, hasExtraAccess = false }: ConsumablesViewProps) {
+export default function ConsumablesView({ currentUser, hasExtraAccess = false, canExportReports = false }: ConsumablesViewProps) {
   const { language, t, isRtl } = useLanguage();
   
   // View Active Tab ('inventory' | 'purchases' | 'invoice_history')
@@ -506,27 +508,42 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
 
   const handleDeleteInventoryItem = async (itemId?: string) => {
     if (!itemId) return;
-    if (window.confirm(language === 'ar' ? 'هل أنت تأكد من حذف هذا المستلزم من مخزون العمليات؟' : 'Are you sure you want to remove this item from job stock?')) {
-      try {
-        setInventoryItems((prev) => prev.filter((item) => item.id !== itemId));
-        await deleteDoc(doc(db, 'job_inventory', itemId));
-      } catch (err) {
-        console.error('Failed to delete inventory item:', err);
-        handleFirestoreError(err, OperationType.DELETE, `job_inventory/${itemId}`);
-      }
+    const item = inventoryItems.find((i) => i.id === itemId);
+    const confirmed = await requestPasswordDeletion({
+      currentUser,
+      actionType: 'INVENTORY_DELETE',
+      entityType: 'job_inventory',
+      entityId: itemId,
+      entityLabel: item?.name || itemId,
+      changeSummary: `Deleted job stock inventory item "${item?.name || itemId}"`,
+      beforeSnapshot: item || { id: itemId }
+    });
+    if (!confirmed) return;
+
+    try {
+      setInventoryItems((prev) => prev.filter((it) => it.id !== itemId));
+      await deleteDoc(doc(db, 'job_inventory', itemId));
+    } catch (err) {
+      console.error('Failed to delete inventory item:', err);
+      handleFirestoreError(err, OperationType.DELETE, `job_inventory/${itemId}`);
     }
   };
 
   const handleClearAllInventory = async () => {
     if (inventoryItems.length === 0) return;
-    if (!window.confirm(
-      language === 'ar'
-        ? 'هل أنت متأكد من تفريغ ومسح جميع عناصر المخزون الحالية؟ سيتم إعادة إضافة المستلزمات تلقائياً فور تسجيل أي فاتورة مشتريات جديدة.'
-        : 'Are you sure you want to clear ALL inventory items? Items will be added automatically as new purchase invoices are logged.'
-    )) return;
+    const itemsToDelete = [...inventoryItems];
+    const confirmed = await requestPasswordDeletion({
+      currentUser,
+      actionType: 'INVENTORY_DELETE',
+      entityType: 'job_inventory',
+      entityId: 'clear_all_inventory',
+      entityLabel: `All Job Inventory Items (${itemsToDelete.length})`,
+      changeSummary: `Cleared all ${itemsToDelete.length} inventory items from job stock`,
+      beforeSnapshot: itemsToDelete.map(i => ({ id: i.id, name: i.name, quantity: i.quantity }))
+    });
+    if (!confirmed) return;
 
     try {
-      const itemsToDelete = [...inventoryItems];
       setInventoryItems([]);
       const deletePromises = itemsToDelete.map((item) => deleteDoc(doc(db, 'job_inventory', item.id)));
       await Promise.all(deletePromises);
@@ -1344,6 +1361,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
           actionTitleAr: `حذف الفاتورة المسجلة #${exp.id?.slice(0, 8)} (${exp.productName})`,
           entityType: 'expense_invoice',
           entityId: exp.id || 'unknown',
+          entityLabel: exp.productName,
           invoiceNumber: exp.id?.slice(0, 8) || '',
           vendorName: exp.vendor || exp.productName,
           totalAmount: exp.totalAmount,
@@ -1351,16 +1369,10 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
           userName: currentUser.name,
           userRole: currentUser.role,
           userEmail: currentUser.email,
-          verifiedPasscodeMasked: 'PIN Verified (●●●●)',
+          verifiedPasscodeMasked: 'Password Verified',
           changeSummary: `Permanently deleted purchase invoice for "${exp.productName}" of amount ${exp.totalAmount.toFixed(2)} AED from vendor "${exp.vendor || 'N/A'}" on ${exp.purchaseDate}.`,
           beforeSnapshot: exp
         });
-
-        alert(
-          language === 'ar' 
-            ? 'تم حذف الفاتورة بنجاح وتوثيق العملية برمز المرور في سجل التدقيق.' 
-            : 'Invoice deleted successfully with passcode authorization recorded in audit log.'
-        );
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, `consumables/${exp.id}`);
       }
@@ -1624,7 +1636,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
         </div>
 
         <div className="shrink-0 relative z-10 flex flex-wrap items-center gap-2">
-          {!showForm && (
+          {!showForm && canExportReports && (
             <button
               type="button"
               onClick={() => {
@@ -4288,6 +4300,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false }:
             : undefined
         }
         currentUser={currentUser}
+        requirePassword={pendingAction?.type === 'delete'}
       />
 
     </div>

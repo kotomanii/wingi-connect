@@ -13,6 +13,8 @@ export interface InspectionPhotoItem {
   logId?: string;
   clientName?: string;
   locationName?: string;
+  trapNumber?: number;
+  trapLabel?: string;
 }
 
 interface PhotoInspectionGalleryProps {
@@ -37,6 +39,7 @@ export default function PhotoInspectionGallery({
   const [isDragging, setIsDragging] = useState(false);
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
   const [activeTab, setActiveTab] = useState<'all' | 'before' | 'after'>('all');
+  const [activeTrapFilter, setActiveTrapFilter] = useState<number | 'all'>('all');
 
   const containerRef = useRef<HTMLDivElement>(null);
   const isAr = language === 'ar';
@@ -75,6 +78,7 @@ export default function PhotoInspectionGallery({
 
   useEffect(() => {
     setCurrentIndex(initialIndex >= 0 && initialIndex < photos.length ? initialIndex : 0);
+    setActiveTrapFilter('all');
     resetTransform();
   }, [initialIndex, photos]);
 
@@ -93,10 +97,15 @@ export default function PhotoInspectionGallery({
 
   const currentPhoto = photos[currentIndex] || photos[0];
 
+  const availableTraps = Array.from(
+    new Set(photos.map(p => p.trapNumber).filter((n): n is number => typeof n === 'number' && n >= 1))
+  ).sort((a, b) => a - b);
+
   const filteredPhotos = photos.filter(p => {
-    if (activeTab === 'before') return p.type === 'before';
-    if (activeTab === 'after') return p.type === 'after';
-    return true;
+    const matchesTab =
+      activeTab === 'before' ? p.type === 'before' : activeTab === 'after' ? p.type === 'after' : true;
+    const matchesTrap = activeTrapFilter === 'all' || p.trapNumber === activeTrapFilter;
+    return matchesTab && matchesTrap;
   });
 
   // Mouse / Touch Dragging for Panned Zoom
@@ -154,6 +163,12 @@ export default function PhotoInspectionGallery({
               }`}>
                 {currentPhoto.type === 'before' ? (isAr ? 'قبل الخدمة' : 'BEFORE SERVICE') : (isAr ? 'بعد الخدمة' : 'AFTER SERVICE')}
               </span>
+              {currentPhoto.trapNumber && (
+                <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-indigo-500/25 text-indigo-200 border border-indigo-400/40 font-mono">
+                  {isAr ? `مصيدة #${currentPhoto.trapNumber}` : `TRAP #${currentPhoto.trapNumber}`}
+                  {currentPhoto.trapLabel ? ` (${currentPhoto.trapLabel})` : ''}
+                </span>
+              )}
               <span className="text-xs font-bold text-white truncate">{currentPhoto.title || (isAr ? 'صورة الفحص والمعاينة' : 'Inspection Photograph')}</span>
             </div>
             <p className="text-[10px] text-slate-400 font-mono truncate mt-0.5">
@@ -163,25 +178,54 @@ export default function PhotoInspectionGallery({
         </div>
 
         {/* Filter Tabs */}
-        <div className="flex items-center bg-slate-950/80 p-1 rounded-xl border border-slate-800 text-[10.5px] font-bold">
-          <button
-            onClick={() => setActiveTab('all')}
-            className={`px-3 py-1 rounded-lg transition ${activeTab === 'all' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'}`}
-          >
-            {isAr ? 'الكل' : 'All'} ({photos.length})
-          </button>
-          <button
-            onClick={() => setActiveTab('before')}
-            className={`px-3 py-1 rounded-lg transition ${activeTab === 'before' ? 'bg-amber-600 text-white' : 'text-slate-400 hover:text-white'}`}
-          >
-            {isAr ? 'قبل' : 'Before'} ({photos.filter(p => p.type === 'before').length})
-          </button>
-          <button
-            onClick={() => setActiveTab('after')}
-            className={`px-3 py-1 rounded-lg transition ${activeTab === 'after' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'}`}
-          >
-            {isAr ? 'بعد' : 'After'} ({photos.filter(p => p.type === 'after').length})
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center bg-slate-950/80 p-1 rounded-xl border border-slate-800 text-[10.5px] font-bold">
+            <button
+              onClick={() => setActiveTab('all')}
+              className={`px-3 py-1 rounded-lg transition ${activeTab === 'all' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'}`}
+            >
+              {isAr ? 'الكل' : 'All'} ({photos.length})
+            </button>
+            <button
+              onClick={() => setActiveTab('before')}
+              className={`px-3 py-1 rounded-lg transition ${activeTab === 'before' ? 'bg-amber-600 text-white' : 'text-slate-400 hover:text-white'}`}
+            >
+              {isAr ? 'قبل' : 'Before'} ({photos.filter(p => p.type === 'before').length})
+            </button>
+            <button
+              onClick={() => setActiveTab('after')}
+              className={`px-3 py-1 rounded-lg transition ${activeTab === 'after' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'}`}
+            >
+              {isAr ? 'بعد' : 'After'} ({photos.filter(p => p.type === 'after').length})
+            </button>
+          </div>
+
+          {availableTraps.length > 1 && (
+            <div className="flex items-center bg-slate-950/80 p-1 rounded-xl border border-indigo-500/30 text-[10px] font-bold font-mono">
+              <button
+                onClick={() => setActiveTrapFilter('all')}
+                className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${activeTrapFilter === 'all' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'}`}
+              >
+                {isAr ? 'كل المصائد' : 'All Traps'}
+              </button>
+              {availableTraps.map(tNum => (
+                <button
+                  key={tNum}
+                  onClick={() => {
+                    setActiveTrapFilter(tNum);
+                    const firstMatchIdx = photos.findIndex(p => p.trapNumber === tNum);
+                    if (firstMatchIdx !== -1) {
+                      resetTransform();
+                      setCurrentIndex(firstMatchIdx);
+                    }
+                  }}
+                  className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${activeTrapFilter === tNum ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-white'}`}
+                >
+                  {isAr ? `مصيدة #${tNum}` : `Trap #${tNum}`}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Interactive Image Controls & Close */}
@@ -338,6 +382,11 @@ export default function PhotoInspectionGallery({
                   className="w-full h-full object-cover"
                   referrerPolicy="no-referrer"
                 />
+                {item.trapNumber && (
+                  <span className="absolute top-0.5 left-0.5 bg-indigo-600/95 text-white text-[7.5px] font-black font-mono px-1 py-0.2 rounded">
+                    T#{item.trapNumber}
+                  </span>
+                )}
                 <span className={`absolute bottom-0 inset-x-0 text-[8px] font-black uppercase tracking-tighter text-center py-0.5 ${
                   item.type === 'before' ? 'bg-amber-600/90 text-white' : 'bg-emerald-600/90 text-white'
                 }`}>

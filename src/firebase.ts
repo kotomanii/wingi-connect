@@ -409,14 +409,6 @@ const getInitialProfilesFallback = (): UserProfile[] => [
     passcode: '8888'
   },
   {
-    id: 'p1_alt',
-    name: 'Ahmed Hussein',
-    role: 'owner',
-    email: 'itsjustahmed@gmail.com',
-    avatarColor: 'bg-indigo-600',
-    passcode: '8888'
-  },
-  {
     id: 'p2',
     name: 'Yasir Al-Mutairi',
     role: 'manager',
@@ -468,6 +460,8 @@ function saveFallbackData(collectionName: string, data: any[]) {
         if (prunedLog.afterPicture) prunedLog.afterPicture = '';
         if (prunedLog.beforeMedia) prunedLog.beforeMedia = [];
         if (prunedLog.afterMedia) prunedLog.afterMedia = [];
+        if (prunedLog.beforeMediaMeta) prunedLog.beforeMediaMeta = [];
+        if (prunedLog.afterMediaMeta) prunedLog.afterMediaMeta = [];
         if (prunedLog.clientSignature) {
           prunedLog.clientSignature = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
         }

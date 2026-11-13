@@ -12,10 +12,11 @@ import {
   query, 
   where 
 } from '../firebase';
-import { Lead, LeadActivity, SalesSetting, Client } from '../types';
+import { Lead, LeadActivity, SalesSetting, Client, LeadActionHistoryEntry, UserProfile } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
 import { motion, AnimatePresence } from 'motion/react';
 import SalesCallCopilot from './SalesCallCopilot';
+import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 import { 
   Briefcase, 
   TrendingUp, 
@@ -67,13 +68,29 @@ const PIPELINE_STAGES = [
 ] as const;
 
 interface SalesManagerProps {
-  currentUser?: any;
+  currentUser?: UserProfile | any;
   clients?: Client[];
+  canExportReports?: boolean;
 }
 
-export default function SalesManager({ currentUser, clients: propClients }: SalesManagerProps = {}) {
+export default function SalesManager({ currentUser, clients: propClients, canExportReports = false }: SalesManagerProps = {}) {
   const { language } = useLanguage();
   const isAr = language === 'ar';
+
+  const actorName = currentUser?.name || 'Staff Member';
+  const actorId = currentUser?.id || '';
+  const actorRole = currentUser?.role || 'sales';
+
+  const [salesNotice, setSalesNotice] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null);
+  const [showLostReasonModal, setShowLostReasonModal] = useState(false);
+  const [lostReasonInput, setLostReasonInput] = useState('');
+
+  const showSalesNotice = (text: string, type: 'success' | 'error' | 'info' = 'info') => {
+    setSalesNotice({ text, type });
+    setTimeout(() => {
+      setSalesNotice(prev => (prev?.text === text ? null : prev));
+    }, 4500);
+  };
 
   // State Management
   const [activeTab, setActiveTab] = useState<'dashboard' | 'kanban' | 'database' | 'activities' | 'profitability' | 'calculator' | 'call_copilot'>('dashboard');
@@ -213,14 +230,35 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
       e.preventDefault();
     }
     if (!leadForm.companyName || leadForm.estimatedValue <= 0) {
-      alert(isAr ? 'الرجاء ملء اسم المطعم والقيمة المتوقعة بشكل صحيح' : 'Please fill restaurant name and estimated value correctly');
+      showSalesNotice(
+        isAr ? 'الرجاء ملء اسم المطعم والقيمة المتوقعة بشكل صحيح' : 'Please fill restaurant name and estimated value correctly',
+        'error'
+      );
       return;
     }
 
+    const nowIso = new Date().toISOString();
+    const nowDate = nowIso.split('T')[0];
+    const assignedSalesPerson = leadForm.salesPerson?.trim() || actorName;
+    const registeredEntry: LeadActionHistoryEntry = {
+      action: 'Lead Registered',
+      actionAr: 'تسجيل فرصة بيع جديدة',
+      performedByName: actorName,
+      performedById: actorId,
+      performedByRole: actorRole,
+      timestamp: nowIso,
+      details: `Registered by ${actorName}${assignedSalesPerson !== actorName ? ` (Assigned: ${assignedSalesPerson})` : ''}`
+    };
+
     const payload = {
       ...leadForm,
-      createdAt: new Date().toISOString(),
-      lastContact: leadForm.lastContact || new Date().toISOString().split('T')[0]
+      salesPerson: assignedSalesPerson,
+      registeredByName: actorName,
+      registeredById: actorId,
+      registeredByRole: actorRole,
+      actionHistory: [registeredEntry],
+      createdAt: nowIso,
+      lastContact: leadForm.lastContact || nowDate
     };
 
     // Automatically close the modal immediately and reset fields
@@ -228,18 +266,90 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
     resetLeadForm();
 
     try {
-      await addDoc(collection(db, 'leads'), payload);
+      const docRef = await addDoc(collection(db, 'leads'), payload);
+      await addDoc(collection(db, 'activities'), {
+        leadId: docRef.id,
+        companyName: payload.companyName,
+        date: nowDate,
+        type: 'Lead Registered',
+        notes: isAr
+          ? `تم تسجيل العميل المحتمل بواسطة ${actorName} (${payload.source})`
+          : `Lead registered by ${actorName} (Source: ${payload.source})`,
+        createdAt: nowIso,
+        createdBy: actorName,
+        performedByName: actorName,
+        performedById: actorId,
+        performedByRole: actorRole
+      });
+      showSalesNotice(
+        isAr ? `تم تسجيل فرصة البيع بنجاح باسم الموظف: ${actorName}` : `Sales lead registered under employee: ${actorName}`,
+        'success'
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, 'leads');
     }
   };
 
-  const handleUpdateLead = async (id: string, updatedFields: Partial<Lead>) => {
+  const handleUpdateLead = async (
+    id: string,
+    updatedFields: Partial<Lead>,
+    actionNote?: { action: string; actionAr?: string; details?: string; skipActivityLog?: boolean }
+  ) => {
     try {
-      await updateDoc(doc(db, 'leads', id), updatedFields);
+      const existingLead = leads.find(l => l.id === id) || (selectedLead?.id === id ? selectedLead : undefined);
+      const nowIso = new Date().toISOString();
+      const nowDate = nowIso.split('T')[0];
+      const stageChanged = Boolean(updatedFields.status && existingLead && updatedFields.status !== existingLead.status);
+
+      const inferredAction =
+        actionNote?.action ||
+        (stageChanged ? `Stage moved: ${existingLead?.status} -> ${updatedFields.status}` : 'Lead Updated');
+      const inferredActionAr =
+        actionNote?.actionAr ||
+        (stageChanged ? `تغيير المرحلة: ${existingLead?.status} -> ${updatedFields.status}` : 'تحديث بيانات الفرصة');
+      const inferredDetails =
+        actionNote?.details ||
+        (updatedFields.lostReason ? `Lost reason: ${updatedFields.lostReason}` : `Action by ${actorName}`);
+
+      const historyEntry: LeadActionHistoryEntry = {
+        action: inferredAction,
+        actionAr: inferredActionAr,
+        performedByName: actorName,
+        performedById: actorId,
+        performedByRole: actorRole,
+        timestamp: nowIso,
+        details: inferredDetails
+      };
+
+      const mergedHistory = [...(existingLead?.actionHistory || []), historyEntry];
+      const finalUpdates: Partial<Lead> = {
+        ...updatedFields,
+        actionHistory:
+          updatedFields.actionHistory && updatedFields.actionHistory !== existingLead?.actionHistory
+            ? updatedFields.actionHistory
+            : mergedHistory
+      };
+
+      await updateDoc(doc(db, 'leads', id), finalUpdates);
+
+      if (!actionNote?.skipActivityLog && stageChanged && existingLead) {
+        await addDoc(collection(db, 'activities'), {
+          leadId: id,
+          companyName: existingLead.companyName,
+          date: nowDate,
+          type: 'Stage Change',
+          notes: `${inferredAction}${updatedFields.lostReason ? ` — Reason: ${updatedFields.lostReason}` : ''}`,
+          createdAt: nowIso,
+          createdBy: actorName,
+          performedByName: actorName,
+          performedById: actorId,
+          performedByRole: actorRole
+        });
+      }
+
       // Update selectedLead locally if matching
       if (selectedLead && selectedLead.id === id) {
-        setSelectedLead(prev => prev ? { ...prev, ...updatedFields } : null);
+        setSelectedLead(prev => prev ? { ...prev, ...finalUpdates } : null);
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `leads/${id}`);
@@ -247,11 +357,23 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
   };
 
   const handleDeleteLead = async (id: string) => {
-    if (!confirm(isAr ? 'هل أنت متأكد من حذف هذا العميل المحتمل؟' : 'Are you sure you want to delete this lead?')) return;
+    const targetLead = leads.find(l => l.id === id) || (selectedLead?.id === id ? selectedLead : undefined);
+    const confirmed = await requestPasswordDeletion({
+      currentUser,
+      actionType: 'LEAD_DELETE',
+      entityType: 'lead',
+      entityId: id,
+      entityLabel: targetLead?.companyName || id,
+      changeSummary: `Permanently deleted sales lead "${targetLead?.companyName || id}" (Registered by: ${targetLead?.registeredByName || targetLead?.salesPerson || 'N/A'}, Value: ${targetLead?.estimatedValue || 0} AED)`,
+      beforeSnapshot: targetLead || { id }
+    });
+    if (!confirmed) return;
+
     try {
       await deleteDoc(doc(db, 'leads', id));
       setShowLeadDetailsModal(false);
       setSelectedLead(null);
+      showSalesNotice(isAr ? 'تم حذف العميل المحتمل وتسجيل العملية في سجل الإجراءات' : 'Lead deleted and logged in Actions History', 'info');
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `leads/${id}`);
     }
@@ -266,17 +388,32 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
     const directActivity = (e && typeof e === 'object' && !('preventDefault' in e)) ? (e as Omit<LeadActivity, 'id'>) : customPayload;
 
     if (directActivity) {
+      const effectiveName = directActivity.performedByName || directActivity.createdBy || actorName;
+      const effectiveId = directActivity.performedById || actorId;
+      const effectiveRole = directActivity.performedByRole || actorRole;
       try {
         await addDoc(collection(db, 'activities'), {
           ...directActivity,
           createdAt: new Date().toISOString(),
-          createdBy: directActivity.createdBy || 'Ahmed'
+          createdBy: directActivity.createdBy || effectiveName,
+          performedByName: effectiveName,
+          performedById: effectiveId,
+          performedByRole: effectiveRole
         });
         if (directActivity.leadId && directActivity.date) {
-          await handleUpdateLead(directActivity.leadId, {
-            lastContact: directActivity.date,
-            nextAction: directActivity.nextFollowUp || 'Follow up logged'
-          });
+          await handleUpdateLead(
+            directActivity.leadId,
+            {
+              lastContact: directActivity.date,
+              nextAction: directActivity.nextFollowUp || 'Follow up logged'
+            },
+            {
+              action: `Logged ${directActivity.type} Follow-Up`,
+              actionAr: `تسجيل متابعة ${directActivity.type}`,
+              details: directActivity.notes?.slice(0, 140) || '',
+              skipActivityLog: true
+            }
+          );
         }
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, 'activities');
@@ -295,7 +432,10 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
         notes: activityForm.notes,
         nextFollowUp: activityForm.nextFollowUp || undefined,
         createdAt: new Date().toISOString(),
-        createdBy: 'Ahmed' // Salesperson snapshot or from state
+        createdBy: actorName,
+        performedByName: actorName,
+        performedById: actorId,
+        performedByRole: actorRole
       };
 
       await addDoc(collection(db, 'activities'), payload);
@@ -307,7 +447,12 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
           ? `${isAr ? 'متابعة في ' : 'Follow up on '} ${activityForm.nextFollowUp}: ${activityForm.notes.substring(0, 30)}...`
           : selectedLead.nextAction
       };
-      await handleUpdateLead(selectedLead.id, leadUpdates);
+      await handleUpdateLead(selectedLead.id, leadUpdates, {
+        action: `Follow-Up (${activityForm.type})`,
+        actionAr: `متابعة (${activityForm.type})`,
+        details: activityForm.notes,
+        skipActivityLog: true
+      });
 
       setShowActivityModal(false);
       setActivityForm({
@@ -316,6 +461,7 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
         nextFollowUp: '',
         date: new Date().toISOString().split('T')[0]
       });
+      showSalesNotice(isAr ? `تم تسجيل المتابعة باسم ${actorName}` : `Follow-up recorded under ${actorName}`, 'success');
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, 'activities');
     }
@@ -380,34 +526,52 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
         vat: calculatedVat,
         terms: quoteForm.terms,
         contractDuration: quoteForm.contractDuration,
-        sentAt: new Date().toISOString()
+        sentAt: new Date().toISOString(),
+        sentBy: actorName
       };
 
       // Update lead to 'quotation_sent' and store quote details
-      await handleUpdateLead(selectedLead.id, {
-        status: 'quotation_sent',
-        estimatedValue: quoteForm.price,
-        numBranches: quoteForm.branches,
-        quotationDetails,
-        nextAction: isAr ? 'متابعة عرض السعر المرسل' : 'Follow up on sent quotation'
-      });
+      await handleUpdateLead(
+        selectedLead.id,
+        {
+          status: 'quotation_sent',
+          estimatedValue: quoteForm.price,
+          numBranches: quoteForm.branches,
+          quotationDetails,
+          nextAction: isAr ? 'متابعة عرض السعر المرسل' : 'Follow up on sent quotation'
+        },
+        {
+          action: 'SLA Quotation Issued',
+          actionAr: 'إصدار وإرسال عرض سعر SLA',
+          details: `${quoteForm.price} AED/month for ${quoteForm.branches} branches (${quoteForm.contractDuration})`,
+          skipActivityLog: true
+        }
+      );
 
       // Log activity
       const activityPayload: Omit<LeadActivity, 'id'> = {
         leadId: selectedLead.id,
         companyName: selectedLead.companyName,
         date: new Date().toISOString().split('T')[0],
-        type: 'Email',
+        type: 'Quotation',
         notes: `Generated and sent quotation: ${quoteForm.price} AED/month for ${quoteForm.branches} branches.`,
         createdAt: new Date().toISOString(),
-        createdBy: 'Sales Desk Generator'
+        createdBy: actorName,
+        performedByName: actorName,
+        performedById: actorId,
+        performedByRole: actorRole
       };
       await addDoc(collection(db, 'activities'), activityPayload);
 
       setShowQuotationModal(false);
-      alert(isAr ? 'تم إنشاء عرض السعر وتغيير حالة العميل إلى "تم إرسال العرض"' : 'Quotation generated and lead status updated to "Quotation Sent"');
+      showSalesNotice(
+        isAr
+          ? `تم إنشاء عرض السعر بواسطة ${actorName} وتحديث الحالة إلى "تم إرسال العرض"`
+          : `Quotation generated by ${actorName} and lead status updated to "Quotation Sent"`,
+        'success'
+      );
     } catch (err) {
-      alert('Error: ' + err);
+      showSalesNotice(`Error generating quotation: ${err instanceof Error ? err.message : String(err)}`, 'error');
     }
   };
 
@@ -423,7 +587,7 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
       status: 'new',
       lastContact: '',
       nextAction: '',
-      salesPerson: '',
+      salesPerson: currentUser?.name || '',
       notes: '',
       lostReason: ''
     });
@@ -549,17 +713,19 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'leads' } }));
-            }}
-            className="flex items-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-black uppercase tracking-wider transition shadow-sm cursor-pointer border border-slate-700"
-            title={isAr ? 'تصدير دليل العملاء المحتملين (Excel / PDF)' : 'Export Leads Directory (Excel / PDF)'}
-          >
-            <Download className="w-4 h-4 text-amber-400" />
-            <span>{isAr ? 'تصدير الفرص (Excel / PDF)' : 'Export Leads'}</span>
-          </button>
+          {canExportReports && (
+            <button
+              type="button"
+              onClick={() => {
+                window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'leads' } }));
+              }}
+              className="flex items-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-black uppercase tracking-wider transition shadow-sm cursor-pointer border border-slate-700"
+              title={isAr ? 'تصدير دليل العملاء المحتملين (Excel / PDF)' : 'Export Leads Directory (Excel / PDF)'}
+            >
+              <Download className="w-4 h-4 text-amber-400" />
+              <span>{isAr ? 'تصدير الفرص (Excel / PDF)' : 'Export Leads'}</span>
+            </button>
+          )}
           <button
             onClick={() => {
               resetLeadForm();
@@ -572,6 +738,21 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
           </button>
         </div>
       </div>
+
+      {salesNotice && (
+        <div className={`px-4 py-3 rounded-xl border text-xs font-bold flex items-center justify-between gap-3 ${
+          salesNotice.type === 'success'
+            ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
+            : salesNotice.type === 'error'
+            ? 'bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-300'
+            : 'bg-indigo-50 dark:bg-indigo-950/30 border-indigo-200 dark:border-indigo-800 text-indigo-800 dark:text-indigo-300'
+        }`}>
+          <span>{salesNotice.text}</span>
+          <button type="button" onClick={() => setSalesNotice(null)} className="opacity-60 hover:opacity-100 cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Navigation Sub-Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-slate-150 dark:border-slate-800 pb-3">
@@ -790,9 +971,14 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
                               <p className="text-[11px] text-slate-500 mt-1">
                                 <span className="font-bold text-indigo-600">{act.type}</span>: {act.notes}
                               </p>
-                              <span className="text-[10px] text-rose-500 font-mono mt-1 block">
-                                {isAr ? 'تاريخ الاستحقاق:' : 'Due:'} {act.nextFollowUp}
-                              </span>
+                              <div className="flex flex-wrap items-center gap-2 mt-1">
+                                <span className="text-[10px] text-rose-500 font-mono">
+                                  {isAr ? 'تاريخ الاستحقاق:' : 'Due:'} {act.nextFollowUp}
+                                </span>
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 font-bold">
+                                  {isAr ? 'بواسطة:' : 'By:'} {act.performedByName || act.createdBy || '—'}
+                                </span>
+                              </div>
                             </div>
                             <button
                               onClick={() => {
@@ -918,7 +1104,13 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
                                 </div>
                                 <div className="flex items-center gap-1">
                                   <User className="w-3 h-3 text-slate-400" />
-                                  <span>{lead.contactPerson} ({lead.salesPerson})</span>
+                                  <span>{lead.contactPerson}</span>
+                                </div>
+                                <div className="flex items-center gap-1 text-indigo-600 dark:text-indigo-400 font-bold">
+                                  <UserCheck className="w-3 h-3 shrink-0" />
+                                  <span>
+                                    {isAr ? 'مسجل باسم:' : 'Reg:'} {lead.registeredByName || lead.salesPerson || '—'}
+                                  </span>
                                 </div>
                                 {lead.nextAction && (
                                   <div className="mt-1.5 p-1.5 bg-slate-50 dark:bg-slate-850 rounded border border-slate-100 dark:border-slate-800 text-[9px] text-slate-600 dark:text-slate-400">
@@ -1020,6 +1212,7 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
                         <th className="p-4">{isAr ? 'المطعم' : 'Restaurant Name'}</th>
                         <th className="p-4">{isAr ? 'الموقع' : 'Location'}</th>
                         <th className="p-4">{isAr ? 'جهة الاتصال' : 'Contact'}</th>
+                        <th className="p-4">{isAr ? 'مسجل باسم الموظف' : 'Registered By'}</th>
                         <th className="p-4">{isAr ? 'الفروع' : 'Branches'}</th>
                         <th className="p-4">{isAr ? 'القيمة المتوقعة' : 'Est Value'}</th>
                         <th className="p-4">{isAr ? 'الحالة' : 'Status'}</th>
@@ -1030,7 +1223,7 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                       {filteredLeads.length === 0 ? (
                         <tr>
-                          <td colSpan={8} className="text-center py-12 text-slate-400">
+                          <td colSpan={9} className="text-center py-12 text-slate-400">
                             {isAr ? 'لا توجد فرص مطابقة للبحث' : 'No matching leads found.'}
                           </td>
                         </tr>
@@ -1048,6 +1241,14 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
                               <td className="p-4">
                                 <div className="font-medium text-slate-800 dark:text-slate-200">{lead.contactPerson}</div>
                                 <div className="text-[10px] text-slate-400 font-mono mt-0.5">{lead.phone}</div>
+                              </td>
+                              <td className="p-4">
+                                <div className="font-bold text-indigo-700 dark:text-indigo-300">
+                                  {lead.registeredByName || lead.salesPerson || '—'}
+                                </div>
+                                {lead.registeredByRole && (
+                                  <div className="text-[9px] text-slate-400 uppercase font-mono">{lead.registeredByRole}</div>
+                                )}
                               </td>
                               <td className="p-4 font-mono font-bold text-slate-600 dark:text-slate-400">
                                 {lead.numBranches}
@@ -1135,8 +1336,10 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
                               {isAr ? 'المتابعة القادمة:' : 'Next Follow-up:'} {act.nextFollowUp}
                             </span>
                           )}
-                          <span className="text-[9px] text-slate-400 block font-mono">
-                            {isAr ? 'بواسطة:' : 'Logged by:'} {act.createdBy}
+                          <span className="text-[10px] text-indigo-700 dark:text-indigo-300 font-bold inline-flex items-center gap-1 mt-0.5">
+                            <UserCheck className="w-3 h-3" />
+                            {isAr ? 'تم التنفيذ بواسطة:' : 'Action by:'} {act.performedByName || act.createdBy || '—'}
+                            {act.performedByRole ? ` (${act.performedByRole})` : ''}
                           </span>
                         </div>
                       </div>
@@ -1612,7 +1815,13 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
               <SalesCallCopilot
                 leads={leads}
                 clients={clients}
-                onUpdateLead={(updatedLead) => handleUpdateLead(updatedLead.id!, updatedLead)}
+                currentUser={currentUser}
+                onUpdateLead={(updatedLead) => handleUpdateLead(updatedLead.id!, updatedLead, {
+                  action: 'AI Call Copilot Sync',
+                  actionAr: 'مزامنة مكالمة المساعد الذكي',
+                  details: `Stage: ${updatedLead.status}, Est: ${updatedLead.estimatedValue} AED`,
+                  skipActivityLog: true
+                })}
                 onAddActivity={handleAddActivity}
               />
             </motion.div>
@@ -1726,14 +1935,17 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
                 </div>
 
                 <div>
-                  <label className="text-[10px] text-slate-400 uppercase tracking-wider block mb-1">{isAr ? 'بائع المبيعات المسؤول:' : 'Sales Person'}</label>
+                  <label className="text-[10px] text-slate-400 uppercase tracking-wider block mb-1">{isAr ? 'بائع المبيعات المسؤول:' : 'Assigned Salesperson'}</label>
                   <input
                     type="text"
                     value={leadForm.salesPerson}
                     onChange={(e) => setLeadForm({...leadForm, salesPerson: e.target.value})}
-                    placeholder="Ahmed"
+                    placeholder={actorName}
                     className="w-full p-2 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl"
                   />
+                  <span className="text-[9px] text-indigo-600 dark:text-indigo-400 font-bold mt-1 block">
+                    {isAr ? `سيتم تسجيل هذه الفرصة باسم الموظف: ${actorName}` : `Lead registration will be logged under: ${actorName}`}
+                  </span>
                 </div>
 
                 <div className="col-span-2">
@@ -1849,8 +2061,15 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
                     <span className="font-bold text-slate-800 dark:text-slate-100 font-mono">{selectedLead.numBranches}</span>
                   </div>
                   <div className="flex justify-between border-b pb-1">
-                    <span className="text-slate-500">{isAr ? 'مندوب المبيعات المسؤول:' : 'Sales person:'}</span>
-                    <span className="font-bold text-slate-800 dark:text-slate-100">{selectedLead.salesPerson}</span>
+                    <span className="text-slate-500">{isAr ? 'تم التسجيل بواسطة الموظف:' : 'Registered By:'}</span>
+                    <span className="font-bold text-indigo-700 dark:text-indigo-300">
+                      {selectedLead.registeredByName || selectedLead.salesPerson || '—'}
+                      {selectedLead.registeredByRole ? ` (${selectedLead.registeredByRole})` : ''}
+                    </span>
+                  </div>
+                  <div className="flex justify-between border-b pb-1">
+                    <span className="text-slate-500">{isAr ? 'مندوب المبيعات المسؤول:' : 'Assigned Salesperson:'}</span>
+                    <span className="font-bold text-slate-800 dark:text-slate-100">{selectedLead.salesPerson || '—'}</span>
                   </div>
                   <div className="flex justify-between border-b pb-1">
                     <span className="text-slate-500">{isAr ? 'المصدر:' : 'Source:'}</span>
@@ -1908,8 +2127,13 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
                       <div><strong>{isAr ? 'فترات العمل:' : 'Contract Duration:'}</strong> {selectedLead.quotationDetails.contractDuration}</div>
                       <div><strong>{isAr ? 'عدد الفروع المشمولة:' : 'Branches Included:'}</strong> {selectedLead.quotationDetails.branches}</div>
                       <div><strong>{isAr ? 'شروط وأحكام SLA:' : 'SLA Terms & Conditions:'}</strong> {selectedLead.quotationDetails.terms}</div>
-                      <div className="text-[9px] text-slate-400 font-mono mt-1">
-                        {isAr ? 'أُرسل في:' : 'Sent At:'} {selectedLead.quotationDetails.sentAt}
+                      <div className="text-[9px] text-slate-400 font-mono mt-1 flex flex-wrap gap-3">
+                        <span>{isAr ? 'أُرسل في:' : 'Sent At:'} {selectedLead.quotationDetails.sentAt}</span>
+                        {selectedLead.quotationDetails.sentBy && (
+                          <span className="text-purple-700 dark:text-purple-300 font-bold">
+                            {isAr ? 'بواسطة:' : 'Prepared By:'} {selectedLead.quotationDetails.sentBy}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1928,12 +2152,21 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
                     </div>
                   ) : (
                     activities.filter(a => a.leadId === selectedLead.id).map((act) => (
-                      <div key={act.id} className="p-2.5 bg-slate-50 dark:bg-slate-850 rounded-lg border border-slate-100 dark:border-slate-800 text-xs flex justify-between gap-3">
-                        <div>
-                          <span className="font-bold text-indigo-600 uppercase tracking-wider text-[9px] mr-1 bg-indigo-50 px-1.5 py-0.5 rounded">
-                            {act.type}
-                          </span>
-                          <span className="text-slate-700 dark:text-slate-300">{act.notes}</span>
+                      <div key={act.id} className="p-2.5 bg-slate-50 dark:bg-slate-850 rounded-lg border border-slate-100 dark:border-slate-800 text-xs flex justify-between items-start gap-3">
+                        <div className="space-y-1">
+                          <div>
+                            <span className="font-bold text-indigo-600 uppercase tracking-wider text-[9px] mr-1.5 bg-indigo-50 dark:bg-indigo-950/50 px-1.5 py-0.5 rounded">
+                              {act.type}
+                            </span>
+                            <span className="text-slate-700 dark:text-slate-300">{act.notes}</span>
+                          </div>
+                          <div className="text-[10px] font-bold text-indigo-700 dark:text-indigo-300 flex items-center gap-1">
+                            <UserCheck className="w-3 h-3" />
+                            <span>
+                              {isAr ? 'بواسطة الموظف:' : 'Action by:'} {act.performedByName || act.createdBy || '—'}
+                              {act.performedByRole ? ` (${act.performedByRole})` : ''}
+                            </span>
+                          </div>
                         </div>
                         <span className="text-[10px] font-mono text-slate-400 shrink-0">{act.date}</span>
                       </div>
@@ -1941,6 +2174,39 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
                   )}
                 </div>
               </div>
+
+              {/* Employee Action Audit Trail */}
+              {selectedLead.actionHistory && selectedLead.actionHistory.length > 0 && (
+                <div className="space-y-2.5">
+                  <h5 className="text-[10px] font-black uppercase tracking-widest text-slate-450 dark:text-slate-400 block border-b border-slate-100 dark:border-slate-800 pb-1.5 font-mono">
+                    {isAr ? 'سجل الإجراءات والتعديلات التفصيلي (منفذ الإجراء)' : 'Employee Action & Stage Audit Trail'}
+                  </h5>
+                  <div className="space-y-1.5 max-h-[160px] overflow-y-auto pr-1">
+                    {[...selectedLead.actionHistory].reverse().map((entry, idx) => (
+                      <div
+                        key={idx}
+                        className="p-2 bg-indigo-50/40 dark:bg-slate-850 rounded-lg border border-indigo-100/70 dark:border-slate-800 text-[11px] flex justify-between items-start gap-3"
+                      >
+                        <div>
+                          <span className="font-bold text-slate-800 dark:text-slate-200">
+                            {isAr && entry.actionAr ? entry.actionAr : entry.action}
+                          </span>
+                          {entry.details && (
+                            <span className="text-slate-500 dark:text-slate-400 block text-[10px]">{entry.details}</span>
+                          )}
+                          <span className="text-[10px] font-bold text-indigo-700 dark:text-indigo-300 block mt-0.5">
+                            {isAr ? 'الموظف:' : 'Employee:'} {entry.performedByName}
+                            {entry.performedByRole ? ` (${entry.performedByRole})` : ''}
+                          </span>
+                        </div>
+                        <span className="text-[9px] font-mono text-slate-400 shrink-0">
+                          {new Date(entry.timestamp).toLocaleString()}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Footer */}
@@ -1948,7 +2214,7 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
               <button
                 type="button"
                 onClick={() => handleDeleteLead(selectedLead.id!)}
-                className="px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg font-bold text-xs"
+                className="px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg font-bold text-xs cursor-pointer"
               >
                 {isAr ? 'حذف العميل المحتمل' : 'Delete Lead'}
               </button>
@@ -1957,9 +2223,18 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
                 {selectedLead.status !== 'won' && (
                   <button
                     type="button"
-                    onClick={() => {
-                      handleUpdateLead(selectedLead.id!, { status: 'won' });
-                      alert(isAr ? 'مبارك! تم كسب هذا العميل وتحويله لعميل SLA مفعل' : 'Congratulations! This lead is now marked as WON client.');
+                    onClick={async () => {
+                      await handleUpdateLead(selectedLead.id!, { status: 'won' }, {
+                        action: 'Deal Marked as Won',
+                        actionAr: 'تم إغلاق وكسب الصفقة (WON)',
+                        details: `Closed by ${actorName}`
+                      });
+                      showSalesNotice(
+                        isAr
+                          ? `مبارك! تم كسب هذا العميل بواسطة ${actorName} وتحويله لعميل SLA مفعل`
+                          : `Lead marked as WON by ${actorName}.`,
+                        'success'
+                      );
                     }}
                     className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs cursor-pointer"
                   >
@@ -1971,10 +2246,8 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
                   <button
                     type="button"
                     onClick={() => {
-                      const reason = prompt(isAr ? 'الرجاء إدخال سبب الخسارة (مثل السعر المنافس، شروط العقد):' : 'Please enter lost reason (e.g. competitor pricing, terms):');
-                      if (reason !== null) {
-                        handleUpdateLead(selectedLead.id!, { status: 'lost', lostReason: reason });
-                      }
+                      setLostReasonInput('');
+                      setShowLostReasonModal(true);
                     }}
                     className="px-4 py-2 bg-rose-500 hover:bg-rose-600 text-white rounded-lg font-bold text-xs cursor-pointer"
                   >
@@ -2177,6 +2450,72 @@ export default function SalesManager({ currentUser, clients: propClients }: Sale
                   className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-bold cursor-pointer"
                 >
                   {isAr ? 'إرسال عرض السعر وتغيير الحالة' : 'Send SLA Quotation'}
+                </button>
+              </div>
+            </form>
+          </motion.div>
+        </div>
+      )}
+
+      {/* 5. MARK AS LOST REASON MODAL */}
+      {showLostReasonModal && selectedLead && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <motion.div
+            initial={{ scale: 0.95, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            className="bg-white dark:bg-slate-900 w-full max-w-md rounded-2xl overflow-hidden shadow-xl border border-slate-200 dark:border-slate-800"
+          >
+            <div className="p-5 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center">
+              <h3 className="text-xs font-black uppercase tracking-widest text-rose-600 dark:text-rose-400">
+                {isAr ? 'تحديد سبب خسارة الصفقة' : 'Record Deal Lost Reason'}
+              </h3>
+              <button type="button" onClick={() => setShowLostReasonModal(false)} className="text-slate-400 hover:text-rose-500 cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!selectedLead.id) return;
+                await handleUpdateLead(
+                  selectedLead.id,
+                  { status: 'lost', lostReason: lostReasonInput.trim() || 'Not specified' },
+                  {
+                    action: 'Deal Marked as Lost',
+                    actionAr: 'تحديث الصفقة كخسارة (LOST)',
+                    details: `Reason: ${lostReasonInput.trim() || 'Not specified'} (By ${actorName})`
+                  }
+                );
+                setShowLostReasonModal(false);
+                showSalesNotice(isAr ? `تم تحديث حالة الصفقة إلى خسارة بواسطة ${actorName}` : `Lead marked as Lost by ${actorName}.`, 'info');
+              }}
+              className="p-5 space-y-4 text-xs"
+            >
+              <div>
+                <label className="text-[10px] text-slate-500 uppercase tracking-wider block mb-1.5 font-bold">
+                  {isAr ? 'سبب الخسارة (مثل السعر المنافس، شروط العقد):' : 'Lost reason (e.g. competitor pricing, contract terms):'}
+                </label>
+                <textarea
+                  rows={3}
+                  value={lostReasonInput}
+                  onChange={(e) => setLostReasonInput(e.target.value)}
+                  placeholder={isAr ? 'اكتب سبب عدم إغلاق الصفقة...' : 'Enter reason for losing this opportunity...'}
+                  className="w-full p-2.5 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowLostReasonModal(false)}
+                  className="px-4 py-2 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg font-bold cursor-pointer"
+                >
+                  {isAr ? 'إلغاء' : 'Cancel'}
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold cursor-pointer"
+                >
+                  {isAr ? 'تأكيد الخسارة' : 'Confirm Lost'}
                 </button>
               </div>
             </form>

@@ -1,13 +1,55 @@
-import { db, collection, addDoc, onSnapshot, query, orderBy, handleFirestoreError, OperationType } from '../firebase';
+import { db, collection, addDoc, onSnapshot, getDocs, getDoc, doc, query, where, handleFirestoreError, OperationType } from '../firebase';
+import { UserProfile } from '../types';
+import { isOwnerEmail } from './userPrivacy';
+
+export type SecurityActionType =
+  | 'INVOICE_EDIT'
+  | 'INVOICE_DELETE'
+  | 'INVOICE_DOWNLOAD'
+  | 'INVOICE_CREATE'
+  | 'PERMANENT_DELETE'
+  | 'CLIENT_DELETE'
+  | 'BILLING_DELETE'
+  | 'SERVICE_LOG_DELETE'
+  | 'EXTRA_SERVICE_DELETE'
+  | 'INVENTORY_DELETE'
+  | 'LEAD_DELETE'
+  | 'TEMPLATE_DELETE'
+  | 'ALLOCATION_DELETE'
+  | 'OFF_DAY_DELETE'
+  | 'USER_PROFILE_DELETE'
+  | 'CUSTOM_ROLE_DELETE'
+  | 'BROADCAST_DELETE'
+  | 'ACCESS_GRANT_DELETE'
+  | (string & {});
+
+export type AuditEntityType =
+  | 'expense_invoice'
+  | 'client'
+  | 'billing_record'
+  | 'service_log'
+  | 'extra_service'
+  | 'job_inventory'
+  | 'lead'
+  | 'document_template'
+  | 'financial_allocation'
+  | 'off_day'
+  | 'user_profile'
+  | 'custom_role'
+  | 'broadcast'
+  | 'tab_access_grant'
+  | 'system_record'
+  | (string & {});
 
 export interface PasscodeActionAudit {
   id?: string;
   timestamp: string; // ISO string
-  actionType: 'INVOICE_EDIT' | 'INVOICE_DELETE' | 'INVOICE_DOWNLOAD' | 'INVOICE_CREATE';
+  actionType: SecurityActionType;
   actionTitleEn: string;
   actionTitleAr: string;
-  entityType: 'expense_invoice';
+  entityType: AuditEntityType;
   entityId: string;
+  entityLabel?: string;
   invoiceNumber?: string;
   vendorName?: string;
   totalAmount?: number;
@@ -15,7 +57,7 @@ export interface PasscodeActionAudit {
   userName: string;
   userRole: string;
   userEmail: string;
-  verifiedPasscodeMasked: string; // e.g. "**34" or "Verified PIN"
+  verifiedPasscodeMasked: string; // e.g. "Password Verified" or "**34"
   changeSummary: string;
   beforeSnapshot?: any;
   afterSnapshot?: any;
@@ -38,35 +80,166 @@ export function saveLocalAuditRecord(record: PasscodeActionAudit) {
   if (typeof window === 'undefined') return;
   try {
     const existing = getLocalAuditRecords();
-    const updated = [record, ...existing].slice(0, 500); // Keep last 500
+    const updated = [record, ...existing].slice(0, 500);
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(updated));
   } catch (e) {
     console.warn('Failed to cache audit record locally:', e);
   }
 }
 
+const SEED_PASSWORDS_BY_EMAIL: Record<string, string> = {
+  'itzjustahmed@gmail.com': 'Ahmed271025',
+  'itsjustahmed@gmail.com': 'Ahmed271025',
+  'sale@wingico.com': 'Password1',
+  'sales@wingico.com': 'Password1',
+  'employee@wingico.com': 'Password1',
+  'tech@wingico.com': 'Password1',
+  'admin@wingico.com': 'Password1',
+  'manager@wingico.com': 'Password1',
+  'info@wingico.com': 'Password1',
+  'it@wingico.com': 'Password1'
+};
+
 /**
- * Permanently logs an action executed with a user passcode
+ * Strictly verifies the acting user's own account password.
+ * Checks Firestore user_profiles first so password changes take effect immediately,
+ * then in-memory currentUser.password, then email-matched seed password.
+ */
+export async function verifyUserAccountPassword(
+  enteredPassword: string,
+  user?: Partial<UserProfile> | null
+): Promise<{ valid: boolean; reason?: string }> {
+  const cleanPass = (enteredPassword || '').trim();
+  if (!cleanPass) {
+    return { valid: false, reason: 'Password is required.' };
+  }
+
+  let effectiveUser: Partial<UserProfile> | null = user ? { ...user } : null;
+  if (!effectiveUser && typeof window !== 'undefined') {
+    try {
+      const cached = localStorage.getItem('wingi_current_user');
+      if (cached) effectiveUser = JSON.parse(cached);
+    } catch (_) {}
+  }
+
+  if (!effectiveUser) {
+    return { valid: false, reason: 'No active authenticated user session.' };
+  }
+
+  const emailNorm = (effectiveUser.email || '').trim().toLowerCase();
+  const userId = (effectiveUser.id || '').trim();
+
+  // Check Firestore live profile first (to reflect any password resets/updates)
+  let firestorePassword: string | undefined;
+  let firestorePasscode: string | undefined;
+  try {
+    if (userId) {
+      const dSnap = await getDoc(doc(db, 'user_profiles', userId));
+      const exists = dSnap && (typeof dSnap.exists === 'function' ? dSnap.exists() : Boolean(dSnap));
+      if (exists) {
+        const data = dSnap.data();
+        if (data?.password) firestorePassword = String(data.password).trim();
+        if (data?.passcode) firestorePasscode = String(data.passcode).trim();
+      }
+    }
+    if (!firestorePassword && emailNorm) {
+      const qSnap = await getDocs(query(collection(db, 'user_profiles'), where('email', '==', emailNorm)));
+      if (!qSnap.empty) {
+        const data = qSnap.docs[0].data();
+        if (data?.password) firestorePassword = String(data.password).trim();
+        if (!firestorePasscode && data?.passcode) firestorePasscode = String(data.passcode).trim();
+      }
+    }
+  } catch (err) {
+    console.warn('Live password check fallback to session profile:', err);
+  }
+
+  const expectedPasswords = new Set<string>();
+  if (firestorePassword) {
+    expectedPasswords.add(firestorePassword);
+  }
+  if (effectiveUser.password && String(effectiveUser.password).trim()) {
+    expectedPasswords.add(String(effectiveUser.password).trim());
+  }
+  // If user is a seed account (or owner) and has no custom Firestore password overriding it
+  if (!firestorePassword) {
+    if (emailNorm && SEED_PASSWORDS_BY_EMAIL[emailNorm]) {
+      expectedPasswords.add(SEED_PASSWORDS_BY_EMAIL[emailNorm]);
+    } else if (isOwnerEmail(emailNorm) || (effectiveUser.role || '').toLowerCase() === 'owner') {
+      expectedPasswords.add('Ahmed271025');
+    }
+  }
+
+  // Only allow PIN fallback if the user profile has zero password configured anywhere
+  if (expectedPasswords.size === 0) {
+    if (firestorePasscode) expectedPasswords.add(firestorePasscode);
+    if (effectiveUser.passcode && String(effectiveUser.passcode).trim()) {
+      expectedPasswords.add(String(effectiveUser.passcode).trim());
+    }
+  }
+
+  if (expectedPasswords.has(cleanPass)) {
+    return { valid: true };
+  }
+
+  return { valid: false, reason: 'Incorrect account password.' };
+}
+
+/**
+ * Permanently logs an action executed with user verification to Actions History
  */
 export async function logPasscodeAction(audit: Omit<PasscodeActionAudit, 'timestamp'>): Promise<string | null> {
+  const cleanBefore = audit.beforeSnapshot !== undefined ? sanitizeForFirestore(audit.beforeSnapshot) : undefined;
+  const cleanAfter = audit.afterSnapshot !== undefined ? sanitizeForFirestore(audit.afterSnapshot) : undefined;
+
   const fullAudit: PasscodeActionAudit = {
     ...audit,
+    ...(cleanBefore !== undefined ? { beforeSnapshot: cleanBefore } : {}),
+    ...(cleanAfter !== undefined ? { afterSnapshot: cleanAfter } : {}),
     timestamp: new Date().toISOString(),
     deviceInfo: typeof navigator !== 'undefined' ? `${navigator.userAgent}` : 'Unknown'
   };
 
+  // Strip undefined top-level properties before Firestore write
+  const payloadToSave = Object.fromEntries(
+    Object.entries(fullAudit).filter(([, v]) => v !== undefined)
+  ) as PasscodeActionAudit;
+
   // 1. Immediately cache locally
-  saveLocalAuditRecord(fullAudit);
+  saveLocalAuditRecord(payloadToSave);
 
   // 2. Persist to Firestore immutable collection
   try {
-    const docRef = await addDoc(collection(db, 'passcode_actions_history'), fullAudit);
+    const docRef = await addDoc(collection(db, 'passcode_actions_history'), payloadToSave);
     return docRef.id;
   } catch (err) {
     console.error('Failed to log passcode action to Firestore:', err);
-    handleFirestoreError(err, OperationType.WRITE, 'passcode_actions_history');
+    try {
+      handleFirestoreError(err, OperationType.WRITE, 'passcode_actions_history');
+    } catch (_) {}
     return null;
   }
+}
+
+function sanitizeForFirestore(val: any, depth = 0): any {
+  if (depth > 4 || val === null || val === undefined) return val === undefined ? null : val;
+  if (typeof val === 'string') {
+    // Prevent bloated base64 images from breaking the 1MB Firestore audit document limit
+    if (val.startsWith('data:') && val.length > 500) {
+      return `[media_omitted_size_${val.length}]`;
+    }
+    return val.length > 2000 ? val.slice(0, 2000) + '...' : val;
+  }
+  if (typeof val !== 'object') return val;
+  if (Array.isArray(val)) {
+    return val.slice(0, 30).map((item) => sanitizeForFirestore(item, depth + 1));
+  }
+  const out: Record<string, any> = {};
+  for (const [k, v] of Object.entries(val)) {
+    if (v === undefined || k === 'password') continue; // Never leak password in audit snapshots!
+    out[k] = sanitizeForFirestore(v, depth + 1);
+  }
+  return out;
 }
 
 /**
@@ -81,14 +254,12 @@ export function subscribePasscodeActions(
       colRef,
       (snapshot) => {
         const items: PasscodeActionAudit[] = [];
-        snapshot.forEach((doc) => {
-          items.push({ id: doc.id, ...(doc.data() as any) });
+        snapshot.forEach((docSnap) => {
+          items.push({ id: docSnap.id, ...(docSnap.data() as any) });
         });
 
-        // Sort descending by timestamp
         items.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
 
-        // Merge with any local offline actions
         const local = getLocalAuditRecords();
         const mergedMap = new Map<string, PasscodeActionAudit>();
         items.forEach((it) => mergedMap.set(it.id || `${it.timestamp}_${it.entityId}`, it));

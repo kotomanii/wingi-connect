@@ -15,6 +15,7 @@ interface RouteScheduleOpsProps {
   onOpenServiceRequestModal: () => void;
   onSendWhatsApp?: (client: Client, template?: 'service_completed' | 'service_scheduled' | 'onboarding' | 'payment_reminder' | 'portal_instructions' | 'feedback_request' | 'compliance_alert' | 'custom') => void;
   defaultSubTab?: 'requests' | 'schedule' | 'routes' | 'off-days';
+  canExportReports?: boolean;
 }
 
 export default function RouteScheduleOps({
@@ -25,7 +26,8 @@ export default function RouteScheduleOps({
   language,
   onOpenServiceRequestModal,
   onSendWhatsApp,
-  defaultSubTab = 'requests'
+  defaultSubTab = 'requests',
+  canExportReports = false
 }: RouteScheduleOpsProps) {
   const [activeSubTab, setActiveSubTab] = useState<'requests' | 'schedule' | 'routes' | 'off-days'>(defaultSubTab);
   
@@ -100,17 +102,19 @@ export default function RouteScheduleOps({
 
         {/* Action Controls */}
         <div className="flex flex-wrap items-center gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'schedule' } }));
-            }}
-            className="px-4 py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-2xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-lg active:scale-95 border border-indigo-400/40"
-            title={language === 'ar' ? 'تصدير الجدول الشهري بالكامل (Excel / PDF)' : 'Export Full Monthly Schedule (Excel / PDF)'}
-          >
-            <Download className="w-4 h-4" />
-            <span>{language === 'ar' ? 'تصدير الجدول (Excel / PDF)' : 'Export Schedule'}</span>
-          </button>
+          {canExportReports && (
+            <button
+              type="button"
+              onClick={() => {
+                window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'schedule' } }));
+              }}
+              className="px-4 py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-2xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-lg active:scale-95 border border-indigo-400/40"
+              title={language === 'ar' ? 'تصدير الجدول الشهري بالكامل (Excel / PDF)' : 'Export Full Monthly Schedule (Excel / PDF)'}
+            >
+              <Download className="w-4 h-4" />
+              <span>{language === 'ar' ? 'تصدير الجدول (Excel / PDF)' : 'Export Schedule'}</span>
+            </button>
+          )}
 
           <button
             onClick={onOpenServiceRequestModal}
@@ -444,6 +448,7 @@ export default function RouteScheduleOps({
             offDays={offDays}
             serviceLogs={serviceLogs}
             userRole={currentUser.role}
+            currentUser={currentUser}
           />
         </div>
       )}
@@ -477,6 +482,7 @@ export default function RouteScheduleOps({
           serviceLogs={serviceLogs}
           clients={clients}
           userRole={currentUser.role}
+          currentUser={currentUser}
           onSendWhatsApp={onSendWhatsApp}
         />
       )}

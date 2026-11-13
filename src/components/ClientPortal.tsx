@@ -9,6 +9,7 @@ import TrustedClientsBanner from './TrustedClientsBanner';
 import ClientBalanceBar from './ClientBalanceBar';
 import { getFastClientLogs, saveFastClientLogs, getSyncMemoryLogs } from '../utils/portalFastStorage';
 import { calculateClientBalance, shouldSkipMonthlyInvoiceForClient } from '../utils/clientBalanceUtils';
+import { getClientTrapCount, resolveMediaTrapInfo, getTrapShortBadge } from '../utils/trapUtils';
 import { 
   Building2, 
   Search, 
@@ -552,6 +553,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
   const [empEditEmail, setEmpEditEmail] = useState('');
   const [empEditLocation, setEmpEditLocation] = useState('');
   const [empEditTrapCapacity, setEmpEditTrapCapacity] = useState('');
+  const [empEditNumberOfTraps, setEmpEditNumberOfTraps] = useState('1');
   const [empEditPricePerClean, setEmpEditPricePerClean] = useState('');
   const [empEditFrequency, setEmpEditFrequency] = useState('');
   const [empEditStartDate, setEmpEditStartDate] = useState('');
@@ -573,6 +575,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
     setEmpEditEmail(activeClient.email || '');
     setEmpEditLocation(activeClient.location || '');
     setEmpEditTrapCapacity(activeClient.trapCapacity ? String(activeClient.trapCapacity) : '');
+    setEmpEditNumberOfTraps(String(getClientTrapCount(activeClient)));
     setEmpEditPricePerClean(activeClient.pricePerClean ? String(activeClient.pricePerClean) : '');
     setEmpEditFrequency(activeClient.frequency || '14');
     setEmpEditStartDate(activeClient.startDate || '');
@@ -603,6 +606,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
         email: empEditEmail,
         location: empEditLocation,
         trapCapacity: empEditTrapCapacity ? Number(empEditTrapCapacity) : activeClient.trapCapacity,
+        numberOfTraps: Math.max(1, Number(empEditNumberOfTraps) || 1),
         pricePerClean: empEditPricePerClean ? Number(empEditPricePerClean) : activeClient.pricePerClean,
         frequency: empEditFrequency as CleaningFrequency,
         startDate: empEditStartDate,
@@ -735,6 +739,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
       ].filter(Boolean))) as string[];
 
       beforeList.forEach((url, i) => {
+        const trapInfo = resolveMediaTrapInfo(log, 'before', url, i);
         items.push({
           url,
           type: 'before',
@@ -743,11 +748,14 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
           gps: '📍 24.1302° N, 55.8023° E • Al Ain, UAE',
           logId: log.id,
           clientName: activeClient?.name,
-          locationName: activeClient?.location
+          locationName: activeClient?.location,
+          trapNumber: trapInfo.trapNumber,
+          trapLabel: trapInfo.trapLabel
         });
       });
 
       afterList.forEach((url, i) => {
+        const trapInfo = resolveMediaTrapInfo(log, 'after', url, i);
         items.push({
           url,
           type: 'after',
@@ -756,7 +764,9 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
           gps: '📍 24.1302° N, 55.8023° E • Al Ain, UAE',
           logId: log.id,
           clientName: activeClient?.name,
-          locationName: activeClient?.location
+          locationName: activeClient?.location,
+          trapNumber: trapInfo.trapNumber,
+          trapLabel: trapInfo.trapLabel
         });
       });
     }
@@ -4066,6 +4076,21 @@ const contractChunkCache = new Map<string, string>();
                         <span className={labelClass}>{language === 'ar' ? 'دورة الدفع' : 'Payment Cycle'}</span>
                         <span className="text-xs font-extrabold text-slate-800 mt-1 block capitalize">{activeClient.paymentType === 'monthly' ? (language === 'ar' ? 'شهري' : 'monthly') : activeClient.paymentType}</span>
                       </div>
+                      <div className="bg-slate-50 border border-slate-150 p-4 rounded-xl col-span-2">
+                        <span className={labelClass}>{language === 'ar' ? 'عدد مصائد الدهون' : 'Grease Traps Registered'}</span>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                          <span className="text-xs font-extrabold text-indigo-700 font-mono">
+                            {getClientTrapCount(activeClient)} {language === 'ar' ? 'مصائد' : (getClientTrapCount(activeClient) === 1 ? 'Trap' : 'Traps')}
+                          </span>
+                          {activeClient.trapLabels && activeClient.trapLabels.some(l => l && l.trim()) && activeClient.trapLabels.map((lbl, idx) => (
+                            lbl && lbl.trim() ? (
+                              <span key={idx} className="text-[9.5px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-full">
+                                #{idx + 1}: {lbl}
+                              </span>
+                            ) : null
+                          ))}
+                        </div>
+                      </div>
                     </div>
 
                     {/* Progress representation */}
@@ -4328,6 +4353,16 @@ const contractChunkCache = new Map<string, string>();
                             <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block mb-1">Service Type</span>
                             <span className="text-sm font-black text-amber-400 uppercase font-mono">{activeClient.serviceType || 'Grease Trap Cleaning'}</span>
                           </div>
+                          {getClientTrapCount(activeClient) > 1 && (
+                            <div className={`p-4 rounded-2xl border sm:col-span-2 ${seniorMode ? 'bg-amber-50 border-amber-300' : 'bg-slate-950 border-slate-900'}`}>
+                              <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block mb-1">
+                                {language === 'ar' ? 'عدد مصائد الدهون المسجلة' : 'Registered Grease Traps'}
+                              </span>
+                              <span className="text-sm font-black text-emerald-400 uppercase font-mono">
+                                🛢️ {getClientTrapCount(activeClient)} {language === 'ar' ? 'مصائد دهون' : 'Grease Traps'}
+                              </span>
+                            </div>
+                          )}
                         </div>
                       </div>
 
@@ -4458,17 +4493,25 @@ const contractChunkCache = new Map<string, string>();
                           <span className={`flex items-center gap-1 uppercase font-black ${seniorMode ? 'text-amber-950 dark:text-amber-450' : 'text-slate-400'}`}><Camera className="w-3 h-3 text-rose-500" /> BEFORE OPERATION</span>
                           <span className={`font-extrabold ${seniorMode ? 'bg-rose-100 dark:bg-rose-950 text-rose-950 dark:text-rose-300 border border-rose-350' : 'bg-rose-500/10 text-rose-400'} px-1.5 py-0.5 rounded`}>95% FOG Saturated</span>
                         </div>
-                        {log.beforePicture ? (
-                          <div 
-                            onClick={() => setLightboxImage(log.beforePicture || null)}
-                            className="h-28 bg-slate-950 rounded-lg border border-slate-800 overflow-hidden cursor-zoom-in hover:border-indigo-500 transition relative group"
-                          >
-                            <img src={log.beforePicture} alt="Before" className="h-full w-full object-cover" referrerPolicy="no-referrer" />
-                            <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
-                              <span className="text-[10px] font-extrabold uppercase tracking-wider text-white bg-indigo-600 px-2.5 py-1 rounded-lg">Zoom In 🔍</span>
+                        {log.beforePicture ? (() => {
+                          const primaryTrap = resolveMediaTrapInfo(log, 'before', log.beforePicture, 0);
+                          return (
+                            <div 
+                              onClick={() => openPhotoGallery(log, log.beforePicture)}
+                              className="h-28 bg-slate-950 rounded-lg border border-slate-800 overflow-hidden cursor-zoom-in hover:border-indigo-500 transition relative group"
+                            >
+                              <img src={log.beforePicture} alt="Before" className="h-full w-full object-cover" referrerPolicy="no-referrer" />
+                              {primaryTrap.trapNumber && (
+                                <span className="absolute top-1.5 left-1.5 bg-indigo-600/95 text-white text-[9px] font-black font-mono px-2 py-0.5 rounded-md shadow">
+                                  🛢️ {getTrapShortBadge(primaryTrap.trapNumber, language === 'ar', primaryTrap.trapLabel)}
+                                </span>
+                              )}
+                              <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
+                                <span className="text-[10px] font-extrabold uppercase tracking-wider text-white bg-indigo-600 px-2.5 py-1 rounded-lg">Zoom In 🔍</span>
+                              </div>
                             </div>
-                          </div>
-                        ) : (
+                          );
+                        })() : (
                           <div className={`h-28 ${seniorMode ? 'bg-amber-100/15 border-2 border-amber-200' : 'bg-slate-950/80 border border-slate-850'} rounded-lg flex flex-col items-center justify-center p-3 relative overflow-hidden`}>
                             {seniorMode ? null : <div className="absolute inset-0 bg-gradient-to-b from-rose-950/10 to-amber-950/15 pointer-events-none"></div>}
                             <span className="text-[20px]">🛢️</span>
@@ -4482,18 +4525,26 @@ const contractChunkCache = new Map<string, string>();
                           <div className={`space-y-1 mt-2 border-t ${seniorMode ? 'border-amber-250 dark:border-amber-900/60' : 'border-slate-900/60'} pt-2`}>
                             <span className={`text-[8px] uppercase font-mono block ${seniorMode ? 'text-amber-900 dark:text-amber-400 font-bold' : 'text-slate-500'}`}>Additional Photos Uploaded:</span>
                             <div className="flex flex-wrap gap-1.5 pt-1">
-                              {log.beforeMedia.map((mediaSrc, idx) => (
-                                <div 
-                                  key={idx}
-                                  onClick={() => setLightboxImage(mediaSrc)}
-                                  className="w-10 h-10 bg-slate-950 rounded-lg border border-slate-800 overflow-hidden cursor-zoom-in hover:border-indigo-500 transition relative group shrink-0"
-                                >
-                                  <img src={mediaSrc} alt={`Before ${idx}`} className="h-full w-full object-cover" referrerPolicy="no-referrer" />
-                                  <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
-                                    <span className="text-[8px] text-white">🔍</span>
+                              {log.beforeMedia.map((mediaSrc, idx) => {
+                                const trapInfo = resolveMediaTrapInfo(log, 'before', mediaSrc, idx);
+                                return (
+                                  <div 
+                                    key={idx}
+                                    onClick={() => openPhotoGallery(log, mediaSrc)}
+                                    className="w-12 h-12 bg-slate-950 rounded-lg border border-slate-800 overflow-hidden cursor-zoom-in hover:border-indigo-500 transition relative group shrink-0"
+                                  >
+                                    <img src={mediaSrc} alt={`Before ${idx}`} className="h-full w-full object-cover" referrerPolicy="no-referrer" />
+                                    {trapInfo.trapNumber && (
+                                      <span className="absolute bottom-0 inset-x-0 bg-indigo-950/90 text-indigo-200 text-[7px] font-black font-mono text-center py-0.5 leading-none">
+                                        T#{trapInfo.trapNumber}
+                                      </span>
+                                    )}
+                                    <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
+                                      <span className="text-[8px] text-white">🔍</span>
+                                    </div>
                                   </div>
-                                </div>
-                              ))}
+                                );
+                              })}
                             </div>
                           </div>
                         )}
@@ -4505,17 +4556,25 @@ const contractChunkCache = new Map<string, string>();
                           <span className={`flex items-center gap-1 uppercase font-black ${seniorMode ? 'text-amber-950 dark:text-amber-450' : 'text-slate-400'}`}><Camera className="w-3 h-3 text-emerald-500" /> AFTER OPERATION</span>
                           <span className={`font-extrabold ${seniorMode ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-950 dark:text-emerald-300 border border-emerald-350' : 'bg-emerald-500/10 text-emerald-400'} px-1.5 py-0.5 rounded`}>0% FOG (Cleared)</span>
                         </div>
-                        {log.afterPicture ? (
-                          <div 
-                            onClick={() => setLightboxImage(log.afterPicture || null)}
-                            className="h-28 bg-slate-950 rounded-lg border border-slate-800 overflow-hidden cursor-zoom-in hover:border-indigo-500 transition relative group"
-                          >
-                            <img src={log.afterPicture} alt="After" className="h-full w-full object-cover" referrerPolicy="no-referrer" />
-                            <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
-                              <span className="text-[10px] font-extrabold uppercase tracking-wider text-white bg-indigo-600 px-2.5 py-1 rounded-lg">Zoom In 🔍</span>
+                        {log.afterPicture ? (() => {
+                          const primaryAfterTrap = resolveMediaTrapInfo(log, 'after', log.afterPicture, 0);
+                          return (
+                            <div 
+                              onClick={() => openPhotoGallery(log, log.afterPicture)}
+                              className="h-28 bg-slate-950 rounded-lg border border-slate-800 overflow-hidden cursor-zoom-in hover:border-indigo-500 transition relative group"
+                            >
+                              <img src={log.afterPicture} alt="After" className="h-full w-full object-cover" referrerPolicy="no-referrer" />
+                              {primaryAfterTrap.trapNumber && (
+                                <span className="absolute top-1.5 left-1.5 bg-emerald-600/95 text-white text-[9px] font-black font-mono px-2 py-0.5 rounded-md shadow">
+                                  🛢️ {getTrapShortBadge(primaryAfterTrap.trapNumber, language === 'ar', primaryAfterTrap.trapLabel)}
+                                </span>
+                              )}
+                              <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
+                                <span className="text-[10px] font-extrabold uppercase tracking-wider text-white bg-indigo-600 px-2.5 py-1 rounded-lg">Zoom In 🔍</span>
+                              </div>
                             </div>
-                          </div>
-                        ) : (
+                          );
+                        })() : (
                           <div className={`h-28 ${seniorMode ? 'bg-amber-100/15 border-2 border-amber-200' : 'bg-slate-950/80 border border-slate-850'} rounded-lg flex flex-col items-center justify-center p-3 relative overflow-hidden`}>
                             {seniorMode ? null : <div className="absolute inset-0 bg-gradient-to-b from-emerald-950/10 to-indigo-950/15 pointer-events-none"></div>}
                             <span className="text-[20px]">💧</span>
@@ -4529,18 +4588,26 @@ const contractChunkCache = new Map<string, string>();
                           <div className={`space-y-1 mt-2 border-t ${seniorMode ? 'border-amber-250 dark:border-amber-900/60' : 'border-slate-900/60'} pt-2`}>
                             <span className={`text-[8px] uppercase font-mono block ${seniorMode ? 'text-amber-900 dark:text-amber-400 font-bold' : 'text-slate-500'}`}>Additional Photos Uploaded:</span>
                             <div className="flex flex-wrap gap-1.5 pt-1">
-                              {log.afterMedia.map((mediaSrc, idx) => (
-                                <div 
-                                  key={idx}
-                                  onClick={() => setLightboxImage(mediaSrc)}
-                                  className="w-10 h-10 bg-slate-950 rounded-lg border border-slate-800 overflow-hidden cursor-zoom-in hover:border-indigo-500 transition relative group shrink-0"
-                                >
-                                  <img src={mediaSrc} alt={`After ${idx}`} className="h-full w-full object-cover" referrerPolicy="no-referrer" />
-                                  <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
-                                    <span className="text-[8px] text-white">🔍</span>
+                              {log.afterMedia.map((mediaSrc, idx) => {
+                                const trapInfo = resolveMediaTrapInfo(log, 'after', mediaSrc, idx);
+                                return (
+                                  <div 
+                                    key={idx}
+                                    onClick={() => openPhotoGallery(log, mediaSrc)}
+                                    className="w-12 h-12 bg-slate-950 rounded-lg border border-slate-800 overflow-hidden cursor-zoom-in hover:border-indigo-500 transition relative group shrink-0"
+                                  >
+                                    <img src={mediaSrc} alt={`After ${idx}`} className="h-full w-full object-cover" referrerPolicy="no-referrer" />
+                                    {trapInfo.trapNumber && (
+                                      <span className="absolute bottom-0 inset-x-0 bg-emerald-950/90 text-emerald-200 text-[7px] font-black font-mono text-center py-0.5 leading-none">
+                                        T#{trapInfo.trapNumber}
+                                      </span>
+                                    )}
+                                    <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
+                                      <span className="text-[8px] text-white">🔍</span>
+                                    </div>
                                   </div>
-                                </div>
-                              ))}
+                                );
+                              })}
                             </div>
                           </div>
                         )}
@@ -6899,6 +6966,14 @@ const contractChunkCache = new Map<string, string>();
                             <span className="font-bold text-slate-900">{targetCertClient.location}</span>
                           </div>
                         )}
+                        {getClientTrapCount(targetCertClient) > 1 && (
+                          <div className="flex justify-between">
+                            <span className="text-slate-700 font-extrabold">{isRtl ? 'عدد مصائد الدهون:' : 'Grease Traps:'}</span>
+                            <span className="font-extrabold text-indigo-700 font-mono">
+                              {getClientTrapCount(targetCertClient)} {isRtl ? 'مصائد' : 'Traps'}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
@@ -6974,23 +7049,31 @@ const contractChunkCache = new Map<string, string>();
 
                         {beforeImages.length > 0 ? (
                           <div className={`grid ${beforeImages.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2`}>
-                            {beforeImages.slice(0, 4).map((imgSrc, i) => (
-                              <div 
-                                key={i} 
-                                onClick={() => openPhotoGallery(selectedCertificateLog, imgSrc, `Before Photo #${i + 1}`)}
-                                className="group relative h-28 sm:h-32 w-full bg-slate-900 rounded-lg overflow-hidden border border-slate-200 flex items-center justify-center p-1 cursor-pointer shadow-sm hover:border-indigo-500 transition cert-photo-card"
-                              >
-                                <img
-                                  src={imgSrc}
-                                  alt={`Before cleaning proof ${i + 1}`}
-                                  className="object-contain max-h-full max-w-full w-auto h-auto rounded select-none cert-photo-img"
-                                  referrerPolicy="no-referrer"
-                                />
-                                <div className="absolute bottom-1 left-1 bg-slate-950/85 backdrop-blur-sm text-amber-300 font-mono text-[7.5px] font-extrabold px-1.5 py-0.5 rounded border border-slate-800 flex items-center gap-1">
-                                  <span>BEFORE #{i + 1}</span>
+                            {beforeImages.map((imgSrc, i) => {
+                              const trapInfo = resolveMediaTrapInfo(selectedCertificateLog, 'before', imgSrc, i);
+                              return (
+                                <div 
+                                  key={i} 
+                                  onClick={() => openPhotoGallery(selectedCertificateLog, imgSrc, `Before Photo #${i + 1}`)}
+                                  className="group relative h-28 sm:h-32 w-full bg-slate-900 rounded-lg overflow-hidden border border-slate-200 flex items-center justify-center p-1 cursor-pointer shadow-sm hover:border-indigo-500 transition cert-photo-card"
+                                >
+                                  <img
+                                    src={imgSrc}
+                                    alt={`Before cleaning proof ${i + 1}`}
+                                    className="object-contain max-h-full max-w-full w-auto h-auto rounded select-none cert-photo-img"
+                                    referrerPolicy="no-referrer"
+                                  />
+                                  <div className="absolute bottom-1 left-1 bg-slate-950/85 backdrop-blur-sm text-amber-300 font-mono text-[7.5px] font-extrabold px-1.5 py-0.5 rounded border border-slate-800 flex items-center gap-1">
+                                    <span>BEFORE #{i + 1}</span>
+                                  </div>
+                                  {trapInfo.trapNumber && (
+                                    <div className="absolute top-1 left-1 bg-indigo-600/95 text-white font-mono text-[7.5px] font-black px-1.5 py-0.5 rounded shadow">
+                                      🛢️ {getTrapShortBadge(trapInfo.trapNumber, isRtl, trapInfo.trapLabel)}
+                                    </div>
+                                  )}
                                 </div>
-                              </div>
-                            ))}
+                              );
+                            })}
                           </div>
                         ) : (
                           <div className="h-20 w-full rounded-lg bg-slate-100 border border-dashed border-slate-300 flex flex-col items-center justify-center text-slate-500 text-[9px] font-bold">
@@ -7014,23 +7097,31 @@ const contractChunkCache = new Map<string, string>();
 
                         {afterImages.length > 0 ? (
                           <div className={`grid ${afterImages.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2`}>
-                            {afterImages.slice(0, 4).map((imgSrc, i) => (
-                              <div 
-                                key={i} 
-                                onClick={() => openPhotoGallery(selectedCertificateLog, imgSrc, `After Photo #${i + 1}`)}
-                                className="group relative h-28 sm:h-32 w-full bg-slate-900 rounded-lg overflow-hidden border border-slate-200 flex items-center justify-center p-1 cursor-pointer shadow-sm hover:border-indigo-500 transition cert-photo-card"
-                              >
-                                <img
-                                  src={imgSrc}
-                                  alt={`After cleaning proof ${i + 1}`}
-                                  className="object-contain max-h-full max-w-full w-auto h-auto rounded select-none cert-photo-img"
-                                  referrerPolicy="no-referrer"
-                                />
-                                <div className="absolute bottom-1 left-1 bg-slate-950/85 backdrop-blur-sm text-emerald-300 font-mono text-[7.5px] font-extrabold px-1.5 py-0.5 rounded border border-slate-800 flex items-center gap-1">
-                                  <span>AFTER #{i + 1}</span>
+                            {afterImages.map((imgSrc, i) => {
+                              const trapInfo = resolveMediaTrapInfo(selectedCertificateLog, 'after', imgSrc, i);
+                              return (
+                                <div 
+                                  key={i} 
+                                  onClick={() => openPhotoGallery(selectedCertificateLog, imgSrc, `After Photo #${i + 1}`)}
+                                  className="group relative h-28 sm:h-32 w-full bg-slate-900 rounded-lg overflow-hidden border border-slate-200 flex items-center justify-center p-1 cursor-pointer shadow-sm hover:border-indigo-500 transition cert-photo-card"
+                                >
+                                  <img
+                                    src={imgSrc}
+                                    alt={`After cleaning proof ${i + 1}`}
+                                    className="object-contain max-h-full max-w-full w-auto h-auto rounded select-none cert-photo-img"
+                                    referrerPolicy="no-referrer"
+                                  />
+                                  <div className="absolute bottom-1 left-1 bg-slate-950/85 backdrop-blur-sm text-emerald-300 font-mono text-[7.5px] font-extrabold px-1.5 py-0.5 rounded border border-slate-800 flex items-center gap-1">
+                                    <span>AFTER #{i + 1}</span>
+                                  </div>
+                                  {trapInfo.trapNumber && (
+                                    <div className="absolute top-1 left-1 bg-emerald-600/95 text-white font-mono text-[7.5px] font-black px-1.5 py-0.5 rounded shadow">
+                                      🛢️ {getTrapShortBadge(trapInfo.trapNumber, isRtl, trapInfo.trapLabel)}
+                                    </div>
+                                  )}
                                 </div>
-                              </div>
-                            ))}
+                              );
+                            })}
                           </div>
                         ) : (
                           <div className="h-20 w-full rounded-lg bg-slate-100 border border-dashed border-slate-300 flex flex-col items-center justify-center text-slate-500 text-[9px] font-bold">
@@ -7648,6 +7739,22 @@ const contractChunkCache = new Map<string, string>();
                     value={empEditTrapCapacity}
                     onChange={(e) => setEmpEditTrapCapacity(e.target.value)}
                     placeholder="500"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold focus:border-amber-500 focus:outline-none transition text-slate-900 dark:text-white"
+                  />
+                </div>
+
+                {/* Number of Grease Traps */}
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+                    {language === 'ar' ? 'عدد مصائد الدهون' : 'Number of Grease Traps'}
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={empEditNumberOfTraps}
+                    onChange={(e) => setEmpEditNumberOfTraps(e.target.value)}
+                    placeholder="1"
                     className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold focus:border-amber-500 focus:outline-none transition text-slate-900 dark:text-white"
                   />
                 </div>

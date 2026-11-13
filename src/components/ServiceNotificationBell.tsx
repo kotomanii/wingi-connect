@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { db, collection, onSnapshot } from '../firebase';
-import { ServiceRequest, ClientReport, BillingRecord, UserProfile } from '../types';
-import { Bell, Wrench, Calendar, MapPin, ChevronRight, Plus, AlertOctagon, Radio, CreditCard, ShieldAlert, MessageSquare } from 'lucide-react';
+import { ServiceRequest, ClientReport, BillingRecord, UserProfile, PendingSignup } from '../types';
+import { Bell, Wrench, Calendar, MapPin, ChevronRight, Plus, AlertOctagon, Radio, CreditCard, ShieldAlert, MessageSquare, UserPlus } from 'lucide-react';
+import { isOwnerOrIT, maskEmailForViewer } from '../utils/userPrivacy';
 
 interface ServiceNotificationBellProps {
   onOpenRequestsTab: () => void;
@@ -15,7 +16,7 @@ interface ServiceNotificationBellProps {
 
 export interface EmployeeNotificationItem {
   id: string;
-  category: 'request' | 'incident' | 'broadcast' | 'billing' | 'message';
+  category: 'request' | 'incident' | 'broadcast' | 'billing' | 'message' | 'clearance';
   title: string;
   titleAr: string;
   subtitle: string;
@@ -23,6 +24,7 @@ export interface EmployeeNotificationItem {
   timestamp: string;
   priority?: 'emergency' | 'urgent' | 'normal';
   targetTab?: string;
+  targetItSubTab?: string;
   isUnread?: boolean;
 }
 
@@ -36,13 +38,15 @@ export default function ServiceNotificationBell({
   currentUser
 }: ServiceNotificationBellProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const [activeCategory, setActiveCategory] = useState<'all' | 'request' | 'incident' | 'broadcast' | 'billing' | 'message'>('all');
+  const [activeCategory, setActiveCategory] = useState<'all' | 'clearance' | 'request' | 'incident' | 'broadcast' | 'billing' | 'message'>('all');
+  const canReviewClearances = isOwnerOrIT(currentUser);
   
   const [requests, setRequests] = useState<ServiceRequest[]>([]);
   const [reports, setReports] = useState<ClientReport[]>([]);
   const [broadcasts, setBroadcasts] = useState<any[]>([]);
   const [billingAlerts, setBillingAlerts] = useState<BillingRecord[]>([]);
   const [chatMessages, setChatMessages] = useState<any[]>([]);
+  const [pendingSignups, setPendingSignups] = useState<PendingSignup[]>([]);
 
   const dropdownRef = useRef<HTMLDivElement>(null);
 
@@ -108,16 +112,35 @@ export default function ServiceNotificationBell({
       setChatMessages(list);
     }, (err) => console.warn('chat_messages notification error:', err));
 
+    // 6. Pending Account Clearance Registrations (Owner & IT only)
+    let unsubSignups = () => {};
+    if (canReviewClearances) {
+      unsubSignups = onSnapshot(collection(db, 'pending_signups'), (snapshot) => {
+        const list: PendingSignup[] = [];
+        snapshot.forEach((docSnap) => {
+          list.push({ id: docSnap.id, ...docSnap.data() } as PendingSignup);
+        });
+        list.sort((a, b) => (b.requestedAt || '').localeCompare(a.requestedAt || ''));
+        setPendingSignups(list);
+      }, (err) => console.warn('pending_signups notification error:', err));
+    } else {
+      setPendingSignups([]);
+    }
+
     return () => {
       unsubReq();
       unsubRep();
       unsubBroad();
       unsubBill();
       unsubMsg();
+      unsubSignups();
     };
-  }, []);
+  }, [canReviewClearances]);
 
   // Filter items
+  const pendingClearances = canReviewClearances
+    ? pendingSignups.filter(s => !s.status || s.status === 'pending')
+    : [];
   const pendingRequests = requests.filter(r => r.status === 'pending');
   const openReports = reports.filter(r => r.status === 'open');
   const overdueBills = billingAlerts.filter(b => (b.status as string) === 'overdue' || (b.status === 'unpaid' && b.amountDue > 5000));
@@ -138,10 +161,31 @@ export default function ServiceNotificationBell({
     return (m.timestamp || '') > lastReadChat;
   });
 
-  const totalUrgentCount = pendingRequests.length + openReports.length + overdueBills.length + unreadMessages.length;
+  const totalUrgentCount =
+    pendingClearances.length +
+    pendingRequests.length +
+    openReports.length +
+    overdueBills.length +
+    unreadMessages.length;
 
   // Build combined notification items list
   const combinedItems: EmployeeNotificationItem[] = [
+    // New Account Clearance Registrations (Owner & IT)
+    ...pendingClearances.map(s => ({
+      id: `clearance_${s.id}`,
+      category: 'clearance' as const,
+      title: `New Account Clearance: ${s.name}`,
+      titleAr: `طلب تصريح حساب جديد: ${s.name}`,
+      subtitle: `Role: ${(s.role || 'Staff').toUpperCase()} • ${maskEmailForViewer(s.email, s.role, currentUser)}`,
+      subtitleAr: `الدور المطلوب: ${(s.role || 'Staff').toUpperCase()} • ${maskEmailForViewer(s.email, s.role, currentUser, true)}`,
+      timestamp: s.requestedAt
+        ? new Date(s.requestedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+        : 'Pending',
+      priority: 'urgent' as const,
+      targetTab: 'it_desk',
+      targetItSubTab: 'pending',
+      isUnread: true
+    })),
     // Unread and recent team messages
     ...relevantMessages.slice(0, 10).map(m => ({
       id: `msg_${m.id}`,
@@ -296,6 +340,9 @@ export default function ServiceNotificationBell({
             <div className="p-2 bg-slate-100 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex items-center gap-1 overflow-x-auto scrollbar-none">
               {[
                 { id: 'all', labelEn: 'All Alerts', labelAr: 'الكل', count: combinedItems.length },
+                ...(canReviewClearances
+                  ? [{ id: 'clearance', labelEn: 'Clearance', labelAr: 'تصاريح الحسابات', count: pendingClearances.length }]
+                  : []),
                 { id: 'message', labelEn: 'Messages', labelAr: 'الرسائل', count: unreadMessages.length },
                 { id: 'request', labelEn: 'Requests', labelAr: 'الطلبات', count: pendingRequests.length },
                 { id: 'incident', labelEn: 'Incidents', labelAr: 'البلاغات', count: openReports.length },
@@ -344,6 +391,13 @@ export default function ServiceNotificationBell({
                         }
                       } else if (onNavigateTab && item.targetTab) {
                         onNavigateTab(item.targetTab);
+                        if (item.targetItSubTab) {
+                          setTimeout(() => {
+                            window.dispatchEvent(
+                              new CustomEvent('wingi_open_it_subtab', { detail: item.targetItSubTab })
+                            );
+                          }, 50);
+                        }
                       } else {
                         onOpenRequestsTab();
                       }
@@ -356,6 +410,7 @@ export default function ServiceNotificationBell({
                   >
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2 truncate max-w-[210px]">
+                        {item.category === 'clearance' && <UserPlus className="w-3.5 h-3.5 text-purple-600 shrink-0" />}
                         {item.category === 'message' && <MessageSquare className="w-3.5 h-3.5 text-indigo-600 shrink-0" />}
                         {item.category === 'request' && <Wrench className="w-3.5 h-3.5 text-amber-600 shrink-0" />}
                         {item.category === 'incident' && <AlertOctagon className="w-3.5 h-3.5 text-rose-600 shrink-0" />}
@@ -376,7 +431,11 @@ export default function ServiceNotificationBell({
                           ? 'bg-indigo-100 text-indigo-800 border-indigo-250 dark:bg-indigo-950 dark:text-indigo-300'
                           : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-400'
                       }`}>
-                        {item.category === 'message' ? (language === 'ar' ? 'رسالة' : 'message') : item.category}
+                        {item.category === 'clearance'
+                          ? (language === 'ar' ? 'تصريح' : 'clearance')
+                          : item.category === 'message'
+                          ? (language === 'ar' ? 'رسالة' : 'message')
+                          : item.category}
                       </span>
                     </div>
 

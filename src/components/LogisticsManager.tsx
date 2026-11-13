@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { db, collection, addDoc, deleteDoc, doc, updateDoc, onSnapshot } from '../firebase';
-import { Client, OffDay, ServiceLog, ServiceRequest, ServiceRequestStatus } from '../types';
+import { Client, OffDay, ServiceLog, ServiceRequest, ServiceRequestStatus, UserProfile } from '../types';
 import { Calendar, Trash2, Edit2, Plus, Clock, FileText, Image as ImageIcon, CalendarOff, CheckCircle, XCircle, RefreshCw, MessageSquare, MapPin, Navigation, Search, Info, Sparkles, Route, Shuffle, Check, Truck, ChevronRight, Compass, Wrench, User, Phone, Send, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { APIProvider, Map, Marker, InfoWindow, useMap, useMapsLibrary } from '@vis.gl/react-google-maps';
 import MapRecenterControl from './MapRecenterControl';
+import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 
 interface PolylineProps {
   path: google.maps.LatLngLiteral[];
@@ -113,10 +114,11 @@ interface LogisticsManagerProps {
   serviceLogs: ServiceLog[];
   clients: Client[];
   userRole?: string;
+  currentUser?: UserProfile;
   onSendWhatsApp?: (client: Client, template: 'service_completed' | 'service_scheduled' | 'onboarding' | 'payment_reminder' | 'portal_instructions' | 'feedback_request' | 'compliance_alert' | 'custom') => void;
 }
 
-export default function LogisticsManager({ offDays, serviceLogs, clients, userRole, onSendWhatsApp }: LogisticsManagerProps) {
+export default function LogisticsManager({ offDays, serviceLogs, clients, userRole, currentUser, onSendWhatsApp }: LogisticsManagerProps) {
   const isVideoUrl = (url?: string | null) => {
     if (!url) return false;
     return url.startsWith('data:video/') || url.endsWith('.mp4') || url.endsWith('.mov') || url.endsWith('.webm') || url.endsWith('.ogg');
@@ -413,6 +415,26 @@ export default function LogisticsManager({ offDays, serviceLogs, clients, userRo
 
   // Delete an off day
   const handleDeleteOffDay = async (id: string) => {
+    const offDay = offDays.find(o => o.id === id);
+    const actor: UserProfile = currentUser || {
+      id: 'logistics_usr',
+      name: 'Logistics Operations',
+      email: '',
+      role: (userRole as any) || 'owner',
+      avatarColor: 'bg-indigo-600'
+    };
+
+    const confirmed = await requestPasswordDeletion({
+      currentUser: actor,
+      actionType: 'OFF_DAY_DELETE',
+      entityType: 'off_day',
+      entityId: id,
+      entityLabel: offDay ? `${offDay.date}${offDay.reason ? ` — ${offDay.reason}` : ''}` : id,
+      changeSummary: `Deleted scheduled off-day / exemption (${offDay?.date || id}: ${offDay?.reason || 'Off day'})`,
+      beforeSnapshot: offDay || { id }
+    });
+    if (!confirmed) return;
+
     try {
       const offDayRef = doc(db, 'off_days', id);
       await deleteDoc(offDayRef);
@@ -426,7 +448,6 @@ export default function LogisticsManager({ offDays, serviceLogs, clients, userRo
       }
     } catch (err) {
       console.error('Error deleting off-day:', err);
-      alert('Failed to delete off-day.');
     }
   };
 

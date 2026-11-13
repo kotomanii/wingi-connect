@@ -1,6 +1,0 @@
-{
-  "summary":  "Implementation plan for restructuring the WhatsApp Center templates into 16 standardized templates ending with the official Wingi signature, removing the automated background engine card, and introducing granular billing period selection (All, ranges 1-5, or specific cycles) when dispatching batches to collectors in Accounting Desk.",
-  "updatedAt":  "2026-11-01T13:36:11.793949705Z",
-  "requestFeedback":  true,
-  "userFacing":  true
-}

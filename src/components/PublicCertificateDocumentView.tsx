@@ -31,6 +31,7 @@ import WingiLogo from './WingiLogo';
 import { recordQrScanAudit } from '../utils/itAuditLogger';
 import { DocumentShareModal } from './DocumentShareModal';
 import { shareOrDownloadPdf } from '../utils/pdfGenerator';
+import { getClientTrapCount, resolveMediaTrapInfo, getTrapShortBadge } from '../utils/trapUtils';
 
 interface PublicCertificateDocumentViewProps {
   client: Client | null;
@@ -485,6 +486,14 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
                   <span className="text-slate-500 font-medium">{language === 'ar' ? 'سعة مصيدة الدهون:' : 'Grease Trap Capacity:'}</span>
                   <span className="font-bold text-slate-900">{effectiveClient.trapCapacity ? `${effectiveClient.trapCapacity} Gallons` : '500 Gallons / Commercial Standard'}</span>
                 </div>
+                {getClientTrapCount(effectiveClient) > 1 && (
+                  <div className="flex justify-between items-center text-xs">
+                    <span className="text-slate-500 font-medium">{language === 'ar' ? 'عدد مصائد الدهون:' : 'Number of Grease Traps:'}</span>
+                    <span className="font-bold text-indigo-700 font-mono">
+                      {getClientTrapCount(effectiveClient)} {language === 'ar' ? 'مصائد' : 'Traps'}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between items-center text-xs border-t border-slate-200 pt-2">
                   <span className="text-slate-500 font-medium">{language === 'ar' ? 'وصف الخدمة:' : 'Service Description:'}</span>
                   <span className="font-bold text-indigo-700">
@@ -543,77 +552,121 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {/* Before Photo */}
-              <div className="bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden p-3 space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-0.5 rounded-md uppercase tracking-wider text-[10px]">
-                    {language === 'ar' ? 'قبل المعالجة والتفريغ' : 'Before Service'}
-                  </span>
-                  <span className="text-[10px] text-slate-400 font-mono">
-                    {effectiveLog?.timeIn || '09:00 AM'}
-                  </span>
-                </div>
+            {(() => {
+              const beforeImages = Array.from(new Set([
+                effectiveLog?.beforePicture,
+                ...(effectiveLog?.beforeMedia || [])
+              ].filter(Boolean))) as string[];
+              const afterImages = Array.from(new Set([
+                effectiveLog?.afterPicture,
+                ...(effectiveLog?.afterMedia || [])
+              ].filter(Boolean))) as string[];
 
-                <div 
-                  className="relative aspect-video rounded-xl overflow-hidden bg-slate-200 group cursor-pointer border border-slate-300/60"
-                  onClick={() => {
-                    const src = effectiveLog?.beforePicture || (effectiveLog?.beforeMedia && effectiveLog.beforeMedia[0]) || 'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?auto=format&fit=crop&w=800&q=80';
-                    setSelectedPhoto(src);
-                    setPhotoCaption(language === 'ar' ? 'صورة مصيدة الدهون قبل بدء التنظيف' : 'Grease trap state before specialized cleaning');
-                  }}
-                >
-                  <img 
-                    src={effectiveLog?.beforePicture || (effectiveLog?.beforeMedia && effectiveLog.beforeMedia[0]) || 'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?auto=format&fit=crop&w=800&q=80'}
-                    alt="Before Service"
-                    className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
-                    referrerPolicy="no-referrer"
-                  />
-                  <div className="absolute inset-0 bg-slate-950/30 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-bold gap-1">
-                    <Maximize2 className="w-4 h-4" />
-                    <span>{language === 'ar' ? 'تكبير الصورة' : 'Inspect'}</span>
+              const fallbackBefore = 'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?auto=format&fit=crop&w=800&q=80';
+              const fallbackAfter = 'https://images.unsplash.com/photo-1581578731548-c64695cc6952?auto=format&fit=crop&w=800&q=80';
+              const displayBefore = beforeImages.length > 0 ? beforeImages : [fallbackBefore];
+              const displayAfter = afterImages.length > 0 ? afterImages : [fallbackAfter];
+
+              return (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {/* Before Photos */}
+                  <div className="bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden p-3 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-0.5 rounded-md uppercase tracking-wider text-[10px]">
+                        {language === 'ar' ? 'قبل المعالجة والتفريغ' : 'Before Service'} ({beforeImages.length || 1})
+                      </span>
+                      <span className="text-[10px] text-slate-400 font-mono">
+                        {effectiveLog?.timeIn || '09:00 AM'}
+                      </span>
+                    </div>
+
+                    <div className={`grid ${displayBefore.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2`}>
+                      {displayBefore.map((src, idx) => {
+                        const trapInfo = beforeImages.length > 0 ? resolveMediaTrapInfo(effectiveLog, 'before', src, idx) : {};
+                        const trapTitle = trapInfo.trapNumber ? ` • ${getTrapShortBadge(trapInfo.trapNumber, language === 'ar', trapInfo.trapLabel)}` : '';
+                        return (
+                          <div
+                            key={idx}
+                            className="relative aspect-video rounded-xl overflow-hidden bg-slate-200 group cursor-pointer border border-slate-300/60"
+                            onClick={() => {
+                              setSelectedPhoto(src);
+                              setPhotoCaption((language === 'ar' ? 'صورة مصيدة الدهون قبل بدء التنظيف' : 'Grease trap state before specialized cleaning') + trapTitle);
+                            }}
+                          >
+                            <img
+                              src={src}
+                              alt={`Before Service ${idx + 1}`}
+                              className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                              referrerPolicy="no-referrer"
+                            />
+                            {trapInfo.trapNumber && (
+                              <span className="absolute top-1.5 left-1.5 bg-indigo-600/95 text-white text-[9px] font-black font-mono px-2 py-0.5 rounded-md shadow">
+                                🛢️ {getTrapShortBadge(trapInfo.trapNumber, language === 'ar', trapInfo.trapLabel)}
+                              </span>
+                            )}
+                            <div className="absolute inset-0 bg-slate-950/30 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-bold gap-1">
+                              <Maximize2 className="w-4 h-4" />
+                              <span>{language === 'ar' ? 'تكبير الصورة' : 'Inspect'}</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <p className="text-[10px] text-slate-500 italic text-center">
+                      {language === 'ar' ? 'تراكم الدهون والشحوم العضوية قبل المعالجة' : 'Grease & sludge accumulation before extraction'}
+                    </p>
+                  </div>
+
+                  {/* After Photos */}
+                  <div className="bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden p-3 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-md uppercase tracking-wider text-[10px]">
+                        {language === 'ar' ? 'بعد المعالجة والتطهير التام' : 'After Full Service'} ({afterImages.length || 1})
+                      </span>
+                      <span className="text-[10px] text-slate-400 font-mono">
+                        {effectiveLog?.timeOut || '10:15 AM'}
+                      </span>
+                    </div>
+
+                    <div className={`grid ${displayAfter.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2`}>
+                      {displayAfter.map((src, idx) => {
+                        const trapInfo = afterImages.length > 0 ? resolveMediaTrapInfo(effectiveLog, 'after', src, idx) : {};
+                        const trapTitle = trapInfo.trapNumber ? ` • ${getTrapShortBadge(trapInfo.trapNumber, language === 'ar', trapInfo.trapLabel)}` : '';
+                        return (
+                          <div
+                            key={idx}
+                            className="relative aspect-video rounded-xl overflow-hidden bg-slate-200 group cursor-pointer border border-slate-300/60"
+                            onClick={() => {
+                              setSelectedPhoto(src);
+                              setPhotoCaption((language === 'ar' ? 'صورة مصيدة الدهون بعد اكتمال التنظيف والمعالجة البيولوجية' : 'Grease trap state after extraction & bio-treatment') + trapTitle);
+                            }}
+                          >
+                            <img
+                              src={src}
+                              alt={`After Service ${idx + 1}`}
+                              className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                              referrerPolicy="no-referrer"
+                            />
+                            {trapInfo.trapNumber && (
+                              <span className="absolute top-1.5 left-1.5 bg-emerald-600/95 text-white text-[9px] font-black font-mono px-2 py-0.5 rounded-md shadow">
+                                🛢️ {getTrapShortBadge(trapInfo.trapNumber, language === 'ar', trapInfo.trapLabel)}
+                              </span>
+                            )}
+                            <div className="absolute inset-0 bg-slate-950/30 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-bold gap-1">
+                              <Maximize2 className="w-4 h-4" />
+                              <span>{language === 'ar' ? 'تكبير الصورة' : 'Inspect'}</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <p className="text-[10px] text-slate-500 italic text-center">
+                      {language === 'ar' ? 'تنظيف شامل وتطهير بيولوجي كامل للمصيدة' : 'Complete evacuation, pressure wash & odor neutralization'}
+                    </p>
                   </div>
                 </div>
-                <p className="text-[10px] text-slate-500 italic text-center">
-                  {language === 'ar' ? 'تراكم الدهون والشحوم العضوية قبل المعالجة' : 'Grease & sludge accumulation before extraction'}
-                </p>
-              </div>
-
-              {/* After Photo */}
-              <div className="bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden p-3 space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-md uppercase tracking-wider text-[10px]">
-                    {language === 'ar' ? 'بعد المعالجة والتطهير التام' : 'After Full Service'}
-                  </span>
-                  <span className="text-[10px] text-slate-400 font-mono">
-                    {effectiveLog?.timeOut || '10:15 AM'}
-                  </span>
-                </div>
-
-                <div 
-                  className="relative aspect-video rounded-xl overflow-hidden bg-slate-200 group cursor-pointer border border-slate-300/60"
-                  onClick={() => {
-                    const src = effectiveLog?.afterPicture || (effectiveLog?.afterMedia && effectiveLog.afterMedia[0]) || 'https://images.unsplash.com/photo-1581578731548-c64695cc6952?auto=format&fit=crop&w=800&q=80';
-                    setSelectedPhoto(src);
-                    setPhotoCaption(language === 'ar' ? 'صورة مصيدة الدهون بعد اكتمال التنظيف والمعالجة البيولوجية' : 'Grease trap state after extraction & bio-treatment');
-                  }}
-                >
-                  <img 
-                    src={effectiveLog?.afterPicture || (effectiveLog?.afterMedia && effectiveLog.afterMedia[0]) || 'https://images.unsplash.com/photo-1581578731548-c64695cc6952?auto=format&fit=crop&w=800&q=80'}
-                    alt="After Service"
-                    className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
-                    referrerPolicy="no-referrer"
-                  />
-                  <div className="absolute inset-0 bg-slate-950/30 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-bold gap-1">
-                    <Maximize2 className="w-4 h-4" />
-                    <span>{language === 'ar' ? 'تكبير الصورة' : 'Inspect'}</span>
-                  </div>
-                </div>
-                <p className="text-[10px] text-slate-500 italic text-center">
-                  {language === 'ar' ? 'تنظيف شامل وتطهير بيولوجي كامل للمصيدة' : 'Complete evacuation, pressure wash & odor neutralization'}
-                </p>
-              </div>
-            </div>
+              );
+            })()}
           </div>
 
           {/* Technical Compliance Checklist */}
