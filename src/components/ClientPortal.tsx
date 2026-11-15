@@ -135,11 +135,12 @@ interface ClientPortalProps {
   serviceLogs: ServiceLog[];
   billingRecords: BillingRecord[];
   onBackToLogin: () => void;
+  onNavigateToServiceRequest?: (serviceName: string, notes?: string) => void;
   isEmployeeAuth?: boolean;
   currentUser?: any;
 }
 
-export default function ClientPortal({ clients = [], serviceLogs = [], billingRecords = [], onBackToLogin, isEmployeeAuth = false, currentUser }: ClientPortalProps) {
+export default function ClientPortal({ clients = [], serviceLogs = [], billingRecords = [], onBackToLogin, onNavigateToServiceRequest, isEmployeeAuth = false, currentUser }: ClientPortalProps) {
   const { language, setLanguage, t, isRtl, theme, setTheme } = useLanguage();
 
   // Helper to convert service type string to label
@@ -3089,7 +3090,40 @@ const contractChunkCache = new Map<string, string>();
 
       {/* Service Menu & Brochure Export Modal */}
       {showServiceMenuModal && (
-        <ServiceMenuExporter mode="view_only" onClose={() => setShowServiceMenuModal(false)} />
+        <ServiceMenuExporter
+          mode="view_only"
+          onClose={() => setShowServiceMenuModal(false)}
+          onOrderService={(item) => {
+            setShowServiceMenuModal(false);
+            const note =
+              language === 'ar'
+                ? `طلب خدمة من القائمة (${item.code}): ${item.titleAr || item.titleEn}`
+                : `Service Menu Order (${item.code}): ${item.titleEn}`;
+
+            if (activeClient) {
+              const titleLower = (item.titleEn || '').toLowerCase();
+              let mappedCategory = item.titleEn;
+              if (titleLower.includes('hood') || titleLower.includes('exhaust')) {
+                mappedCategory = 'Kitchen Hood & Exhaust Degreasing';
+              } else if (titleLower === 'grease traps cleaning only') {
+                mappedCategory = 'Grease Trap Cleaning & Pumping';
+              }
+              setReqServiceType(mappedCategory);
+              setReqNotes(note);
+              setReqSuccessMsg(null);
+              setReqErrorMsg(null);
+              setSubmittedReqRef(null);
+              setActiveTab('request');
+              setTimeout(() => {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }, 80);
+            } else if (onNavigateToServiceRequest) {
+              onNavigateToServiceRequest(item.titleEn || 'Grease Trap Suction & Deep Cleaning', note);
+            } else {
+              onBackToLogin();
+            }
+          }}
+        />
       )}
 
       {/* Main Content Area */}
@@ -5543,32 +5577,42 @@ const contractChunkCache = new Map<string, string>();
                             {language === 'ar' ? 'نوع الخدمة المطلوبة' : 'Requested Service Category'} <span className="text-rose-500">*</span>
                           </label>
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                            {[
-                              { id: 'Grease Trap Cleaning & Pumping', labelEn: 'Grease Trap Cleaning & Pumping', labelAr: 'تنظيف وتفريغ مصيدة الدهون', icon: '🧼' },
-                              { id: 'Kitchen Hood & Exhaust Degreasing', labelEn: 'Kitchen Hood & Exhaust Degreasing', labelAr: 'تنظيف ومدخنة المطبخ', icon: '🍳' },
-                              { id: 'Water Tank Cleaning & Disinfection', labelEn: 'Water Tank Disinfection', labelAr: 'تنظيف وتطهير خزان المياه', icon: '🚰' },
-                              { id: 'Emergency Drainage Jetting & Unblocking', labelEn: 'Emergency Drain Unblocking', labelAr: 'شفط وتسليك مجاري الطوارئ', icon: '🚨' },
-                              { id: 'Routine Maintenance Inspection', labelEn: 'Routine Preventive Inspection', labelAr: 'فحص وصيانة دورية وقائية', icon: '🛠️' },
-                              { id: 'Specialized Chemical Treatment', labelEn: 'Specialized Enzyme Treatment', labelAr: 'معالجة إنزيمية وكيميائية', icon: '🧪' },
-                            ].map((cat) => (
-                              <button
-                                type="button"
-                                key={cat.id}
-                                onClick={() => setReqServiceType(cat.id)}
-                                className={`p-3 rounded-2xl border text-left transition-all duration-150 cursor-pointer flex items-center gap-3 ${
-                                  reqServiceType === cat.id
-                                    ? 'bg-indigo-50/90 dark:bg-indigo-950/80 border-indigo-500 text-indigo-950 dark:text-indigo-200 font-extrabold shadow-2xs ring-1 ring-indigo-500'
-                                    : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 font-semibold'
-                                }`}
-                              >
-                                <span className="text-xl shrink-0">{cat.icon}</span>
-                                <div className="min-w-0">
-                                  <span className="block text-xs leading-tight truncate">
-                                    {language === 'ar' ? cat.labelAr : cat.labelEn}
-                                  </span>
-                                </div>
-                              </button>
-                            ))}
+                            {(() => {
+                              const baseCategories = [
+                                { id: 'Grease Trap Cleaning & Pumping', labelEn: 'Grease Trap Cleaning & Pumping', labelAr: 'تنظيف وتفريغ مصيدة الدهون', icon: '🧼' },
+                                { id: 'Grease Trap Cleaning & Inside Drainage Maintenance', labelEn: 'Grease Trap & Inside Drainage Maintenance', labelAr: 'تنظيف مصيدة الدهون وصيانة الصرف الداخلي', icon: '🔧' },
+                                { id: 'Sewage Unblockage / Maintenance', labelEn: 'Sewage Unblockage / Maintenance', labelAr: 'تسليك وصيانة الصرف الصحي الرئيسي', icon: '🚿' },
+                                { id: 'Drainage Maintenance', labelEn: 'Drainage Maintenance', labelAr: 'صيانة شبكات الصرف', icon: '💧' },
+                                { id: 'Pest Control', labelEn: 'Pest Control', labelAr: 'مكافحة الآفات والحشرات', icon: '🛡️' },
+                                { id: 'Kitchen Hood & Exhaust Degreasing', labelEn: 'Kitchen Hood & Exhaust Degreasing', labelAr: 'تنظيف ومدخنة المطبخ', icon: '🍳' },
+                                { id: 'Water Tank Cleaning & Disinfection', labelEn: 'Water Tank Disinfection', labelAr: 'تنظيف وتطهير خزان المياه', icon: '🚰' },
+                                { id: 'Emergency Drainage Jetting & Unblocking', labelEn: 'Emergency Drain Unblocking', labelAr: 'شفط وتسليك مجاري الطوارئ', icon: '🚨' },
+                                { id: 'Routine Maintenance Inspection', labelEn: 'Routine Preventive Inspection', labelAr: 'فحص وصيانة دورية وقائية', icon: '🛠️' },
+                                { id: 'Specialized Chemical Treatment', labelEn: 'Specialized Enzyme Treatment', labelAr: 'معالجة إنزيمية وكيميائية', icon: '🧪' },
+                              ];
+                              const categories = reqServiceType && !baseCategories.some(c => c.id === reqServiceType)
+                                ? [{ id: reqServiceType, labelEn: reqServiceType, labelAr: reqServiceType, icon: '✨' }, ...baseCategories]
+                                : baseCategories;
+                              return categories.map((cat) => (
+                                <button
+                                  type="button"
+                                  key={cat.id}
+                                  onClick={() => setReqServiceType(cat.id)}
+                                  className={`p-3 rounded-2xl border text-left transition-all duration-150 cursor-pointer flex items-center gap-3 ${
+                                    reqServiceType === cat.id
+                                      ? 'bg-indigo-50/90 dark:bg-indigo-950/80 border-indigo-500 text-indigo-950 dark:text-indigo-200 font-extrabold shadow-2xs ring-1 ring-indigo-500'
+                                      : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 font-semibold'
+                                  }`}
+                                >
+                                  <span className="text-xl shrink-0">{cat.icon}</span>
+                                  <div className="min-w-0">
+                                    <span className="block text-xs leading-tight truncate">
+                                      {language === 'ar' ? cat.labelAr : cat.labelEn}
+                                    </span>
+                                  </div>
+                                </button>
+                              ));
+                            })()}
                           </div>
                         </div>
 

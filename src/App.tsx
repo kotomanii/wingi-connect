@@ -453,6 +453,7 @@ export default function App() {
     }
     return false;
   });
+  const [pendingServiceOrder, setPendingServiceOrder] = useState<{ serviceName: string; notes?: string } | null>(null);
   const [isHomePage, setIsHomePage] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
       const searchParams = new URLSearchParams(window.location.search);
@@ -2253,6 +2254,8 @@ export default function App() {
     return (
       <HomePage
         clients={clients}
+        initialServiceOrder={pendingServiceOrder}
+        onClearInitialServiceOrder={() => setPendingServiceOrder(null)}
         onSelectClientPortal={() => {
           localStorage.setItem('wingi_view_preference', 'client');
           setIsClientPortal(true);
@@ -2303,6 +2306,11 @@ export default function App() {
         isEmployeeAuth={isAuthenticated}
         currentUser={currentUser}
         onBackToLogin={() => {
+          setIsHomePage(true);
+        }}
+        onNavigateToServiceRequest={(serviceName, notes) => {
+          setPendingServiceOrder({ serviceName, notes });
+          setIsClientPortal(false);
           setIsHomePage(true);
         }}
       />

@@ -68,6 +68,8 @@ interface HomePageProps {
   onSelectEmployeePortal: () => void;
   onSelectDirectClient?: (client: Client) => void;
   onSelectGuestMode?: () => void;
+  initialServiceOrder?: { serviceName: string; notes?: string } | null;
+  onClearInitialServiceOrder?: () => void;
 }
 
 interface RecentServiceRequest {
@@ -83,7 +85,9 @@ export default function HomePage({
   onSelectClientPortal,
   onSelectEmployeePortal,
   onSelectDirectClient,
-  onSelectGuestMode
+  onSelectGuestMode,
+  initialServiceOrder,
+  onClearInitialServiceOrder
 }: HomePageProps) {
   const { language, setLanguage, isRtl, theme, setTheme } = useLanguage();
   const isAr = language === 'ar';
@@ -152,6 +156,22 @@ export default function HomePage({
       }
     };
   }, []);
+
+  // Pre-fill Request a Service form when redirected from Service Menu "Order Service"
+  useEffect(() => {
+    if (initialServiceOrder) {
+      setSubmittedReqNumber(null);
+      setReqServiceType(initialServiceOrder.serviceName || 'Grease Trap Suction & Deep Cleaning');
+      if (initialServiceOrder.notes) {
+        setReqNotes(initialServiceOrder.notes);
+      }
+      setHomeToolTab('request_service');
+      setTimeout(() => {
+        document.getElementById('home-service-hub')?.scrollIntoView({ behavior: 'smooth' });
+      }, 120);
+      onClearInitialServiceOrder?.();
+    }
+  }, [initialServiceOrder, onClearInitialServiceOrder]);
 
   // GSAP Animation Refs
   const headerLogoRef = useRef<HTMLDivElement>(null);
@@ -1060,11 +1080,33 @@ export default function HomePage({
                           className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 focus:border-indigo-500 rounded-xl text-xs font-bold text-white outline-none transition cursor-pointer"
                         >
                           <option value="Grease Trap Suction & Deep Cleaning">{isAr ? '🛢️ شفط وتنظيف شامل لمصيدة الدهون' : '🛢️ Grease Trap Suction & Deep Cleaning'}</option>
+                          <option value="Grease Traps Cleaning Only">{isAr ? '🧼 تنظيف مصايد الدهون فقط' : '🧼 Grease Traps Cleaning Only'}</option>
+                          <option value="Grease Trap Cleaning & Inside Drainage Maintenance">{isAr ? '🔧 تنظيف مصايد الدهون وصيانة الصرف الداخلي' : '🔧 Grease Trap Cleaning & Inside Drainage Maintenance'}</option>
+                          <option value="Sewage Unblockage / Maintenance">{isAr ? '🚿 تسليك وصيانة الصرف الصحي الرئيسي' : '🚿 Sewage Unblockage / Maintenance'}</option>
+                          <option value="Drainage Maintenance">{isAr ? '💧 صيانة شبكات الصرف' : '💧 Drainage Maintenance'}</option>
+                          <option value="Pest Control">{isAr ? '🛡️ مكافحة الآفات والحشرات' : '🛡️ Pest Control'}</option>
+                          <option value="Hood Cleaning / Exhaust Cleaning">{isAr ? '🔥 تنظيف المداخن والشفاطات' : '🔥 Hood Cleaning / Exhaust Cleaning'}</option>
                           <option value="24/7 Emergency Overflow Suction">{isAr ? '🚨 طوارئ طفح وانسداد فوري 24/7' : '🚨 24/7 Emergency Overflow Suction'}</option>
                           <option value="Biological Bacteria Dosing & Odor Treatment">{isAr ? '🦠 معالجة بيولوجية للبكتيريا والروائح' : '🦠 Biological Bacteria Dosing & Odor Control'}</option>
                           <option value="Municipality Compliance Audit & Certificate">{isAr ? '📜 إصدار شهادة الامتثال لبلدية العين' : '📜 Municipality Compliance Audit & Certificate'}</option>
                           <option value="Periodic Maintenance Contract">{isAr ? '📋 عقد صيانة دوري معتمد (سنوي / نصف سنوي)' : '📋 Periodic Maintenance Contract (Plan Setup)'}</option>
                           <option value="Grease Trap Replacement & Installation">{isAr ? '🔧 توريد وتركيب مصيدة دهون جديدة' : '🔧 Grease Trap Replacement & Installation'}</option>
+                          {![
+                            'Grease Trap Suction & Deep Cleaning',
+                            'Grease Traps Cleaning Only',
+                            'Grease Trap Cleaning & Inside Drainage Maintenance',
+                            'Sewage Unblockage / Maintenance',
+                            'Drainage Maintenance',
+                            'Pest Control',
+                            'Hood Cleaning / Exhaust Cleaning',
+                            '24/7 Emergency Overflow Suction',
+                            'Biological Bacteria Dosing & Odor Treatment',
+                            'Municipality Compliance Audit & Certificate',
+                            'Periodic Maintenance Contract',
+                            'Grease Trap Replacement & Installation'
+                          ].includes(reqServiceType) && (
+                            <option value={reqServiceType}>{reqServiceType}</option>
+                          )}
                         </select>
                       </div>
 
@@ -2053,7 +2095,7 @@ export default function HomePage({
               className="inline-flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl text-xs font-black shadow-lg shadow-indigo-500/20 transition self-start sm:self-auto cursor-pointer"
             >
               <BookOpen className="w-4 h-4" />
-              <span>{isAr ? 'عرض كتيب الخدمات وقائمة الأسعار' : 'View Service Menu & Brochure'}</span>
+              <span>{isAr ? 'عرض كتيب وقائمة الخدمات' : 'View Service Menu & Brochure'}</span>
             </button>
           </div>
 
@@ -2254,7 +2296,24 @@ export default function HomePage({
 
       {/* Service Menu & Brochure Export Modal (View-Only on HomePage) */}
       {showServiceBrochureModal && (
-        <ServiceMenuExporter mode="view_only" onClose={() => setShowServiceBrochureModal(false)} />
+        <ServiceMenuExporter
+          mode="view_only"
+          onClose={() => setShowServiceBrochureModal(false)}
+          onOrderService={(item) => {
+            setShowServiceBrochureModal(false);
+            setSubmittedReqNumber(null);
+            setReqServiceType(item.titleEn || 'Grease Trap Suction & Deep Cleaning');
+            setReqNotes(
+              isAr
+                ? `طلب خدمة من القائمة (${item.code}): ${item.titleAr || item.titleEn}`
+                : `Service Menu Order (${item.code}): ${item.titleEn}`
+            );
+            setHomeToolTab('request_service');
+            setTimeout(() => {
+              document.getElementById('home-service-hub')?.scrollIntoView({ behavior: 'smooth' });
+            }, 100);
+          }}
+        />
       )}
 
       {/* Interactive App Onboarding Tour for Guests */}

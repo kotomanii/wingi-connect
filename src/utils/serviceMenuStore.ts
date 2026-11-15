@@ -15,8 +15,8 @@ export interface ServiceMenuItem {
   descAr: string;
   featuresEn: string[];
   featuresAr: string[];
-  priceEn: string;
-  priceAr: string;
+  priceEn?: string;
+  priceAr?: string;
   sketchUrl: string;
   badgeEn: string;
   badgeAr: string;
@@ -67,8 +67,6 @@ export const DEFAULT_BROCHURE_DATA: ServiceMenuBrochureData = {
         'معالجة وتحديد مصدر الروائح',
         'التخلص الآمن والبيئي من النفايات'
       ],
-      priceEn: '60 AED / service',
-      priceAr: '60 درهم / للخدمة',
       sketchUrl: photoGreaseTrap,
       badgeEn: 'Popular Choice',
       badgeAr: 'الخدمة الأساسية'
@@ -92,8 +90,6 @@ export const DEFAULT_BROCHURE_DATA: ServiceMenuBrochureData = {
         'فحص صمامات عدم الرجوع والمدخل',
         'معالجة وقائية لمنع الانسداد'
       ],
-      priceEn: '90 AED / service',
-      priceAr: '90 درهم / للخدمة',
       sketchUrl: photoInsideDrain,
       badgeEn: 'Best Value',
       badgeAr: 'القيمة الأفضل'
@@ -117,8 +113,6 @@ export const DEFAULT_BROCHURE_DATA: ServiceMenuBrochureData = {
         'استخراج العوالق والتراكمات الصلبة',
         'استجابة سريعة وانسيابية عالية'
       ],
-      priceEn: '150 AED / service',
-      priceAr: '150 درهم / للخدمة',
       sketchUrl: photoSewageUnblock,
       badgeEn: 'Heavy Duty',
       badgeAr: 'خدمة شاقة'
@@ -142,8 +136,6 @@ export const DEFAULT_BROCHURE_DATA: ServiceMenuBrochureData = {
         'تنظيف الفلاتر وأغشية المصافي',
         'تقرير صيانة وقائية دوري'
       ],
-      priceEn: '50 AED / service',
-      priceAr: '50 درهم / للخدمة',
       sketchUrl: photoDrainageCheck,
       badgeEn: 'Essential',
       badgeAr: 'صيانة دورية'
@@ -167,8 +159,6 @@ export const DEFAULT_BROCHURE_DATA: ServiceMenuBrochureData = {
         'مكافحة الصراصير والقوارض والحشرات',
         'خطط حماية ووقاية دورية'
       ],
-      priceEn: 'Custom Price',
-      priceAr: 'سعر حسب المعاينة',
       sketchUrl: photoPestControl,
       badgeEn: 'Customized',
       badgeAr: 'حسب المعاينة'
@@ -192,8 +182,6 @@ export const DEFAULT_BROCHURE_DATA: ServiceMenuBrochureData = {
         'الوقاية والحماية من مخاطر الحرائق',
         'تقرير السلامة والنظافة الشامل'
       ],
-      priceEn: 'Custom Price',
-      priceAr: 'سعر حسب المعاينة',
       sketchUrl: photoHoodCleaning,
       badgeEn: 'Fire Safety',
       badgeAr: 'معايير السلامة'

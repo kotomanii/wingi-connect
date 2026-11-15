@@ -21,7 +21,8 @@ import {
   Eye,
   Check,
   AlertCircle,
-  Loader2
+  Loader2,
+  ArrowRight
 } from 'lucide-react';
 
 import companyLogo from '../assets/images/company_logo_1783144270097.jpg';
@@ -39,13 +40,15 @@ interface ServiceMenuExporterProps {
   onClose?: () => void;
   currentUserRole?: string;
   onPublishedSuccess?: (msg: string) => void;
+  onOrderService?: (item: ServiceMenuItem) => void;
 }
 
 export const ServiceMenuExporter: React.FC<ServiceMenuExporterProps> = ({
   mode = 'view_only',
   onClose,
   currentUserRole = 'employee',
-  onPublishedSuccess
+  onPublishedSuccess,
+  onOrderService
 }) => {
   const isEmployeeEditor = mode === 'editor';
   const [langVersion, setLangVersion] = useState<'bilingual' | 'en' | 'ar'>('bilingual');
@@ -114,8 +117,6 @@ export const ServiceMenuExporter: React.FC<ServiceMenuExporterProps> = ({
       descAr: 'خدمات تنظيف وصيانة دورية معتمدة وفق المعايير البلدية والبيئية.',
       featuresEn: ['Certified professional service', 'Eco-safe approved materials', 'Rapid response dispatch'],
       featuresAr: ['خدمة فنية معتمدة', 'مواد آمنة ومطابقة بيئياً', 'استجابة سريعة'],
-      priceEn: 'Custom Price',
-      priceAr: 'سعر حسب المعاينة',
       sketchUrl: brochureData.services[0]?.sketchUrl || '',
       badgeEn: 'Specialized',
       badgeAr: 'خدمة متخصصة'
@@ -148,8 +149,8 @@ export const ServiceMenuExporter: React.FC<ServiceMenuExporterProps> = ({
             </div>
             <p className="text-xs text-slate-400">
               {isEmployeeEditor
-                ? 'Edit service items, pricing, and company info, then publish to Home Page & Client Portal.'
-                : 'Official certified services catalog with technical specifications and pricing.'}
+                ? 'Edit service items and company info, then publish to Home Page & Client Portal.'
+                : 'Official certified services catalog and technical specifications.'}
             </p>
           </div>
         </div>
@@ -584,32 +585,29 @@ export const ServiceMenuExporter: React.FC<ServiceMenuExporterProps> = ({
                 </div>
               </div>
 
-              {/* Price / Rate Footer */}
-              <div className="pt-3 border-t border-slate-200 flex items-center justify-between text-xs">
-                <span className="text-slate-500 font-mono text-[11px]">Pricing Rate:</span>
-                {isEmployeeEditor && isEditMode ? (
-                  <div className="flex items-center gap-1">
-                    <input
-                      type="text"
-                      value={item.priceEn}
-                      onChange={(e) => handleUpdateServiceItem(index, 'priceEn', e.target.value)}
-                      placeholder="e.g. 60 AED"
-                      className="border border-amber-400 px-1 py-0.5 rounded text-xs w-24 bg-white"
-                    />
-                    <input
-                      type="text"
-                      value={item.priceAr}
-                      onChange={(e) => handleUpdateServiceItem(index, 'priceAr', e.target.value)}
-                      placeholder="مثال: 60 درهم"
-                      className="border border-amber-400 px-1 py-0.5 rounded text-xs w-24 bg-white"
-                      dir="rtl"
-                    />
-                  </div>
-                ) : (
-                  <span className="font-extrabold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-lg">
-                    {langVersion === 'ar' ? item.priceAr : item.priceEn}
+              {/* Order Service Action Footer */}
+              <div className="pt-3 border-t border-slate-200 flex items-center justify-between gap-2 text-xs print:hidden">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onOrderService) {
+                      onOrderService(item);
+                    } else if (onClose) {
+                      onClose();
+                    }
+                  }}
+                  className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 text-white font-extrabold text-xs uppercase tracking-wider shadow-sm hover:shadow-md transition-all cursor-pointer flex items-center justify-center gap-2 active:scale-[0.98]"
+                >
+                  <Send className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span>
+                    {langVersion === 'ar'
+                      ? 'اطلب الخدمة'
+                      : langVersion === 'en'
+                      ? 'Order Service'
+                      : 'Order Service • اطلب الخدمة'}
                   </span>
-                )}
+                  <ArrowRight className={`w-3.5 h-3.5 shrink-0 ${langVersion === 'ar' ? 'rotate-180' : ''}`} />
+                </button>
               </div>
             </div>
           ))}
