@@ -598,7 +598,18 @@ Please ensure our team has safe and unobstructed access to the grease trap unit.
 
         const data = await res.json();
 
-        // Write log record to Firestore
+        if (!res.ok || !data.success || !data.delivered) {
+          setFeedback({
+            type: 'error',
+            message: data.error || 'WhatsApp Cloud API is not configured on this server. Use Direct WhatsApp (wa.me) or Copy Text below to send manually.',
+            waUrl,
+            waWebUrl,
+            messageText
+          });
+          return;
+        }
+
+        // Write log record to Firestore only after confirmed API dispatch
         const newLog: Omit<WhatsAppLog, 'id'> = {
           clientId: selectedClientId,
           clientName: selectedClient?.name || 'Unknown Client',
@@ -614,7 +625,7 @@ Please ensure our team has safe and unobstructed access to the grease trap unit.
 
         setFeedback({
           type: 'success',
-          message: `⚡ Automated WhatsApp Message Sent Successfully to ${selectedClient?.name}! Message dispatched automatically in the background without opening WhatsApp. (Reference: ${data.messageId || 'AUTO-SENT'})`,
+          message: `WhatsApp message dispatched via Cloud API to ${selectedClient?.name} (Ref: ${data.messageId || 'SENT'}).`,
           waUrl,
           waWebUrl,
           messageText

@@ -5,6 +5,7 @@ import CalendarView from './CalendarView';
 import TripView from './TripView';
 import LogisticsManager from './LogisticsManager';
 import { Route, Calendar as CalendarIcon, Wrench, Layers, Plus, CheckCircle2, CheckCircle, MapPin, Phone, User, MessageSquare, AlertCircle, Sparkles, Filter, RefreshCw, CalendarOff, Download } from 'lucide-react';
+import { showAppToast } from '../utils/appToast';
 
 interface RouteScheduleOpsProps {
   clients: Client[];
@@ -67,7 +68,7 @@ export default function RouteScheduleOps({
       });
     } catch (err) {
       console.error('Error updating service request:', err);
-      alert('Failed to update request status.');
+      showAppToast('Failed to update request status.', 'error');
     } finally {
       setUpdatingReqId(null);
     }

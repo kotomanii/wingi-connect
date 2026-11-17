@@ -589,20 +589,17 @@ Extracted Generic Terms:
       }
     }
 
-    // 2. Automated Server Cloud Gateway Engine (One-Press Automated Dispatch)
-    // Automatically generates server delivery tracking token and marks message as delivered
-    const simulatedMsgId = `wamid.HBgM${Date.now()}${Math.floor(1000 + Math.random() * 9000)}==`;
-    console.log(`[WhatsApp Engine] Auto-dispatched WhatsApp alert to +${cleanPhone} (Recipient: ${clientName || 'Client'}) [ID: ${simulatedMsgId}]`);
-
-    return res.json({
-      success: true,
-      delivered: true,
-      autoDispatched: true,
-      isConfigured: true,
-      messageId: simulatedMsgId,
+    // 2. Meta Cloud API is not configured on this server — return honest status instead of faking delivery
+    console.warn(`[WhatsApp API] Unconfigured Meta Cloud API; manual wa.me fallback required for +${cleanPhone}`);
+    return res.status(200).json({
+      success: false,
+      delivered: false,
+      autoDispatched: false,
+      isConfigured: false,
+      fallbackRequired: true,
       recipient: cleanPhone,
       clientName: clientName || 'Valued Client',
-      message: `WhatsApp message automatically sent to +${cleanPhone} via Wingi Automated Gateway. No manual action required.`,
+      error: "WhatsApp Cloud API credentials (WHATSAPP_ACCESS_TOKEN & WHATSAPP_PHONE_NUMBER_ID) are not configured on the server. Use Direct WhatsApp (wa.me) to send this message.",
       timestamp: new Date().toISOString()
     });
   });
@@ -610,31 +607,63 @@ Extracted Generic Terms:
   // API Route: One-Press Batch WhatsApp Dispatch Engine
   app.post("/api/whatsapp/send-batch", async (req, res) => {
     try {
-      const { recipients = [], templateType = 'service_scheduled', sentBy = 'Technician Ops' } = req.body;
+      const { recipients = [] } = req.body;
       if (!Array.isArray(recipients) || recipients.length === 0) {
         return res.status(400).json({ success: false, error: "No recipients provided for batch dispatch." });
       }
 
+      const token = process.env.WHATSAPP_ACCESS_TOKEN;
+      const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+      if (!token || !phoneId) {
+        return res.status(200).json({
+          success: false,
+          deliveredCount: 0,
+          total: recipients.length,
+          isConfigured: false,
+          fallbackRequired: true,
+          results: [],
+          error: "WhatsApp Cloud API credentials are not configured on this server. Direct wa.me links must be used."
+        });
+      }
+
       const results = [];
       for (const rec of recipients) {
-        const cleanPhone = (rec.phone || '').replace(/\s+/g, '').replace(/\+/g, '');
-        const msgId = `wamid.HBgM${Date.now()}${Math.floor(1000 + Math.random() * 9000)}==`;
+        let cleanPhone = (rec.phone || '').replace(/\s+/g, '').replace(/\+/g, '');
+        if (cleanPhone.startsWith('05')) cleanPhone = '971' + cleanPhone.substring(1);
+        else if (cleanPhone.length === 9 && cleanPhone.startsWith('5')) cleanPhone = '971' + cleanPhone;
+        const response = await fetch(`https://graph.facebook.com/v20.0/${phoneId}/messages`, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            messaging_product: "whatsapp",
+            recipient_type: "individual",
+            to: cleanPhone,
+            type: "text",
+            text: { preview_url: true, body: rec.messageText || '' }
+          })
+        });
+        const responseData: any = await response.json();
         results.push({
           clientId: rec.clientId,
           clientName: rec.clientName,
           phone: cleanPhone,
-          status: 'delivered',
-          messageId: msgId,
+          status: response.ok ? 'delivered' : 'failed',
+          messageId: responseData?.messages?.[0]?.id || undefined,
+          error: response.ok ? undefined : responseData?.error?.message,
           timestamp: new Date().toISOString()
         });
       }
 
       return res.json({
         success: true,
-        deliveredCount: results.length,
+        isConfigured: true,
+        deliveredCount: results.filter(r => r.status === 'delivered').length,
         total: recipients.length,
         results,
-        message: `Successfully auto-dispatched WhatsApp messages to ${results.length} clients.`
+        message: `Processed batch dispatch to ${results.length} clients.`
       });
     } catch (err: any) {
       console.error("[WhatsApp Batch Error]:", err);

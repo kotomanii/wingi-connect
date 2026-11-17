@@ -1,6 +1,6 @@
 import React from 'react';
 
-const TRANSPARENT_OPENING_LOGO = '/assets/aistudio/IMG_20260905_065837-removebg-preview_4721a64a.png';
+const TRANSPARENT_OPENING_LOGO = '/assets/aistudio/regenerated_image_1784377830483-removebg-preview_6ac093be.png';
 
 interface WingiLoaderProps {
   fullScreen?: boolean;
@@ -19,11 +19,11 @@ export default function WingiLoader({
 
   return (
     <div className={containerClasses}>
-      <div className={`relative ${sizeClass} flex items-center justify-center bg-transparent animate-bounce transition-all duration-1000`}>
+      <div className={`relative ${sizeClass} flex items-center justify-center bg-transparent p-2 overflow-visible animate-bounce transition-all duration-1000`}>
         <img
           src={TRANSPARENT_OPENING_LOGO}
           alt="Wingi Clean Flow Solutions"
-          className="w-full h-full object-contain bg-transparent drop-shadow-xl"
+          className="w-full h-full object-contain bg-transparent drop-shadow-[0_4px_12px_rgba(15,23,42,0.18)] dark:brightness-125 dark:contrast-110 dark:drop-shadow-[0_0_16px_rgba(255,255,255,0.45)]"
           referrerPolicy="no-referrer"
         />
       </div>

@@ -266,16 +266,6 @@ export const OPERATIONS_HUB_MODULES: HubModuleMeta[] = [
     description: 'Direct messaging channels between technicians and office managers.' 
   },
   { 
-    id: 'layout_studio', 
-    label: 'Layout & Design Studio', 
-    labelAr: 'محرر وتنسيق الواجهة',
-    category: 'Channels & Administration', 
-    categoryAr: 'القنوات والإدارة',
-    icon: Palette, 
-    color: 'text-purple-600 bg-purple-50 dark:bg-purple-950/40 border-purple-200 dark:border-purple-800',
-    description: 'Theme customization, banner adjustments, visual styling.' 
-  },
-  { 
     id: 'profile_settings', 
     label: 'Profile & Settings', 
     labelAr: 'الملف الشخصي والإعدادات',

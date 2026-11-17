@@ -27,7 +27,7 @@ import {
   MessageCircle 
 } from 'lucide-react';
 // @ts-ignore
-const OFFICIAL_LOGO_URL = '/assets/aistudio/IMG_20260905_065837-removebg-preview_4721a64a.png';
+const OFFICIAL_LOGO_URL = '/assets/aistudio/regenerated_image_1784377830483-removebg-preview_6ac093be.png';
 import { db, collection, onSnapshot } from '../firebase';
 import { Client, ServiceLog, BillingRecord, OffDay, Lead, InventoryItem, ConsumableExpense, UserProfile } from '../types';
 import { useLanguage } from '../utils/LanguageContext';

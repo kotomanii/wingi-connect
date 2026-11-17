@@ -47,6 +47,7 @@ import { useLanguage } from '../utils/LanguageContext';
 import { canViewFinancials, formatMoney } from '../utils/roleUtils';
 import { compareClientsByPaymentPeriod, formatPaymentPeriodDisplay, isClientPaidUpfrontForCurrentPeriod } from '../utils/paymentScheduleUtils';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
+import { showAppToast } from '../utils/appToast';
 
 interface IncomeSplitManagerProps {
   clients: Client[];
@@ -400,16 +401,16 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formClientId) {
-      alert(isAr ? 'يرجى تحديد العميل' : 'Please select a client');
+      showAppToast(isAr ? 'يرجى تحديد العميل' : 'Please select a client', 'warning');
       return;
     }
     if (!formTargetPurpose.trim()) {
-      alert(isAr ? 'يرجى تحديد الغرض من المصروف' : 'Please enter the target expense purpose');
+      showAppToast(isAr ? 'يرجى تحديد الغرض من المصروف' : 'Please enter the target expense purpose', 'warning');
       return;
     }
     const allocated = parseFloat(formAllocatedAmount) || 0;
     if (allocated <= 0) {
-      alert(isAr ? 'يرجى إدخال مبلغ صحيح' : 'Please enter a valid allocated amount');
+      showAppToast(isAr ? 'يرجى إدخال مبلغ صحيح' : 'Please enter a valid allocated amount', 'warning');
       return;
     }
 

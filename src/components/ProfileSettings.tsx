@@ -93,23 +93,8 @@ export default function ProfileSettings({
 
 
   // Application settings state (loaded/saved to localStorage)
-  const [autoRefresh, setAutoRefresh] = useState<'30s' | '1m' | '5m' | 'off'>(() => {
-    return (localStorage.getItem('wingi_setting_refresh') as any) || '30s';
-  });
-  const [defaultScheduleView, setDefaultScheduleView] = useState<'month' | 'week' | 'list'>(() => {
-    return (localStorage.getItem('wingi_setting_schedule_view') as any) || 'month';
-  });
-  const [compactDensity, setCompactDensity] = useState<boolean>(() => {
-    return localStorage.getItem('wingi_setting_compact') === 'true';
-  });
-  const [soundsEnabled, setSoundsEnabled] = useState<boolean>(() => {
-    return localStorage.getItem('wingi_setting_sounds') !== 'false';
-  });
   const [simulatedOffline, setSimulatedOffline] = useState<boolean>(() => {
     return localStorage.getItem('wingi_setting_offline') === 'true';
-  });
-  const [doubleConfirm, setDoubleConfirm] = useState<boolean>(() => {
-    return localStorage.getItem('wingi_setting_double_check') !== 'false';
   });
   const [companyTRN, setCompanyTRN] = useState<string>(() => {
     return localStorage.getItem('wingi_setting_company_trn') || '';
@@ -264,15 +249,9 @@ export default function ProfileSettings({
 
   // Handle App Settings Save
   const handleSaveAppSettings = () => {
-    localStorage.setItem('wingi_setting_refresh', autoRefresh);
-    localStorage.setItem('wingi_setting_schedule_view', defaultScheduleView);
-    localStorage.setItem('wingi_setting_compact', compactDensity ? 'true' : 'false');
-    localStorage.setItem('wingi_setting_sounds', soundsEnabled ? 'true' : 'false');
     localStorage.setItem('wingi_setting_offline', simulatedOffline ? 'true' : 'false');
-    localStorage.setItem('wingi_setting_double_check', doubleConfirm ? 'true' : 'false');
     localStorage.setItem('wingi_setting_company_trn', companyTRN.trim());
 
-    // Dispatch a storage event or window resize to notify other components to live-react
     try {
       if (typeof Event === 'function') {
         window.dispatchEvent(new Event('wingi_settings_updated'));
@@ -282,12 +261,12 @@ export default function ProfileSettings({
         window.dispatchEvent(evt);
       }
     } catch (_) {}
-    
+
     onShowSuccessAlert(
-      language === 'ar' ? "تمت مزامنة تفضيلات التطبيق" : "App Parameters Synchronized",
+      language === 'ar' ? "تم حفظ تفضيلات التطبيق" : "App Settings Saved",
       language === 'ar'
-        ? `تم حفظ تفضيلات تطبيقك محلياً بنجاح. الوضع المبسط ${compactDensity ? 'مفعّل' : 'ملغى'} ومحاكاة وضع عدم الاتصال بالشبكة ${simulatedOffline ? 'نشط' : 'غير نشط'}.`
-        : `Your active application experience preferences have been compiled and saved locally. Compact view is ${compactDensity ? 'enabled' : 'disabled'} and sandbox offline mode is ${simulatedOffline ? 'active' : 'inactive'}.`
+        ? `تم حفظ الرقم الضريبي (${companyTRN.trim() || 'غير محدد'}) وإعدادات وضع عدم الاتصال (${simulatedOffline ? 'نشط' : 'غير نشط'}) بنجاح.`
+        : `Your Company TRN (${companyTRN.trim() || 'Not set'}) and offline simulation mode (${simulatedOffline ? 'active' : 'inactive'}) have been saved.`
     );
   };
 
@@ -644,68 +623,6 @@ export default function ProfileSettings({
               </p>
             </div>
 
-            {/* Auto refresh trigger */}
-            <div className="space-y-2">
-              <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400 flex items-center justify-between">
-                <span>{language === 'ar' ? 'مزامنة تحديث اتصال قاعدة البيانات' : 'Database Connection Refresh Sync'}</span>
-                <span className="text-[9px] font-black bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-350 px-1 py-0.2 rounded font-mono uppercase">
-                  {autoRefresh === 'off' ? (language === 'ar' ? 'يدوي' : 'Manual') : autoRefresh}
-                </span>
-              </label>
-              
-              <div className="grid grid-cols-4 gap-2">
-                {[
-                  { value: '30s', label: language === 'ar' ? '٣٠ ثا' : '30 Sec' },
-                  { value: '1m', label: language === 'ar' ? '١ د' : '1 Mins' },
-                  { value: '5m', label: language === 'ar' ? '٥ د' : '5 Mins' },
-                  { value: 'off', label: language === 'ar' ? 'يدوي' : 'Manual' },
-                ].map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => setAutoRefresh(option.value as any)}
-                    className={`py-2 px-1 text-center rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer border ${
-                      autoRefresh === option.value
-                        ? 'bg-emerald-50 dark:bg-emerald-950 border-emerald-300 dark:border-emerald-900 text-emerald-700 dark:text-emerald-400 font-black'
-                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white'
-                    }`}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Default Schedule View */}
-            <div className="space-y-2">
-              <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400 flex items-center justify-between">
-                <span>{language === 'ar' ? 'عرض نافذة الجدولة الافتراضية' : 'Default Scheduling Window View'}</span>
-                <span className="text-[9px] font-black bg-slate-100 dark:bg-slate-800 text-slate-655 dark:text-slate-350 px-1 py-0.2 rounded font-mono uppercase">
-                  {defaultScheduleView}
-                </span>
-              </label>
-              
-              <div className="grid grid-cols-3 gap-2">
-                {[
-                  { value: 'month', label: language === 'ar' ? 'شبكة الشهر' : 'Month Grid' },
-                  { value: 'week', label: language === 'ar' ? 'أسبوع كامل' : '7-Day Week' },
-                  { value: 'list', label: language === 'ar' ? 'جدول الأعمال' : 'Agenda List' },
-                ].map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => setDefaultScheduleView(option.value as any)}
-                    className={`py-2 px-1 text-center rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer border ${
-                      defaultScheduleView === option.value
-                        ? 'bg-emerald-50 dark:bg-emerald-950 border-emerald-300 dark:border-emerald-900 text-emerald-700 dark:text-emerald-400 font-black'
-                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white'
-                    }`}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-            </div>
 
             {/* Language Selector (The button that changes the language to Arabic) */}
             <div className="space-y-2 border-t border-slate-100 dark:border-slate-800 pt-5">
@@ -777,47 +694,18 @@ export default function ProfileSettings({
               </div>
             </div>
 
-            {/* Toggle options */}
-            <div className="border-t border-slate-100 dark:border-slate-800 pt-5 space-y-4">
-              <h4 className="text-[9px] font-black uppercase tracking-wider text-slate-400 dark:text-slate-500">{language === 'ar' ? 'تجاوزات ميزات التبديل والخصائص' : 'Feature Toggle Overrides'}</h4>
-              
-              <div className="space-y-3 bg-slate-50 dark:bg-slate-850 p-3.5 rounded-xl border border-slate-100 dark:border-slate-800">
-                {/* Compact Density Mode */}
+            {/* Offline Testing Option */}
+            <div className="border-t border-slate-100 dark:border-slate-800 pt-5 space-y-3">
+              <h4 className="text-[9px] font-black uppercase tracking-wider text-slate-400 dark:text-slate-500">{language === 'ar' ? 'خيارات اختبار الاتصال' : 'Connectivity Controls'}</h4>
+
+              <div className="bg-slate-50 dark:bg-slate-850 p-3.5 rounded-xl border border-slate-100 dark:border-slate-800">
                 <label className="flex items-center justify-between gap-3 cursor-pointer select-none">
                   <div className="space-y-0.5">
-                    <span className="block text-xs font-bold text-slate-700 dark:text-slate-200">{language === 'ar' ? 'عرض التنسيق المبسط والمضغوط' : 'Display Minimal Layout'}</span>
-                    <span className="block text-[10px] text-slate-400 dark:text-slate-500 leading-tight">{language === 'ar' ? 'تقليص الحشو العمودي للجداول لتناسب صفوف عملاء أكثر' : 'Reduce vertical table padding to fit more customer rows'}</span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={compactDensity}
-                    onChange={(e) => setCompactDensity(e.target.checked)}
-                    className="w-4.5 h-4.5 rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
-                  />
-                </label>
-
-                {/* Haptic Sounds Enabled */}
-                <label className="flex items-center justify-between gap-3 cursor-pointer select-none border-t border-slate-200/60 dark:border-slate-800 pt-3">
-                  <div className="space-y-0.5">
-                    <span className="block text-xs font-bold text-slate-700 dark:text-slate-200">{language === 'ar' ? 'تأثيرات حركية وبصرية دقيقة' : 'Subtle Ring Animations'}</span>
-                    <span className="block text-[10px] text-slate-400 dark:text-slate-500 leading-tight">{language === 'ar' ? 'تفعيل التأثيرات البصرية والنبضات اللطيفة عند اتخاذ إجراءات' : 'Enable visual bounces and micro pulse feedbacks on actions'}</span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={soundsEnabled}
-                    onChange={(e) => setSoundsEnabled(e.target.checked)}
-                    className="w-4.5 h-4.5 rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
-                  />
-                </label>
-
-                {/* Simulated Offline Mode */}
-                <label className="flex items-center justify-between gap-3 cursor-pointer select-none border-t border-slate-200/60 dark:border-slate-800 pt-3">
-                  <div className="space-y-0.5">
-                    <span className="block text-xs font-bold text-slate-700 text-rose-700 dark:text-rose-400 flex items-center gap-1">
+                    <span className="block text-xs font-bold text-rose-700 dark:text-rose-400 flex items-center gap-1">
                       <CloudOff className="w-3.5 h-3.5 text-rose-500 shrink-0" />
                       {language === 'ar' ? 'محاكاة وضع عدم الاتصال بالشبكة' : 'Simulated Offline Mode'}
                     </span>
-                    <span className="block text-[10px] text-slate-400 dark:text-slate-500 leading-tight">{language === 'ar' ? 'فرض حالة عدم الاتصال لاختبار فاعلية التخزين المحلي الآمن' : "Force status to 'offline' to verify local storage fallback state handles safely"}</span>
+                    <span className="block text-[10px] text-slate-400 dark:text-slate-500 leading-tight">{language === 'ar' ? 'فرض حالة عدم الاتصال لاختبار فاعلية التخزين المحلي الآمن' : "Force status to 'offline' to verify local storage queue fallback"}</span>
                   </div>
                   <input
                     type="checkbox"
@@ -826,21 +714,6 @@ export default function ProfileSettings({
                     className="w-4.5 h-4.5 rounded border-slate-300 dark:border-slate-700 text-rose-600 focus:ring-rose-500 cursor-pointer"
                   />
                 </label>
-
-                {/* Double check confirmation */}
-                <label className="flex items-center justify-between gap-3 cursor-pointer select-none border-t border-slate-200/60 dark:border-slate-800 pt-3">
-                  <div className="space-y-0.5">
-                    <span className="block text-xs font-bold text-slate-700 dark:text-slate-200">{language === 'ar' ? 'طلب تأكيدات الحذف المزدوجة' : 'Demolition Double Confirms'}</span>
-                    <span className="block text-[10px] text-slate-400 dark:text-slate-500 leading-tight">{language === 'ar' ? 'تنبيه للتأكيد المزدوج قبل إتمام حذف عقود أو زيارات شفط' : 'Render confirmation alerts before deletion of contracts or logs'}</span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={doubleConfirm}
-                    onChange={(e) => setDoubleConfirm(e.target.checked)}
-                    className="w-4.5 h-4.5 rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
-                  />
-                </label>
-
               </div>
             </div>
 

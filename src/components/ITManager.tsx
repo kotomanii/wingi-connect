@@ -1209,8 +1209,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                     { id: 'photo_audit', label: 'Photo Audit Logs' },
                     { id: 'sales_desk', label: 'Sales Suite' },
                     { id: 'templates', label: 'Template Studio' },
-                    { id: 'route_schedule_ops', label: 'Route & Schedule Ops' },
-                    { id: 'layout_studio', label: 'Layout Studio' }
+                    { id: 'route_schedule_ops', label: 'Route & Schedule Ops' }
                   ].map((tab) => {
                     const isChecked = selectedRoleTabs.includes(tab.id);
                     return (

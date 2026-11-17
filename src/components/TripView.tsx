@@ -40,6 +40,7 @@ import { Client, ServiceLog, OffDay, UserProfile } from '../types';
 import WingiLogo from './WingiLogo';
 import { getClientTrapCount, resolveMediaTrapInfo, getTrapShortBadge } from '../utils/trapUtils';
 import { useOfflineSync } from '../utils/OfflineSync';
+import { showAppToast } from '../utils/appToast';
 
 interface TripViewProps {
   clients: Client[];
@@ -243,7 +244,7 @@ export default function TripView({
   // Acquire Browser Geolocation for Starting Point
   const handleAcquireLocation = () => {
     if (!navigator.geolocation) {
-      alert(isAr ? 'عذراً، متصفحك لا يدعم الخدمة لتحديد الموقع GPS' : 'Geolocation is not supported by your browser.');
+      showAppToast(isAr ? 'عذراً، متصفحك لا يدعم الخدمة لتحديد الموقع GPS' : 'Geolocation is not supported by your browser.', 'warning');
       return;
     }
     setIsLocatingDepot(true);
@@ -259,7 +260,7 @@ export default function TripView({
       (err) => {
         setIsLocatingDepot(false);
         console.error('Error fetching GPS:', err);
-        alert(isAr ? 'تعذر الحصول على موقعك الحالي. سيتم استخدام المستودع الرئيسي' : 'Unable to fetch location. Using default HQ depot.');
+        showAppToast(isAr ? 'تعذر الحصول على موقعك الحالي. سيتم استخدام المستودع الرئيسي' : 'Unable to fetch location. Using default HQ depot.', 'info');
       },
       { enableHighAccuracy: true, timeout: 10000 }
     );

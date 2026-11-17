@@ -10,6 +10,7 @@ import ClientBalanceBar from './ClientBalanceBar';
 import { getFastClientLogs, saveFastClientLogs, getSyncMemoryLogs } from '../utils/portalFastStorage';
 import { calculateClientBalance, shouldSkipMonthlyInvoiceForClient } from '../utils/clientBalanceUtils';
 import { getClientTrapCount, resolveMediaTrapInfo, getTrapShortBadge } from '../utils/trapUtils';
+import { showAppToast } from '../utils/appToast';
 import { 
   Building2, 
   Search, 
@@ -45,6 +46,8 @@ import {
   Droplets,
   Activity,
   Eye,
+  EyeOff,
+  Home,
   Settings,
   Lock,
   Key,
@@ -81,6 +84,7 @@ import {
   Share2
 } from 'lucide-react';
 import WingiLogo from './WingiLogo';
+import FloatingScrollButton from './FloatingScrollButton';
 import ClientNotificationBell from './ClientNotificationBell';
 import { downloadElementAsPdf, sendWhatsAppWithPdf } from '../utils/pdfGenerator';
 import SignaturePad from './SignaturePad';
@@ -219,7 +223,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
   const [isFranchiseBranchChosen, setIsFranchiseBranchChosen] = useState<boolean>(true);
   const [branchSearchTerm, setBranchSearchTerm] = useState<string>('');
   const [searchError, setSearchError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'overview' | 'schedules' | 'certificates' | 'services' | 'billing' | 'account' | 'request' | 'feedback' | 'report' | 'ai_assistant' | 'messages'>('schedules');
+  const [activeTab, setActiveTab] = useState<'home' | 'overview' | 'schedules' | 'certificates' | 'services' | 'billing' | 'account' | 'request' | 'feedback' | 'report' | 'ai_assistant' | 'messages'>('home');
   const [rememberMe, setRememberMe] = useState<boolean>(() => {
     return localStorage.getItem('wingi_portal_remember_me') !== 'false';
   });
@@ -227,16 +231,6 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
   const [copyMagicLinkSuccess, setCopyMagicLinkSuccess] = useState<boolean>(false);
   const [isClientTourOpen, setIsClientTourOpen] = useState<boolean>(false);
   const [isClientTourForceReplay, setIsClientTourForceReplay] = useState<boolean>(false);
-
-  // Auto-launch client onboarding tour on first visit if device has not remembered
-  useEffect(() => {
-    if (activeClient && !isDeviceTourRemembered('client')) {
-      const timer = setTimeout(() => {
-        setIsClientTourOpen(true);
-      }, 500);
-      return () => clearTimeout(timer);
-    }
-  }, [activeClient?.id]);
 
   // Auto-enroll client device for background push notifications upon portal session
   useEffect(() => {
@@ -250,14 +244,35 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
     }
   }, [activeClient?.id, activeClient?.name]);
 
-  // Two-Way Authentication States: (1) Unique Direct Link / (2) Facility Identifier + Passcode
+  // Client Authentication States: Facility Identifier + 4-Digit PIN + Live Match Picker
   const [clientIdentifierInput, setClientIdentifierInput] = useState<string>('');
   const [clientPasscodeInput, setClientPasscodeInput] = useState<string>('');
+  const [showLoginPasscode, setShowLoginPasscode] = useState<boolean>(false);
+  const [selectedLoginCandidate, setSelectedLoginCandidate] = useState<Client | null>(null);
+  const pinBoxRefs = useRef<(HTMLInputElement | null)[]>([]);
   const [isVerifyingCredentials, setIsVerifyingCredentials] = useState<boolean>(false);
   const [portalAuthError, setPortalAuthError] = useState<string | null>(null);
   const [portalAuthSuccess, setPortalAuthSuccess] = useState<string | null>(null);
-  const [showKeyHelpModal, setShowKeyHelpModal] = useState<boolean>(false);
-  const [activeLoginWay, setActiveLoginWay] = useState<'credentials' | 'link_info'>('credentials');
+
+  // Live matching facility lookup as the user types phone, name (EN/AR), or ID
+  const matchingLoginCandidates = React.useMemo(() => {
+    const raw = clientIdentifierInput.trim();
+    if (!raw || raw.length < 3 || selectedLoginCandidate) return [];
+    const digits = raw.replace(/\D/g, '');
+    if (/^\d+$/.test(raw) && digits.length < 4) return [];
+
+    let pool = clients || [];
+    if (pool.length === 0 && typeof window !== 'undefined') {
+      try {
+        const cached = localStorage.getItem('wingi_cached_clients');
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (Array.isArray(parsed)) pool = parsed;
+        }
+      } catch (_) {}
+    }
+    return pool.filter((c) => matchClientIdentifier(raw, c)).slice(0, 4);
+  }, [clientIdentifierInput, clients, selectedLoginCandidate]);
 
   // Service Request state
   const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
@@ -491,24 +506,19 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
   const [chatInput, setChatInput] = useState<string>('');
   const [isAiThinking, setIsAiThinking] = useState<boolean>(false);
   const [floatingChatOpen, setFloatingChatOpen] = useState<boolean>(false);
-  const [isPortalNavOpen, setIsPortalNavOpen] = useState<boolean>(false);
   const [showInstantQrModal, setShowInstantQrModal] = useState<boolean>(false);
 
-  // Auto scroll adjustment for tab menu selection & black button dropdown toggle
+  // Scroll smoothly back to top on tab switch so client profile header & core tabs stay visible
   const portalTabsBarRef = useRef<HTMLDivElement>(null);
+  const prevActiveTabRef = useRef(activeTab);
   useEffect(() => {
-    if (activeTab && portalTabsBarRef.current) {
-      portalTabsBarRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (prevActiveTabRef.current !== activeTab) {
+      prevActiveTabRef.current = activeTab;
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
     }
   }, [activeTab]);
-
-  useEffect(() => {
-    if (isPortalNavOpen && portalTabsBarRef.current) {
-      setTimeout(() => {
-        portalTabsBarRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 50);
-    }
-  }, [isPortalNavOpen]);
 
   // Employee Security Authentication & Edit Authorization State
   const [isEmployeeVerified, setIsEmployeeVerified] = useState<boolean>(Boolean(isEmployeeAuth));
@@ -1188,11 +1198,21 @@ const contractChunkCache = new Map<string, string>();
         // Authenticate client
         const secureToken = generatePortalToken(targetClient);
         setActiveClient(targetClient);
+        setActiveTab('home');
         setIsFranchiseBranchChosen(true);
 
         if (typeof window !== 'undefined') {
           sessionStorage.setItem('wingi_portal_auth_token', secureToken);
           sessionStorage.setItem('wingi_portal_verified_client_id', targetClient.id);
+          if (rememberMe) {
+            localStorage.setItem('wingi_portal_remember_client_id', targetClient.id);
+            localStorage.setItem('wingi_portal_client_id', targetClient.id);
+            localStorage.setItem('wingi_portal_remember_me', 'true');
+          } else {
+            localStorage.removeItem('wingi_portal_remember_client_id');
+            localStorage.removeItem('wingi_portal_client_id');
+            localStorage.setItem('wingi_portal_remember_me', 'false');
+          }
         }
 
         // Lightweight activity tracking: Record successful login attempt
@@ -1205,8 +1225,8 @@ const contractChunkCache = new Map<string, string>();
         });
 
         setPortalAuthSuccess(language === 'ar' 
-          ? `تم التحقق بنجاح! مرحباً بك في بوابة منشأة: ${targetClient.nameAr || targetClient.name}` 
-          : `Access verified! Welcome to portal for: ${targetClient.name}`);
+          ? `تم الدخول بنجاح! مرحباً بك في بوابة: ${targetClient.nameAr || targetClient.name}` 
+          : `Welcome! Opening portal for ${targetClient.name}`);
         setPortalAuthError(null);
       } else {
         const errorReason = authResult.errorReason;
@@ -1341,6 +1361,10 @@ const contractChunkCache = new Map<string, string>();
               const secureToken = generatePortalToken(matched);
               sessionStorage.setItem('wingi_portal_auth_token', secureToken);
               sessionStorage.setItem('wingi_portal_verified_client_id', matched.id);
+              if (localStorage.getItem('wingi_portal_remember_me') !== 'false') {
+                localStorage.setItem('wingi_portal_remember_client_id', matched.id);
+                localStorage.setItem('wingi_portal_client_id', matched.id);
+              }
 
               await recordPortalLoginAttempt({
                 loginMethod: 'unique_link',
@@ -1378,7 +1402,14 @@ const contractChunkCache = new Map<string, string>();
       }
 
       // Check current tab session or remembered client session
-      const tabSessionClientId = sessionStorage.getItem('wingi_portal_verified_client_id') || localStorage.getItem('wingi_portal_remember_client_id') || localStorage.getItem('wingi_portal_verified_client_id');
+      const shouldRememberDevice = localStorage.getItem('wingi_portal_remember_me') !== 'false';
+      const tabSessionClientId =
+        sessionStorage.getItem('wingi_portal_verified_client_id') ||
+        (shouldRememberDevice
+          ? localStorage.getItem('wingi_portal_remember_client_id') ||
+            localStorage.getItem('wingi_portal_client_id') ||
+            localStorage.getItem('wingi_portal_verified_client_id')
+          : null);
       if (tabSessionClientId && clients && clients.length > 0) {
         const sessionClient = clients.find(c => c.id === tabSessionClientId);
         if (sessionClient && !isCancelled) {
@@ -2264,21 +2295,24 @@ const contractChunkCache = new Map<string, string>();
   const handleLogout = () => {
     setActiveClient(null);
     setIsFranchiseBranchChosen(false);
+    setSelectedLoginCandidate(null);
     if (typeof window !== 'undefined') {
       sessionStorage.removeItem('wingi_portal_franchise_branch_chosen');
       sessionStorage.removeItem('wingi_portal_auth_token');
       sessionStorage.removeItem('wingi_portal_verified_client_id');
       sessionStorage.removeItem('wingi_portal_magic_token');
       localStorage.removeItem('wingi_portal_client_id');
+      localStorage.removeItem('wingi_portal_remember_client_id');
     }
     setClientIdentifierInput('');
     setClientPasscodeInput('');
+    setShowLoginPasscode(false);
     setPortalAuthError(null);
     setPortalAuthSuccess(null);
     setClientIdInput('');
     setPasscodeInput('');
     setSearchTerm('');
-    setActiveTab('services');
+    setActiveTab('home');
     setShowPasscode(false);
     setNewPasscode('');
     setPasscodeSuccess(null);
@@ -2497,7 +2531,7 @@ const contractChunkCache = new Map<string, string>();
         setCardCvv('');
       } catch (err: any) {
         console.error('Payment processing failed:', err);
-        alert('Payment processing failed. Please check connection and try again.');
+        showAppToast('Payment processing failed. Please check connection and try again.', 'error');
         setIsPaying(false);
         handleFirestoreError(err, OperationType.UPDATE, `billing_records/${selectedInvoice.id}`);
       }
@@ -2934,14 +2968,14 @@ const contractChunkCache = new Map<string, string>();
   };
 
   return (
-    <div className={`min-h-screen ${bgClass} transition-colors duration-300 flex flex-col justify-between relative font-sans overflow-hidden`} dir={isRtl ? 'rtl' : 'ltr'}>
+    <div className={`min-h-screen ${bgClass} transition-colors duration-300 flex flex-col justify-between relative font-sans overflow-x-clip`} dir={isRtl ? 'rtl' : 'ltr'}>
       {/* Background visual glowing atmosphere */}
       <div className="absolute top-[-20%] left-[-20%] w-[60%] h-[60%] bg-indigo-500/5 rounded-full blur-[160px] pointer-events-none"></div>
       <div className="absolute bottom-[-20%] right-[-20%] w-[60%] h-[60%] bg-purple-500/5 rounded-full blur-[160px] pointer-events-none"></div>
 
-      {/* Top Header Navigation */}
-      <header className="border-b border-slate-250/60 dark:border-slate-850 bg-white/85 dark:bg-slate-950/85 backdrop-blur-md sticky top-0 z-40 shadow-sm">
-        <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
+      {/* Clean Auto-Fitting Mobile-Responsive Top Header Navigation */}
+      <header className="border-b border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md sticky top-0 z-40">
+        <div className="max-w-6xl mx-auto px-2.5 sm:px-6 py-2 sm:py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-4">
           <a
             href="/"
             onClick={(e) => {
@@ -2958,60 +2992,38 @@ const contractChunkCache = new Map<string, string>();
                 } catch (_) {}
               }
             }}
-            className="flex items-center gap-3 group cursor-pointer no-underline select-none"
-            title="Wingi Connect - Return to Home Page"
+            className="flex items-center gap-1.5 sm:gap-2.5 group cursor-pointer no-underline select-none min-w-0 shrink"
+            title={language === 'ar' ? 'وينجي كونكت - الصفحة الرئيسية' : 'Wingi Connect - Home'}
           >
-            <div className="flex items-center justify-center bg-transparent group-hover:scale-105 transition-transform">
-              <WingiLogo size="sm" showTagline={false} isLink={false} />
+            <div className="flex items-center justify-center bg-transparent shrink-0">
+              <WingiLogo size="header" showTagline={false} isLink={false} />
             </div>
-            <div>
-              <h1 className="text-sm font-black tracking-tight text-slate-900 dark:text-white flex items-center gap-2 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
-                Wingi Connect
-                <span className="text-[8px] font-black bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-400 border border-indigo-150 dark:border-indigo-900/40 px-2 py-0.5 rounded-full uppercase tracking-widest font-mono">
-                  Client Portal
-                </span>
-              </h1>
-              <p className="text-[9px] text-slate-450 dark:text-slate-500 font-bold uppercase tracking-widest leading-none mt-0.5">Solutions for Grease Traps</p>
-            </div>
+            <h1 className="text-[13px] sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-white truncate">
+              {language === 'ar' ? 'وينجي كونكت' : 'Wingi Connect'}
+            </h1>
           </a>
 
-          <div className="flex items-center gap-2.5 flex-wrap md:flex-nowrap">
-            {/* Theme Selector */}
-            <div className="flex items-center gap-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-2xl p-1 shrink-0">
-              <button
-                type="button"
-                onClick={() => setTheme('light')}
-                className={`p-1 px-1.5 rounded-lg transition cursor-pointer flex items-center justify-center ${
-                  theme === 'light'
-                    ? 'bg-amber-50 text-amber-500 shadow-xs border border-amber-100'
-                    : 'text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300'
-                }`}
-                title={language === 'ar' ? 'الوضع المضيء' : 'Light Mode'}
-              >
-                <Sun className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setTheme('dark')}
-                className={`p-1 px-1.5 rounded-lg transition cursor-pointer flex items-center justify-center ${
-                  theme === 'dark'
-                    ? 'bg-slate-800 text-indigo-400 shadow-xs border border-slate-700'
-                    : 'text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300'
-                }`}
-                title={language === 'ar' ? 'الوضع الداكن' : 'Dark Mode'}
-              >
-                <Moon className="w-3.5 h-3.5" />
-              </button>
-            </div>
+          <div className={`flex flex-wrap sm:flex-nowrap items-center justify-end gap-1.5 sm:gap-2.5 ${activeClient?.isFranchise ? 'w-full sm:w-auto' : 'shrink-0'}`}>
+            {/* Theme Toggle */}
+            <button
+              type="button"
+              onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+              className="min-h-[36px] min-w-[36px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition cursor-pointer shrink-0"
+              title={language === 'ar' ? 'تغيير السمة' : 'Toggle Theme'}
+              aria-label={language === 'ar' ? 'تغيير السمة' : 'Toggle Theme'}
+            >
+              {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-slate-700" />}
+            </button>
 
-            <div className="flex items-center gap-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-2xl p-1 shrink-0">
+            {/* Language Selector */}
+            <div className="flex items-center p-0.5 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shrink-0">
               <button
                 type="button"
                 onClick={() => setLanguage('en')}
-                className={`px-3 py-1 text-[10px] font-black uppercase tracking-wider rounded-xl transition cursor-pointer ${
+                className={`min-h-[32px] sm:min-h-[36px] px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap ${
                   language === 'en'
-                    ? 'bg-indigo-600 text-white shadow-md'
-                    : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-300'
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 EN
@@ -3019,17 +3031,17 @@ const contractChunkCache = new Map<string, string>();
               <button
                 type="button"
                 onClick={() => setLanguage('ar')}
-                className={`px-3 py-1 text-[10px] font-black uppercase tracking-wider rounded-xl transition cursor-pointer ${
+                className={`min-h-[32px] sm:min-h-[36px] px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap ${
                   language === 'ar'
-                    ? 'bg-indigo-650 text-white shadow-md'
-                    : 'text-slate-450 hover:text-slate-300 dark:text-slate-400 dark:hover:text-slate-300'
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 عربي
               </button>
             </div>
 
-            {/* Franchise Mode Switcher in Header */}
+            {/* Franchise Mode Switcher (only when logged into a franchise) */}
             {activeClient?.isFranchise && (
               isFranchiseOverviewMode ? (
                 <button
@@ -3043,10 +3055,11 @@ const contractChunkCache = new Map<string, string>();
                       }
                     }
                   }}
-                  className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white rounded-xl text-[10.5px] font-bold transition flex items-center gap-1.5 cursor-pointer select-none"
+                  className="flex-1 sm:flex-initial min-h-[36px] sm:min-h-[40px] px-2.5 sm:px-3 py-1.5 sm:py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
-                  <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
-                  <span>{language === 'ar' ? 'الرجوع لملف الفرع' : 'Back to Branch Profile'}</span>
+                  <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180 shrink-0" />
+                  <span className="sm:hidden">{language === 'ar' ? 'الفرع' : 'Branch'}</span>
+                  <span className="hidden sm:inline">{language === 'ar' ? 'الرجوع للفرع' : 'Single Branch'}</span>
                 </button>
               ) : (
                 <button
@@ -3058,31 +3071,24 @@ const contractChunkCache = new Map<string, string>();
                       window.history.replaceState({}, '', `?franchise=${encodeURIComponent(activeClient.franchiseId || activeClient.franchiseName || '')}`);
                     }
                   }}
-                  className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[10.5px] font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs select-none"
-                  title={language === 'ar' ? 'عرض جميع فروع الامتياز في صفحة واحدة' : 'View all franchise branches on one page'}
+                  className="flex-1 sm:flex-initial min-h-[36px] sm:min-h-[40px] px-2.5 sm:px-3 py-1.5 sm:py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
-                  <Building2 className="w-3.5 h-3.5 text-indigo-200" />
-                  <span>{language === 'ar' ? '🏢 عرض جميع فروع الامتياز' : '🏢 Franchise All-Branches Overview'}</span>
+                  <Building2 className="w-3.5 h-3.5 shrink-0" />
+                  <span className="sm:hidden">{language === 'ar' ? 'كل الفروع' : 'Branches'}</span>
+                  <span className="hidden sm:inline">{language === 'ar' ? 'كل الفروع' : 'All Branches'}</span>
                 </button>
               )
             )}
 
-            {/* Service Menu / Brochure Export Button */}
+            {/* Sign Out / Back Home Button */}
             <button
               type="button"
-              onClick={() => setShowServiceMenuModal(true)}
-              className="px-3 py-2 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/80 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 rounded-xl text-[10px] font-bold transition flex items-center gap-1.5 cursor-pointer select-none"
-              title={language === 'ar' ? 'عرض وحفظ قائمة الخدمات' : 'View & Print Service Menu Brochure'}
-            >
-              <FileText className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-              <span>{language === 'ar' ? 'قائمة الخدمات' : 'Service Menu'}</span>
-            </button>
-
-            <button
               onClick={activeClient ? handleLogout : onBackToLogin}
-              className="px-4 py-2 bg-slate-900 hover:bg-slate-850 border border-slate-800 hover:border-slate-700 text-slate-300 hover:text-white rounded-xl text-[10px] font-bold uppercase tracking-wider transition cursor-pointer select-none"
+              className={`${activeClient?.isFranchise ? 'flex-1 sm:flex-initial' : ''} min-h-[36px] sm:min-h-[40px] px-2.5 sm:px-3.5 py-1.5 sm:py-2 bg-slate-100 dark:bg-slate-900 hover:bg-slate-200 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 rounded-xl text-[11px] sm:text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap`}
             >
-              {activeClient ? t('exitPortal') : t('employeeLogin')}
+              {activeClient ? <LogOut className="w-3.5 h-3.5 shrink-0" /> : <ArrowLeft className={`w-3.5 h-3.5 shrink-0 ${isRtl ? 'rotate-180' : ''}`} />}
+              <span className="sm:hidden">{activeClient ? (language === 'ar' ? 'تبديل' : 'Switch') : (language === 'ar' ? 'الرئيسية' : 'Home')}</span>
+              <span className="hidden sm:inline">{activeClient ? (language === 'ar' ? 'تبديل / خروج' : 'Switch Account') : (language === 'ar' ? 'الرئيسية' : 'Home')}</span>
             </button>
           </div>
         </div>
@@ -3127,236 +3133,290 @@ const contractChunkCache = new Map<string, string>();
       )}
 
       {/* Main Content Area */}
-      <main className={`flex-1 max-w-6xl mx-auto w-full px-4 py-8 z-10 flex flex-col justify-center ${selectedCertificateLog ? 'no-print' : ''}`}>
+      <main className={`flex-1 max-w-6xl mx-auto w-full px-4 py-6 sm:py-8 ${activeClient ? 'pb-24 md:pb-10' : ''} z-10 flex flex-col justify-center ${selectedCertificateLog ? 'no-print' : ''}`}>
         {!activeClient ? (
-          /* TWO-WAY CLIENT PORTAL LOGIN INTERFACE */
-          <div className="w-full max-w-2xl mx-auto space-y-6 animate-fade-in py-4">
-            {/* Header Banner */}
-            <div className="text-center space-y-2">
-              <div className="inline-flex items-center gap-2 px-3 py-1 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 rounded-full text-indigo-700 dark:text-indigo-300 text-xs font-black tracking-wide">
-                <ShieldCheck className="w-3.5 h-3.5" />
-                <span>WINGI For Grease Traps Cleaning & Wastes Removal L.L.C -S.P.C</span>
+          /* 10/10 ONE-CARD CLIENT PORTAL LOGIN (SMART LOOKUP + 4-BOX PIN + AUTO-REMEMBER) */
+          <div className="w-full max-w-lg mx-auto space-y-6 animate-fade-in py-4">
+            <div className="text-center space-y-3">
+              <div className="flex justify-center">
+                <WingiLogo size="lg" showTagline={false} isLink={false} />
               </div>
-              <h2 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight">
-                {language === 'ar' ? 'بوابة العميل الرقمية - تسجيل الدخول' : 'Client Compliance Portal - Sign In'}
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+                {language === 'ar' ? 'فتح بوابة المطعم أو المنشأة' : 'Open Your Restaurant Portal'}
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-lg mx-auto leading-relaxed font-medium">
+              <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
                 {language === 'ar'
-                  ? 'يمكنك تسجيل الدخول عبر الرابط المخصص لمنشأتك من مكتب العقود، أو بإدخال اسم المنشأة (عربي/إنجليزي) أو المعرف أو الهاتف مع رمز المرور.'
-                  : 'Sign in directly via your dedicated contract link, or enter your Facility Name (EN/AR), Client ID, or registered phone number with your 4-digit passcode.'}
+                  ? 'أدخل رقم هاتفك أو اسم المطعم مع الرمز المكون من 4 أرقام. سيتذكر هذا الجهاز حسابك تلقائياً بعد أول مرة.'
+                  : 'Enter your phone number or restaurant name and your 4-digit PIN. This device will remember you after your first login.'}
               </p>
             </div>
 
-            {/* Login Mode Selector Tabs */}
-            <div className="flex bg-slate-100 dark:bg-slate-800/80 p-1 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-inner">
-              <button
-                type="button"
-                onClick={() => setActiveLoginWay('credentials')}
-                className={`flex-1 py-2.5 px-4 rounded-xl text-xs font-black transition flex items-center justify-center gap-2 cursor-pointer ${
-                  activeLoginWay === 'credentials'
-                    ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <KeyRound className="w-4 h-4" />
-                <span>{language === 'ar' ? 'تسجيل الدخول بالبيانات' : 'Credentials Login'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveLoginWay('link_info')}
-                className={`flex-1 py-2.5 px-4 rounded-xl text-xs font-black transition flex items-center justify-center gap-2 cursor-pointer ${
-                  activeLoginWay === 'link_info'
-                    ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <LinkIcon className="w-4 h-4" />
-                <span>{language === 'ar' ? 'الرابط المباشر للمنشأة' : 'Dedicated Portal Link'}</span>
-              </button>
-            </div>
-
-            {/* Main Login Card */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-xl relative overflow-hidden">
-              <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-indigo-500 via-purple-500 to-emerald-500"></div>
-
-              {activeLoginWay === 'credentials' ? (
-                <form onSubmit={handleCredentialsLogin} className="space-y-4">
-                  {/* Field 1: Facility Identifier (Name in EN/AR, Client ID, or Phone) */}
-                  <div>
-                    <label className="block text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5">
-                      {language === 'ar' ? 'اسم المنشأة / رقم المعرف / رقم الهاتف' : 'Facility Name (EN/AR) / Client ID / Phone'}
-                    </label>
-                    <div className="relative">
-                      <div className="absolute inset-y-0 start-0 flex items-center ps-3.5 pointer-events-none text-slate-400 dark:text-slate-500">
-                        <Building2 className="w-4 h-4" />
-                      </div>
-                      <input
-                        type="text"
-                        value={clientIdentifierInput}
-                        onChange={(e) => {
-                          setClientIdentifierInput(e.target.value);
-                          if (portalAuthError) setPortalAuthError(null);
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-xl space-y-5">
+              <form onSubmit={handleCredentialsLogin} className="space-y-5">
+                {/* Step 1: Smart Phone / Restaurant Lookup */}
+                <div className="space-y-2">
+                  <label className="block text-sm font-bold text-slate-800 dark:text-slate-200">
+                    {language === 'ar' ? '1. رقم الهاتف أو اسم المطعم' : '1. Phone Number or Restaurant Name'}
+                  </label>
+                  <div className="relative">
+                    <div className="absolute inset-y-0 start-0 flex items-center ps-3.5 pointer-events-none text-slate-400">
+                      <Search className="w-4 h-4" />
+                    </div>
+                    <input
+                      type="text"
+                      value={clientIdentifierInput}
+                      onChange={(e) => {
+                        setClientIdentifierInput(e.target.value);
+                        setSelectedLoginCandidate(null);
+                        if (portalAuthError) setPortalAuthError(null);
+                      }}
+                      placeholder={language === 'ar' ? 'مثال: 0501234567 أو اسم المطعم' : 'e.g. 050 123 4567 or Restaurant Name'}
+                      className="w-full min-h-[48px] ps-10 pe-10 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-2xl text-slate-900 dark:text-white text-base font-medium placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition"
+                      autoFocus
+                    />
+                    {clientIdentifierInput && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setClientIdentifierInput('');
+                          setSelectedLoginCandidate(null);
+                          setPortalAuthError(null);
                         }}
-                        placeholder={language === 'ar' ? 'مثال: مطعم الأصالة، CL104، أو 0501234567' : 'e.g. Al Asala Restaurant, CL104, or 0501234567'}
-                        className="w-full ps-10 pe-4 py-3 bg-slate-50 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 rounded-2xl text-slate-900 dark:text-white text-sm font-semibold placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition shadow-inner"
-                        autoFocus
-                      />
-                    </div>
-                  </div>
-
-                  {/* Field 2: Passcode */}
-                  <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <label className="block text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                        {language === 'ar' ? 'رمز المرور السري (Passcode)' : 'Security Passcode (4-Digits)'}
-                      </label>
-                      <span className="text-[10px] text-indigo-600 dark:text-indigo-400 font-bold">
-                        {language === 'ar' ? 'الافتراضي: 1111' : 'Default: 1111'}
-                      </span>
-                    </div>
-                    <div className="relative">
-                      <div className="absolute inset-y-0 start-0 flex items-center ps-3.5 pointer-events-none text-slate-400 dark:text-slate-500">
-                        <Lock className="w-4 h-4" />
-                      </div>
-                      <input
-                        type="password"
-                        maxLength={10}
-                        autoComplete="new-password"
-                        value={clientPasscodeInput}
-                        onChange={(e) => {
-                          setClientPasscodeInput(e.target.value);
-                          if (portalAuthError) setPortalAuthError(null);
-                        }}
-                        placeholder="••••"
-                        className="w-full ps-10 pe-10 py-3 bg-slate-50 dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 rounded-2xl text-slate-900 dark:text-white font-mono text-base tracking-widest font-bold placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition shadow-inner"
-                      />
-                      {clientPasscodeInput && (
-                        <button
-                          type="button"
-                          onClick={() => setClientPasscodeInput('')}
-                          className="absolute inset-y-0 end-0 flex items-center pe-3.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer transition"
-                          title="Clear passcode"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Error Banner with WhatsApp Support Button */}
-                  {portalAuthError && (
-                    <div className="p-3.5 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-rose-800 dark:text-rose-300 text-xs animate-shake">
-                      <div className="flex items-start gap-2">
-                        <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
-                        <span className="font-semibold">{portalAuthError}</span>
-                      </div>
-                      <a
-                        href="https://wa.me/971543056752?text=Hello%20Wingi%20Support,%20I%20need%20help%20logging%20into%20my%20Client%20Portal"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[11px] font-bold transition flex items-center justify-center gap-1.5 shrink-0 no-underline"
+                        className="absolute inset-y-0 end-0 flex items-center pe-3.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                        title={language === 'ar' ? 'مسح' : 'Clear'}
                       >
-                        <MessageCircle className="w-3.5 h-3.5" />
-                        <span>{language === 'ar' ? 'طلب المساعدة عبر واتساب' : 'WhatsApp Support'}</span>
-                      </a>
-                    </div>
-                  )}
-
-                  {/* Success Banner */}
-                  {portalAuthSuccess && (
-                    <div className="p-3.5 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 rounded-2xl flex items-center gap-2 text-emerald-800 dark:text-emerald-300 text-xs font-bold animate-fade-in">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                      <span>{portalAuthSuccess}</span>
-                    </div>
-                  )}
-
-                  {/* Submit Action Button */}
-                  <button
-                    type="submit"
-                    disabled={isVerifyingCredentials}
-                    className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 disabled:opacity-50 text-white rounded-2xl text-sm font-extrabold transition shadow-lg shadow-indigo-500/20 flex items-center justify-center gap-2 cursor-pointer mt-2"
-                  >
-                    {isVerifyingCredentials ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>{language === 'ar' ? 'جاري التحقق من بيانات الاعتماد...' : 'Verifying Credentials...'}</span>
-                      </>
-                    ) : (
-                      <>
-                        <ShieldCheck className="w-4 h-4" />
-                        <span>{language === 'ar' ? 'تسجيل الدخول إلى البوابة' : 'Sign In to Portal'}</span>
-                      </>
+                        <X className="w-4 h-4" />
+                      </button>
                     )}
-                  </button>
-                </form>
-              ) : (
-                /* Dedicated Link Way Information */
-                <div className="space-y-4 text-sm text-slate-600 dark:text-slate-300">
-                  <div className="p-4 bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-150 dark:border-indigo-900/60 rounded-2xl space-y-2">
-                    <div className="flex items-center gap-2 text-indigo-700 dark:text-indigo-400 font-bold text-xs">
-                      <LinkIcon className="w-4 h-4" />
-                      <span>{language === 'ar' ? 'الرابط المباشر الآمن لمنشأتك' : 'Dedicated Facility Direct Link'}</span>
-                    </div>
-                    <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                      {language === 'ar'
-                        ? 'لكل منشأة رابط وصول مباشر فريد ومحمّي برمز أمان خاص يتم إنشاؤه في مكتب العقود وإرساله في إشعارات الخدمة عبر واتساب. استخدام الرابط يفتح البوابة تلقائياً دون الحاجة لإدخال أي بيانات.'
-                        : 'Every client has a unique secure direct link generated on the contracts desk. Opening this link provides instant, one-click access directly to your facility dashboard.'}
-                    </p>
                   </div>
 
-                  <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-2xl flex items-center justify-between gap-3">
-                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      {language === 'ar' ? 'هل فقدت رابط منشأتك الخاص؟' : 'Need your dedicated portal link?'}
-                    </span>
+                  {/* Selected Account Confirmation */}
+                  {selectedLoginCandidate && (
+                    <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs text-emerald-800 dark:text-emerald-200">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <span className="font-bold truncate">
+                          {language === 'ar' && selectedLoginCandidate.nameAr ? selectedLoginCandidate.nameAr : selectedLoginCandidate.name}
+                        </span>
+                        <span className="text-emerald-600/70 dark:text-emerald-300/70 truncate hidden sm:inline">
+                          · {selectedLoginCandidate.location}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedLoginCandidate(null);
+                          setClientIdentifierInput('');
+                        }}
+                        className="text-xs font-bold underline cursor-pointer shrink-0"
+                      >
+                        {language === 'ar' ? 'تغيير' : 'Change'}
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Live Matching Restaurant Suggestions */}
+                  {matchingLoginCandidates.length > 0 && (
+                    <div className="border border-slate-200 dark:border-slate-700 rounded-2xl overflow-hidden divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-800/90 shadow-md">
+                      {matchingLoginCandidates.map((cand) => (
+                        <button
+                          key={cand.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedLoginCandidate(cand);
+                            setClientIdentifierInput(cand.id || cand.name);
+                            setPortalAuthError(null);
+                            setTimeout(() => pinBoxRefs.current[0]?.focus(), 50);
+                          }}
+                          className="w-full px-4 py-3 text-start hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition flex items-center justify-between gap-3 cursor-pointer min-h-[48px]"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                              {language === 'ar' && cand.nameAr ? cand.nameAr : cand.name}
+                            </div>
+                            <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                              {cand.location} · {cand.phone}
+                            </div>
+                          </div>
+                          <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
+                            {language === 'ar' ? 'اختيار' : 'Select'}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Step 2: 4 Big PIN Digit Boxes + Show/Hide PIN Toggle */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-sm font-bold text-slate-800 dark:text-slate-200">
+                      {language === 'ar' ? '2. رمز الدخول (4 أرقام)' : '2. Your 4-Digit PIN'}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowLoginPasscode((prev) => !prev)}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer py-1 px-2"
+                    >
+                      {showLoginPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      <span>
+                        {showLoginPasscode
+                          ? language === 'ar' ? 'إخفاء الرمز' : 'Hide PIN'
+                          : language === 'ar' ? 'إظهار الرمز' : 'Show PIN'}
+                      </span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-3" dir="ltr">
+                    {[0, 1, 2, 3].map((idx) => {
+                      const char = clientPasscodeInput[idx] || '';
+                      return (
+                        <input
+                          key={idx}
+                          ref={(el) => {
+                            pinBoxRefs.current[idx] = el;
+                          }}
+                          type={showLoginPasscode ? 'text' : 'password'}
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          maxLength={4}
+                          value={char}
+                          aria-label={`PIN digit ${idx + 1}`}
+                          onChange={(e) => {
+                            const rawVal = e.target.value.replace(/\s+/g, '').toUpperCase();
+                            if (portalAuthError) setPortalAuthError(null);
+                            if (rawVal.length > 1) {
+                              // Handle paste of full 4-digit PIN
+                              const sliced = rawVal.slice(0, 4);
+                              setClientPasscodeInput(sliced);
+                              const focusIdx = Math.min(sliced.length, 3);
+                              pinBoxRefs.current[focusIdx]?.focus();
+                              return;
+                            }
+                            const chars = [0, 1, 2, 3].map((i) => clientPasscodeInput[i] || '');
+                            chars[idx] = rawVal;
+                            const nextVal = chars.join('').slice(0, 4);
+                            setClientPasscodeInput(nextVal);
+                            if (rawVal && idx < 3) {
+                              pinBoxRefs.current[idx + 1]?.focus();
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Backspace' && !char && idx > 0) {
+                              e.preventDefault();
+                              const chars = [0, 1, 2, 3].map((i) => clientPasscodeInput[i] || '');
+                              chars[idx - 1] = '';
+                              setClientPasscodeInput(chars.join(''));
+                              pinBoxRefs.current[idx - 1]?.focus();
+                            }
+                          }}
+                          className="h-14 w-full text-center text-2xl font-extrabold font-mono bg-slate-50 dark:bg-slate-800 border-2 border-slate-300 dark:border-slate-700 rounded-2xl text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 transition tabular-nums"
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Step 3: Auto-Remember Device Toggle */}
+                <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setRememberMe(checked);
+                      try {
+                        localStorage.setItem('wingi_portal_remember_me', checked ? 'true' : 'false');
+                      } catch {}
+                    }}
+                    className="mt-0.5 w-5 h-5 rounded accent-emerald-600 cursor-pointer shrink-0"
+                  />
+                  <div className="text-start">
+                    <div className="text-sm font-bold text-slate-900 dark:text-white">
+                      {language === 'ar' ? 'تذكر هذا الجهاز تلقائياً' : 'Keep me signed in on this device'}
+                    </div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      {language === 'ar'
+                        ? 'لن تحتاج لإدخال الرمز مرة أخرى في زياراتك القادمة.'
+                        : "You won't need to enter your PIN again next time you open the portal."}
+                    </div>
+                  </div>
+                </label>
+
+                {/* Error Banner with Pre-filled WhatsApp Recovery */}
+                {portalAuthError && (
+                  <div className="p-4 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 rounded-2xl space-y-3 text-rose-800 dark:text-rose-200 text-xs">
+                    <div className="flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                      <span className="font-semibold leading-relaxed">{portalAuthError}</span>
+                    </div>
                     <a
-                      href="https://wa.me/971543056752?text=Hello%20Wingi%20Support,%20please%20send%20my%20Facility%20Portal%20Link"
+                      href={`https://wa.me/971543056752?text=${encodeURIComponent(
+                        `Hello Wingi Support, I need help signing into the Client Portal${clientIdentifierInput ? ` (${clientIdentifierInput})` : ''}.`
+                      )}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[11px] font-bold transition flex items-center gap-1.5 no-underline shrink-0"
+                      className="w-full min-h-[42px] px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 no-underline"
                     >
-                      <MessageCircle className="w-3.5 h-3.5" />
-                      <span>{language === 'ar' ? 'طلب الرابط عبر واتساب' : 'Request Link'}</span>
+                      <MessageCircle className="w-4 h-4" />
+                      <span>{language === 'ar' ? 'احصل على الرمز عبر واتساب الآن' : 'Get My PIN on WhatsApp'}</span>
                     </a>
                   </div>
-                </div>
-              )}
+                )}
+
+                {/* Success Banner */}
+                {portalAuthSuccess && (
+                  <div className="p-3.5 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 rounded-2xl flex items-center gap-2 text-emerald-800 dark:text-emerald-300 text-xs font-bold">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>{portalAuthSuccess}</span>
+                  </div>
+                )}
+
+                {/* Primary Submit Button */}
+                <button
+                  type="submit"
+                  disabled={isVerifyingCredentials}
+                  className="w-full min-h-[52px] py-3.5 px-6 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 disabled:opacity-50 text-white rounded-2xl text-base font-extrabold transition shadow-lg flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {isVerifyingCredentials ? (
+                    <>
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                      <span>{language === 'ar' ? 'جاري الفتح...' : 'Opening Portal...'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck className="w-5 h-5" />
+                      <span>{language === 'ar' ? 'دخول إلى بوابة منشأتي' : 'Open My Portal'}</span>
+                    </>
+                  )}
+                </button>
+              </form>
             </div>
 
-            {/* Assistance & Compliance Information */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="bg-slate-50 dark:bg-slate-850/60 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 space-y-1.5">
-                <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                  <HelpCircle className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                  <span>{language === 'ar' ? 'طرق تسجيل الدخول' : 'Two Login Methods'}</span>
-                </h4>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                  {language === 'ar'
-                    ? '1. الرابط المباشر الفريد المُرسل لمنشأتك من مكتب العقود.\n2. إدخال اسم المنشأة (عربي/إنجليزي) أو المعرف أو الهاتف ورمز المرور.'
-                    : '1. Unique direct link generated on the contracts desk.\n2. Facility Name (EN/AR), Client ID, or Phone with 4-digit Passcode.'}
-                </p>
-              </div>
-
-              <div className="bg-slate-50 dark:bg-slate-850/60 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 space-y-1.5">
-                <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                  <MessageCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                  <span>{language === 'ar' ? 'الدعم الفني المباشر وقنوات الاتصال' : '24/7 Dispatch Support & Contact'}</span>
-                </h4>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                  {language === 'ar'
-                    ? 'فريق العمليات متاح على مدار الساعة لتزويدكم برابط الوصول أو رمز المرور فوراً.'
-                    : 'Our compliance dispatch team is available 24/7 to issue instant login links or assist with compliance.'}
-                </p>
-                <div className="pt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] font-mono font-bold">
-                  <span className="text-indigo-600 dark:text-indigo-400">✉ info@wingico.com</span>
-                  <span className="text-slate-300">•</span>
-                  <span className="text-emerald-600 dark:text-emerald-400">🌐 wingico.com</span>
-                  <span className="text-slate-300">•</span>
-                  <span className="text-slate-600 dark:text-slate-300">📞 +971 54 305 6752</span>
+            {/* Instant WhatsApp Recovery Bar */}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-3">
+              <div className="text-center sm:text-start">
+                <div className="text-sm font-bold text-slate-900 dark:text-white">
+                  {language === 'ar' ? 'نسيت الرمز أو تحتاج رابط دخول مباشر؟' : 'Forgot your PIN or lost your direct link?'}
+                </div>
+                <div className="text-xs text-slate-500 dark:text-slate-400">
+                  {language === 'ar' ? 'فريقنا يرسل لك الرابط أو الرمز خلال ثوانٍ' : 'Our support team sends your direct link in seconds'}
                 </div>
               </div>
+              <a
+                href={`https://wa.me/971543056752?text=${encodeURIComponent(
+                  `Hello Wingi Support, please send my Client Portal PIN or direct link${clientIdentifierInput ? ` for: ${clientIdentifierInput}` : ''}.`
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 no-underline shrink-0 whitespace-nowrap"
+              >
+                <MessageCircle className="w-4 h-4" />
+                <span>{language === 'ar' ? 'تواصل عبر واتساب' : 'WhatsApp Help'}</span>
+              </a>
             </div>
 
-            <div className="pt-2">
+            <div className="pt-1">
               <TrustedClientsBanner showHeading={true} />
             </div>
           </div>
@@ -3388,289 +3448,94 @@ const contractChunkCache = new Map<string, string>();
           />
         ) : (
           /* FULL LOGGED-IN CUSTOMER DASHBOARD (BRANCH OR INDEPENDENT CLIENT) */
-          <div className="space-y-6">
-            
-            {/* Client Direct Link Share Bar */}
-            {activeClient.isFranchise ? (
-              /* DUAL LINK SHARE BAR FOR FRANCHISE: BRANCH DIRECT LINK + FRANCHISE OWNER LINK */
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2">
-                  <div className="flex items-center gap-2">
-                    <div className="p-1.5 bg-indigo-600 text-white rounded-lg">
-                      <LinkIcon className="w-3.5 h-3.5" />
-                    </div>
-                    <div>
-                      <h4 className="text-xs font-black text-slate-800 dark:text-slate-100">
-                        {language === 'ar' ? 'روابط الدخول المباشرة المخصصة (بدون كلمة سر)' : 'Dedicated Direct Access Links (Zero Password)'}
-                      </h4>
-                      <p className="text-[10px] text-slate-500 dark:text-slate-400 font-medium">
-                        {language === 'ar' 
-                          ? 'رابط مخصص لمدير هذا الفرع لمتابعة فرعه فقط، ورابط شامل لمالك الامتياز لمتابعة كافة الفروع' 
-                          : 'Specific link for this branch manager, plus a unified HQ link for franchise owner to view all branches.'}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-                  {/* 1. Branch Manager Link */}
-                  <div className="bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-900/60 rounded-xl p-3 flex flex-col justify-between gap-2">
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-900 dark:text-indigo-300 font-mono flex items-center gap-1.5">
-                          <Building2 className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
-                          {language === 'ar' ? 'رابط هذا الفرع (لمدير الفرع):' : 'This Branch Link (Branch Manager):'}
-                        </span>
-                        <span className="text-[9px] font-bold text-emerald-700 bg-emerald-100 dark:bg-emerald-950 px-1.5 py-0.5 rounded border border-emerald-200">
-                          {activeClient.id}
-                        </span>
-                      </div>
-                      <p className="text-[10.5px] font-mono text-slate-600 dark:text-slate-300 truncate">
-                        {typeof window !== 'undefined' ? `${window.location.protocol}//${window.location.host}?client=${activeClient.id}` : `?client=${activeClient.id}`}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const url = `${window.location.protocol}//${window.location.host}?client=${activeClient.id}`;
-                        navigator.clipboard.writeText(url);
-                        setMagicLinkNotice(language === 'ar' ? 'تم نسخ رابط هذا الفرع بنجاح!' : 'Branch direct link copied!');
-                        setTimeout(() => setMagicLinkNotice(null), 3000);
-                      }}
-                      className="w-full py-1.5 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white rounded-lg text-[10.5px] font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
-                    >
-                      <Copy className="w-3 h-3" />
-                      <span>{language === 'ar' ? 'نسخ رابط هذا الفرع' : 'Copy Branch Link'}</span>
-                    </button>
-                  </div>
-
-                  {/* 2. Franchise Owner HQ Link */}
-                  <div className="bg-purple-50/70 dark:bg-purple-950/30 border border-purple-200/80 dark:border-purple-900/60 rounded-xl p-3 flex flex-col justify-between gap-2">
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-purple-900 dark:text-purple-300 font-mono flex items-center gap-1.5">
-                          <Sparkles className="w-3 h-3 text-purple-600 dark:text-purple-400" />
-                          {language === 'ar' ? 'رابط الامتياز الشامل (لمالك الامتياز):' : 'Franchise HQ Link (Franchise Owner):'}
-                        </span>
-                        <span className="text-[9px] font-bold text-purple-700 bg-purple-100 dark:bg-purple-950 px-1.5 py-0.5 rounded border border-purple-200">
-                          {language === 'ar' ? 'كافة الفروع' : 'All Branches'}
-                        </span>
-                      </div>
-                      <p className="text-[10.5px] font-mono text-slate-600 dark:text-slate-300 truncate">
-                        {typeof window !== 'undefined' ? `${window.location.protocol}//${window.location.host}?franchise=${encodeURIComponent(activeClient.franchiseId || activeClient.franchiseName || '')}` : `?franchise=${activeClient.franchiseId || activeClient.franchiseName}`}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const url = `${window.location.protocol}//${window.location.host}?franchise=${encodeURIComponent(activeClient.franchiseId || activeClient.franchiseName || '')}`;
-                        navigator.clipboard.writeText(url);
-                        setMagicLinkNotice(language === 'ar' ? 'تم نسخ رابط مالك الامتياز الشامل بنجاح!' : 'Franchise HQ unified link copied!');
-                        setTimeout(() => setMagicLinkNotice(null), 3000);
-                      }}
-                      className="w-full py-1.5 bg-purple-700 hover:bg-purple-800 active:bg-purple-900 text-white rounded-lg text-[10.5px] font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
-                    >
-                      <Copy className="w-3 h-3" />
-                      <span>{language === 'ar' ? 'نسخ رابط مالك الامتياز' : 'Copy Franchise HQ Link'}</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              /* STANDARD CLIENT DIRECT LINK SHARE BAR */
-              <div className="bg-indigo-50/90 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-900 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-                <div className="flex items-center gap-2 min-w-0">
-                  <div className="p-2 bg-indigo-600 text-white rounded-xl shrink-0">
-                    <LinkIcon className="w-4 h-4" />
-                  </div>
-                  <div className="text-left space-y-0.5 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[10px] font-extrabold uppercase tracking-widest text-indigo-900 dark:text-indigo-300 font-mono">
-                        {language === 'ar' ? 'رابط الدخول المباشر السريع الخاص بك:' : 'Your Direct Secure Portal Link:'}
-                      </span>
-                      <span className="text-[9px] font-bold text-emerald-700 bg-emerald-100 dark:bg-emerald-950 px-2 py-0.5 rounded-full border border-emerald-200 shrink-0">
-                        {language === 'ar' ? 'وصول بدون كلمة سر' : 'Zero Password Required'}
-                      </span>
-                    </div>
-                    <p className="text-[11px] font-mono font-medium text-slate-700 dark:text-slate-300 truncate">
-                      {typeof window !== 'undefined' ? `${window.location.protocol}//${window.location.host}?client=${activeClient.id}` : `https://wingiconnect.com/portal?client=${activeClient.id}`}
-                    </p>
-                  </div>
-                </div>
+          <div className="space-y-5">
+            {/* Clean Facility Header Banner Card (Icon + Client Name send user to Client Home page) */}
+            <div className={`${cardClass} p-4 sm:p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3.5 sm:gap-4 w-full max-w-full overflow-hidden`}>
+              <div className="flex flex-col gap-2.5 min-w-0 flex-1 w-full">
                 <button
                   type="button"
                   onClick={() => {
-                    const url = `${window.location.protocol}//${window.location.host}?client=${activeClient.id}`;
-                    navigator.clipboard.writeText(url);
-                    setMagicLinkNotice(language === 'ar' ? 'تم نسخ الرابط المباشر إلى الحافظة بنجاح!' : 'Direct secure link copied to clipboard!');
-                    setTimeout(() => setMagicLinkNotice(null), 3000);
+                    setSelectedCertificateLog(null);
+                    setShowServiceMenuModal(false);
+                    setActiveTab('home');
+                    if (typeof window !== 'undefined') {
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }
                   }}
-                  className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 shrink-0 cursor-pointer shadow-xs"
+                  title={language === 'ar' ? 'العودة إلى الرئيسية للعميل' : 'Go to Client Home'}
+                  className="group flex items-start sm:items-center gap-3 sm:gap-3.5 text-start w-full min-w-0 cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 transition"
                 >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>{language === 'ar' ? 'نسخ الرابط المباشر' : 'Copy Direct Link'}</span>
-                </button>
-              </div>
-            )}
-            
-            {/* Customer Welcome and Summary Bar */}
-            <div className={`${cardClass} p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-6`}>
-              <div className="flex items-start gap-3 sm:gap-4 min-w-0 max-w-full">
-                <div className={`p-2.5 sm:p-3 ${seniorMode ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-350 border-2 border-amber-350 shadow-sm' : 'bg-indigo-50 text-indigo-600 border border-indigo-100'} rounded-2xl shadow-sm shrink-0`}>
-                  <Building2 className={`${seniorMode ? 'w-8 h-8 sm:w-10 sm:h-10' : 'w-6 h-6 sm:w-8 sm:h-8'}`} />
-                </div>
-                <div className="text-left space-y-1.5 min-w-0 max-w-full overflow-hidden">
-                  <span className={labelClass}>
-                    {language === 'ar' ? 'حساب دفتر العميل الرسمي' : 'Official Client Ledger Account'}
-                  </span>
-                  {activeClient.isFranchise ? (
-                    <div className="space-y-2 mt-1 min-w-0">
-                      {/* 1. Branch Main Name */}
-                      <div className="flex flex-wrap items-center gap-2 min-w-0">
-                        <h2 className={titleClass}>
-                          {language === 'ar' && activeClient.nameAr ? activeClient.nameAr : (activeClient.branchName ? `${activeClient.name} (${activeClient.branchName})` : activeClient.name)}
-                        </h2>
-                        {activeClient.nameAr && language !== 'ar' && (
-                          <span className="text-[11px] sm:text-xs font-bold text-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800 px-2.5 py-0.5 rounded-md border border-emerald-200 truncate max-w-full">
-                            {activeClient.nameAr}
-                          </span>
-                        )}
-                      </div>
-
-                      {/* 2. Sub-name row: Franchise Name clearly under branch name */}
-                      <div className="flex flex-wrap items-center gap-2 pt-0.5 min-w-0">
-                        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-purple-50 dark:bg-purple-950/70 border border-purple-200 dark:border-purple-800 text-purple-900 dark:text-purple-200 shadow-2xs max-w-full">
-                          <Building2 className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400 shrink-0" />
-                          <span className="text-[10px] sm:text-[11px] font-mono font-extrabold uppercase tracking-wider text-purple-600 dark:text-purple-300 shrink-0">
-                            {language === 'ar' ? 'اسم الامتياز:' : 'Franchise:'}
-                          </span>
-                          <span className="text-xs font-black text-purple-900 dark:text-purple-100 truncate">
-                            {activeClient.franchiseName}
-                          </span>
-                        </div>
-
-                        {activeClient.branchName && (
-                          <span className="inline-flex items-center gap-1 text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800/90 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700 truncate max-w-full">
-                            <span className="text-[10px] text-slate-400 font-mono uppercase tracking-wider shrink-0">{language === 'ar' ? 'الفرع:' : 'Branch:'}</span>
-                            <span className="font-extrabold truncate">{activeClient.branchName}</span>
-                          </span>
-                        )}
-                      </div>
-                      
-                      <div className="flex flex-wrap items-center gap-2 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 p-2 rounded-xl max-w-full">
-                        <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold font-mono pl-1 uppercase tracking-wider shrink-0">
-                          {language === 'ar' ? 'تبديل الفرع:' : 'Switch Branch:'}
-                        </span>
-                        <select
-                          id="portal-branch-selector"
-                          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-extrabold text-slate-800 dark:text-slate-100 px-3 py-1.5 rounded-lg focus:outline-none focus:border-indigo-600 cursor-pointer max-w-[200px] sm:max-w-xs truncate"
-                          value={activeClient.id}
-                          onChange={(e) => {
-                            const match = clients.find(c => c.id === e.target.value);
-                            if (match) {
-                              handleSelectBranch(match);
-                            }
-                          }}
-                        >
-                          {franchiseBranches.map(branch => (
-                            <option key={branch.id} value={branch.id}>
-                              {branch.branchName ? `${branch.name} (${branch.branchName})` : branch.name} {branch.nameAr ? `(${branch.nameAr})` : ''} ({branch.id})
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsFranchiseOverviewMode(true);
-                            if (typeof window !== 'undefined') {
-                              sessionStorage.setItem('wingi_portal_franchise_overview_mode', 'true');
-                              window.history.replaceState({}, '', `?franchise=${encodeURIComponent(activeClient.franchiseId || activeClient.franchiseName || '')}`);
-                            }
-                          }}
-                          className="px-3 py-1.5 bg-purple-50 dark:bg-purple-950/80 hover:bg-purple-100 dark:hover:bg-purple-900 border border-purple-200 dark:border-purple-800 text-purple-700 dark:text-purple-300 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-2xs select-none shrink-0"
-                          title={language === 'ar' ? 'عرض جميع الفروع في لوحة تحكم واحدة' : 'View all branches in unified dashboard'}
-                        >
-                          <Sparkles className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
-                          <span>{language === 'ar' ? 'عرض جميع الفروع' : 'All Branches HQ'}</span>
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex items-center gap-2.5 flex-wrap min-w-0 max-w-full">
-                      <h2 className={titleClass}>{language === 'ar' && activeClient.nameAr ? activeClient.nameAr : activeClient.name}</h2>
-                      {activeClient.nameAr && language !== 'ar' && (
-                        <span className="text-xs font-bold text-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800 px-2.5 py-0.5 rounded-md border border-emerald-200 truncate max-w-full">
-                          {activeClient.nameAr}
+                  <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 group-hover:bg-emerald-100 dark:group-hover:bg-emerald-900/70 group-hover:border-emerald-400 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0 transition">
+                    <Building2 className="w-5 h-5 sm:w-6 sm:h-6" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+                      <h2 className="text-[clamp(1.05rem,4.4vw,1.5rem)] leading-tight font-extrabold text-slate-900 dark:text-white group-hover:text-emerald-700 dark:group-hover:text-emerald-400 tracking-tight break-words [overflow-wrap:anywhere] transition-colors">
+                        {language === 'ar' && activeClient.nameAr
+                          ? activeClient.nameAr
+                          : activeClient.isFranchise && activeClient.branchName
+                            ? `${activeClient.name} (${activeClient.branchName})`
+                            : activeClient.name}
+                      </h2>
+                      {activeTab !== 'home' && (
+                        <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 dark:text-emerald-400 group-hover:underline shrink-0">
+                          <Home className="w-3.5 h-3.5" />
+                          <span>{language === 'ar' ? 'رئيسية العميل' : 'Client Home'}</span>
                         </span>
                       )}
                     </div>
-                  )}
-                  <div className={`flex flex-wrap items-center gap-x-4 gap-y-1.5 ${textMutedClass} min-w-0 max-w-full`}>
-                    <span className="flex items-center gap-1.5 min-w-0 max-w-full truncate">
-                      <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      <span className="text-[10.5px] truncate">{activeClient.location}</span>
-                    </span>
-                    <span className="flex items-center gap-1.5 font-mono shrink-0">
-                      <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      <span className="text-[10.5px]">{activeClient.phone} {activeClient.phoneTitle ? `(${activeClient.phoneTitle})` : ''}</span>
-                    </span>
-                    <span className="text-slate-400 font-mono text-[10.5px] shrink-0">
-                      ID: {activeClient.id}
-                    </span>
                   </div>
+                </button>
+
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400 sm:ps-[62px] min-w-0">
+                  <span className="break-words [overflow-wrap:anywhere] min-w-0">{activeClient.location}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums whitespace-nowrap">{activeClient.phone}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums whitespace-nowrap">ID: {activeClient.id}</span>
                 </div>
+
+                {/* Franchise Branch Switcher (only shown for multi-branch accounts) */}
+                {activeClient.isFranchise && franchiseBranches.length > 1 && (
+                  <div className="flex items-center gap-2 pt-0.5 sm:ps-[62px] w-full min-w-0">
+                    <select
+                      id="portal-branch-selector"
+                      value={activeClient.id}
+                      onChange={(e) => {
+                        const match = clients.find((c) => c.id === e.target.value);
+                        if (match) handleSelectBranch(match);
+                      }}
+                      className="w-full sm:w-auto sm:max-w-[320px] min-w-0 min-h-[42px] bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100 px-3 py-2 rounded-xl focus:outline-none focus:border-emerald-500 cursor-pointer truncate"
+                    >
+                      {franchiseBranches.map((branch) => (
+                        <option key={branch.id} value={branch.id}>
+                          {branch.branchName ? `${branch.name} (${branch.branchName})` : branch.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
 
-              {/* Outstanding Billing status badge & Quick Action */}
-              <div className="flex flex-wrap items-center gap-3">
-                <div data-tour="client-notification-bell">
+              {/* Right Side / Bottom Mobile Row: Notifications + Single Primary Inspector QR CTA */}
+              <div className="w-full md:w-auto flex items-center gap-2.5 sm:gap-3 pt-3 md:pt-0 border-t border-slate-100 dark:border-slate-800/80 md:border-t-0 shrink-0">
+                <div data-tour="client-notification-bell" className="shrink-0">
                   <ClientNotificationBell
                     client={activeClient}
                     language={language}
                     onNavigateTab={(tab) => setActiveTab(tab as any)}
                   />
                 </div>
-
-                <button
-                  type="button"
-                  data-tour="client-request-service"
-                  onClick={() => setActiveTab('request')}
-                  className="px-4 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl text-xs font-black uppercase tracking-wider transition-all duration-200 cursor-pointer flex items-center gap-2 shadow-md hover:shadow-indigo-500/20 active:scale-95 shrink-0"
-                >
-                  <PlusCircle className="w-4 h-4 text-amber-300 animate-pulse" />
-                  <span>{language === 'ar' ? 'طلب خدمة جديدة' : 'Request a Service'}</span>
-                </button>
-
-                {/* Instant QR Verification & Municipal Compliance Quick Action Button */}
                 <button
                   type="button"
                   data-tour="client-instant-qr"
                   id="btn-instant-qr-compliance"
                   onClick={() => setShowInstantQrModal(true)}
-                  className="px-4 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl text-xs font-black uppercase tracking-wider transition-all duration-200 cursor-pointer flex items-center gap-2 shadow-md hover:shadow-emerald-500/20 active:scale-95 shrink-0"
-                  title={language === 'ar' ? 'التحقق الفوري عبر رمز QR والامتثال البلدي' : 'Instant QR Verification & Municipal Compliance'}
+                  className="flex-1 md:flex-initial min-w-0 min-h-[44px] sm:min-h-[48px] px-3.5 sm:px-5 py-2.5 sm:py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl sm:rounded-2xl text-xs sm:text-sm font-extrabold transition cursor-pointer flex items-center justify-center gap-2 shadow-md active:scale-[0.98]"
                 >
-                  <QrCode className="w-4 h-4 text-emerald-200 animate-pulse" />
-                  <span>{language === 'ar' ? 'رمز QR والامتثال البلدي' : 'Instant QR Compliance'}</span>
+                  <QrCode className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+                  <span className="truncate">{language === 'ar' ? 'رمز QR للمفتش' : 'Show Inspector QR'}</span>
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShowServiceMenuModal(true)}
-                  className="px-4 py-3 bg-indigo-50 dark:bg-indigo-950/80 hover:bg-indigo-100 dark:hover:bg-indigo-900 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 rounded-2xl text-xs font-extrabold transition-all duration-200 cursor-pointer flex items-center gap-2 shadow-xs hover:shadow-md active:scale-95 shrink-0"
-                >
-                  <FileText className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                  <span>{language === 'ar' ? 'كتيب وقائمة الخدمات' : 'Service Brochure Menu'}</span>
-                </button>
-
-                <div className="bg-slate-50 border border-slate-200 p-3.5 rounded-2xl text-left min-w-[140px] shadow-sm">
-                  <span className="text-[8px] font-black text-slate-450 font-mono uppercase tracking-widest block">
-                    {language === 'ar' ? 'الفواتير المستحقة' : 'Outstanding Invoices'}
-                  </span>
-                  <span className="text-base font-black text-slate-900 mt-1 block">
-                    {outstandingInvoicesCount} <span className="text-xs font-normal text-slate-500">{language === 'ar' ? 'فواتير' : 'Bills'}</span>
-                  </span>
-                </div>
               </div>
             </div>
 
@@ -3681,34 +3546,26 @@ const contractChunkCache = new Map<string, string>();
               .map(b => (
                 <div
                   key={b.id}
-                  className={`my-3 p-4 rounded-2xl border-2 shadow-lg transition-all animate-fade-in flex items-start justify-between gap-3 ${
+                  className={`p-4 rounded-2xl border shadow-sm transition-all animate-fade-in flex items-start justify-between gap-3 ${
                     b.priority === 'urgent'
-                      ? 'bg-gradient-to-r from-rose-950/90 via-slate-900 to-rose-950/90 border-rose-500/70 text-white'
-                      : 'bg-gradient-to-r from-indigo-950/90 via-slate-900 to-indigo-950/90 border-indigo-500/70 text-white'
+                      ? 'bg-rose-950 border-rose-700 text-white'
+                      : 'bg-slate-900 border-indigo-700 text-white'
                   }`}
                 >
                   <div className="flex items-start gap-3">
-                    <div className={`p-2.5 rounded-xl shrink-0 ${
-                      b.priority === 'urgent' ? 'bg-rose-600 text-white animate-pulse' : 'bg-indigo-600 text-white'
-                    }`}>
-                      <Radio className="w-5 h-5" />
+                    <div className={`p-2 rounded-xl shrink-0 ${b.priority === 'urgent' ? 'bg-rose-600 text-white' : 'bg-indigo-600 text-white'}`}>
+                      <Radio className="w-4 h-4" />
                     </div>
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full ${
-                          b.priority === 'urgent' ? 'bg-rose-500 text-white' : 'bg-indigo-500 text-white'
-                        }`}>
-                          {b.priority === 'urgent' ? (language === 'ar' ? '🚨 تنبيه عاجل' : '🚨 URGENT NOTICE') : (language === 'ar' ? '📢 إعلان رسمي' : '📢 OFFICIAL ANNOUNCEMENT')}
-                        </span>
-                        <span className="text-[10px] text-slate-400 font-mono">
-                          {new Date(b.timestamp).toLocaleDateString(language === 'ar' ? 'ar-AE' : 'en-US')}
-                        </span>
+                    <div className="space-y-1 text-start">
+                      <div className="flex items-center gap-2 text-xs text-slate-300">
+                        <span className="font-bold text-white">{b.title}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums">{new Date(b.timestamp).toLocaleDateString(language === 'ar' ? 'ar-AE' : 'en-US')}</span>
                       </div>
-                      <h4 className="text-sm font-black text-white">{b.title}</h4>
-                      <p className="text-xs text-slate-300 leading-relaxed font-medium whitespace-pre-wrap">{b.message}</p>
+                      <p className="text-xs text-slate-200 leading-relaxed whitespace-pre-wrap">{b.message}</p>
                       {b.mediaUrl && (
                         <div className="pt-1.5">
-                          <img src={b.mediaUrl} alt="Notice" className="max-h-36 rounded-xl border border-white/20 object-cover" />
+                          <img src={b.mediaUrl} alt="Notice" className="max-h-36 rounded-xl border border-white/20 object-cover" referrerPolicy="no-referrer" />
                         </div>
                       )}
                     </div>
@@ -3725,338 +3582,349 @@ const contractChunkCache = new Map<string, string>();
                         return next;
                       });
                     }}
-                    className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer shrink-0"
-                    title={language === 'ar' ? 'إخفاء الإعلان' : 'Dismiss'}
+                    className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl text-slate-300 hover:text-white hover:bg-white/10 transition cursor-pointer shrink-0"
+                    title={language === 'ar' ? 'إخفاء' : 'Dismiss'}
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
               ))}
 
-            {/* Top-Left Three Dots Navigation Menu Dashboard */}
-            <div ref={portalTabsBarRef} data-tour="client-tabs-menu" className="flex flex-wrap items-center justify-between gap-3 bg-slate-100/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-2.5 no-print my-4 shadow-sm scroll-mt-6">
-              <div className="flex items-center gap-3">
-                {/* Three Dots Button */}
-                <div className="relative inline-block text-left">
-                  <button
-                    type="button"
-                    data-tour="client-three-dots-btn"
-                    onClick={() => setIsPortalNavOpen(!isPortalNavOpen)}
-                    className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white dark:bg-indigo-600 dark:hover:bg-indigo-500 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 border border-slate-700 shadow-md active:scale-95"
-                    title={language === 'ar' ? 'قائمة لوحة تحكم العميل (ثلاث نقاط)' : 'Client Portal Tabs Menu (Three Dots)'}
+            {/* Always-Visible 5-Tab Navigation Bar (Mobile + Tablet + Desktop, Sticky on Desktop/Tablet) */}
+            {(() => {
+              const isMoreGroup = ['billing', 'messages', 'overview', 'account', 'feedback', 'report', 'ai_assistant'].includes(activeTab);
+              const navItems = [
+                { id: 'home' as const, shortLabel: language === 'ar' ? 'الرئيسية' : 'Home', label: language === 'ar' ? 'الرئيسية' : 'Home', icon: Home, active: activeTab === 'home' },
+                { id: 'certificates' as const, shortLabel: language === 'ar' ? 'الشهادات' : 'Certs', label: language === 'ar' ? 'الشهادات' : 'Certificates', icon: Award, active: activeTab === 'certificates' || activeTab === 'services', tour: 'client-tab-certificates' },
+                { id: 'schedules' as const, shortLabel: language === 'ar' ? 'الزيارات' : 'Visits', label: language === 'ar' ? 'الزيارات' : 'Visits', icon: Calendar, active: activeTab === 'schedules', tour: 'client-tab-schedules' },
+                { id: 'request' as const, shortLabel: language === 'ar' ? 'طلب' : 'Request', label: language === 'ar' ? 'طلب خدمة' : 'Request', icon: PlusCircle, active: activeTab === 'request', tour: 'client-tab-request' },
+                { id: 'billing' as const, shortLabel: language === 'ar' ? 'المزيد' : 'More', label: language === 'ar' ? 'الفواتير والمزيد' : 'Bills & More', icon: CreditCard, active: isMoreGroup, badge: outstandingInvoicesCount > 0 ? outstandingInvoicesCount : undefined, tour: 'client-tab-billing' }
+              ];
+              return (
+                <div ref={portalTabsBarRef} className="space-y-2.5 no-print md:sticky md:top-[80px] md:z-30">
+                  <nav
+                    aria-label="Portal Navigation"
+                    className="grid grid-cols-5 gap-1 sm:gap-2 p-1 sm:p-1.5 bg-slate-100/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm"
                   >
-                    <MoreVertical className="w-4 h-4 text-amber-300 animate-pulse" />
-                    <span className="font-extrabold">{language === 'ar' ? 'قائمة التبويبات' : 'Tabs Menu'}</span>
-                    <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isPortalNavOpen ? 'rotate-180' : ''}`} />
-                  </button>
+                    {navItems.map((item) => {
+                      const IconComp = item.icon;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          data-tour={item.tour}
+                          onClick={() => setActiveTab(item.id)}
+                          className={`relative min-h-[46px] px-1 sm:px-3 py-2 sm:py-2.5 rounded-xl text-[11px] sm:text-xs font-bold transition flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 cursor-pointer whitespace-nowrap ${
+                            item.active
+                              ? 'bg-white dark:bg-slate-800 text-emerald-700 dark:text-emerald-400 shadow-sm border border-slate-200/80 dark:border-slate-700'
+                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                          }`}
+                        >
+                          <div className="relative flex items-center justify-center shrink-0">
+                            <IconComp className="w-4 h-4 shrink-0" />
+                            {item.badge && (
+                              <span className="sm:hidden absolute -top-1.5 -end-2.5 px-1 min-w-[15px] h-4 rounded-md bg-amber-500 text-white text-[9px] font-extrabold font-mono tabular-nums flex items-center justify-center">
+                                {item.badge}
+                              </span>
+                            )}
+                          </div>
+                          <span className="sm:hidden leading-none truncate max-w-full">{item.shortLabel}</span>
+                          <span className="hidden sm:inline">{item.label}</span>
+                          {item.badge && (
+                            <span className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-extrabold font-mono tabular-nums rounded-md bg-amber-500 text-white">
+                              {item.badge}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </nav>
 
-                  {/* Dropdown Popover List */}
-                  {isPortalNavOpen && (
-                    <>
-                      <div
-                        className="fixed inset-0 z-40 bg-black/20 backdrop-blur-[1px]"
-                        onClick={() => setIsPortalNavOpen(false)}
-                      />
-                      <div className="absolute left-0 mt-2 w-80 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl z-50 p-3 space-y-1 animate-fade-in text-left">
-                        <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <MoreVertical className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                            <span className="text-[11px] font-black uppercase tracking-widest font-mono text-slate-800 dark:text-slate-200">
-                              {language === 'ar' ? 'لوحة خدمات العميل' : 'Portal Tabs Dashboard'}
+                  {/* Sub-Navigation Strip for Bills & More Group */}
+                  {isMoreGroup && (
+                    <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+                      {[
+                        { id: 'billing' as const, label: language === 'ar' ? 'الفواتير' : 'Invoices', icon: CreditCard },
+                        { id: 'messages' as const, label: language === 'ar' ? 'الرسائل' : 'Messages', icon: MessageSquare },
+                        { id: 'overview' as const, label: language === 'ar' ? 'العقد' : 'My Contract', icon: FileText },
+                        { id: 'account' as const, label: language === 'ar' ? 'الحساب والرمز' : 'Account & PIN', icon: Settings },
+                        { id: 'feedback' as const, label: language === 'ar' ? 'التقييم' : 'Rate Visit', icon: Star },
+                        { id: 'report' as const, label: language === 'ar' ? 'الإبلاغ عن مشكلة' : 'Report Issue', icon: AlertOctagon },
+                        { id: 'ai_assistant' as const, label: language === 'ar' ? 'المساعد المباشر' : '24/7 Help', icon: Headphones }
+                      ].map((sub) => {
+                        const SubIcon = sub.icon;
+                        const isSubActive = activeTab === sub.id;
+                        return (
+                          <button
+                            key={sub.id}
+                            type="button"
+                            onClick={() => setActiveTab(sub.id)}
+                            className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 border ${
+                              isSubActive
+                                ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                                : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-indigo-400'
+                            }`}
+                          >
+                            <SubIcon className="w-3.5 h-3.5 shrink-0" />
+                            <span>{sub.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Quick Return to Client Home Bar when viewing any inner card/section */}
+                  {activeTab !== 'home' && (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('home');
+                          if (typeof window !== 'undefined') {
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          }
+                        }}
+                        className="min-h-[40px] px-3.5 py-2 bg-white dark:bg-slate-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 border border-slate-200 dark:border-slate-800 hover:border-emerald-400 text-slate-800 dark:text-slate-100 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer shadow-xs whitespace-nowrap"
+                      >
+                        <ArrowLeft className={`w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 ${isRtl ? 'rotate-180' : ''}`} />
+                        <span>{language === 'ar' ? 'العودة إلى الرئيسية والبطاقات' : 'Back to Client Home & Cards'}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* TAB CONTENTS */}
+            <div className="text-start">
+              {/* NEW 10/10 HOME TAB: 4 BIG PLAIN-LANGUAGE ACTION CARDS */}
+              {activeTab === 'home' && (() => {
+                const upcoming = getUpcomingVisits();
+                const nextVisit = upcoming[0] || null;
+                const formattedNextVisit = nextVisit
+                  ? parseLocalDate(nextVisit.dateStr).toLocaleDateString(language === 'ar' ? 'ar-AE' : 'en-US', {
+                      weekday: 'short',
+                      month: 'short',
+                      day: 'numeric'
+                    })
+                  : null;
+                const pendingRequestsCount = serviceRequests.filter((r) => r.status === 'pending').length;
+                const usingStarterPin = !activeClient.passcode || activeClient.passcode === '1234' || activeClient.passcode === '1111';
+
+                return (
+                  <div className="space-y-6 animate-fade-in">
+                    {/* Optional Friendly PIN Tip */}
+                    {usingStarterPin && (
+                      <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/80 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                          <KeyRound className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />
+                          <div className="text-sm text-amber-950 dark:text-amber-100">
+                            <span className="font-bold">
+                              {language === 'ar' ? 'هل تريد رمزاً خاصاً بك؟ ' : 'Want your own 4-digit PIN? '}
+                            </span>
+                            <span className="text-amber-800 dark:text-amber-300">
+                              {language === 'ar'
+                                ? 'يمكنك تغيير الرمز الافتراضي في أي وقت.'
+                                : 'You can set a private PIN in 10 seconds (optional).'}
                             </span>
                           </div>
-                          <span className="bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 text-[9px] font-mono font-black px-2 py-0.5 rounded-full border border-indigo-200 dark:border-indigo-800">
-                            3 Dots List
-                          </span>
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('account')}
+                          className="min-h-[40px] px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          {language === 'ar' ? 'تغيير الرمز' : 'Set My PIN'}
+                        </button>
+                      </div>
+                    )}
 
-                        <div className="space-y-1 pt-1 max-h-[75vh] overflow-y-auto">
-                          {/* List Item 1: Service Schedules */}
+                    {/* 4 Big Primary Action Cards */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      {/* Card 1: Municipality Certificates & Inspector QR */}
+                      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-sm flex flex-col justify-between gap-5">
+                        <div className="space-y-2">
+                          <div className="w-12 h-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+                            <Award className="w-6 h-6" />
+                          </div>
+                          <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                            {language === 'ar' ? 'شهادات البلدية ورمز QR' : 'Municipality Certificates'}
+                          </h3>
+                          <p className="text-sm text-slate-600 dark:text-slate-400 tabular-nums">
+                            {mostRecentLog
+                              ? language === 'ar'
+                                ? `${clientLogs.length} شهادة جاهزة · آخر تنظيف ${mostRecentLog.originalDate}`
+                                : `${clientLogs.length} certificate(s) ready · Last clean ${mostRecentLog.originalDate}`
+                              : language === 'ar'
+                                ? 'افتح لعرض أحدث شهادة وإبراز رمز QR للمفتش'
+                                : 'Open your latest certificate or show QR code to a health inspector'}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
                           <button
-                            onClick={() => { setActiveTab('schedules'); setIsPortalNavOpen(false); }}
-                            className={`w-full p-2.5 rounded-xl text-xs font-bold transition flex items-center justify-between cursor-pointer ${
-                              activeTab === 'schedules'
-                                ? 'bg-indigo-600 text-white shadow-sm font-black'
-                                : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
-                            }`}
+                            type="button"
+                            onClick={() => setShowInstantQrModal(true)}
+                            className="flex-1 min-h-[44px] px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
                           >
-                            <div className="flex items-center gap-2.5 truncate">
-                              <Calendar className={`w-4 h-4 shrink-0 ${activeTab === 'schedules' ? 'text-amber-300' : 'text-indigo-600 dark:text-indigo-400'}`} />
-                              <span className="truncate">{language === 'ar' ? 'جداول الخدمة والزيارات' : 'Service Schedules'}</span>
-                            </div>
+                            <QrCode className="w-4 h-4" />
+                            <span>{language === 'ar' ? 'رمز QR للمفتش' : 'Inspector QR'}</span>
                           </button>
-
-                          {/* List Item 2: Compliance Certificates */}
                           <button
-                            onClick={() => { setActiveTab('certificates'); setIsPortalNavOpen(false); }}
-                            className={`w-full p-2.5 rounded-xl text-xs font-bold transition flex items-center justify-between cursor-pointer ${
-                              activeTab === 'certificates'
-                                ? 'bg-emerald-600 text-white shadow-sm font-black'
-                                : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
-                            }`}
+                            type="button"
+                            onClick={() => setActiveTab('certificates')}
+                            className="flex-1 min-h-[44px] px-4 py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                           >
-                            <div className="flex items-center gap-2.5 truncate">
-                              <Award className={`w-4 h-4 shrink-0 ${activeTab === 'certificates' ? 'text-amber-300' : 'text-emerald-600 dark:text-emerald-400'}`} />
-                              <span className="truncate">{language === 'ar' ? 'شهادات المطابقة والسلامة' : 'Compliance Certificates'}</span>
-                            </div>
-                            {clientLogs.length > 0 && (
-                              <span className={`text-[9px] px-2 py-0.5 rounded-full font-mono font-bold shrink-0 ${
-                                activeTab === 'certificates' ? 'bg-emerald-800 text-white' : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                              }`}>
-                                {clientLogs.length}
-                              </span>
-                            )}
-                          </button>
-
-                          {/* List Item 2.5: Instant QR Verification & Municipal Compliance */}
-                          <button
-                            onClick={() => { setShowInstantQrModal(true); setIsPortalNavOpen(false); }}
-                            className="w-full p-2.5 rounded-xl text-xs font-bold transition flex items-center justify-between cursor-pointer hover:bg-emerald-50 dark:hover:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/50 dark:border-emerald-800/50"
-                          >
-                            <div className="flex items-center gap-2.5 truncate">
-                              <QrCode className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400 animate-pulse" />
-                              <span className="truncate">{language === 'ar' ? 'التحقق الفوري عبر رمز QR' : 'Instant QR Verification (Scan/PDF)'}</span>
-                            </div>
-                            <span className="text-[9px] px-2 py-0.5 rounded-full font-mono font-black shrink-0 bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-200">
-                              QR
-                            </span>
-                          </button>
-
-                          {/* List Item 3: Request Service */}
-                          <button
-                            onClick={() => { setActiveTab('request'); setIsPortalNavOpen(false); }}
-                            className={`w-full p-2.5 rounded-xl text-xs font-bold transition flex items-center justify-between cursor-pointer ${
-                              activeTab === 'request'
-                                ? 'bg-indigo-600 text-white shadow-sm font-black'
-                                : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2.5 truncate">
-                              <Wrench className={`w-4 h-4 shrink-0 ${activeTab === 'request' ? 'text-amber-300' : 'text-indigo-600 dark:text-indigo-400'}`} />
-                              <span className="truncate">{language === 'ar' ? 'طلب خدمة جديدة' : 'Request a Service'}</span>
-                            </div>
-                            {serviceRequests.filter(r => r.status === 'pending').length > 0 && (
-                              <span className={`text-[9px] px-2 py-0.5 rounded-full font-mono font-black shrink-0 ${
-                                activeTab === 'request' ? 'bg-amber-400 text-slate-950' : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                              }`}>
-                                {serviceRequests.filter(r => r.status === 'pending').length}
-                              </span>
-                            )}
-                          </button>
-
-                          {/* List Item 4: Rate & Feedback */}
-                          <button
-                            onClick={() => { setActiveTab('feedback'); setIsPortalNavOpen(false); }}
-                            className={`w-full p-2.5 rounded-xl text-xs font-bold transition flex items-center justify-between cursor-pointer ${
-                              activeTab === 'feedback'
-                                ? 'bg-indigo-600 text-white shadow-sm font-black'
-                                : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2.5 truncate">
-                              <Star className={`w-4 h-4 shrink-0 ${activeTab === 'feedback' ? 'text-amber-300 fill-amber-300' : 'text-amber-500 fill-amber-400'}`} />
-                              <span className="truncate">{language === 'ar' ? 'التقييم والملاحظات' : 'Rate & Feedback'}</span>
-                            </div>
-                            {clientFeedbacks.length > 0 && (
-                              <span className={`text-[9px] px-2 py-0.5 rounded-full font-mono font-bold shrink-0 ${
-                                activeTab === 'feedback' ? 'bg-indigo-800 text-white' : 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-300'
-                              }`}>
-                                {clientFeedbacks.length}
-                              </span>
-                            )}
-                          </button>
-
-                          {/* List Item 5: Report Incident */}
-                          <button
-                            onClick={() => { setActiveTab('report'); setIsPortalNavOpen(false); }}
-                            className={`w-full p-2.5 rounded-xl text-xs font-bold transition flex items-center justify-between cursor-pointer ${
-                              activeTab === 'report'
-                                ? 'bg-rose-600 text-white shadow-sm font-black'
-                                : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-rose-600 dark:text-rose-400'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2.5 truncate">
-                              <AlertOctagon className={`w-4 h-4 shrink-0 ${activeTab === 'report' ? 'text-white' : 'text-rose-500 animate-pulse'}`} />
-                              <span className="truncate">{language === 'ar' ? 'الإبلاغ عن مشكلة' : 'Report Incident'}</span>
-                            </div>
-                            {clientReports.filter(r => r.status === 'open').length > 0 && (
-                              <span className={`text-[9px] px-2 py-0.5 rounded-full font-mono font-black shrink-0 ${
-                                activeTab === 'report' ? 'bg-rose-900 text-white' : 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
-                              }`}>
-                                {clientReports.filter(r => r.status === 'open').length}
-                              </span>
-                            )}
-                          </button>
-
-                          {/* List Item: Messages & Announcements */}
-                          <button
-                            onClick={() => { setActiveTab('messages'); setIsPortalNavOpen(false); }}
-                            className={`w-full p-2.5 rounded-xl text-xs font-bold transition flex items-center justify-between cursor-pointer ${
-                              activeTab === 'messages'
-                                ? 'bg-indigo-600 text-white shadow-sm font-black'
-                                : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-indigo-600 dark:text-indigo-400'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2.5 truncate">
-                              <MessageSquare className={`w-4 h-4 shrink-0 ${activeTab === 'messages' ? 'text-amber-300' : 'text-indigo-600 dark:text-indigo-400'}`} />
-                              <span className="truncate">{language === 'ar' ? 'الرسائل والتعاميم الرسمية' : 'Messages & Announcements'}</span>
-                            </div>
-                            <span className="text-[8px] bg-rose-500 text-white px-2 py-0.5 rounded-full font-mono uppercase font-black tracking-widest shrink-0">
-                              CHAT
-                            </span>
-                          </button>
-
-                          {/* List Item 6: Live Assistance */}
-                          <button
-                            onClick={() => { setActiveTab('ai_assistant'); setIsPortalNavOpen(false); }}
-                            className={`w-full p-2.5 rounded-xl text-xs font-bold transition flex items-center justify-between cursor-pointer ${
-                              activeTab === 'ai_assistant'
-                                ? 'bg-indigo-600 text-white shadow-sm font-black'
-                                : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-indigo-600 dark:text-indigo-400'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2.5 truncate">
-                              <Headphones className={`w-4 h-4 shrink-0 ${activeTab === 'ai_assistant' ? 'text-amber-300 animate-bounce' : 'text-indigo-500 animate-pulse'}`} />
-                              <span className="truncate">{language === 'ar' ? 'المساعد المباشر 24/7' : 'Live Assistance 24/7'}</span>
-                            </div>
-                            <span className="text-[8px] bg-indigo-600 text-white px-2 py-0.5 rounded-full font-mono uppercase font-black tracking-widest shrink-0">
-                              LIVE
-                            </span>
-                          </button>
-
-                          {/* List Item 7: Billing & Payments */}
-                          <button
-                            onClick={() => { setActiveTab('billing'); setIsPortalNavOpen(false); }}
-                            className={`w-full p-2.5 rounded-xl text-xs font-bold transition flex items-center justify-between cursor-pointer ${
-                              activeTab === 'billing'
-                                ? 'bg-indigo-600 text-white shadow-sm font-black'
-                                : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2.5 truncate">
-                              <CreditCard className={`w-4 h-4 shrink-0 ${activeTab === 'billing' ? 'text-amber-300' : 'text-slate-500'}`} />
-                              <span className="truncate">{language === 'ar' ? 'الفوترة والمدفوعات' : 'Billing & Payments'}</span>
-                            </div>
-                            {outstandingInvoicesCount > 0 && (
-                              <span className={`text-[9px] px-2 py-0.5 rounded-full font-mono font-black shrink-0 ${
-                                activeTab === 'billing' ? 'bg-amber-400 text-slate-950' : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                              }`}>
-                                {outstandingInvoicesCount}
-                              </span>
-                            )}
-                          </button>
-
-                          {/* List Item 8: Contract Terms */}
-                          <button
-                            onClick={() => { setActiveTab('overview'); setIsPortalNavOpen(false); }}
-                            className={`w-full p-2.5 rounded-xl text-xs font-bold transition flex items-center justify-between cursor-pointer ${
-                              activeTab === 'overview'
-                                ? 'bg-indigo-600 text-white shadow-sm font-black'
-                                : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2.5 truncate">
-                              <FileText className={`w-4 h-4 shrink-0 ${activeTab === 'overview' ? 'text-amber-300' : 'text-slate-400'}`} />
-                              <span className="truncate">{language === 'ar' ? 'بنود العقد (SLA)' : 'Contract Terms (SLA)'}</span>
-                            </div>
-                          </button>
-
-                          {/* List Item 9: Account Settings */}
-                          <button
-                            onClick={() => { setActiveTab('account'); setIsPortalNavOpen(false); }}
-                            className={`w-full p-2.5 rounded-xl text-xs font-bold transition flex items-center justify-between cursor-pointer ${
-                              activeTab === 'account'
-                                ? 'bg-indigo-600 text-white shadow-sm font-black'
-                                : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2.5 truncate">
-                              <Settings className={`w-4 h-4 shrink-0 ${activeTab === 'account' ? 'text-amber-300' : 'text-slate-500'}`} />
-                              <span className="truncate">{language === 'ar' ? 'إعدادات الحساب' : 'Account Settings'}</span>
-                            </div>
+                            <span>{language === 'ar' ? 'كل الشهادات' : 'All Certificates'}</span>
+                            <ArrowRight className={`w-3.5 h-3.5 ${isRtl ? 'rotate-180' : ''}`} />
                           </button>
                         </div>
                       </div>
-                    </>
-                  )}
-                </div>
 
-                {/* Active View Title Indicator Pill & Tab Refresh Action */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex items-center gap-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-3.5 py-1.5 rounded-xl text-xs font-black text-slate-900 dark:text-white shadow-2xs">
-                    <span className="text-[9px] text-slate-400 font-mono uppercase tracking-widest">{language === 'ar' ? 'التبويب:' : 'Active:'}</span>
-                    {(activeTab === 'schedules' || activeTab === 'services') && <span className="flex items-center gap-1.5 text-indigo-600 dark:text-indigo-400"><Calendar className="w-3.5 h-3.5"/> {language === 'ar' ? 'جداول الخدمة' : 'Service Schedules'}</span>}
-                    {activeTab === 'certificates' && <span className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400"><Award className="w-3.5 h-3.5"/> {language === 'ar' ? 'شهادات المطابقة' : 'Compliance Certificates'}</span>}
-                    {activeTab === 'request' && <span className="flex items-center gap-1.5 text-indigo-600 dark:text-indigo-400"><Wrench className="w-3.5 h-3.5"/> {language === 'ar' ? 'طلب خدمة جديدة' : 'Request Service'}</span>}
-                    {activeTab === 'feedback' && <span className="flex items-center gap-1.5 text-amber-500"><Star className="w-3.5 h-3.5 fill-amber-400"/> {language === 'ar' ? 'التقييم والملاحظات' : 'Rate & Feedback'}</span>}
-                    {activeTab === 'report' && <span className="flex items-center gap-1.5 text-rose-600 dark:text-rose-400"><AlertOctagon className="w-3.5 h-3.5 text-rose-500"/> {language === 'ar' ? 'الإبلاغ عن مشكلة' : 'Report Incident'}</span>}
-                    {activeTab === 'messages' && <span className="flex items-center gap-1.5 text-indigo-600 dark:text-indigo-400"><MessageSquare className="w-3.5 h-3.5 text-indigo-500"/> {language === 'ar' ? 'الرسائل والتعاميم الرسمية' : 'Messages & Announcements'}</span>}
-                    {activeTab === 'ai_assistant' && <span className="flex items-center gap-1.5 text-indigo-600 dark:text-indigo-400"><Headphones className="w-3.5 h-3.5 text-indigo-500 animate-bounce"/> {language === 'ar' ? 'المساعد المباشر 24/7' : 'Live Assistance'}</span>}
-                    {activeTab === 'billing' && <span className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400"><CreditCard className="w-3.5 h-3.5"/> {language === 'ar' ? 'الفوترة والمدفوعات' : 'Billing & Payments'}</span>}
-                    {activeTab === 'overview' && <span className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300"><FileText className="w-3.5 h-3.5"/> {language === 'ar' ? 'بنود العقد (SLA)' : 'Contract Terms'}</span>}
-                    {activeTab === 'account' && <span className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300"><Settings className="w-3.5 h-3.5"/> {language === 'ar' ? 'إعدادات الحساب' : 'Account Settings'}</span>}
+                      {/* Card 2: Next Cleaning Visit */}
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('schedules')}
+                        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-500 rounded-3xl p-6 shadow-sm flex flex-col justify-between gap-5 text-start transition cursor-pointer group"
+                      >
+                        <div className="space-y-2">
+                          <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+                            <Calendar className="w-6 h-6" />
+                          </div>
+                          <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                            {language === 'ar' ? 'موعد التنظيف القادم' : 'Next Cleaning Visit'}
+                          </h3>
+                          <p className="text-sm font-semibold text-indigo-600 dark:text-indigo-400 tabular-nums">
+                            {formattedNextVisit
+                              ? language === 'ar'
+                                ? `الزيارة القادمة: ${formattedNextVisit}`
+                                : `Upcoming: ${formattedNextVisit}`
+                              : language === 'ar'
+                                ? 'لا توجد زيارات مجدولة خلال 30 يوماً'
+                                : 'No visits scheduled in the next 30 days'}
+                          </p>
+                        </div>
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300 group-hover:text-indigo-600 dark:group-hover:text-indigo-400">
+                          <span>{language === 'ar' ? 'عرض كل المواعيد وسجل الزيارات' : 'See full visit schedule & history'}</span>
+                          <ArrowRight className={`w-4 h-4 ${isRtl ? 'rotate-180' : ''}`} />
+                        </span>
+                      </button>
+
+                      {/* Card 3: Order Cleaning / Emergency Service */}
+                      <button
+                        type="button"
+                        data-tour="client-request-service"
+                        onClick={() => setActiveTab('request')}
+                        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-500 rounded-3xl p-6 shadow-sm flex flex-col justify-between gap-5 text-start transition cursor-pointer group"
+                      >
+                        <div className="space-y-2">
+                          <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+                            <PlusCircle className="w-6 h-6" />
+                          </div>
+                          <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                            {language === 'ar' ? 'طلب خدمة أو تنظيف طارئ' : 'Request Cleaning / Service'}
+                          </h3>
+                          <p className="text-sm text-slate-600 dark:text-slate-400 tabular-nums">
+                            {pendingRequestsCount > 0
+                              ? language === 'ar'
+                                ? `لديك ${pendingRequestsCount} طلب قيد المتابعة · اضغط لطلب خدمة جديدة`
+                                : `${pendingRequestsCount} request(s) in progress · Tap to request another`
+                              : language === 'ar'
+                                ? 'اطلب تنظيفاً إضافياً، صيانة شفاطات، أو زيارة طارئة بضغطة واحدة'
+                                : 'Book an extra trap suction, hood cleaning, or emergency callout'}
+                          </p>
+                        </div>
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 dark:text-indigo-400">
+                          <span>{language === 'ar' ? 'تقديم طلب الآن' : 'Order a service'}</span>
+                          <ArrowRight className={`w-4 h-4 ${isRtl ? 'rotate-180' : ''}`} />
+                        </span>
+                      </button>
+
+                      {/* Card 4: Bills & Payments */}
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('billing')}
+                        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-amber-500 rounded-3xl p-6 shadow-sm flex flex-col justify-between gap-5 text-start transition cursor-pointer group"
+                      >
+                        <div className="space-y-2">
+                          <div
+                            className={`w-12 h-12 rounded-2xl flex items-center justify-center ${
+                              outstandingInvoicesCount > 0
+                                ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400'
+                                : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'
+                            }`}
+                          >
+                            <CreditCard className="w-6 h-6" />
+                          </div>
+                          <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                            {language === 'ar' ? 'الفواتير والمدفوعات' : 'Bills & Payments'}
+                          </h3>
+                          <p
+                            className={`text-sm font-semibold tabular-nums ${
+                              outstandingInvoicesCount > 0
+                                ? 'text-amber-700 dark:text-amber-400'
+                                : 'text-emerald-700 dark:text-emerald-400'
+                            }`}
+                          >
+                            {outstandingInvoicesCount > 0
+                              ? language === 'ar'
+                                ? `${outstandingInvoicesCount} فواتير غير مدفوعة · الإجمالي ${outstandingBalance.toLocaleString()} د.إ`
+                                : `${outstandingInvoicesCount} unpaid bill(s) · ${outstandingBalance.toLocaleString()} AED due`
+                              : language === 'ar'
+                                ? 'جميع الفواتير مسددة بالكامل'
+                                : 'All paid · No unpaid bills'}
+                          </p>
+                        </div>
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300 group-hover:text-indigo-600 dark:group-hover:text-indigo-400">
+                          <span>{language === 'ar' ? 'عرض الفواتير والإيصالات' : 'View invoices & receipts'}</span>
+                          <ArrowRight className={`w-4 h-4 ${isRtl ? 'rotate-180' : ''}`} />
+                        </span>
+                      </button>
+                    </div>
+
+                    {/* 4 Simple Secondary Shortcuts */}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setShowServiceMenuModal(true)}
+                        className="min-h-[56px] p-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-500 rounded-2xl text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2.5 cursor-pointer transition"
+                      >
+                        <BookOpen className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                        <span className="truncate">{language === 'ar' ? 'قائمة الخدمات' : 'Service Menu'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('messages')}
+                        className="min-h-[56px] p-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-500 rounded-2xl text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2.5 cursor-pointer transition"
+                      >
+                        <MessageSquare className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                        <span className="truncate">{language === 'ar' ? 'الرسائل والإعلانات' : 'Messages'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('overview')}
+                        className="min-h-[56px] p-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-500 rounded-2xl text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2.5 cursor-pointer transition"
+                      >
+                        <FileText className="w-4 h-4 text-slate-600 dark:text-slate-400 shrink-0" />
+                        <span className="truncate">{language === 'ar' ? 'تفاصيل العقد' : 'My Contract'}</span>
+                      </button>
+
+                      <a
+                        href={`https://wa.me/971543056752?text=${encodeURIComponent(
+                          `Hello Wingi Support, I need assistance for ${activeClient.name} (ID: ${activeClient.id}).`
+                        )}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-h-[56px] p-3.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 hover:border-emerald-500 rounded-2xl text-xs font-bold text-emerald-800 dark:text-emerald-200 flex items-center gap-2.5 no-underline transition"
+                      >
+                        <MessageCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <span className="truncate">{language === 'ar' ? 'مساعدة واتساب' : 'WhatsApp Help'}</span>
+                      </a>
+                    </div>
                   </div>
-
-                  {/* Immediate Cloud Refresh Button for Current Tab */}
-                  {renderTabRefreshButton(language === 'ar' ? 'تحديث التبويب' : 'Refresh Tab')}
-
-                  {syncStatusMsg && (
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-emerald-50 dark:bg-emerald-950/80 border border-emerald-200 dark:border-emerald-800 rounded-lg text-[10px] font-bold text-emerald-700 dark:text-emerald-300 animate-fade-in">
-                      <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
-                      <span className="truncate max-w-[180px]">{syncStatusMsg}</span>
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* Quick Tab Jump Chips */}
-              <div className="hidden lg:flex items-center gap-1.5">
-                <button
-                  type="button"
-                  data-tour="client-tab-messages"
-                  onClick={() => setActiveTab('messages')}
-                  className={`px-3 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer flex items-center gap-1 ${activeTab === 'messages' ? 'bg-indigo-600 text-white shadow-xs' : 'bg-slate-200/70 dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 hover:bg-slate-300'}`}
-                >
-                  <MessageSquare className="w-3 h-3" />
-                  <span>{language === 'ar' ? 'الرسائل والتعاميم' : 'Messages'}</span>
-                </button>
-                <button
-                  type="button"
-                  data-tour="client-tab-schedules"
-                  onClick={() => setActiveTab('schedules')}
-                  className={`px-3 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${activeTab === 'schedules' ? 'bg-indigo-600 text-white' : 'bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-300'}`}
-                >
-                  {language === 'ar' ? 'الجداول' : 'Schedules'}
-                </button>
-                <button
-                  type="button"
-                  data-tour="client-tab-certificates"
-                  onClick={() => setActiveTab('certificates')}
-                  className={`px-3 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${activeTab === 'certificates' ? 'bg-emerald-600 text-white' : 'bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-300'}`}
-                >
-                  {language === 'ar' ? 'الشهادات' : 'Certificates'}
-                </button>
-                <button
-                  type="button"
-                  data-tour="client-tab-request"
-                  onClick={() => setActiveTab('request')}
-                  className={`px-3 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${activeTab === 'request' ? 'bg-indigo-600 text-white' : 'bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-300'}`}
-                >
-                  {language === 'ar' ? 'طلب' : 'Request'}
-                </button>
-                <button
-                  type="button"
-                  data-tour="client-tab-billing"
-                  onClick={() => setActiveTab('billing')}
-                  className={`px-3 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer ${activeTab === 'billing' ? 'bg-indigo-600 text-white' : 'bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-300'}`}
-                >
-                  {language === 'ar' ? 'الفوترة' : 'Billing'}
-                </button>
-              </div>
-            </div>
-
-            {/* TAB CONTENTS */}
-            <div className="text-left">
+                );
+              })()}
               {activeTab === 'overview' && (
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-6 animate-fade-in text-slate-800">
                   
@@ -4684,6 +4552,30 @@ const contractChunkCache = new Map<string, string>();
 
                 return (
                   <div className="space-y-6 animate-fade-in">
+                    {/* Prominent Inspector QR Quick Banner */}
+                    <div className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 text-start">
+                        <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                          <QrCode className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <h4 className="text-sm font-extrabold text-emerald-950 dark:text-emerald-100">
+                            {language === 'ar' ? 'هل يوجد مفتش بلدية الآن؟' : 'Health Inspector at Your Door?'}
+                          </h4>
+                          <p className="text-xs text-emerald-800 dark:text-emerald-300">
+                            {language === 'ar' ? 'اعرض رمز التحقق الفوري فوراً بضغطة واحدة.' : 'Show your verified QR code and download official certificates in 1 tap.'}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowInstantQrModal(true)}
+                        className="min-h-[44px] px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-2 shrink-0 whitespace-nowrap"
+                      >
+                        <QrCode className="w-4 h-4" />
+                        <span>{language === 'ar' ? 'إبراز رمز QR الآن' : 'Show Inspector QR'}</span>
+                      </button>
+                    </div>
                     
                     {/* Background Syncing State - Animated Loading Circle */}
                     {isSyncingLogs && pastLogs.length === 0 ? (
@@ -5219,30 +5111,60 @@ const contractChunkCache = new Map<string, string>();
 
               {activeTab === 'account' && (
                 <div className="space-y-6 animate-fade-in">
+                  {/* Direct 1-Tap Portal Link Card (Moved cleanly here from header) */}
+                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                        <LinkIcon className="w-5 h-5" />
+                      </div>
+                      <div className="space-y-0.5 min-w-0 text-start">
+                        <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                          {language === 'ar' ? 'رابط الدخول المباشر بدون رمز' : 'Your Direct 1-Tap Login Link'}
+                        </h4>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate max-w-md">
+                          {typeof window !== 'undefined' ? `${window.location.protocol}//${window.location.host}?client=${activeClient.id}` : `?client=${activeClient.id}`}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = `${window.location.protocol}//${window.location.host}?client=${activeClient.id}`;
+                        navigator.clipboard.writeText(url);
+                        setMagicLinkNotice(language === 'ar' ? 'تم نسخ الرابط بنجاح!' : 'Direct login link copied!');
+                        setTimeout(() => setMagicLinkNotice(null), 3000);
+                      }}
+                      className="min-h-[44px] px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 shrink-0 cursor-pointer whitespace-nowrap"
+                    >
+                      <Copy className="w-4 h-4" />
+                      <span>{magicLinkNotice || (language === 'ar' ? 'نسخ الرابط' : 'Copy Direct Link')}</span>
+                    </button>
+                  </div>
+
                   <div className="flex flex-wrap justify-between items-center gap-2">
-                    <h3 className="text-xs font-black uppercase tracking-widest text-slate-400 font-mono">
-                      Edit Account Credentials & Site Details
+                    <h3 className="text-sm font-bold text-slate-700 dark:text-slate-200">
+                      {language === 'ar' ? 'تعديل بيانات المنشأة ورمز الدخول' : 'Edit Account PIN & Site Details'}
                     </h3>
                     <div className="flex items-center gap-3">
                       {renderTabRefreshButton(language === 'ar' ? 'تحديث الحساب' : 'Refresh Details')}
-                      <span className="text-[10px] text-slate-500 font-medium uppercase font-mono">
-                        Site ID: {activeClient.id}
+                      <span className="text-xs text-slate-500 font-mono">
+                        ID: {activeClient.id}
                       </span>
                     </div>
                   </div>
 
                   <form onSubmit={handleSaveAccountSettings} className="grid grid-cols-1 md:grid-cols-12 gap-6">
                     {/* Left Form Column */}
-                    <div className="md:col-span-5 bg-slate-900/30 border border-slate-900 p-6 rounded-3xl space-y-6 flex flex-col justify-between" style={{ backgroundColor: '#ffffff' }}>
+                    <div className="md:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-3xl space-y-6 flex flex-col justify-between shadow-sm">
                       <div className="space-y-4">
-                        <h4 className="text-[10px] font-black uppercase tracking-widest text-indigo-400 font-mono flex items-center gap-1.5">
+                        <h4 className="text-[11px] font-black uppercase tracking-widest text-indigo-600 dark:text-indigo-400 font-mono flex items-center gap-1.5">
                           <Building2 className="w-4 h-4 text-indigo-500" />
                           General Information
                         </h4>
 
                         {/* Client Name / Establishment */}
                         <div className="space-y-1.5">
-                          <label className="block text-xs font-bold uppercase tracking-wider text-slate-400">
+                          <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                             Establishment / Business Name <span className="text-rose-500">*</span>
                           </label>
                           <input
@@ -5251,14 +5173,13 @@ const contractChunkCache = new Map<string, string>();
                             value={editName}
                             onChange={(e) => setEditName(e.target.value)}
                             placeholder="e.g. Al Ain Gourmet House"
-                            className="w-full px-4 py-3 bg-slate-950 border border-slate-850 rounded-xl text-xs font-semibold focus:border-indigo-500 focus:outline-none transition text-white"
-                            style={{ backgroundColor: '#ffffff', color: '#000000' }}
+                            className="w-full min-h-[44px] px-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm font-semibold focus:border-indigo-500 focus:outline-none transition text-slate-900 dark:text-white"
                           />
                         </div>
 
                         {/* Contact Phone */}
                         <div className="space-y-1.5">
-                          <label className="block text-xs font-bold uppercase tracking-wider text-slate-400">
+                          <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                             Contact Phone Number <span className="text-rose-500">*</span>
                           </label>
                           <input
@@ -5267,21 +5188,20 @@ const contractChunkCache = new Map<string, string>();
                             value={editPhone}
                             onChange={(e) => setEditPhone(e.target.value)}
                             placeholder="e.g. +971 50 123 4567"
-                            className="w-full px-4 py-3 bg-slate-950 border border-slate-850 rounded-xl text-xs font-semibold focus:border-indigo-500 focus:outline-none transition text-white"
-                            style={{ backgroundColor: '#ffffff', color: '#000000' }}
+                            className="w-full min-h-[44px] px-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm font-semibold focus:border-indigo-500 focus:outline-none transition text-slate-900 dark:text-white"
                           />
                         </div>
 
                         {/* Passcode Security */}
                         <div className="space-y-1.5">
                           <div className="flex justify-between items-center">
-                            <label className="block text-xs font-bold uppercase tracking-wider text-slate-400">
+                            <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                               Portal Passcode PIN <span className="text-rose-500">*</span>
                             </label>
-                            <span className="text-[10px] text-slate-500 font-medium font-mono">Exactly 4-digits</span>
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium font-mono">Exactly 4-digits</span>
                           </div>
                           <div className="relative">
-                            <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 animate-pulse" />
+                            <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
                             <input
                               type="text"
                               maxLength={4}
@@ -5291,9 +5211,8 @@ const contractChunkCache = new Map<string, string>();
                                 const val = e.target.value.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
                                 setEditPasscode(val);
                               }}
-                              placeholder="e.g. 12A4"
-                              className="w-full pl-10 pr-4 py-3 bg-slate-950 border border-slate-850 rounded-xl text-xs font-mono font-bold tracking-widest focus:border-indigo-500 focus:outline-none transition text-white"
-                              style={{ backgroundColor: '#ffffff', color: '#000000' }}
+                              placeholder="e.g. 1234"
+                              className="w-full min-h-[44px] pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm font-mono font-bold tracking-widest focus:border-indigo-500 focus:outline-none transition text-slate-900 dark:text-white"
                             />
                           </div>
                         </div>
@@ -5302,14 +5221,14 @@ const contractChunkCache = new Map<string, string>();
                       <div className="space-y-4 pt-4">
                         {/* Status / Feedback messages */}
                         {accountError && (
-                          <div className="bg-rose-500/10 border border-rose-500/20 p-3.5 rounded-xl text-[11px] text-rose-400 font-medium leading-relaxed flex items-start gap-2">
+                          <div className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 p-3.5 rounded-xl text-xs text-rose-700 dark:text-rose-300 font-medium leading-relaxed flex items-start gap-2">
                             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-500" />
                             <span>{accountError}</span>
                           </div>
                         )}
 
                         {accountSuccess && (
-                          <div className="bg-emerald-500/10 border border-emerald-500/20 p-3.5 rounded-xl text-[11px] text-emerald-400 font-medium leading-relaxed flex items-start gap-2 animate-bounce">
+                          <div className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 p-3.5 rounded-xl text-xs text-emerald-700 dark:text-emerald-300 font-medium leading-relaxed flex items-start gap-2">
                             <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-500" />
                             <span>{accountSuccess}</span>
                           </div>
@@ -5319,7 +5238,7 @@ const contractChunkCache = new Map<string, string>();
                         <button
                           type="submit"
                           disabled={isSavingAccount}
-                          className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-550 border border-indigo-500 text-white font-extrabold text-xs uppercase tracking-widest rounded-xl transition cursor-pointer disabled:opacity-50 select-none text-center shadow-lg hover:shadow-indigo-600/15 flex items-center justify-center gap-1.5"
+                          className="w-full min-h-[48px] py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm rounded-xl transition cursor-pointer disabled:opacity-50 select-none text-center shadow-sm flex items-center justify-center gap-2"
                         >
                           {isSavingAccount ? (
                             <>
@@ -5337,19 +5256,19 @@ const contractChunkCache = new Map<string, string>();
                     </div>
 
                     {/* Right Mapping Column */}
-                    <div className="md:col-span-7 bg-slate-900/30 border border-slate-900 p-6 rounded-3xl space-y-4" style={{ backgroundColor: '#ffffff' }}>
-                      <div className="flex justify-between items-start">
+                    <div className="md:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-3xl space-y-4 shadow-sm">
+                      <div className="flex justify-between items-start gap-2">
                         <div>
-                          <h4 className="text-[10px] font-black uppercase tracking-widest text-indigo-400 font-mono flex items-center gap-1.5">
+                          <h4 className="text-[11px] font-black uppercase tracking-widest text-indigo-600 dark:text-indigo-400 font-mono flex items-center gap-1.5">
                             <MapPin className="w-4 h-4 text-indigo-500" />
                             Site Mapping & Geofencing
                           </h4>
-                          <p className="text-[10.5px] text-slate-400 mt-1">
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                             Double click on the map or drag the pin to set your exact location coordinates.
                           </p>
                         </div>
                         {editLat && editLng && (
-                          <span className="text-[9px] bg-slate-950 px-2 py-0.5 border border-slate-850 rounded text-slate-500 font-mono" style={{ backgroundColor: '#ffffff', color: '#000000' }}>
+                          <span className="text-[11px] bg-slate-100 dark:bg-slate-800 px-2.5 py-1 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-300 font-mono shrink-0">
                             {editLat.toFixed(5)}, {editLng.toFixed(5)}
                           </span>
                         )}
@@ -5357,7 +5276,7 @@ const contractChunkCache = new Map<string, string>();
 
                       {/* Service Location Address Text field */}
                       <div className="space-y-1.5">
-                        <label className="block text-xs font-bold uppercase tracking-wider text-slate-400">
+                        <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                           Physical Address Description <span className="text-rose-500">*</span>
                         </label>
                         <input
@@ -5366,7 +5285,7 @@ const contractChunkCache = new Map<string, string>();
                           value={editLocation}
                           onChange={(e) => setEditLocation(e.target.value)}
                           placeholder="Search address or enter details..."
-                          className="w-full px-4 py-3 bg-slate-950 border border-slate-850 rounded-xl text-xs font-semibold focus:border-indigo-500 focus:outline-none transition text-white"
+                          className="w-full min-h-[44px] px-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm font-semibold focus:border-indigo-500 focus:outline-none transition text-slate-900 dark:text-white"
                         />
                       </div>
 
@@ -5519,7 +5438,34 @@ const contractChunkCache = new Map<string, string>();
               {/* REQUEST A SERVICE TAB VIEW */}
               {activeTab === 'request' && (
                 <div className="space-y-6 animate-fade-in text-slate-800">
-                  
+                  {/* Quick Switcher for Order / Issue / Rating */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('request')}
+                      className="min-h-[40px] px-4 py-2 bg-indigo-600 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <PlusCircle className="w-4 h-4" />
+                      <span>{language === 'ar' ? 'طلب خدمة' : 'Order Cleaning'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('report')}
+                      className="min-h-[40px] px-4 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-rose-400 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <AlertOctagon className="w-4 h-4 text-rose-500" />
+                      <span>{language === 'ar' ? 'الإبلاغ عن مشكلة' : 'Report Issue'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('feedback')}
+                      className="min-h-[40px] px-4 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-amber-400 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Star className="w-4 h-4 text-amber-500" />
+                      <span>{language === 'ar' ? 'تقييم الخدمة' : 'Rate Last Visit'}</span>
+                    </button>
+                  </div>
+
                   {/* Top Header Banner for Request a Service */}
                   <div className={`${cardClass} p-6 rounded-3xl bg-gradient-to-r from-indigo-900/10 via-indigo-600/5 to-slate-900/5 dark:from-indigo-950/40 dark:to-slate-900/60 border border-indigo-200 dark:border-indigo-900 flex flex-col md:flex-row items-start md:items-center justify-between gap-4`}>
                     <div className="space-y-1 text-left">
@@ -6509,15 +6455,68 @@ const contractChunkCache = new Map<string, string>();
           </div>
         )}
 
-        {/* Persistent Floating Chat Bubble for Instant Communication */}
+        {/* Persistent Floating Chat Bubble for Instant Communication (Desktop/Tablet) */}
         {activeClient && (
-          <ClientFloatingChatBubble
-            client={activeClient}
-            language={language}
-            onOpenFullTab={() => setActiveTab('messages')}
-          />
+          <div className="hidden md:block">
+            <ClientFloatingChatBubble
+              client={activeClient}
+              language={language}
+              onOpenFullTab={() => setActiveTab('messages')}
+            />
+          </div>
         )}
       </main>
+
+      {/* Mobile Fixed Thumb-Zone Bottom Navigation Bar (Always Visible on Mobile) */}
+      {activeClient && !isFranchiseOverviewMode && (
+        <nav
+          aria-label="Mobile Portal Navigation"
+          className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 no-print shadow-lg"
+        >
+          <div className="grid grid-cols-5 h-16">
+            {[
+              { id: 'home' as const, label: language === 'ar' ? 'الرئيسية' : 'Home', icon: Home, active: activeTab === 'home' },
+              { id: 'certificates' as const, label: language === 'ar' ? 'الشهادات' : 'Certs', icon: Award, active: activeTab === 'certificates' || activeTab === 'services' },
+              { id: 'schedules' as const, label: language === 'ar' ? 'الزيارات' : 'Visits', icon: Calendar, active: activeTab === 'schedules' },
+              { id: 'request' as const, label: language === 'ar' ? 'طلب' : 'Request', icon: PlusCircle, active: activeTab === 'request' },
+              {
+                id: 'billing' as const,
+                label: language === 'ar' ? 'المزيد' : 'More',
+                icon: CreditCard,
+                active: ['billing', 'messages', 'overview', 'account', 'feedback', 'report', 'ai_assistant'].includes(activeTab),
+                badge: outstandingInvoicesCount > 0 ? outstandingInvoicesCount : undefined
+              }
+            ].map((item) => {
+              const MIcon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(item.id);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] transition cursor-pointer ${
+                    item.active
+                      ? 'text-emerald-600 dark:text-emerald-400 font-bold'
+                      : 'text-slate-500 dark:text-slate-400 font-medium'
+                  }`}
+                >
+                  <div className="relative">
+                    <MIcon className="w-5 h-5" />
+                    {item.badge && (
+                      <span className="absolute -top-1.5 -end-2.5 px-1 min-w-[16px] h-4 rounded-full bg-amber-500 text-white text-[9px] font-extrabold font-mono flex items-center justify-center">
+                        {item.badge}
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[11px] leading-none whitespace-nowrap">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
 
       {/* SECURE ONLINE INVOICE CHECKOUT MODAL */}
       {selectedInvoice && (
@@ -7924,18 +7923,15 @@ const contractChunkCache = new Map<string, string>();
         </div>
       )}
 
-      {/* Footer Branding */}
-      <footer className="border-t border-slate-900 bg-slate-950 py-4 text-center z-10 text-[9px] font-mono text-slate-500" style={{ backgroundColor: '#ffffff' }}>
+      {/* Clean Footer Branding */}
+      <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 py-4 text-center z-10 text-xs text-slate-500 dark:text-slate-400 no-print">
         <div className="max-w-6xl mx-auto px-6 flex flex-col sm:flex-row justify-between items-center gap-2">
-          <span>© 2026 WINGI SOLUTIONS for grease trap cleaning. All Rights Reserved.</span>
-          <div className="flex items-center gap-2 font-bold text-[10px]">
-            <span className="text-indigo-600">✉ info@wingico.com</span>
-            <span className="text-slate-300">•</span>
-            <span className="text-emerald-700">🌐 wingico.com</span>
-            <span className="text-slate-300">•</span>
-            <span className="text-slate-600">📞 +971 54 305 6752</span>
+          <span>© 2026 Wingi Environmental Services</span>
+          <div className="flex items-center gap-3 font-medium">
+            <span>info@wingico.com</span>
+            <span aria-hidden="true">·</span>
+            <span>+971 54 305 6752</span>
           </div>
-          <span className="uppercase tracking-widest text-indigo-500/80">AL AIN COMPLIANCE LEDGER APPROVED</span>
         </div>
       </footer>
 
@@ -8029,6 +8025,17 @@ const contractChunkCache = new Map<string, string>();
           elementId={docShareConfig.documentType === 'contract' ? 'printable-sla-contract-sheet' : 'certificate-print-area'}
         />
       )}
+      {/* Floating Page Up / Down Navigation Arrow */}
+      <FloatingScrollButton
+        disabled={
+          activeTab === 'messages' ||
+          activeTab === 'ai_assistant' ||
+          Boolean(selectedCertificateLog) ||
+          showPdfModal ||
+          showServiceMenuModal ||
+          showInstantQrModal
+        }
+      />
     </div>
   );
 }

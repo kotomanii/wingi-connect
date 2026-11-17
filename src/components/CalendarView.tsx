@@ -13,6 +13,7 @@ import { canViewFinancials } from '../utils/roleUtils';
 import TemplateStudio from './TemplateStudio';
 import { MunicipalLogBookModal } from './MunicipalLogBookModal';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
+import { showAppToast } from '../utils/appToast';
 
 // Safe date-only local parsing helper to prevent negative offset timezone shift bugs
 const parseLocalDate = (dateStr: string | null | undefined): Date => {
@@ -227,12 +228,12 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
         status: 'published'
       });
       if (!silent) {
-        alert(language === 'ar' ? 'تم حفظ ونشر جدول المواعيد بنجاح لجميع أجهزة الفنيين!' : 'Timetable successfully saved and broadcasted to all technician devices!');
+        showAppToast(language === 'ar' ? 'تم حفظ ونشر جدول المواعيد بنجاح لجميع أجهزة الفنيين!' : 'Timetable successfully saved and broadcasted to all technician devices!', 'success');
       }
     } catch (err) {
       console.error('Error saving timetable:', err);
       if (!silent) {
-        alert(language === 'ar' ? 'فشل حفظ جدول المواعيد.' : 'Failed to save timetable.');
+        showAppToast(language === 'ar' ? 'فشل حفظ جدول المواعيد.' : 'Failed to save timetable.', 'error');
       }
     } finally {
       setIsSavingTimetableGlobal(false);
@@ -1472,7 +1473,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
         }
       } else if (logStatus === 'rescheduled') {
         if (!rescheduledDate) {
-          alert('Please supply the adjusted schedule date.');
+          showAppToast('Please supply the adjusted schedule date.', 'warning');
           setIsSaving(false);
           return;
         }
@@ -1516,10 +1517,11 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
         setShowModal(false);
         setSelectedService(null);
         setIsNewLogForm(false);
-        alert(
+        showAppToast(
           language === 'ar'
             ? 'تم حفظ تقرير الخدمة محلياً بنجاح لأنك في وضع غير متصل. ستتم المزامنة تلقائياً بمجرد استعادة الاتصال بالإنترنت!'
-            : 'Service log saved locally because you are offline. It will be automatically synced as soon as you are back online!'
+            : 'Service log saved locally because you are offline. It will be automatically synced as soon as you are back online!',
+          'info'
         );
         setIsSaving(false);
         return;
@@ -1564,16 +1566,17 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
           setShowModal(false);
           setSelectedService(null);
           setIsNewLogForm(false);
-          alert(
+          showAppToast(
             language === 'ar'
-              ? '⚡ تم حفظ الزيارة والتوقيع والصور محلياً لضعف إشارة الإنترنت. ستتم المزامنة التلقائية فور توفر الاتصال بالشبكة!'
-              : '⚡ Visit, signature, and photos saved to offline cache due to weak connection. Auto-sync will complete automatically once connection is restored!'
+              ? 'تم حفظ الزيارة والتوقيع والصور محلياً لضعف إشارة الإنترنت. ستتم المزامنة التلقائية فور توفر الاتصال بالشبكة!'
+              : 'Visit, signature, and photos saved to offline cache due to weak connection. Auto-sync will complete once connection is restored!',
+            'warning'
           );
         } catch (finalErr) {
-          alert('Failed to save service logistics info.');
+          showAppToast('Failed to save service logistics info.', 'error');
         }
       } else {
-        alert('Failed to save service logistics info.');
+        showAppToast('Failed to save service logistics info.', 'error');
       }
     } finally {
       setIsSaving(false);
@@ -1682,10 +1685,10 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       }
 
       setRescheduleTarget(null);
-      alert(language === 'ar' ? 'تم تعديل وتأخير/تقديم الموعد بنجاح!' : 'Visit schedule successfully moved!');
+      showAppToast(language === 'ar' ? 'تم تعديل وتأخير/تقديم الموعد بنجاح!' : 'Visit schedule successfully moved!', 'success');
     } catch (err) {
       console.error('Error saving rescheduled visit:', err);
-      alert('Failed to reschedule visit.');
+      showAppToast('Failed to reschedule visit.', 'error');
     } finally {
       setIsSavingReschedule(false);
     }
@@ -1729,10 +1732,10 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
       setRescheduleTarget(null);
       setShowRescheduleDeleteConfirm(false);
-      alert(language === 'ar' ? 'تم حذف الزيارة من جدول المواعيد بنجاح.' : 'Visit successfully deleted from schedule.');
+      showAppToast(language === 'ar' ? 'تم حذف الزيارة من جدول المواعيد بنجاح.' : 'Visit successfully deleted from schedule.', 'success');
     } catch (err) {
       console.error('Error deleting visit from schedule:', err);
-      alert('Failed to delete visit.');
+      showAppToast('Failed to delete visit.', 'error');
     } finally {
       setIsSavingReschedule(false);
     }
@@ -1742,7 +1745,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
   const handleSaveCustomVisit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!addCustomClientId || !addCustomDate) {
-      alert(language === 'ar' ? 'يرجى اختيار العميل وتحديد التاريخ.' : 'Please select a client and date.');
+      showAppToast(language === 'ar' ? 'يرجى اختيار العميل وتحديد التاريخ.' : 'Please select a client and date.', 'warning');
       return;
     }
     setIsSavingCustomVisit(true);
@@ -1775,7 +1778,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       setAddCustomComments('');
     } catch (err) {
       console.error('Error adding custom visit:', err);
-      alert('Failed to add custom visit to schedule.');
+      showAppToast('Failed to add custom visit to schedule.', 'error');
     } finally {
       setIsSavingCustomVisit(false);
     }
@@ -1848,11 +1851,11 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
   const handleGenerateClientMonthlySchedule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!monthlyClientId) {
-      alert(language === 'ar' ? 'يرجى اختيار العميل.' : 'Please select a client.');
+      showAppToast(language === 'ar' ? 'يرجى اختيار العميل.' : 'Please select a client.', 'warning');
       return;
     }
     if (!monthlyTargetMonth) {
-      alert(language === 'ar' ? 'يرجى اختيار الشهر المستهدف.' : 'Please select target month.');
+      showAppToast(language === 'ar' ? 'يرجى اختيار الشهر المستهدف.' : 'Please select target month.', 'warning');
       return;
     }
 
@@ -1895,7 +1898,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       }
 
       if (generatedDates.length === 0) {
-        alert(language === 'ar' ? 'لم يتم إنتاج أي تواريخ مطابقة للشروط المحددة.' : 'No matching dates generated for the specified parameters.');
+        showAppToast(language === 'ar' ? 'لم يتم إنتاج أي تواريخ مطابقة للشروط المحددة.' : 'No matching dates generated for the specified parameters.', 'warning');
         setIsSavingMonthlySchedule(false);
         return;
       }
@@ -1931,7 +1934,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       setMonthlyComments('');
     } catch (err) {
       console.error('Error generating monthly schedule:', err);
-      alert('Failed to generate monthly schedule for client.');
+      showAppToast('Failed to generate monthly schedule for client.', 'error');
     } finally {
       setIsSavingMonthlySchedule(false);
     }

@@ -11,6 +11,7 @@ import { useLanguage } from '../utils/LanguageContext';
 import WingiLogo from './WingiLogo';
 import { downloadElementAsPdf } from '../utils/pdfGenerator';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
+import { showAppToast } from '../utils/appToast';
 
 interface TemplateStudioProps {
   isOpenInWindow?: boolean;
@@ -614,7 +615,7 @@ export default function TemplateStudio({ isOpenInWindow, onCloseWindow, currentU
       }
     } catch (err: any) {
       console.error("AI Edit Error:", err);
-      alert((isAr ? 'حدث خطأ أثناء تعديل القالب: ' : 'AI Edit failed: ') + (err.message || 'Unknown error'));
+      showAppToast((isAr ? 'حدث خطأ أثناء تعديل القالب: ' : 'AI Edit failed: ') + (err.message || 'Unknown error'), 'error');
     } finally {
       setIsAiEditing(false);
     }
@@ -664,7 +665,7 @@ export default function TemplateStudio({ isOpenInWindow, onCloseWindow, currentU
       }
     } catch (err: any) {
       console.error("AI Generation Error:", err);
-      alert((isAr ? 'حدث خطأ أثناء التوليد: ' : 'Template generation failed: ') + (err.message || 'Unknown error'));
+      showAppToast((isAr ? 'حدث خطأ أثناء التوليد: ' : 'Template generation failed: ') + (err.message || 'Unknown error'), 'error');
     } finally {
       setIsGenerating(false);
     }
@@ -693,14 +694,14 @@ export default function TemplateStudio({ isOpenInWindow, onCloseWindow, currentU
           }
         } catch (err: any) {
           console.error("Text file import error:", err);
-          alert((isAr ? 'فشل قراءة الملف النصي: ' : 'Failed to read text file: ') + err.message);
+          showAppToast((isAr ? 'فشل قراءة الملف النصي: ' : 'Failed to read text file: ') + err.message, 'error');
         } finally {
           setIsUploading(false);
           e.target.value = '';
         }
       };
       reader.onerror = () => {
-        alert(isAr ? 'فشل قراءة الملف من الجهاز.' : 'Failed to read file from device.');
+        showAppToast(isAr ? 'فشل قراءة الملف من الجهاز.' : 'Failed to read file from device.', 'error');
         setIsUploading(false);
         e.target.value = '';
       };
@@ -755,7 +756,7 @@ export default function TemplateStudio({ isOpenInWindow, onCloseWindow, currentU
           }
         } catch (err: any) {
           console.error("File OCR import error:", err);
-          alert((isAr ? 'حدث خطأ أثناء معالجة المستند: ' : 'Error processing document: ') + (err.message || 'Unknown error'));
+          showAppToast((isAr ? 'حدث خطأ أثناء معالجة المستند: ' : 'Error processing document: ') + (err.message || 'Unknown error'), 'error');
         } finally {
           setIsUploading(false);
           e.target.value = '';
@@ -763,7 +764,7 @@ export default function TemplateStudio({ isOpenInWindow, onCloseWindow, currentU
       };
 
       reader.onerror = () => {
-        alert(isAr ? 'فشل قراءة ملف PDF من الجهاز.' : 'Failed to read PDF file from device.');
+        showAppToast(isAr ? 'فشل قراءة ملف PDF من الجهاز.' : 'Failed to read PDF file from device.', 'error');
         setIsUploading(false);
         e.target.value = '';
       };

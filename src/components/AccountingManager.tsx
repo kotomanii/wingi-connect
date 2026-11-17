@@ -109,6 +109,8 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
   };
   
   // Create state for Invoice Modal
+  const [showNewFolderInput, setShowNewFolderInput] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showUnregisteredInvoiceModal, setShowUnregisteredInvoiceModal] = useState(false);
   const [selectedClientId, setSelectedClientId] = useState('');
@@ -1538,7 +1540,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                   : 'Invoices are organized into dedicated monthly archive folders. Open any folder to edit, delete, review summaries, or export official monthly financial statements.'}
               </p>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 onClick={() => {
@@ -1550,20 +1552,59 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                 <CreditCard className="w-4 h-4" />
                 {isAr ? 'تسجيل دفعة مقدمة (عدة أشهر)' : 'Record Upfront Payment'}
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const newFolder = prompt(isAr ? 'أدخل اسم مجلد الشهر الجديد (مثال: September 2026):' : 'Enter new Month Folder name (e.g. "September 2026"):');
-                  if (newFolder && newFolder.trim()) {
-                    setBillingPeriod(newFolder.trim());
-                    setShowCreateModal(true);
-                  }
-                }}
-                className="px-4 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold rounded-xl text-xs uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer shadow-sm"
-              >
-                <Plus className="w-4 h-4" />
-                {isAr ? 'إنشاء مجلد شهر جديد' : 'New Month Folder'}
-              </button>
+              {showNewFolderInput ? (
+                <div className="flex items-center gap-2 bg-slate-800 border border-amber-400/50 rounded-xl p-1.5 shadow-md animate-fade-in">
+                  <input
+                    type="text"
+                    value={newFolderName}
+                    onChange={(e) => setNewFolderName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && newFolderName.trim()) {
+                        setBillingPeriod(newFolderName.trim());
+                        setShowCreateModal(true);
+                        setShowNewFolderInput(false);
+                        setNewFolderName('');
+                      } else if (e.key === 'Escape') {
+                        setShowNewFolderInput(false);
+                      }
+                    }}
+                    placeholder={isAr ? 'مثال: September 2026' : 'e.g. September 2026'}
+                    autoFocus
+                    className="px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white placeholder-slate-400 outline-none focus:border-amber-400 w-40"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (newFolderName.trim()) {
+                        setBillingPeriod(newFolderName.trim());
+                        setShowCreateModal(true);
+                        setShowNewFolderInput(false);
+                        setNewFolderName('');
+                      }
+                    }}
+                    className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-lg text-[10px] uppercase tracking-wider cursor-pointer"
+                  >
+                    {isAr ? 'إنشاء' : 'Create'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setShowNewFolderInput(false); setNewFolderName(''); }}
+                    className="p-1.5 text-slate-400 hover:text-white cursor-pointer"
+                    aria-label="Cancel folder creation"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowNewFolderInput(true)}
+                  className="px-4 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold rounded-xl text-xs uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer shadow-sm"
+                >
+                  <Plus className="w-4 h-4" />
+                  {isAr ? 'إنشاء مجلد شهر جديد' : 'New Month Folder'}
+                </button>
+              )}
             </div>
           </div>
 
@@ -5338,11 +5379,11 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                                       <div class="text-[10px] text-slate-400">${invoiceLang === 'ar' ? 'حفظ ملف المستند في المجلد أو الموقع المحدد' : 'Download and save PDF to your chosen folder'}</div>
                                     </div>
                                   </button>
-                                  <button onclick="window.print(); setTimeout(() => window.open('https://drive.google.com/drive/u/0/my-drive', '_blank'), 1000);" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-amber-600/20 text-slate-200 hover:text-amber-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
-                                    <span class="text-base">📁</span>
+                                  <button onclick="window.print();" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-amber-600/20 text-slate-200 hover:text-amber-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
+                                    <span class="text-base">🖨️</span>
                                     <div>
-                                      <div class="font-bold text-xs">Google Drive</div>
-                                      <div class="text-[10px] text-slate-400">${invoiceLang === 'ar' ? 'حفظ كـ PDF ورفع في مجلد جوجل درايف' : 'Save as PDF & upload to Google Drive'}</div>
+                                      <div class="font-bold text-xs">${invoiceLang === 'ar' ? 'تصدير للطباعة / حفظ كـ PDF' : 'Print / Save as PDF Copy'}</div>
+                                      <div class="text-[10px] text-slate-400">${invoiceLang === 'ar' ? 'احفظ الملف كـ PDF ثم ارفعه يدوياً لأي خدمة سحابية' : 'Save PDF to your device for cloud or email sharing'}</div>
                                     </div>
                                   </button>
                                   <button onclick="window.print(); setTimeout(() => window.open('https://api.whatsapp.com', '_blank'), 1000);" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-emerald-600/20 text-slate-200 hover:text-emerald-400 rounded-xl transition cursor-pointer text-left rtl:text-right">

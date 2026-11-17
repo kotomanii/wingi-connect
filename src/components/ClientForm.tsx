@@ -8,6 +8,7 @@ import ContactPickerModal from './ContactPickerModal';
 import { db, collection, getDocs } from '../firebase';
 import { useLanguage } from '../utils/LanguageContext';
 import { DEFAULT_PAYMENT_PERIODS, getClientPaymentPeriodNumbers } from '../utils/paymentScheduleUtils';
+import { showAppToast } from '../utils/appToast';
 
 const API_KEY =
   process.env.GOOGLE_MAPS_PLATFORM_KEY ||
@@ -433,7 +434,7 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
     
     // Non-image size limit check (3 MB)
     if (!isImage && file.size > 3 * 1024 * 1024) {
-      alert(`The file "${file.name}" is too large (${(file.size / 1024 / 1024).toFixed(2)} MB).\n\nSince the system securely logs contract copies directly to the compliance database, PDF/document files must be under 3 MB.\n\nPlease upload a compressed PDF version under 3 MB, or capture/upload a screenshot (images are automatically compressed to fit).`);
+      showAppToast(`The file "${file.name}" is too large (${(file.size / 1024 / 1024).toFixed(2)} MB). PDF/document files must be under 3 MB, or upload a screenshot image.`, 'warning');
       return;
     }
     
@@ -492,7 +493,7 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
       }
     } catch (err) {
       console.error("Error reading or compressing file:", err);
-      alert("Failed to process the contract document.");
+      showAppToast("Failed to process the contract document.", 'error');
     } finally {
       setIsAnalyzing(false);
     }
@@ -500,26 +501,26 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
 
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return alert('Client Name is required');
-    if (!phone.trim()) return alert('Phone number is required');
-    if (!location.trim()) return alert('Location address is required');
+    if (!name.trim()) return showAppToast('Client Name is required', 'warning');
+    if (!phone.trim()) return showAppToast('Phone number is required', 'warning');
+    if (!location.trim()) return showAppToast('Location address is required', 'warning');
     if (latitude === undefined || isNaN(Number(latitude)) || longitude === undefined || isNaN(Number(longitude))) {
-      return alert('Precise Geographic Coordinates (Latitude & Longitude) are MANDATORY to register a client. Please click one of our Al Ain Zone Coordinates presets or select a Google Maps address.');
+      return showAppToast('Geographic Coordinates (Latitude & Longitude) are required. Click an Al Ain Zone Coordinates preset or select a Google Maps address.', 'warning');
     }
     if (duration !== 'No Contract') {
-      if (!startDate) return alert('Contract Start Date is required');
-      if (!endDate) return alert('Contract End Date is required');
+      if (!startDate) return showAppToast('Contract Start Date is required', 'warning');
+      if (!endDate) return showAppToast('Contract End Date is required', 'warning');
     }
-    if (!mostRecentVisit) return alert('Most Recent Visit date is required');
+    if (!mostRecentVisit) return showAppToast('Most Recent Visit date is required', 'warning');
 
     // CONDITIONAL MANDATORY CONTRACT DOCUMENT UPLOAD
     // Upload is mandatory if duration is '3 Months', '6 Months', '12 Months' (anything other than One-time trial / No Contract)
     if (duration !== 'One-time' && duration !== 'No Contract' && !contractFile) {
-      return alert('Uploading a contract document is MANDATORY since the contract duration is chosen as 3 months or more (One-time trial and No Contract options are exempt). Please drag-and-drop or select a file in the Contract Document Analyzer section.');
+      return showAppToast('Uploading a contract document is required when contract duration is 3 months or more.', 'warning');
     }
 
     if (contractFile && contractIsAlreadySigned === undefined) {
-      return alert('Please specify whether the uploaded contract copy is already signed.');
+      return showAppToast('Please specify whether the uploaded contract copy is already signed.', 'warning');
     }
 
     let finalStatus = status;
@@ -540,8 +541,8 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
     let finalPasscode = undefined;
 
     if (isFranchise) {
-      if (!franchiseName.trim()) return alert('Franchise Name is required for franchise clients.');
-      if (!branchName.trim()) return alert('Branch Name is required for franchise clients.');
+      if (!franchiseName.trim()) return showAppToast('Franchise Name is required for franchise clients.', 'warning');
+      if (!branchName.trim()) return showAppToast('Branch Name is required for franchise clients.', 'warning');
 
       const normalizedFranchiseName = franchiseName.trim();
       const existingBranch = (clients || []).find(

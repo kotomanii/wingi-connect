@@ -31,6 +31,7 @@ import { deduplicateProfiles, shouldHideEmailForViewer } from '../utils/userPriv
 import { compressImage } from '../utils/imageUtils';
 import { dispatchPushForBroadcast } from '../utils/pushNotifications';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
+import { showAppToast } from '../utils/appToast';
 
 interface BroadcastModalProps {
   isOpen: boolean;
@@ -249,7 +250,7 @@ export default function BroadcastModal({
     if (!file) return;
 
     if (file.size > 12 * 1024 * 1024) {
-      alert(isAr ? 'حجم الصورة كبير جداً، يرجى اختيار صورة أقل من 12MB' : 'Image too large. Please select under 12MB');
+      showAppToast(isAr ? 'حجم الصورة كبير جداً، يرجى اختيار صورة أقل من 12MB' : 'Image too large. Please select under 12MB', 'warning');
       return;
     }
 

@@ -25,7 +25,7 @@ import {
   ArrowRight
 } from 'lucide-react';
 
-const OFFICIAL_LOGO_URL = '/assets/aistudio/IMG_20260905_065837-removebg-preview_4721a64a.png';
+const OFFICIAL_LOGO_URL = '/assets/aistudio/regenerated_image_1784377830483-removebg-preview_6ac093be.png';
 import {
   ServiceMenuItem,
   ServiceMenuBrochureData,

@@ -73,7 +73,7 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
         <div class="a7-card">
           <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1.5px solid #0f172a; padding-bottom:6px; margin-bottom:8px;">
             <div style="display:flex; align-items:center; gap:6px;">
-              <img src="/assets/aistudio/IMG_20260905_065837-removebg-preview_4721a64a.png" alt="Wingi Logo" style="width:26px; height:26px; object-fit:contain; background:transparent;" />
+              <img src="/assets/aistudio/regenerated_image_1784377830483-removebg-preview_6ac093be.png" alt="Wingi Logo" style="width:26px; height:26px; object-fit:contain; background:transparent;" />
               <div>
                 <h4 style="font-size:11px; font-weight:900; color:#0f172a; margin:0; text-transform:uppercase;">WINGI L.L.C</h4>
                 <p style="font-size:7px; color:#4f46e5; font-weight:800; margin:0; text-transform:uppercase;">Grease Traps Cleaning Sector (GTC)</p>

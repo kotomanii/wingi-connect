@@ -57,11 +57,11 @@ export default function FloatingScrollButton({ disabled = false }: FloatingScrol
       );
 
       // Only display if page content exceeds viewport by a notable margin
-      const isScrollable = fullHeight > windowHeight + 250;
+      const isScrollable = fullHeight > windowHeight + 120;
       setIsVisible(isScrollable);
 
-      // When scrolled past 250px or near bottom, show UP arrow; otherwise DOWN arrow
-      if (scrollY > 250 || (scrollY + windowHeight >= fullHeight - 150)) {
+      // When scrolled past 200px or near bottom, show UP arrow; otherwise DOWN arrow
+      if (scrollY > 200 || (scrollY + windowHeight >= fullHeight - 120)) {
         setScrollDirection('up');
       } else {
         setScrollDirection('down');
@@ -71,6 +71,12 @@ export default function FloatingScrollButton({ disabled = false }: FloatingScrol
     window.addEventListener('scroll', handleScroll, { passive: true, capture: true });
     document.addEventListener('scroll', handleScroll, { passive: true, capture: true });
     window.addEventListener('resize', handleScroll);
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && document.body) {
+      resizeObserver = new ResizeObserver(() => handleScroll());
+      resizeObserver.observe(document.body);
+    }
     
     handleScroll();
 
@@ -78,6 +84,9 @@ export default function FloatingScrollButton({ disabled = false }: FloatingScrol
       window.removeEventListener('scroll', handleScroll, { capture: true } as any);
       document.removeEventListener('scroll', handleScroll, { capture: true } as any);
       window.removeEventListener('resize', handleScroll);
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+      }
     };
   }, [disabled]);
 
@@ -115,12 +124,12 @@ export default function FloatingScrollButton({ disabled = false }: FloatingScrol
   if (!isVisible || disabled) return null;
 
   return (
-    <div className="fixed bottom-20 sm:bottom-6 right-5 sm:right-6 z-30 pointer-events-auto">
+    <div className="fixed bottom-20 md:bottom-6 right-4 md:right-6 z-40 pointer-events-auto no-print">
       <button
         type="button"
         onClick={handleScrollToggle}
         id="global-floating-scroll-btn"
-        className="bg-blue-600/90 hover:bg-blue-600 active:bg-blue-700 text-white p-3 rounded-full shadow-xl hover:shadow-blue-500/40 hover:scale-110 active:scale-95 transition-all duration-300 flex items-center justify-center border-2 border-white cursor-pointer"
+        className="bg-blue-600/95 hover:bg-blue-600 active:bg-blue-700 text-white p-3 rounded-full shadow-xl hover:shadow-blue-500/40 hover:scale-110 active:scale-95 transition-all duration-300 flex items-center justify-center border-2 border-white cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300"
         title={scrollDirection === 'down' ? 'Scroll down' : 'Scroll up'}
         aria-label={scrollDirection === 'down' ? 'Scroll down' : 'Scroll up'}
       >

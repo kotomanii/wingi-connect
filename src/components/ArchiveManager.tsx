@@ -5,6 +5,7 @@ import { useLanguage } from '../utils/LanguageContext';
 import WingiLogo from './WingiLogo';
 import PhotoInspectionGallery, { InspectionPhotoItem } from './PhotoInspectionGallery';
 import { resolveMediaTrapInfo, getTrapShortBadge } from '../utils/trapUtils';
+import { showAppToast } from '../utils/appToast';
 import { 
   History, 
   Search, 
@@ -670,7 +671,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
       document.body.removeChild(link);
     } catch (err) {
       console.error('Error exporting CSV:', err);
-      alert('Failed to generate CSV export.');
+      showAppToast('Failed to generate CSV export.', 'error');
     }
   };
 
@@ -1481,11 +1482,11 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
                                             <div class="text-[10px] text-slate-400">${language === 'ar' ? 'حفظ ملف المستند في المجلد أو الموقع المحدد' : 'Download and save PDF to your chosen folder'}</div>
                                           </div>
                                         </button>
-                                        <button onclick="window.print(); setTimeout(() => window.open('https://drive.google.com/drive/u/0/my-drive', '_blank'), 1000);" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-amber-600/20 text-slate-200 hover:text-amber-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
-                                          <span class="text-base">📁</span>
+                                        <button onclick="window.print();" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-amber-600/20 text-slate-200 hover:text-amber-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
+                                          <span class="text-base">🖨️</span>
                                           <div>
-                                            <div class="font-bold text-xs">Google Drive</div>
-                                            <div class="text-[10px] text-slate-400">${language === 'ar' ? 'حفظ كـ PDF ورفع في مجلد جوجل درايف' : 'Save as PDF & upload to Google Drive'}</div>
+                                            <div class="font-bold text-xs">${language === 'ar' ? 'تصدير للطباعة / حفظ كـ PDF' : 'Print / Save as PDF Copy'}</div>
+                                            <div class="text-[10px] text-slate-400">${language === 'ar' ? 'احفظ الملف كـ PDF ثم ارفعه يدوياً لأي خدمة سحابية' : 'Save PDF to your device for cloud or email sharing'}</div>
                                           </div>
                                         </button>
                                         <button onclick="window.print(); setTimeout(() => window.open('https://api.whatsapp.com', '_blank'), 1000);" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-emerald-600/20 text-slate-200 hover:text-emerald-400 rounded-xl transition cursor-pointer text-left rtl:text-right">

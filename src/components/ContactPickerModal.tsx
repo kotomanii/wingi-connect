@@ -17,6 +17,7 @@ import {
   ArrowRight,
   BookOpen
 } from 'lucide-react';
+import { showAppToast } from '../utils/appToast';
 
 interface Contact {
   name: string;
@@ -144,15 +145,15 @@ export default function ContactPickerModal({ isOpen, onClose, clients, onSelect 
     }
 
     if (isInIframe) {
-      alert(
-        "For security reasons, your web browser restricts native phone contact access inside embedded previews (iframes).\n\n" +
-        "Please click the 'Open in New Tab' icon in the upper-right corner of the screen to launch the full portal view, where you can safely select contacts from your device."
+      showAppToast(
+        "Browser restricts native phone contact access inside embedded previews. Click 'Open in New Tab' in the upper-right corner or use the Directory / Search below.",
+        'info'
       );
       return;
     }
 
     if (!('contacts' in navigator) || !('select' in (navigator as any).contacts)) {
-      alert('The native device contact picker is only supported on mobile devices & modern mobile browsers (e.g. Chrome on Android, Safari on iOS). Please select from our Integrated Commercial Directory or Search Existing Client Accounts below.');
+      showAppToast('Native device contact picker is only supported on modern mobile browsers. Please select from the Commercial Directory or Search Existing Accounts below.', 'info');
       return;
     }
     try {
@@ -173,7 +174,7 @@ export default function ContactPickerModal({ isOpen, onClose, clients, onSelect 
           });
           onClose();
         } else {
-          alert('No phone number was found for this contact.');
+          showAppToast('No phone number was found for this contact.', 'warning');
         }
       }
     } catch (err: any) {
@@ -186,15 +187,14 @@ export default function ContactPickerModal({ isOpen, onClose, clients, onSelect 
           err.message?.includes('iframe');
 
         if (isSecurityOrFrameError) {
-          // Use console.warn instead of console.error to avoid triggering error monitors
           console.warn('Contacts API access blocked due to iframe/security environment constraints:', err.message);
-          alert(
-            "Security restriction: The browser requires the contact picker to be launched from the main browser tab (top-level frame).\n\n" +
-            "Please click 'Open in New Tab' at the top of the preview panel to run the app in standalone mode, allowing contact access."
+          showAppToast(
+            "Contact picker requires the main browser tab (top-level frame). Open in a new tab or select from the directory below.",
+            'info'
           );
         } else {
           console.error('Error selecting device contact:', err);
-          alert('Could not retrieve contact details. Please use the Integrated Commercial Directory below instead.');
+          showAppToast('Could not retrieve contact details. Please use the Integrated Commercial Directory below instead.', 'warning');
         }
       }
     }
@@ -335,9 +335,9 @@ export default function ContactPickerModal({ isOpen, onClose, clients, onSelect 
         setLocalContacts(updated);
         localStorage.setItem('wingi_local_contacts', JSON.stringify(updated));
         setActiveTab('local');
-        alert(`Successfully imported ${uniqueNew.length} new contacts from file.`);
+        showAppToast(`Successfully imported ${uniqueNew.length} new contacts from file.`, 'success');
       } else {
-        alert('Could not find any valid name & phone number entries in this contacts file. Please make sure the columns are named "Name" and "Phone" for CSV, or it is a valid vCard (.vcf) or JSON file.');
+        showAppToast('Could not find valid Name & Phone entries. Use "Name" and "Phone" columns for CSV, or a valid vCard (.vcf) / JSON file.', 'warning');
       }
     };
 
@@ -347,7 +347,7 @@ export default function ContactPickerModal({ isOpen, onClose, clients, onSelect 
   const saveLocalContact = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newContactName.trim() || !newContactPhone.trim()) {
-      alert('Name and Phone are required to save a contact.');
+      showAppToast('Name and Phone are required to save a contact.', 'warning');
       return;
     }
 

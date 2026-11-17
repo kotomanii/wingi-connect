@@ -27,13 +27,12 @@ import ServiceNotificationBell from './components/ServiceNotificationBell';
 import DevicePushModal from './components/DevicePushModal';
 import { cleanContractTerms } from './utils/contractUtils';
 import { useLanguage } from './utils/LanguageContext';
-import { Sparkles, Plus, AlertCircle, RefreshCw, Layers, Calendar as CalendarIcon, ClipboardList, CreditCard, Check, Shield, ShieldAlert, User, LogOut, Settings, ArrowLeft, Bell, ShoppingCart, MessageSquare, History, Camera, Sun, Moon, TrendingUp, Navigation, Route, Wrench, MoreVertical, MoreHorizontal, ChevronDown, Palette, Key, Split, Crown, Lock, Unlock, Download, FileSpreadsheet } from 'lucide-react';
+import { Sparkles, Plus, AlertCircle, RefreshCw, Layers, Calendar as CalendarIcon, ClipboardList, CreditCard, Check, Shield, ShieldAlert, User, LogOut, Settings, ArrowLeft, Bell, ShoppingCart, MessageSquare, History, Camera, Sun, Moon, TrendingUp, Navigation, Route, Wrench, MoreVertical, MoreHorizontal, ChevronDown, Key, Split, Crown, Lock, Unlock, Download, FileSpreadsheet, X } from 'lucide-react';
 import DataExportCenterModal, { ExportReportType } from './components/DataExportCenterModal';
 import { UserProfile, TabAccessGrant, EmployeeTabPermissionsProfile, EmployeeTabPermissionRule } from './types';
 import { OPERATIONS_HUB_MODULES, getRoleDefaultPermission } from './components/TabAccessGrantsManager';
 import SalesManager from './components/SalesManager';
 import TemplateStudio from './components/TemplateStudio';
-import AppLayoutStudio from './components/AppLayoutStudio';
 import IncomeSplitManager from './components/IncomeSplitManager';
 import OwnerPaymentScheduleDesk from './components/OwnerPaymentScheduleDesk';
 import PublicCertificateDocumentView from './components/PublicCertificateDocumentView';
@@ -43,6 +42,7 @@ import AppTourModal, { isDeviceTourRemembered } from './components/AppTourModal'
 import { syncQueuedData, getQueuedConsumables, getQueuedServiceLogs } from './utils/OfflineSync';
 import { isPushSupported, subscribeDeviceToPush } from './utils/pushNotifications';
 import PasswordDeleteConfirmModal from './components/PasswordDeleteConfirmModal';
+import { AppToastDetail } from './utils/appToast';
 
 import { deduplicateProfiles, getCanonicalEmail, isOwnerEmail, PRIMARY_OWNER_EMAIL } from './utils/userPrivacy';
 
@@ -121,84 +121,23 @@ export default function App() {
     return deduplicateProfiles(list);
   }, [userProfiles]);
 
-  // Instant local cache hydration to prevent cold Firestore delay on startup
+  // Instant local cache hydration from previous real Firestore sync (no fake hardcoded demo clients)
   const [clients, setClients] = useState<Client[]>(() => {
-    const historicalClients: Client[] = [
-      {
-        id: 'client_1',
-        name: 'Main Street Bakers',
-        nameAr: 'مخبز شارع الرئيسي',
-        phone: '0712345678',
-        location: '123 Main St, London',
-        frequency: '2',
-        serviceType: 'GTC & MAINTENANCE',
-        duration: '12',
-        startDate: '2026-01-01',
-        endDate: '2027-01-01',
-        pricePerClean: 150,
-        status: 'active',
-        mostRecentVisit: '2026-08-05',
-        notes: 'Bakehouse floor and drainage clearance. Requires early morning visits.',
-        createdAt: new Date().toISOString(),
-        passcode: '1234'
-      },
-      {
-        id: 'client_2',
-        name: 'Al-Madina Hypermarket',
-        nameAr: 'أسواق المدينة هايبرماركت',
-        phone: '0723456789',
-        location: 'Airport Road, Riyadh',
-        frequency: '4',
-        serviceType: 'GTC & DRAINAIGE MAINTENANCE',
-        duration: '6',
-        startDate: '2026-03-15',
-        endDate: '2026-09-15',
-        pricePerClean: 450,
-        status: 'active',
-        mostRecentVisit: '2026-08-10',
-        notes: 'Drainage grease trap filtration units. Needs double technician team.',
-        createdAt: new Date().toISOString(),
-        passcode: '5678'
-      },
-      {
-        id: 'client_3',
-        name: 'Coastal Seafood Diner',
-        nameAr: 'مطعم المأكولات البحرية الساحلي',
-        phone: '0734567890',
-        location: 'Marina Wharf, Dubai',
-        frequency: '1',
-        serviceType: 'DRAINAIGE MAINTENANCE',
-        duration: '24',
-        startDate: '2025-05-01',
-        endDate: '2027-05-01',
-        pricePerClean: 220,
-        status: 'active',
-        mostRecentVisit: '2026-06-15',
-        notes: 'Kitchen wet waste pipeline clearance. Clean after 11 PM closing.',
-        createdAt: new Date().toISOString(),
-        passcode: '9012'
-      }
-    ];
-
+    const LEGACY_DEMO_CLIENT_IDS = new Set(['client_1', 'client_2', 'client_3']);
     try {
-      let combined: Client[] = [...historicalClients];
       const cached = localStorage.getItem('wingi_cached_clients');
       if (cached) {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed)) {
-          const existingIds = new Set(combined.map(c => c.id));
-          parsed.forEach(p => {
-            if (p && p.id && !existingIds.has(p.id)) {
-              combined.push(p);
-              existingIds.add(p.id);
-            }
-          });
+          const cleaned = parsed.filter((p) => p && p.id && !LEGACY_DEMO_CLIENT_IDS.has(p.id));
+          if (cleaned.length !== parsed.length) {
+            localStorage.setItem('wingi_cached_clients', JSON.stringify(cleaned));
+          }
+          return cleaned;
         }
       }
-      localStorage.setItem('wingi_cached_clients', JSON.stringify(combined));
-      return combined;
     } catch (e) {}
-    return historicalClients;
+    return [];
   });
   const [offDays, setOffDays] = useState<any[]>(() => {
     try {
@@ -211,153 +150,19 @@ export default function App() {
     return [];
   });
   const [serviceLogs, setServiceLogs] = useState<ServiceLog[]>(() => {
-    const historicalFallback: ServiceLog[] = [
-      {
-        id: 'log_hist_1',
-        clientId: 'client_1',
-        clientName: 'Main Street Bakers',
-        originalDate: '2026-04-15',
-        status: 'done',
-        timeIn: '06:00',
-        timeOut: '07:30',
-        comments: 'Routine Q2 grease trap maintenance and pipe sterilization.',
-        updatedAt: new Date().toISOString(),
-        clientSigneeName: 'Mark Fletcher',
-        clientSignature: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-        signedAt: '2026-04-15T07:30:00.000Z',
-        isSigned: true
-      },
-      {
-        id: 'log_hist_2',
-        clientId: 'client_1',
-        clientName: 'Main Street Bakers',
-        originalDate: '2026-05-15',
-        status: 'done',
-        timeIn: '06:15',
-        timeOut: '07:45',
-        comments: 'Monthly grease interceptor cleaning and effluent test passed.',
-        updatedAt: new Date().toISOString(),
-        clientSigneeName: 'Mark Fletcher',
-        clientSignature: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-        signedAt: '2026-05-15T07:45:00.000Z',
-        isSigned: true
-      },
-      {
-        id: 'log_1',
-        clientId: 'client_1',
-        clientName: 'Main Street Bakers',
-        originalDate: '2026-06-30',
-        status: 'done',
-        timeIn: '06:00',
-        timeOut: '07:45',
-        comments: 'Grease trap vacuumed and chemical sterilization complete. No residue detected.',
-        updatedAt: new Date().toISOString(),
-        clientSigneeName: 'Mark Fletcher',
-        clientSignature: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-        signedAt: '2026-06-30T07:45:00.000Z',
-        isSigned: true
-      },
-      {
-        id: 'log_hist_3',
-        clientId: 'client_1',
-        clientName: 'Main Street Bakers',
-        originalDate: '2026-07-28',
-        status: 'done',
-        timeIn: '06:30',
-        timeOut: '08:00',
-        comments: 'Summer sanitary flush and pipeline inspection. Fully compliant.',
-        updatedAt: new Date().toISOString(),
-        clientSigneeName: 'Mark Fletcher',
-        clientSignature: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-        signedAt: '2026-07-28T08:00:00.000Z',
-        isSigned: true
-      },
-      {
-        id: 'log_hist_4',
-        clientId: 'client_2',
-        clientName: 'Al-Madina Hypermarket',
-        originalDate: '2026-05-10',
-        status: 'done',
-        timeIn: '22:00',
-        timeOut: '23:30',
-        comments: 'Hypermarket main drainage stack hydro-jetting.',
-        updatedAt: new Date().toISOString(),
-        clientSigneeName: 'Saeed Al-Zahrani',
-        clientSignature: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-        signedAt: '2026-05-10T23:30:00.000Z',
-        isSigned: true
-      },
-      {
-        id: 'log_2',
-        clientId: 'client_2',
-        clientName: 'Al-Madina Hypermarket',
-        originalDate: '2026-07-02',
-        status: 'done',
-        timeIn: '22:15',
-        timeOut: '23:55',
-        comments: 'Quad drainage pipes flushed under high pressure. Verified clear flow.',
-        updatedAt: new Date().toISOString(),
-        clientSigneeName: 'Saeed Al-Zahrani',
-        clientSignature: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-        signedAt: '2026-07-02T23:55:00.000Z',
-        isSigned: true
-      },
-      {
-        id: 'log_hist_5',
-        clientId: 'client_3',
-        clientName: 'Coastal Seafood Diner',
-        originalDate: '2026-06-15',
-        status: 'done',
-        timeIn: '23:00',
-        timeOut: '00:30',
-        comments: 'Marina wharf grease interceptor maintenance and waste extraction.',
-        updatedAt: new Date().toISOString(),
-        clientSigneeName: 'Captain Rashid',
-        clientSignature: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-        signedAt: '2026-06-16T00:30:00.000Z',
-        isSigned: true
-      },
-      {
-        id: 'log_hist_aug_1',
-        clientId: 'client_1',
-        clientName: 'Main Street Bakers',
-        originalDate: '2026-08-05',
-        status: 'done',
-        timeIn: '06:00',
-        timeOut: '07:30',
-        comments: 'August 2026 scheduled maintenance and grease trap grease removal.',
-        updatedAt: new Date().toISOString(),
-        clientSigneeName: 'Mark Fletcher',
-        clientSignature: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-        signedAt: '2026-08-05T07:30:00.000Z',
-        isSigned: true
-      },
-      {
-        id: 'log_hist_aug_2',
-        clientId: 'client_2',
-        clientName: 'Al-Madina Hypermarket',
-        originalDate: '2026-08-10',
-        status: 'done',
-        timeIn: '22:00',
-        timeOut: '23:45',
-        comments: 'August 2026 hydro-jetting and line disinfection test.',
-        updatedAt: new Date().toISOString(),
-        clientSigneeName: 'Saeed Al-Zahrani',
-        clientSignature: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-        signedAt: '2026-08-10T23:45:00.000Z',
-        isSigned: true
-      }
-    ];
-
+    const LEGACY_DEMO_LOG_IDS = new Set([
+      'log_hist_1', 'log_hist_2', 'log_1', 'log_hist_3',
+      'log_hist_4', 'log_2', 'log_hist_5', 'log_hist_aug_1', 'log_hist_aug_2'
+    ]);
     try {
-      let combined: ServiceLog[] = [...historicalFallback];
+      let combined: ServiceLog[] = [];
+      const existingIds = new Set<string>();
       const cached = localStorage.getItem('wingi_cached_service_logs');
       if (cached) {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed)) {
-          const existingIds = new Set(combined.map(l => l.id));
           parsed.forEach(p => {
-            if (p && p.id && !existingIds.has(p.id)) {
+            if (p && p.id && !LEGACY_DEMO_LOG_IDS.has(p.id) && !existingIds.has(p.id)) {
               combined.push(p);
               existingIds.add(p.id);
             }
@@ -368,9 +173,8 @@ export default function App() {
       if (backup) {
         const parsedBackup = JSON.parse(backup);
         if (Array.isArray(parsedBackup)) {
-          const existingIds = new Set(combined.map(l => l.id));
           parsedBackup.forEach(b => {
-            if (b && b.id && !existingIds.has(b.id)) {
+            if (b && b.id && !LEGACY_DEMO_LOG_IDS.has(b.id) && !existingIds.has(b.id)) {
               combined.push(b);
               existingIds.add(b.id);
             }
@@ -381,7 +185,7 @@ export default function App() {
       localStorage.setItem('wingi_cached_service_logs', JSON.stringify(combined));
       return combined;
     } catch (e) {}
-    return historicalFallback;
+    return [];
   });
   const [billingRecords, setBillingRecords] = useState<BillingRecord[]>(() => {
     try {
@@ -594,7 +398,7 @@ export default function App() {
     }
     return true;
   });
-  const [activeMainTab, setActiveMainTab] = useState<'contracts' | 'client_cards' | 'schedules' | 'logistics' | 'trip' | 'accounting' | 'income_split' | 'owner_payment_schedule' | 'it_desk' | 'profile_settings' | 'expenses' | 'whatsapp' | 'archive' | 'photo_audit' | 'sales_desk' | 'templates' | 'route_schedule_ops' | 'layout_studio' | 'team_chat' | 'messages'>('contracts');
+  const [activeMainTab, setActiveMainTab] = useState<'contracts' | 'client_cards' | 'schedules' | 'logistics' | 'trip' | 'accounting' | 'income_split' | 'owner_payment_schedule' | 'it_desk' | 'profile_settings' | 'expenses' | 'whatsapp' | 'archive' | 'photo_audit' | 'sales_desk' | 'templates' | 'route_schedule_ops' | 'team_chat' | 'messages'>('contracts');
   const [isFloatingChatOpen, setIsFloatingChatOpen] = useState<boolean>(false);
   const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
   const [isOpsNavOpen, setIsOpsNavOpen] = useState<boolean>(false);
@@ -650,7 +454,21 @@ export default function App() {
     return !isDeviceTourRemembered('employee');
   });
   const [isTourForceReplay, setIsTourForceReplay] = useState<boolean>(false);
-  const [showTemplateWindowModal, setShowTemplateWindowModal] = useState<boolean>(false);
+  const [toasts, setToasts] = useState<AppToastDetail[]>([]);
+
+  useEffect(() => {
+    const handleToast = (e: Event) => {
+      const customEvent = e as CustomEvent<AppToastDetail>;
+      const detail = customEvent.detail;
+      if (!detail?.message) return;
+      setToasts((prev) => [...prev.slice(-3), detail]);
+      setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== detail.id));
+      }, 4800);
+    };
+    window.addEventListener('wingi-app-toast', handleToast);
+    return () => window.removeEventListener('wingi-app-toast', handleToast);
+  }, []);
   const [whatsAppPreselectedClient, setWhatsAppPreselectedClient] = useState<Client | null>(null);
   const [whatsAppPreselectedTemplate, setWhatsAppPreselectedTemplate] = useState<'service_completed' | 'service_scheduled' | 'onboarding' | 'payment_reminder' | 'portal_instructions' | 'portal_direct_link' | 'feedback_request' | 'compliance_alert' | 'custom' | null>(null);
   const [navHistory, setNavHistory] = useState<string[]>(['contracts']);
@@ -1776,14 +1594,24 @@ export default function App() {
       }
     }
     
-    // Fallback if no matching historical step is permitted, reset to contracts if allowed, else schedules
-    if (isTabAllowed('contracts')) {
-      setActiveMainTab('contracts');
-    } else {
-      const allowed = ['contracts', 'schedules', 'logistics', 'accounting', 'it_desk'].filter(isTabAllowed);
-      if (allowed.length > 0) {
-        setActiveMainTab(allowed[0] as any);
-      }
+    // Fallback if no matching historical step is permitted: select the first actually permitted tab
+    const candidateFallbackTabs = [
+      'route_schedule_ops',
+      'contracts',
+      'schedules',
+      'trip',
+      'accounting',
+      'sales_desk',
+      'expenses',
+      'archive',
+      'messages',
+      'it_desk',
+      ...OPERATIONS_HUB_MODULES.map((m) => m.id),
+      'profile_settings',
+    ];
+    const allowed = candidateFallbackTabs.find((t) => isTabAllowed(t));
+    if (allowed) {
+      setActiveMainTab(allowed as any);
     }
   };
 
@@ -1935,7 +1763,7 @@ export default function App() {
       setShowForm(false);
     } catch (err) {
       console.error('Error submitting form data:', err);
-      alert('Failed to save client Details. Please verify connection and try again.');
+      window.dispatchEvent(new CustomEvent('wingi-app-toast', { detail: { id: `t_${Date.now()}`, type: 'error', message: 'Failed to save client details. Please verify connection and try again.' } }));
       try {
         handleFirestoreError(err, selectedClient ? OperationType.UPDATE : OperationType.CREATE, 'clients');
       } catch (e) {}
@@ -1972,7 +1800,7 @@ export default function App() {
       }
     } catch (err) {
       console.error('Error deleting client document:', err);
-      alert('Could not complete deletion request. Please check your internet connection.');
+      window.dispatchEvent(new CustomEvent('wingi-app-toast', { detail: { id: `t_${Date.now()}`, type: 'error', message: 'Could not complete deletion request. Please check your internet connection.' } }));
       try {
         handleFirestoreError(err, OperationType.DELETE, `clients/${clientId}`);
       } catch (e) {}
@@ -2505,8 +2333,8 @@ export default function App() {
       )}
 
       {/* Upper Navigation banner */}
-      <header className="sticky top-0 z-40 bg-white/85 dark:bg-slate-950/85 backdrop-blur-md border-b border-slate-200 dark:border-slate-850 px-3 sm:px-6 py-4 w-full transition-colors">
-        <div className="max-w-7xl mx-auto w-full flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <header className="sm:sticky sm:top-0 z-40 bg-white/85 dark:bg-slate-950/85 backdrop-blur-md border-b border-slate-200 dark:border-slate-850 px-2.5 sm:px-6 py-2.5 sm:py-4 w-full transition-colors">
+        <div className="max-w-7xl mx-auto w-full flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4">
           <a
             href="/"
             onClick={(e) => {
@@ -2523,118 +2351,78 @@ export default function App() {
                 } catch (_) {}
               }
             }}
-            className="flex items-center gap-3 group cursor-pointer no-underline select-none"
+            className="flex items-center gap-2 sm:gap-3 group cursor-pointer no-underline select-none min-w-0"
             title={language === 'ar' ? 'العودة للصفحة الرئيسية' : 'Return to Home Page'}
           >
-            <div className="flex items-center justify-center bg-transparent group-hover:scale-105 transition-transform">
-              <WingiLogo size="sm" showTagline={false} isLink={false} />
+            <div className="flex items-center justify-center bg-transparent group-hover:scale-105 transition-transform shrink-0">
+              <WingiLogo size="header" showTagline={false} isLink={false} />
             </div>
-            <div>
-              <h1 className="text-xl font-extrabold text-slate-900 dark:text-white tracking-tight flex items-center gap-2 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
-                Wingi Connect
-                <span className="text-[9px] font-bold bg-cyan-50 dark:bg-cyan-950/40 text-cyan-700 dark:text-cyan-400 px-2 py-0.5 rounded-full uppercase tracking-wider border border-cyan-100 dark:border-cyan-900/40">
+            <div className="min-w-0 flex-1">
+              <h1 className="text-base sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight flex flex-wrap items-center gap-1.5 sm:gap-2 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+                <span className="truncate">Wingi Connect</span>
+                <span className="text-[9px] font-bold bg-cyan-50 dark:bg-cyan-950/40 text-cyan-700 dark:text-cyan-400 px-2 py-0.5 rounded-full uppercase tracking-wider border border-cyan-100 dark:border-cyan-900/40 whitespace-nowrap">
                   {language === 'ar' ? 'عمليات إدارة علاقات العملاء' : 'CRM Operations'}
                 </span>
               </h1>
-              <p className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-widest">
+              <p className="hidden sm:block text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-widest truncate">
                 {language === 'ar' ? 'نظام إدارة التدفق المهني وعلاقات العملاء' : 'Professional Flow & Client Relationship Manager'}
               </p>
             </div>
           </a>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 w-full sm:w-auto">
             <button
               onClick={handleManualSync}
               disabled={isSyncing}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition cursor-pointer shadow-sm ${isSyncing ? 'ring-2 ring-indigo-400 animate-pulse' : ''}`}
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition cursor-pointer shadow-xs whitespace-nowrap ${isSyncing ? 'ring-2 ring-indigo-400 animate-pulse' : ''}`}
               title={language === 'ar' ? 'تحديث ومزامنة البيانات من قاعدة البيانات' : 'Refresh and sync data from database'}
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin text-indigo-400' : ''}`} />
-              <span>{language === 'ar' ? 'تحديث' : 'Refresh'}</span>
+              <span className="hidden sm:inline">{language === 'ar' ? 'تحديث' : 'Refresh'}</span>
             </button>
 
             {isOnline ? (
-              <div className="flex items-center gap-2">
-                <span className="hidden md:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200">
+              <div className="flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 px-2 md:px-2.5 py-1 rounded-full text-[9px] md:text-[10px] font-bold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap" title={language === 'ar' ? 'متصل بالشبكة' : 'Cloud Connected'}>
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                  {language === 'ar' ? 'متصل بالشبكة' : 'Cloud Connected'}
+                  <span className="hidden md:inline">{language === 'ar' ? 'متصل بالشبكة' : 'Cloud Connected'}</span>
                 </span>
                 {queuedCount > 0 && (
                   <button
                     onClick={handleManualSync}
                     disabled={isSyncing}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-full text-[10px] font-extrabold uppercase tracking-widest transition-all cursor-pointer animate-pulse shrink-0"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-full text-[10px] font-extrabold uppercase tracking-wider transition-all cursor-pointer animate-pulse shrink-0 whitespace-nowrap"
                     title={language === 'ar' ? 'انقر للمزامنة الفورية مع السحابة' : 'Click to sync offline records with cloud'}
                   >
-                    {isSyncing ? (
-                      <RefreshCw className="w-3 h-3 animate-spin" />
-                    ) : (
-                      <Check className="w-3.5 h-3.5" />
-                    )}
+                    {isSyncing ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
                     {language === 'ar' ? `${queuedCount} معلق` : `${queuedCount} Pending`}
                   </button>
                 )}
               </div>
             ) : (
-              <div className="flex items-center gap-2">
-                <span className="hidden md:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-50 text-amber-700 border border-amber-250 animate-pulse">
-                  <AlertCircle className="w-3.5 h-3.5" />
-                  {language === 'ar' ? 'وضع غير متصل' : 'Offline Mode'}
+              <div className="flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 px-2 md:px-2.5 py-1 rounded-full text-[9px] md:text-[10px] font-bold uppercase tracking-wider bg-amber-50 text-amber-700 border border-amber-200 animate-pulse whitespace-nowrap" title={language === 'ar' ? 'وضع غير متصل' : 'Offline Mode'}>
+                  <AlertCircle className="w-3 h-3" />
+                  <span className="hidden md:inline">{language === 'ar' ? 'وضع غير متصل' : 'Offline Mode'}</span>
                 </span>
                 {queuedCount > 0 && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-100 text-amber-800 rounded-full text-[9px] font-black uppercase tracking-wider">
-                    {queuedCount} {language === 'ar' ? 'معلق' : 'Queued'}
+                  <span className="inline-flex items-center gap-1 px-2 py-1 bg-amber-100 text-amber-800 rounded-full text-[9px] font-black uppercase tracking-wider whitespace-nowrap">
+                    {queuedCount}
                   </span>
                 )}
               </div>
             )}
 
-            {/* Active User Information Badge (Static - Quick Switch Removed) */}
-            <div className="inline-flex items-center gap-2.5 px-3 py-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-250/60 dark:border-slate-800 rounded-xl text-slate-800 dark:text-white select-none shadow-sm text-left align-middle">
-              {currentUser.photo ? (
-                <img 
-                  src={currentUser.photo} 
-                  alt={currentUser.name} 
-                  className="w-5.5 h-5.5 rounded-lg object-cover shrink-0 select-none border border-slate-200 dark:border-slate-750" 
-                />
-              ) : (
-                <div className={`w-5.5 h-5.5 rounded-lg flex items-center justify-center font-black text-[9px] text-white shrink-0 ${currentUser.avatarColor}`}>
-                  {currentUser.name.split(' ').map(n => n[0]).join('')}
-                </div>
-              )}
-              <div>
-                <span className="block text-[9px] font-extrabold text-slate-800 dark:text-slate-100 tracking-tight leading-none">{currentUser.name}</span>
-                <span className="block text-[8px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest leading-none mt-1">{currentUser.role}</span>
-              </div>
-            </div>
-
-            {/* Global Theme Segment Switcher */}
-            <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-900 border border-slate-250/60 dark:border-slate-800 rounded-xl p-1 shrink-0 shadow-sm">
-              <button
-                type="button"
-                onClick={() => setTheme('light')}
-                className={`p-1 px-1.5 rounded-lg transition cursor-pointer flex items-center justify-center ${
-                  theme === 'light'
-                    ? 'bg-white text-amber-500 shadow-xs border border-slate-200'
-                    : 'text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300'
-                }`}
-                title={language === 'ar' ? 'الوضع المضيء' : 'Light Mode'}
-              >
-                <Sun className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setTheme('dark')}
-                className={`p-1 px-1.5 rounded-lg transition cursor-pointer flex items-center justify-center ${
-                  theme === 'dark'
-                    ? 'bg-slate-800 text-indigo-400 shadow-xs border border-slate-700'
-                    : 'text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300'
-                }`}
-                title={language === 'ar' ? 'الوضع الداكن' : 'Dark Mode'}
-              >
-                <Moon className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            {/* Compact Single-Tap Theme Toggle */}
+            <button
+              type="button"
+              onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+              className="p-2 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-amber-400 hover:bg-slate-200 dark:hover:bg-slate-800 transition cursor-pointer shadow-xs shrink-0"
+              title={theme === 'dark' ? (language === 'ar' ? 'الوضع المضيء' : 'Switch to Light Mode') : (language === 'ar' ? 'الوضع الداكن' : 'Switch to Dark Mode')}
+              aria-label="Toggle Theme"
+            >
+              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
 
             {/* Real-time Client Service Request & Team Messages Notification Bell */}
             <div data-tour="emp-notification-bell">
@@ -2655,12 +2443,12 @@ export default function App() {
               />
             </div>
 
-            {/* Quick Messages Top Button with Live Notification Badge */}
+            {/* Single Unified Quick Messages Top Button */}
             <button
               type="button"
               data-tour="emp-quick-chat"
               onClick={() => setIsFloatingChatOpen(prev => !prev)}
-              className={`relative inline-flex items-center justify-center p-2 sm:p-2.5 rounded-xl cursor-pointer transition border shadow-xs ${
+              className={`relative inline-flex items-center justify-center p-2 rounded-xl cursor-pointer transition border shadow-xs ${
                 isFloatingChatOpen || activeMainTab === 'messages' || activeMainTab === 'team_chat'
                   ? 'bg-indigo-600 text-white border-indigo-700 shadow-md'
                   : unreadChatCount > 0
@@ -2677,69 +2465,52 @@ export default function App() {
                     : 'text-indigo-600 dark:text-indigo-400'
                 }`} />
                 {unreadChatCount > 0 && (
-                  <span className="absolute -top-2.5 -right-3 min-w-4 h-4 px-1 rounded-full bg-rose-500 text-[8px] font-mono font-black text-white flex items-center justify-center border-2 border-white dark:border-slate-900 animate-pulse shadow-xs">
+                  <span className="absolute -top-2.5 -right-2.5 min-w-4 h-4 px-1 rounded-full bg-rose-500 text-[8px] font-mono font-black text-white flex items-center justify-center border-2 border-white dark:border-slate-900 animate-pulse shadow-xs">
                     {unreadChatCount > 99 ? '99+' : unreadChatCount}
                   </span>
                 )}
               </div>
             </button>
 
-            {/* Direct Official Reports & UAE VAT Export Center Button */}
-            {isTabAllowed('reports_vat_export') && (
-              <button
-                type="button"
-                data-tour="emp-export-center-btn"
-                onClick={() => {
-                  setExportCenterInitialTab('clients');
-                  setIsExportCenterOpen(true);
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-600 hover:from-emerald-700 hover:to-indigo-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider shadow-sm transition active:scale-95 cursor-pointer border border-emerald-400/40"
-                title={language === 'ar' ? 'مركز تنزيل وتصدير التقارير والإقرارات الضريبية (PDF / Excel / ضريبة الإمارات)' : 'Official Reports & UAE VAT Export Center (PDF / Excel / FTA VAT201)'}
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">{language === 'ar' ? 'تصدير التقارير والضريبة' : 'Reports & VAT Export'}</span>
-                <span className="px-1.5 py-0.2 rounded bg-black/25 text-[8px] font-mono font-bold tracking-tight">VAT201</span>
-              </button>
-            )}
-
-            {/* Direct Settings Shortcut Button */}
+            {/* Clickable User Profile & Settings Shortcut */}
             <button
+              type="button"
               data-tour="emp-settings-btn"
               onClick={() => setActiveMainTab('profile_settings')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 transition rounded-xl cursor-pointer text-[10px] font-bold uppercase tracking-wider shadow-sm border ${
+              className={`inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl transition cursor-pointer shadow-xs text-left border ${
                 activeMainTab === 'profile_settings'
-                  ? 'bg-emerald-50 font-black text-emerald-700 border-emerald-300'
-                  : 'bg-white hover:bg-slate-100 border-slate-200 hover:border-slate-300 text-slate-650'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
+                  : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-white'
               }`}
-              title={language === 'ar' ? 'تكوين الملف الشخصي وتجربة التطبيق' : 'Configure Profile & Application Experience'}
+              title={language === 'ar' ? 'الملف الشخصي وتفضيلات التطبيق' : 'Profile & Settings'}
             >
-              <Settings className={`w-3.5 h-3.5 text-slate-500 ${activeMainTab === 'profile_settings' ? 'text-emerald-600 animate-spin' : ''}`} style={{ animationDuration: '6s' }} />
-              <span className="hidden sm:inline" style={theme === 'dark' ? { color: '#62748e', fontWeight: 'bold' } : undefined}>
-                {language === 'ar' ? 'الإعدادات' : 'Settings'}
-              </span>
+              {currentUser.photo ? (
+                <img
+                  src={currentUser.photo}
+                  alt={currentUser.name}
+                  className="w-5.5 h-5.5 rounded-lg object-cover shrink-0 border border-slate-200 dark:border-slate-700"
+                />
+              ) : (
+                <div className={`w-5.5 h-5.5 rounded-lg flex items-center justify-center font-black text-[9px] text-white shrink-0 ${currentUser.avatarColor}`}>
+                  {currentUser.name.split(' ').map(n => n[0]).join('')}
+                </div>
+              )}
+              <div className="min-w-0 max-w-[110px]">
+                <span className="block text-[9.5px] font-extrabold tracking-tight leading-none truncate">{currentUser.name}</span>
+                <span className="block text-[8px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest leading-none mt-1 truncate">{currentUser.role}</span>
+              </div>
+              <Settings className={`w-3.5 h-3.5 shrink-0 ${activeMainTab === 'profile_settings' ? 'text-emerald-600' : 'text-slate-400'}`} />
             </button>
 
             {/* Direct Sign Out Button */}
             <button
               onClick={handleSignOut}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 hover:border-slate-300 text-slate-600 transition rounded-xl cursor-pointer text-[10px] font-bold uppercase tracking-wider shadow-sm"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 transition rounded-xl cursor-pointer text-[10px] font-bold uppercase tracking-wider shadow-xs whitespace-nowrap"
               title={language === 'ar' ? 'تسجيل الخروج' : 'Sign Out of Portal'}
             >
-              <LogOut className="w-3.5 h-3.5 text-slate-500" />
-              <span className="hidden sm:inline">{language === 'ar' ? 'تسجيل الخروج' : 'Sign Out'}</span>
+              <LogOut className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+              <span className="hidden sm:inline">{language === 'ar' ? 'خروج' : 'Sign Out'}</span>
             </button>
-
-            {!showForm && activeMainTab === 'contracts' && (currentUser.role === 'owner' || currentUser.role === 'manager' || currentUser.role === 'sales') && (
-              <button
-                id="add-new-client-trigger"
-                data-tour="emp-add-client"
-                onClick={handleAddNewClick}
-                className="inline-flex items-center gap-1.5 px-4.5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold uppercase tracking-widest rounded-xl shadow-md transition cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                {language === 'ar' ? 'تسجيل عميل جديد' : 'Register Client'}
-              </button>
-            )}
           </div>
         </div>
       </header>
@@ -3102,7 +2873,7 @@ export default function App() {
                       )}
 
                       {/* Category 3: Channels & Administration */}
-                      {['whatsapp', 'profile_settings', 'it_desk'].some(t => isTabAllowed(t as any)) && (
+                      {['whatsapp', 'messages', 'team_chat', 'profile_settings', 'it_desk'].some(t => isTabAllowed(t as any)) && (
                         <div className="space-y-2">
                           <span className="text-[10px] font-black uppercase tracking-widest text-slate-450 dark:text-slate-400 block font-mono px-1">
                             {language === 'ar' ? 'القنوات والإدارة' : 'Channels & Administration'}
@@ -3162,24 +2933,6 @@ export default function App() {
                                 </span>
                               </button>
                             )}
-                            {isTabAllowed('layout_studio') && (
-                              <button
-                                onClick={() => { setActiveMainTab('layout_studio'); setIsOpsNavOpen(false); }}
-                                className={`w-full px-3.5 py-2.5 rounded-2xl text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-between border ${
-                                  activeMainTab === 'layout_studio'
-                                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-md'
-                                    : 'bg-purple-50/40 dark:bg-purple-950/30 border-purple-200 dark:border-purple-900/50 hover:bg-purple-100 text-purple-900 dark:text-purple-200'
-                                }`}
-                              >
-                                <span className="flex items-center gap-2 truncate">
-                                  <Palette className={`w-4 h-4 shrink-0 ${activeMainTab === 'layout_studio' ? 'text-amber-300' : 'text-purple-600 dark:text-purple-400'}`} />
-                                  <span className="truncate">{language === 'ar' ? 'محرر وتنسيق الواجهة' : 'Layout & Design Studio'}</span>
-                                </span>
-                                <span className="text-[8px] px-1.5 py-0.5 rounded-md font-black uppercase tracking-wider border font-mono bg-purple-200 dark:bg-purple-900 text-purple-800 dark:text-purple-200 shrink-0">
-                                  EDITOR
-                                </span>
-                              </button>
-                            )}
                             {(isTabAllowed('team_chat') || isTabAllowed('messages')) && (
                               <button
                                 onClick={() => { setActiveMainTab('messages'); setIsOpsNavOpen(false); }}
@@ -3234,12 +2987,11 @@ export default function App() {
               {(activeMainTab === 'team_chat' || activeMainTab === 'messages') && <span className="flex items-center gap-1.5 text-indigo-600 dark:text-indigo-400 font-extrabold"><MessageSquare className="w-4 h-4 text-indigo-500 animate-pulse"/> {language === 'ar' ? 'الرسائل' : 'Messages'}</span>}
               {activeMainTab === 'profile_settings' && <span className="flex items-center gap-1.5 text-purple-600 dark:text-purple-400"><User className="w-4 h-4 text-purple-500"/> {language === 'ar' ? 'الملف الشخصي' : 'Profile & Settings'}</span>}
               {activeMainTab === 'it_desk' && <span className="flex items-center gap-1.5 text-indigo-600 dark:text-indigo-400"><Shield className="w-4 h-4 text-indigo-500"/> {language === 'ar' ? 'إدارة تقنية المعلومات' : 'IT Admin Desk'}</span>}
-              {activeMainTab === 'layout_studio' && <span className="flex items-center gap-1.5 text-purple-600 dark:text-purple-400"><Palette className="w-4 h-4 text-purple-500"/> {language === 'ar' ? 'محرر وتنسيق الواجهة' : 'Layout & Design Studio'}</span>}
             </div>
           </div>
 
-          {/* Quick Module Jump Shortcuts */}
-          <div className="hidden sm:flex items-center gap-2 overflow-x-auto max-w-full pb-1 scrollbar-none">
+          {/* Quick Module Jump Shortcuts (Responsive on Mobile & Desktop) */}
+          <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto w-full pb-1 scrollbar-none">
             {isTabAllowed('messages') && (
               <button
                 onClick={() => setActiveMainTab('messages')}
@@ -3550,16 +3302,29 @@ export default function App() {
 
                 {/* Main Clients Database */}
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <h3 className="text-xs font-bold uppercase tracking-widest text-indigo-600 flex items-center gap-2">
                       <span className="p-1 bg-indigo-50 text-indigo-600 rounded">
                         <ClipboardList className="w-4 h-4" />
                       </span>
                       Client Database Registry
                     </h3>
-                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest font-mono">
-                      {clients.length} contractor accounts active
-                    </p>
+                    <div className="flex items-center gap-3">
+                      <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest font-mono">
+                        {clients.length} contractor accounts active
+                      </p>
+                      {!showForm && (currentUser.role === 'owner' || currentUser.role === 'manager' || currentUser.role === 'sales') && (
+                        <button
+                          id="add-new-client-trigger"
+                          data-tour="emp-add-client"
+                          onClick={handleAddNewClick}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold uppercase tracking-widest rounded-xl shadow-md transition cursor-pointer whitespace-nowrap"
+                        >
+                          <Plus className="w-4 h-4" />
+                          {language === 'ar' ? 'تسجيل عميل جديد' : 'Register Client'}
+                        </button>
+                      )}
+                    </div>
                   </div>
                   
                   <ClientList
@@ -3841,12 +3606,6 @@ export default function App() {
               </div>
             )}
 
-            {activeMainTab === 'layout_studio' && (
-              <div className="animate-fade-in">
-                <AppLayoutStudio />
-              </div>
-            )}
-
             {(activeMainTab === 'team_chat' || activeMainTab === 'messages') && (
               <div className="animate-fade-in max-w-7xl mx-auto p-0 sm:py-2 h-[calc(100dvh-130px)] sm:h-[84vh] w-full">
                 <EmployeeChat 
@@ -3862,7 +3621,62 @@ export default function App() {
           </>
         )}
       </main>
+        </div>
       </div>
+
+      <footer className="w-full max-w-7xl mx-auto px-4 sm:px-6 py-6 border-t border-slate-200/70 dark:border-slate-800/70 text-center text-[11px] font-bold text-slate-400 dark:text-slate-500 no-print">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
+          <span>Wingi Connect · Operations & Compliance Hub</span>
+          <span className="font-mono text-[10px]">UAE · Municipality Compliance & Fleet Operations</span>
+        </div>
+      </footer>
+
+      {/* Custom Visual Modal for System & Sync Alerts */}
+      {dialog?.isOpen && (
+        <div className="fixed inset-0 z-[250] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in no-print">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-2xl bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 flex items-center justify-center border border-indigo-100 dark:border-indigo-900 shrink-0">
+                  <AlertCircle className="w-5 h-5" />
+                </div>
+                <h3 className="text-sm font-black text-slate-900 dark:text-white">{dialog.title}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDialog(null)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                aria-label="Close dialog"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">{dialog.message}</p>
+            <div className="flex justify-end pt-2">
+              <button
+                type="button"
+                onClick={() => setDialog(null)}
+                className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white text-xs font-black uppercase tracking-wider cursor-pointer"
+              >
+                {language === 'ar' ? 'حسناً' : 'OK'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Floating Team Messages Drawer */}
+      {isFloatingChatOpen && (
+        <EmployeeChat
+          currentUser={currentUser}
+          userProfiles={userProfiles}
+          clients={clients}
+          serviceLogs={serviceLogs}
+          billingRecords={billingRecords}
+          isFloating={true}
+          onClose={() => setIsFloatingChatOpen(false)}
+        />
+      )}
 
       {/* Official Data & UAE VAT Export Center Modal (strictly gated by Operations Hub Access) */}
       {isTabAllowed('reports_vat_export') && (
@@ -3907,91 +3721,41 @@ export default function App() {
         userId={currentUser.id || currentUser.email}
       />
 
-      {/* Standalone Window Overlay for Template Studio */}
-      {showTemplateWindowModal && (
-        <TemplateStudio
-          isOpenInWindow={true}
-          onCloseWindow={() => setShowTemplateWindowModal(false)}
-          currentUser={currentUser}
-        />
-      )}
-
-
-
-      </div>
-
-      {/* Universal Footer */}
-      <footer className="max-w-7xl mx-auto px-6 py-12 mt-12 border-t border-slate-200 text-center text-[10px] text-slate-400 font-bold uppercase tracking-widest">
-        <p>Wingi Connect Corporate Operations Systems &copy; 2026. All rights secured.</p>
-        <p className="mt-1 font-medium text-slate-400 tracking-wider font-sans">Designed with desktop precision and modular Bento aesthetics.</p>
-      </footer>
-
-      {/* Dynamic Non-Blocking Notification Portal Modal */}
-      {dialog?.isOpen && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-xs transition-opacity duration-300 animate-fade-in text-left overflow-y-auto">
-          <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl p-5 sm:p-6 overflow-hidden transform scale-100 transition-all duration-300 animate-scale-in max-h-[85vh] overflow-y-auto my-auto">
-            <div className="flex items-start gap-3.5">
-              <div className="p-2.5 sm:p-3 bg-emerald-50 text-emerald-600 border border-emerald-100 rounded-xl shrink-0">
-                <Check className="w-5 h-5 sm:w-6 sm:h-6 text-emerald-600" />
-              </div>
-              <div className="space-y-1.5 flex-1 min-w-0">
-                <h4 className="text-sm font-black uppercase tracking-wider text-slate-800">{dialog.title}</h4>
-                <p className="text-xs text-slate-600 font-semibold leading-relaxed whitespace-pre-line">{dialog.message}</p>
-              </div>
-            </div>
-
-            <div className="mt-5 sm:mt-6 flex items-center justify-end border-t border-slate-100 pt-3.5 sm:pt-4">
-              <button
-                type="button"
-                onClick={() => setDialog(null)}
-                className="w-full sm:w-auto px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 border border-indigo-500 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer shadow-sm select-none"
-              >
-                Close & Acknowledge
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Floating Messages Window */}
-      {isFloatingChatOpen && (
-        <EmployeeChat
-          currentUser={currentUser}
-          userProfiles={userProfiles}
-          clients={clients}
-          serviceLogs={serviceLogs}
-          billingRecords={billingRecords}
-          isFloating={true}
-          onClose={() => setIsFloatingChatOpen(false)}
-        />
-      )}
-
-      {/* Floating Messages Quick Toggle Button */}
-      {!isFloatingChatOpen && isAuthenticated && (
-        <button
-          type="button"
-          onClick={() => setIsFloatingChatOpen(true)}
-          className={`fixed bottom-6 ${isRtl ? 'left-20' : 'right-20'} z-40 px-3.5 py-3 bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-700 hover:to-indigo-800 text-white rounded-2xl shadow-xl shadow-indigo-600/30 flex items-center justify-center gap-2 group transition-all duration-300 hover:scale-105 active:scale-95 cursor-pointer border border-indigo-400/30`}
-          title={language === 'ar' ? 'الرسائل' : 'Messages'}
-        >
-          <div className="relative">
-            <MessageSquare className="w-5 h-5 text-white" />
-            {unreadChatCount > 0 ? (
-              <span className="absolute -top-2 -right-2 min-w-4 h-4 px-1 rounded-full bg-rose-500 text-[9px] font-mono font-black text-white flex items-center justify-center border-2 border-indigo-700 animate-pulse">
-                {unreadChatCount > 99 ? '99+' : unreadChatCount}
-              </span>
-            ) : (
-              <span className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-emerald-400 border-2 border-indigo-700 rounded-full animate-pulse" />
-            )}
-          </div>
-          <span className="hidden sm:inline-block text-xs font-black tracking-wide pr-1">
-            {language === 'ar' ? 'الرسائل' : 'Messages'}
-          </span>
-        </button>
-      )}
-
       {/* Global Floating Scroll Navigation Button */}
       <FloatingScrollButton disabled={isFloatingChatOpen || activeMainTab === 'messages' || activeMainTab === 'team_chat'} />
+
+      {/* Global Non-Blocking Toast Notifications */}
+      {toasts.length > 0 && (
+        <div className={`fixed top-4 ${isRtl ? 'left-4' : 'right-4'} z-[300] flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)] pointer-events-none no-print`}>
+          {toasts.map((toast) => (
+            <div
+              key={toast.id}
+              className={`pointer-events-auto flex items-start gap-2.5 p-3.5 rounded-2xl border shadow-xl backdrop-blur-md text-xs font-bold animate-fade-in ${
+                toast.type === 'error'
+                  ? 'bg-rose-950/95 border-rose-700 text-rose-100'
+                  : toast.type === 'warning'
+                  ? 'bg-amber-950/95 border-amber-700 text-amber-100'
+                  : toast.type === 'success'
+                  ? 'bg-emerald-950/95 border-emerald-700 text-emerald-100'
+                  : 'bg-slate-900/95 border-slate-700 text-slate-100'
+              }`}
+            >
+              <AlertCircle className={`w-4 h-4 shrink-0 mt-0.5 ${
+                toast.type === 'error' ? 'text-rose-400' : toast.type === 'warning' ? 'text-amber-400' : toast.type === 'success' ? 'text-emerald-400' : 'text-indigo-400'
+              }`} />
+              <div className="flex-1 min-w-0 leading-relaxed whitespace-pre-line">{toast.message}</div>
+              <button
+                type="button"
+                onClick={() => setToasts((prev) => prev.filter((t) => t.id !== toast.id))}
+                className="p-0.5 opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+                aria-label="Dismiss notification"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Global Account Password Confirmation Modal for Permanent Deletions */}
       <PasswordDeleteConfirmModal currentUser={currentUser} />

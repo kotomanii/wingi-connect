@@ -5,6 +5,7 @@ import { Calendar, Trash2, Edit2, Plus, Clock, FileText, Image as ImageIcon, Cal
 import { APIProvider, Map, Marker, InfoWindow, useMap, useMapsLibrary } from '@vis.gl/react-google-maps';
 import MapRecenterControl from './MapRecenterControl';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
+import { showAppToast } from '../utils/appToast';
 
 interface PolylineProps {
   path: google.maps.LatLngLiteral[];
@@ -407,7 +408,7 @@ export default function LogisticsManager({ offDays, serviceLogs, clients, userRo
       setNewReason('');
     } catch (err) {
       console.error('Error saving off-day:', err);
-      alert('Failed to save off-day change.');
+      showAppToast('Failed to save off-day change.', 'error');
     } finally {
       setIsSubmittingOff(false);
     }

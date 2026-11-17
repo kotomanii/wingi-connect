@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { DocumentShareModal } from './DocumentShareModal';
 import { shareOrDownloadPdf } from '../utils/pdfGenerator';
+import { showAppToast } from '../utils/appToast';
 
 interface MunicipalLogBookModalProps {
   clients: Client[];
@@ -102,7 +103,7 @@ export const MunicipalLogBookModal: React.FC<MunicipalLogBookModalProps> = ({
     const content = printAreaRef.current.innerHTML;
     const win = window.open('', '_blank');
     if (!win) {
-      alert('Please allow popups to open the printable document in a new tab.');
+      showAppToast('Please allow popups to open the printable document in a new tab.', 'warning');
       return;
     }
 

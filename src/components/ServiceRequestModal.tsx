@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { db, collection, addDoc, doc, setDoc } from '../firebase';
 import { Client, ServiceRequest, ServiceRequestPriority, UserProfile } from '../types';
 import { X, Wrench, Calendar, Clock, MapPin, User, Phone, AlertTriangle, Send, CheckCircle2, Building2 } from 'lucide-react';
+import { showAppToast } from '../utils/appToast';
 
 interface ServiceRequestModalProps {
   isOpen: boolean;
@@ -55,13 +56,13 @@ export default function ServiceRequestModal({
     const finalClientName = selectedClientId === 'custom' || !selectedClientId ? customClientName : (clients.find(c => c.id === selectedClientId)?.name || customClientName);
 
     if (!finalClientName.trim()) {
-      alert('Please enter or select a client name.');
+      showAppToast('Please enter or select a client name.', 'warning');
       return;
     }
 
     const finalService = serviceType === 'Other' ? customServiceType : serviceType;
     if (!finalService.trim()) {
-      alert('Please specify the service type.');
+      showAppToast('Please specify the service type.', 'warning');
       return;
     }
 
@@ -99,7 +100,7 @@ export default function ServiceRequestModal({
       }, 1500);
     } catch (err) {
       console.error('Error submitting service request:', err);
-      alert('Failed to submit service request. Please check your network connection.');
+      showAppToast('Failed to submit service request. Please check your network connection.', 'error');
       setIsSubmitting(false);
     }
   };

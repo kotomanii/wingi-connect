@@ -16,6 +16,7 @@ import { db, doc, updateDoc, addDoc, collection } from '../firebase';
 import { Client, UserProfile } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
 import { calculateUpfrontPaidThroughDate } from '../utils/paymentScheduleUtils';
+import { showAppToast } from '../utils/appToast';
 
 interface RecordUpfrontPaymentModalProps {
   isOpen: boolean;
@@ -125,7 +126,7 @@ export default function RecordUpfrontPaymentModal({
       onClose();
     } catch (err) {
       console.error('Failed to save upfront payment:', err);
-      alert(isAr ? 'حدث خطأ أثناء تسجيل الدفعة المقدمة' : 'Error saving upfront payment.');
+      showAppToast(isAr ? 'حدث خطأ أثناء تسجيل الدفعة المقدمة' : 'Error saving upfront payment.', 'error');
     } finally {
       setIsSubmitting(false);
     }

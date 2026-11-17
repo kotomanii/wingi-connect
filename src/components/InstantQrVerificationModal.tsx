@@ -22,6 +22,7 @@ import {
 import { Client, ServiceLog } from '../types';
 import { downloadElementAsPdf } from '../utils/pdfGenerator';
 import WingiLogo from './WingiLogo';
+import { showAppToast } from '../utils/appToast';
 
 interface InstantQrVerificationModalProps {
   isOpen: boolean;
@@ -134,7 +135,7 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
       }
     } catch (err: any) {
       console.error('PDF download error:', err);
-      alert('Could not generate PDF immediately. You can view the certificate and use Print / Save.');
+      showAppToast('Could not generate PDF immediately. You can view the certificate and use Print / Save.', 'warning');
     } finally {
       setIsDownloadingPdf(false);
     }

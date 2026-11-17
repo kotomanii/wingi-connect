@@ -53,6 +53,7 @@ import { canViewFinancials } from '../utils/roleUtils';
 import PasscodeVerificationModal from './PasscodeVerificationModal';
 import { logPasscodeAction } from '../utils/passcodeAuditLogger';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
+import { showAppToast } from '../utils/appToast';
 
 interface ConsumablesViewProps {
   currentUser: UserProfile;
@@ -1206,10 +1207,11 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
         setSubmitSuccess(true);
         setShowForm(false);
 
-        alert(
+        showAppToast(
           language === 'ar'
             ? 'تم حفظ العملية محلياً وإضافة المستلزم للمخزون بنجاح لأنك في وضع غير متصل!'
-            : 'Expense saved locally and item added to inventory successfully!'
+            : 'Expense saved locally and item added to inventory successfully!',
+          'success'
         );
 
         setTimeout(() => {
@@ -1298,7 +1300,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
   const requestDownloadExpense = (exp: ConsumableExpense, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     if (!exp.invoiceFile) {
-      alert(language === 'ar' ? 'لا يوجد ملف فاتورة مرفق لهذا السجل.' : 'No invoice file is attached to this record.');
+      showAppToast(language === 'ar' ? 'لا يوجد ملف فاتورة مرفق لهذا السجل.' : 'No invoice file is attached to this record.', 'warning');
       return;
     }
     setPendingAction({
@@ -1406,10 +1408,11 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
         });
 
         setEditingExpense(null);
-        alert(
+        showAppToast(
           language === 'ar'
             ? 'تم حفظ التعديلات بنجاح وتوثيق العملية برمز المرور في سجل التدقيق.'
-            : 'Invoice edited and saved successfully with passcode authorization recorded in audit log.'
+            : 'Invoice edited and saved successfully with passcode authorization recorded in audit log.',
+          'success'
         );
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `consumables/${exp.id}`);
