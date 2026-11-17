@@ -2961,7 +2961,7 @@ const contractChunkCache = new Map<string, string>();
             className="flex items-center gap-3 group cursor-pointer no-underline select-none"
             title="Wingi Connect - Return to Home Page"
           >
-            <div className="p-2 bg-white dark:bg-slate-900 text-slate-950 dark:text-white rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm group-hover:scale-105 transition-transform">
+            <div className="flex items-center justify-center bg-transparent group-hover:scale-105 transition-transform">
               <WingiLogo size="sm" showTagline={false} isLink={false} />
             </div>
             <div>
@@ -6929,7 +6929,7 @@ const contractChunkCache = new Map<string, string>();
               {/* Badge/Seal */}
               <div className="flex flex-col sm:flex-row justify-between items-center pb-4 border-b border-slate-200 gap-3 cert-block-avoid-break">
                 <div className="flex items-center gap-3">
-                  <div className="p-2 bg-slate-100 text-slate-900 rounded-xl border border-slate-200">
+                  <div className="flex items-center justify-center bg-transparent">
                     <WingiLogo size="sm" showTagline={false} />
                   </div>
                   <div>
@@ -7494,7 +7494,7 @@ const contractChunkCache = new Map<string, string>();
                           <p className="text-[9px] text-slate-500 font-mono uppercase tracking-widest leading-none mt-1">Legally binding covenant analysis</p>
                         </div>
                       </div>
-                      <div className="shrink-0 p-1.5 bg-slate-50 border border-slate-150 rounded-xl">
+                      <div className="shrink-0 bg-transparent">
                         <WingiLogo size="sm" showTagline={false} />
                       </div>
                     </div>

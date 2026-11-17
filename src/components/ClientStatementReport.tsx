@@ -777,8 +777,8 @@ export default function ClientStatementReport({
         {/* Document Corporate Letterhead Header */}
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6 pb-6 border-b-2 border-slate-900">
           <div className="flex items-center gap-4">
-            <div className="w-16 h-16 bg-slate-950 text-white rounded-2xl p-2.5 flex items-center justify-center shadow-md">
-              <WingiLogo className="w-full h-full text-white" />
+            <div className="w-16 h-16 bg-transparent p-1 flex items-center justify-center">
+              <WingiLogo size="sm" showTagline={false} isLink={false} />
             </div>
             <div>
               <h1 className="text-lg sm:text-xl font-black text-slate-950 uppercase tracking-tight leading-tight">

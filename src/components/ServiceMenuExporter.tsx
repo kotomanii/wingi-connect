@@ -25,7 +25,7 @@ import {
   ArrowRight
 } from 'lucide-react';
 
-import companyLogo from '../assets/images/company_logo_1783144270097.jpg';
+const OFFICIAL_LOGO_URL = '/assets/aistudio/IMG_20260905_065837-removebg-preview_4721a64a.png';
 import {
   ServiceMenuItem,
   ServiceMenuBrochureData,
@@ -296,9 +296,9 @@ export const ServiceMenuExporter: React.FC<ServiceMenuExporterProps> = ({
             <div className="space-y-1 w-full sm:w-auto">
               <div className="flex items-center gap-3 text-indigo-600 font-black text-xl tracking-tight">
                 <img
-                  src={companyLogo}
+                  src={OFFICIAL_LOGO_URL}
                   alt="Wingi Logo"
-                  className="w-12 h-12 rounded-xl object-cover border border-slate-200 shadow-xs shrink-0"
+                  className="w-12 h-12 object-contain bg-transparent shrink-0"
                 />
                 {isEmployeeEditor && isEditMode ? (
                   <div className="space-y-1 w-full">

@@ -617,7 +617,7 @@ export default function HomePage({
         <div className="max-w-7xl mx-auto px-4 sm:px-8 py-3.5 flex items-center justify-between gap-4">
           {/* Logo & Platform Name */}
           <div ref={headerLogoRef} className="flex items-center gap-3">
-            <div className="p-1 bg-slate-950 dark:bg-indigo-950 rounded-2xl shadow-md border border-slate-800">
+            <div className="flex items-center justify-center bg-transparent">
               <WingiLogo size="md" showTagline={false} isLink={false} />
             </div>
             <div>
@@ -2252,7 +2252,7 @@ export default function HomePage({
       <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 py-10 px-4 sm:px-8 transition-colors">
         <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-6 text-center md:text-left text-xs text-slate-500 dark:text-slate-400 font-medium">
           <div className="flex items-center gap-3">
-            <div className="p-1 bg-slate-950 dark:bg-indigo-950 rounded-xl">
+            <div className="flex items-center justify-center bg-transparent">
               <WingiLogo size="sm" showTagline={false} isLink={false} />
             </div>
             <div>

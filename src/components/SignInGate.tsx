@@ -652,7 +652,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
       {/* Top Banner Navigation bar */}
       <div className={`max-w-6xl mx-auto w-full z-10 flex items-center justify-between py-4 border-b ${theme === 'dark' ? 'border-slate-850' : 'border-slate-200'}`}>
         <div className="flex items-center gap-2.5">
-          <div className={`p-2 rounded-xl shadow-sm border ${theme === 'dark' ? 'bg-slate-900 border-slate-850 text-white' : 'bg-white border-slate-200 text-slate-950'}`} style={{ backgroundColor: '#f7f5f5' }}>
+          <div className="flex items-center justify-center bg-transparent">
             <WingiLogo size="sm" showTagline={false} />
           </div>
           <div className="text-left">
@@ -745,7 +745,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
         
         {/* Left Side: Custom branding centered artwork and subtitle */}
         <div className="lg:col-span-6 flex flex-col items-center lg:items-start text-center lg:text-left space-y-6">
-          <WingiLogo size="xl" showTagline={true} imgStyle={{ backgroundColor: '#fff8f8' }} />
+          <WingiLogo size="xl" showTagline={true} />
           <div className="space-y-2 max-w-md">
             <h3 className="text-sm font-black tracking-wider text-indigo-600 uppercase font-mono">Operations Portal</h3>
             <p 

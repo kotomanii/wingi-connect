@@ -1,6 +1,6 @@
 import React from 'react';
-// @ts-ignore
-import companyLogo from '../assets/images/regenerated_image_1784377830483.jpg';
+
+const TRANSPARENT_WINGI_LOGO = '/assets/aistudio/IMG_20260905_065837-removebg-preview_4721a64a.png';
 
 interface WingiLogoProps {
   className?: string;
@@ -52,11 +52,11 @@ export default function WingiLogo({ className = '', size = 'md', showTagline = t
   };
 
   const content = (
-    <div className="relative flex items-center justify-center" style={{ width: dim.width, height: dim.height }}>
+    <div className="relative flex items-center justify-center bg-transparent" style={{ width: dim.width, height: dim.height }}>
       <img
-        src={companyLogo}
+        src={TRANSPARENT_WINGI_LOGO}
         alt="Wingi Connect Logo"
-        className="w-full h-full object-contain"
+        className="w-full h-full object-contain bg-transparent"
         referrerPolicy="no-referrer"
         style={imgStyle}
       />

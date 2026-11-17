@@ -2526,10 +2526,7 @@ export default function App() {
             className="flex items-center gap-3 group cursor-pointer no-underline select-none"
             title={language === 'ar' ? 'العودة للصفحة الرئيسية' : 'Return to Home Page'}
           >
-            <div 
-              className="p-1 px-1 bg-slate-950 dark:bg-indigo-950 text-white rounded-xl shadow-lg border border-slate-900 dark:border-indigo-900 flex items-center justify-center group-hover:scale-105 transition-transform"
-              style={theme === 'dark' ? { backgroundColor: '#f7f7fc' } : undefined}
-            >
+            <div className="flex items-center justify-center bg-transparent group-hover:scale-105 transition-transform">
               <WingiLogo size="sm" showTagline={false} isLink={false} />
             </div>
             <div>

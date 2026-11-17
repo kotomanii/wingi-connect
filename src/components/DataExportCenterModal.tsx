@@ -27,7 +27,7 @@ import {
   MessageCircle 
 } from 'lucide-react';
 // @ts-ignore
-import companyLogo from '../assets/images/regenerated_image_1784377830483.jpg';
+const OFFICIAL_LOGO_URL = '/assets/aistudio/IMG_20260905_065837-removebg-preview_4721a64a.png';
 import { db, collection, onSnapshot } from '../firebase';
 import { Client, ServiceLog, BillingRecord, OffDay, Lead, InventoryItem, ConsumableExpense, UserProfile } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
@@ -599,8 +599,8 @@ export default function DataExportCenterModal({
         {/* TOP BAR WITH BRANDING & VAT CLEARANCE */}
         <div className="px-5 py-4 bg-gradient-to-r from-slate-950 via-indigo-950 to-slate-900 text-white flex items-center justify-between border-b border-indigo-900/40 shrink-0">
           <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-white p-1 border border-slate-700 shrink-0 overflow-hidden shadow-md flex items-center justify-center">
-              <img src={companyLogo} alt="Wingi Logo" className="w-full h-full object-contain" />
+            <div className="w-12 h-12 bg-transparent p-0.5 shrink-0 flex items-center justify-center">
+              <img src={OFFICIAL_LOGO_URL} alt="Wingi Logo" className="w-full h-full object-contain bg-transparent" />
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
@@ -1215,7 +1215,7 @@ export default function DataExportCenterModal({
             {/* Executive Letterhead for PDF Rendering */}
             <div className="pb-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 flex-wrap">
               <div className="flex items-center gap-3">
-                <img src={companyLogo} alt="Wingi Logo" className="w-14 h-14 object-contain rounded-xl border border-slate-200 dark:border-slate-700 bg-white p-1 shrink-0 shadow-xs" />
+                <img src={OFFICIAL_LOGO_URL} alt="Wingi Logo" className="w-14 h-14 object-contain bg-transparent p-0.5 shrink-0" />
                 <div>
                   <h3 className="text-base font-black text-slate-950 dark:text-white uppercase tracking-tight">
                     {WINGI_COMPANY_INFO.nameEn}
