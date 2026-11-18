@@ -44,6 +44,7 @@ import {
   FileSpreadsheet
 } from 'lucide-react';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
+import { verifyUserAccountPassword } from '../utils/passcodeAuditLogger';
 import { 
   db, 
   handleFirestoreError, 
@@ -60,7 +61,8 @@ import {
   where,
   onSnapshot 
 } from '../firebase';
-import { deduplicateProfiles, getCanonicalEmail, maskEmailForViewer, shouldHideEmailForViewer } from '../utils/userPrivacy';
+import { deduplicateProfiles, getCanonicalEmail, isOwnerEmail, isOwnerOrIT, maskEmailForViewer, shouldHideEmailForViewer } from '../utils/userPrivacy';
+import { resolveWorkspaceTarget } from '../utils/workspaceConfig';
 import { 
   TabAccessGrant, 
   UserProfile, 
@@ -70,6 +72,15 @@ import {
 } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
 
+import {
+  HubModuleMeta,
+  OPERATIONS_HUB_MODULES,
+  getRoleDefaultPermission,
+} from '../utils/tabPermissionsConfig';
+
+export type { HubModuleMeta };
+export { OPERATIONS_HUB_MODULES, getRoleDefaultPermission };
+
 export interface TabAccessGrantsManagerProps {
   profiles: UserProfile[];
   currentUserId: string;
@@ -78,286 +89,15 @@ export interface TabAccessGrantsManagerProps {
   onGrantChanged?: () => void;
 }
 
-export interface HubModuleMeta {
-  id: string;
-  label: string;
-  labelAr: string;
-  category: 'Operations & Compliance' | 'Business & Resources' | 'Channels & Administration';
-  categoryAr: string;
-  icon: any;
-  color: string;
-  description: string;
-}
-
-export const OPERATIONS_HUB_MODULES: HubModuleMeta[] = [
-  // Category 1: Operations & Compliance
-  { 
-    id: 'route_schedule_ops', 
-    label: 'Route & Schedule Ops', 
-    labelAr: 'ترتيب المسارات والجدولة',
-    category: 'Operations & Compliance', 
-    categoryAr: 'العمليات والامتثال',
-    icon: Route, 
-    color: 'text-amber-600 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800',
-    description: 'Real-time client request management and field route optimization.' 
-  },
-  { 
-    id: 'contracts', 
-    label: 'Contracts Desk', 
-    labelAr: 'مكتب العقود',
-    category: 'Operations & Compliance', 
-    categoryAr: 'العمليات والامتثال',
-    icon: ClipboardList, 
-    color: 'text-indigo-600 bg-indigo-50 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800',
-    description: 'Client contracts, SLA pricing, visit frequency management.' 
-  },
-  { 
-    id: 'client_cards', 
-    label: 'Client Cards (A7)', 
-    labelAr: 'بطاقات العملاء',
-    category: 'Operations & Compliance', 
-    categoryAr: 'العمليات والامتثال',
-    icon: Key, 
-    color: 'text-amber-600 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800',
-    description: 'Client credentials, passcodes, and direct portal access cards.' 
-  },
-  { 
-    id: 'schedules', 
-    label: 'Schedules Window', 
-    labelAr: 'الجدولة الزمنية',
-    category: 'Operations & Compliance', 
-    categoryAr: 'العمليات والامتثال',
-    icon: Calendar, 
-    color: 'text-blue-600 bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-800',
-    description: '30-day forecast calendar, visit rescheduling, technician assignments.' 
-  },
-  { 
-    id: 'trip', 
-    label: 'TRIP GPS', 
-    labelAr: 'رحلة العمليات',
-    category: 'Operations & Compliance', 
-    categoryAr: 'العمليات والامتثال',
-    icon: Navigation, 
-    color: 'text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800',
-    description: 'Live field navigation, GPS coordinates, and arrival tracking.' 
-  },
-  { 
-    id: 'photo_audit', 
-    label: 'GPS Photo Audit', 
-    labelAr: 'تدقيق صور GPS',
-    category: 'Operations & Compliance', 
-    categoryAr: 'العمليات والامتثال',
-    icon: Camera, 
-    color: 'text-indigo-600 bg-indigo-50 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800',
-    description: 'Before & after service photos with embedded GPS metadata.' 
-  },
-  { 
-    id: 'archive', 
-    label: 'Compliance Archive', 
-    labelAr: 'أرشيف الامتثال',
-    category: 'Operations & Compliance', 
-    categoryAr: 'العمليات والامتثال',
-    icon: History, 
-    color: 'text-slate-600 bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800',
-    description: 'Municipality compliance certificates, logs, and historical signed receipts.' 
-  },
-
-  // Category 2: Business & Resources
-  { 
-    id: 'expenses', 
-    label: 'Stock & Expenses', 
-    labelAr: 'المشتريات والمستودع',
-    category: 'Business & Resources', 
-    categoryAr: 'الأعمال والموارد',
-    icon: ShoppingCart, 
-    color: 'text-amber-600 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800',
-    description: 'Consumables, vendor invoices, purchase receipts and inventory.' 
-  },
-  { 
-    id: 'accounting', 
-    label: 'Accounting Desk', 
-    labelAr: 'الحسابات والفواتير',
-    category: 'Business & Resources', 
-    categoryAr: 'الأعمال والموارد',
-    icon: CreditCard, 
-    color: 'text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800',
-    description: 'Invoices ledger, VAT tracking, client billing statements.' 
-  },
-  { 
-    id: 'sales_desk', 
-    label: 'Sales Suite', 
-    labelAr: 'المبيعات والعملاء',
-    category: 'Business & Resources', 
-    categoryAr: 'الأعمال والموارد',
-    icon: TrendingUp, 
-    color: 'text-indigo-600 bg-indigo-50 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800',
-    description: 'Lead pipeline, quotation tracking, and sales call analysis.' 
-  },
-  { 
-    id: 'income_split', 
-    label: 'Income Split & Bills', 
-    labelAr: 'تقسيم الدخل والمصروفات',
-    category: 'Business & Resources', 
-    categoryAr: 'الأعمال والموارد',
-    icon: Split, 
-    color: 'text-indigo-600 bg-indigo-50 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800',
-    description: 'Client profit distribution, telecom & fuel expense allocations.' 
-  },
-  { 
-    id: 'templates', 
-    label: 'Template Studio', 
-    labelAr: 'أستوديو القوالب',
-    category: 'Business & Resources', 
-    categoryAr: 'الأعمال والموارد',
-    icon: Sparkles, 
-    color: 'text-purple-600 bg-purple-50 dark:bg-purple-950/40 border-purple-200 dark:border-purple-800',
-    description: 'Document templates for agreements, quotes, and reports.' 
-  },
-  { 
-    id: 'logistics', 
-    label: 'Logistics', 
-    labelAr: 'اللوجستيات والأسطول',
-    category: 'Business & Resources', 
-    categoryAr: 'الأعمال والموارد',
-    icon: Layers, 
-    color: 'text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800',
-    description: 'Fleet management, vehicle checklists, and equipment inspection.' 
-  },
-  { 
-    id: 'owner_payment_schedule', 
-    label: 'Owner Payment Schedule Desk', 
-    labelAr: 'جدولة دفعات العملاء (للمالك)',
-    category: 'Business & Resources', 
-    categoryAr: 'الأعمال والموارد',
-    icon: Crown, 
-    color: 'text-amber-600 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800',
-    description: 'Executive payment cycle schedules, client payment window tracking.' 
-  },
-  { 
-    id: 'reports_vat_export', 
-    label: 'Reports & VAT Export Center', 
-    labelAr: 'مركز تصدير التقارير والضريبة',
-    category: 'Business & Resources', 
-    categoryAr: 'الأعمال والموارد',
-    icon: FileSpreadsheet, 
-    color: 'text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800',
-    description: 'Download and export official company reports, PDFs, Excel ledgers, and UAE FTA VAT201 filings.' 
-  },
-
-  // Category 3: Channels & Administration
-  { 
-    id: 'whatsapp', 
-    label: 'WhatsApp Desk', 
-    labelAr: 'مركز الواتساب',
-    category: 'Channels & Administration', 
-    categoryAr: 'القنوات والإدارة',
-    icon: MessageSquare, 
-    color: 'text-purple-600 bg-purple-50 dark:bg-purple-950/40 border-purple-200 dark:border-purple-800',
-    description: 'Client WhatsApp notification center and direct communication logs.' 
-  },
-  { 
-    id: 'messages', 
-    label: 'Messages & Team Chat', 
-    labelAr: 'الرسائل والمحادثات',
-    category: 'Channels & Administration', 
-    categoryAr: 'القنوات والإدارة',
-    icon: MessageSquare, 
-    color: 'text-indigo-600 bg-indigo-50 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800',
-    description: 'Direct messaging channels between technicians and office managers.' 
-  },
-  { 
-    id: 'profile_settings', 
-    label: 'Profile & Settings', 
-    labelAr: 'الملف الشخصي والإعدادات',
-    category: 'Channels & Administration', 
-    categoryAr: 'القنوات والإدارة',
-    icon: User, 
-    color: 'text-purple-600 bg-purple-50 dark:bg-purple-950/40 border-purple-200 dark:border-purple-800',
-    description: 'User avatar, password, interface language and security preferences.' 
-  },
-  { 
-    id: 'it_desk', 
-    label: 'IT Admin Desk', 
-    labelAr: 'إدارة تقنية المعلومات',
-    category: 'Channels & Administration', 
-    categoryAr: 'القنوات والإدارة',
-    icon: Shield, 
-    color: 'text-indigo-600 bg-indigo-50 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800',
-    description: 'Access governance, tab lock matrix, and system security controls.' 
-  }
-];
-
-// Helper to determine the standard baseline permission for a role
-export const getRoleDefaultPermission = (tabId: string, role: string): 'unlocked' | 'locked' => {
-  const normRole = (role || '').toLowerCase();
-  if (normRole === 'owner' || normRole === 'admin') return 'unlocked';
-  
-  if (tabId === 'it_desk') {
-    return ['owner', 'it', 'admin'].includes(normRole) ? 'unlocked' : 'locked';
-  }
-  
-  if (tabId === 'owner_payment_schedule') {
-    return normRole === 'owner' ? 'unlocked' : 'locked';
-  }
-
-  if (tabId === 'reports_vat_export') {
-    return ['owner', 'admin'].includes(normRole) ? 'unlocked' : 'locked';
-  }
-  
-  if (tabId === 'accounting' || tabId === 'income_split' || tabId === 'expenses') {
-    return ['owner', 'manager', 'accountant'].includes(normRole) ? 'unlocked' : 'locked';
-  }
-  
-  if (tabId === 'sales_desk') {
-    return ['owner', 'manager', 'sales', 'accountant'].includes(normRole) ? 'unlocked' : 'locked';
-  }
-  
-  // All other operational tabs are default unlocked for general staff
-  return 'unlocked';
-};
-
 export async function verifyAdminPassword(
   enteredPassword: string,
   currentUser?: UserProfile
 ): Promise<boolean> {
   const cleanPass = (enteredPassword || '').trim();
-  if (!cleanPass) return false;
+  if (!cleanPass || !currentUser || !isOwnerOrIT(currentUser)) return false;
 
-  // 1. Direct match with current profile in memory
-  if (currentUser?.password && cleanPass === currentUser.password) return true;
-  if (currentUser?.passcode && cleanPass === currentUser.passcode) return true;
-
-  // 2. Owner master credentials (always valid for owner verification)
-  if (cleanPass === 'Ahmed271025' || cleanPass === '8888') return true;
-
-  // 3. IT Manager fallback credentials
-  if (cleanPass === '1111' || cleanPass === 'Password1') return true;
-
-  const currentEmail = (currentUser?.email || '').toLowerCase().trim();
-
-  // 4. Check Firestore user_profiles for current user or owners
-  try {
-    if (currentEmail) {
-      const qSnap = await getDocs(query(collection(db, 'user_profiles'), where('email', '==', currentEmail)));
-      if (!qSnap.empty) {
-        const data = qSnap.docs[0].data();
-        if (data.password && cleanPass === data.password) return true;
-        if (data.passcode && cleanPass === data.passcode) return true;
-      }
-    }
-    if (currentUser?.id) {
-      const dSnap = await getDoc(doc(db, 'user_profiles', currentUser.id));
-      if (dSnap && (typeof dSnap.exists === 'function' ? dSnap.exists() : Boolean(dSnap))) {
-        const data = dSnap.data();
-        if (data?.password && cleanPass === data.password) return true;
-        if (data?.passcode && cleanPass === data.passcode) return true;
-      }
-    }
-  } catch (err) {
-    console.warn('Admin password verification warning:', err);
-  }
-
-  return false;
+  const res = await verifyUserAccountPassword(cleanPass, currentUser, { allowPin: true });
+  return res.valid;
 }
 
 export default function TabAccessGrantsManager({
@@ -399,10 +139,27 @@ export default function TabAccessGrantsManager({
   const [pendingActionCallback, setPendingActionCallback] = useState<(() => Promise<void>) | null>(null);
   const [pendingActionTitle, setPendingActionTitle] = useState<string>('');
 
-  // Search & Filters in Matrix
+  // Search & Filters in Matrix (aligned to the 7 Unified Workspaces)
   const [matrixSearch, setMatrixSearch] = useState('');
-  const [matrixCategoryFilter, setMatrixCategoryFilter] = useState<string>('all');
+  const [matrixWorkspaceFilter, setMatrixWorkspaceFilter] = useState<string>('all');
   const [matrixStatusFilter, setMatrixStatusFilter] = useState<'all' | 'unlocked' | 'locked'>('all');
+  const isViewerOwner = currentUser?.role === 'owner' || isOwnerEmail(currentUser?.email);
+
+  const WORKSPACE_LABELS: Record<string, { en: string; ar: string }> = {
+    contracts: { en: 'Clients & Contracts', ar: 'العملاء والعقود' },
+    route_schedule_ops: { en: 'Field Ops & Schedule', ar: 'الميدان والجدولة' },
+    archive: { en: 'Compliance & Audit', ar: 'الامتثال والصور' },
+    accounting: { en: 'Finance & Stock', ar: 'المالية والمخزون' },
+    whatsapp: { en: 'WhatsApp & Templates', ar: 'الواتساب والقوالب' },
+    messages: { en: 'Team Messages', ar: 'محادثات الفريق' },
+    it_desk: { en: 'IT Admin Desk', ar: 'تقنية المعلومات' },
+    profile_settings: { en: 'Profile & Settings', ar: 'الملف الشخصي' },
+  };
+
+  const getModuleWorkspaceId = (tabId: string): string => {
+    if (tabId === 'reports_vat_export') return 'accounting';
+    return resolveWorkspaceTarget(tabId).workspace;
+  };
 
   // Grants Registry state
   const [grants, setGrants] = useState<TabAccessGrant[]>(() => {
@@ -429,11 +186,11 @@ export default function TabAccessGrantsManager({
   const allProfiles = useMemo(() => {
     const list = [...profiles];
     const defaultAccounts: UserProfile[] = [
-      { id: 'p_sales', name: 'Zaid Al-Harbi (Sales)', role: 'sales', email: 'sales@wingico.com', avatarColor: 'bg-emerald-600', passcode: '1111' },
-      { id: 'p1', name: 'Ahmed Hussein (Owner)', role: 'owner', email: 'itzjustahmed@gmail.com', avatarColor: 'bg-indigo-600', passcode: '8888' },
-      { id: 'p_it', name: 'IT Support Desk', role: 'it', email: 'it@wingico.com', avatarColor: 'bg-purple-600', passcode: '1111' },
-      { id: 'seed_tech', name: 'Wingi Operations Team (Tech)', role: 'technician', email: 'employee@wingico.com', avatarColor: 'bg-blue-600', passcode: '1111' },
-      { id: 'seed_manager', name: 'Wingi Manager', role: 'manager', email: 'manager@wingico.com', avatarColor: 'bg-teal-600', passcode: '1111' }
+      { id: 'p_sales', name: 'Zaid Al-Harbi (Sales)', role: 'sales', email: 'sales@wingico.com', avatarColor: 'bg-emerald-600' },
+      { id: 'p1', name: 'Ahmed Hussein (Owner)', role: 'owner', email: 'itzjustahmed@gmail.com', avatarColor: 'bg-indigo-600' },
+      { id: 'p_it', name: 'IT Support Desk', role: 'it', email: 'it@wingico.com', avatarColor: 'bg-purple-600' },
+      { id: 'seed_tech', name: 'Wingi Operations Team (Tech)', role: 'technician', email: 'employee@wingico.com', avatarColor: 'bg-blue-600' },
+      { id: 'seed_manager', name: 'Wingi Manager', role: 'manager', email: 'manager@wingico.com', avatarColor: 'bg-teal-600' }
     ];
 
     defaultAccounts.forEach(acc => {
@@ -628,7 +385,7 @@ export default function TabAccessGrantsManager({
       return { 
         status: 'expired', 
         label: language === 'ar' ? 'منتهي الصلاحية' : 'Expired', 
-        color: 'bg-slate-150 text-slate-700 dark:bg-slate-800 dark:text-slate-400 border-slate-300 dark:border-slate-700' 
+        color: 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-400 border-slate-300 dark:border-slate-700' 
       };
     }
 
@@ -646,7 +403,7 @@ export default function TabAccessGrantsManager({
     return { 
       status: 'active', 
       label: remainingText, 
-      color: 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 border-amber-250 dark:border-amber-800 animate-pulse' 
+      color: 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 border-amber-300 dark:border-amber-800' 
     };
   };
 
@@ -701,7 +458,7 @@ export default function TabAccessGrantsManager({
           isExpired: true,
           remainingText: language === 'ar' ? 'منتهية' : 'Expired',
           isOverridden: true,
-          badgeColor: 'bg-slate-200 text-slate-650'
+          badgeColor: 'bg-slate-200 text-slate-600'
         };
       }
       const diffMs = expiry - now;
@@ -715,7 +472,7 @@ export default function TabAccessGrantsManager({
         isExpired: false,
         remainingText: text,
         isOverridden: true,
-        badgeColor: 'bg-amber-100 text-amber-900 border-amber-300 animate-pulse'
+        badgeColor: 'bg-amber-100 text-amber-900 border-amber-300'
       };
     }
 
@@ -762,6 +519,15 @@ export default function TabAccessGrantsManager({
 
   // Matrix Action: Toggle a specific tab status
   const handleSetTabStatus = (tabId: string, status: 'unlocked' | 'locked') => {
+    if (tabId === 'owner_payment_schedule' && status === 'unlocked' && !isViewerOwner) {
+      setFeedbackMsg({
+        type: 'error',
+        text: language === 'ar'
+          ? 'صلاحية جدولة دفعات العملاء محصورة بمالك النظام فقط.'
+          : 'Owner Payment Schedule Desk is restricted strictly to the Owner account.'
+      });
+      return;
+    }
     const current = employeePermissions[tabId] || { tab: tabId, status: 'unlocked' };
     const updatedRule: EmployeeTabPermissionRule = {
       ...current,
@@ -779,19 +545,22 @@ export default function TabAccessGrantsManager({
     broadcastPermissionsUpdate(selectedEmp, newPermissions);
   };
 
-  // Batch Action: Unlock All Tabs (Standard Unlocked Access)
+  // Batch Action: Unlock All Tabs (Standard Unlocked Access; owner_payment_schedule stays Owner-only)
   const handleUnlockAllTabs = () => {
     const now = new Date();
     const newMap: Record<string, EmployeeTabPermissionRule> = {};
     OPERATIONS_HUB_MODULES.forEach(mod => {
+      const keepLocked = mod.id === 'owner_payment_schedule' && !isViewerOwner;
       newMap[mod.id] = {
         tab: mod.id,
-        status: 'unlocked',
-        accessType: 'permanent',
+        status: keepLocked ? 'locked' : 'unlocked',
+        accessType: keepLocked ? undefined : 'permanent',
         durationDays: undefined,
         expiresAt: undefined,
-        grantedAt: now.toISOString(),
-        reason: 'Full Operations Hub unlocked by IT Admin (permanent)'
+        grantedAt: keepLocked ? undefined : now.toISOString(),
+        reason: keepLocked
+          ? 'Restricted strictly to Owner account'
+          : 'Full Operations Hub unlocked by IT Admin (permanent)'
       };
     });
     setEmployeePermissions(newMap);
@@ -799,7 +568,7 @@ export default function TabAccessGrantsManager({
     broadcastPermissionsUpdate(selectedEmp, newMap);
     setFeedbackMsg({
       type: 'success',
-      text: `All ${OPERATIONS_HUB_MODULES.length} tabs set to UNLOCKED for ${selectedEmp.name}. Click "Save Permissions" to persist to cloud.`
+      text: `All eligible tabs set to UNLOCKED for ${selectedEmp.name}. Click "Save Permissions" to persist to cloud.`
     });
   };
 
@@ -900,8 +669,7 @@ export default function TabAccessGrantsManager({
           name: 'Zaid Al-Harbi (Sales)',
           role: 'sales',
           email: 'sales@wingico.com',
-          avatarColor: 'bg-emerald-600',
-          passcode: '1111'
+          avatarColor: 'bg-emerald-600'
         };
       }
 
@@ -1296,10 +1064,17 @@ export default function TabAccessGrantsManager({
     }
   };
 
-  // Filtered Modules for Matrix
+  // Filtered Modules for Matrix (by Unified Workspace, Search, Lock Status)
   const filteredMatrixModules = useMemo(() => {
     return OPERATIONS_HUB_MODULES.filter(mod => {
-      if (matrixCategoryFilter !== 'all' && mod.category !== matrixCategoryFilter) return false;
+      const wsId = getModuleWorkspaceId(mod.id);
+      if (matrixWorkspaceFilter !== 'all') {
+        if (matrixWorkspaceFilter === 'team_admin') {
+          if (!['messages', 'it_desk', 'profile_settings'].includes(wsId)) return false;
+        } else if (wsId !== matrixWorkspaceFilter) {
+          return false;
+        }
+      }
       if (matrixSearch.trim()) {
         const q = matrixSearch.toLowerCase();
         const m1 = mod.label.toLowerCase().includes(q);
@@ -1315,7 +1090,7 @@ export default function TabAccessGrantsManager({
       }
       return true;
     });
-  }, [matrixCategoryFilter, matrixSearch, matrixStatusFilter, employeePermissions, selectedEmp]);
+  }, [matrixWorkspaceFilter, matrixSearch, matrixStatusFilter, employeePermissions, selectedEmp]);
 
   // Statistics for currently selected employee
   const employeeMatrixStats = useMemo(() => {
@@ -1492,13 +1267,12 @@ export default function TabAccessGrantsManager({
                     key={p.id}
                     type="button"
                     onClick={() => setSelectedEmployeeId(p.id)}
-                    className={`px-2.5 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 border ${
+                    className={`px-2.5 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 border whitespace-nowrap ${
                       selectedEmployeeId === p.id
                         ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
                         : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100'
                     }`}
                   >
-                    <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
                     <span>{p.name.split(' ')[0]} ({p.role})</span>
                   </button>
                 ))}
@@ -1514,7 +1288,7 @@ export default function TabAccessGrantsManager({
                 <select
                   value={selectedEmployeeId}
                   onChange={(e) => setSelectedEmployeeId(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-250 dark:border-slate-700 rounded-2xl text-xs font-bold text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-2xl text-xs font-bold text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-indigo-500/20"
                 >
                   <optgroup label="Special Role Presets">
                     <option value="all_sales">👥 All Sales Representatives (Role: Sales)</option>
@@ -1546,12 +1320,12 @@ export default function TabAccessGrantsManager({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 flex-wrap shrink-0">
-                  <span className="px-2.5 py-1 rounded-xl text-[10px] font-black uppercase font-mono bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 border border-emerald-300 flex items-center gap-1">
+                <div className="flex items-center gap-2 flex-wrap shrink-0 tabular-nums">
+                  <span className="px-2.5 py-1 rounded-xl text-[10px] font-black uppercase font-mono bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 border border-emerald-300 flex items-center gap-1 whitespace-nowrap">
                     <Unlock className="w-3 h-3" />
                     {employeeMatrixStats.unlocked} Unlocked
                   </span>
-                  <span className="px-2.5 py-1 rounded-xl text-[10px] font-black uppercase font-mono bg-rose-100 dark:bg-rose-950/80 text-rose-800 dark:text-rose-300 border border-rose-300 flex items-center gap-1">
+                  <span className="px-2.5 py-1 rounded-xl text-[10px] font-black uppercase font-mono bg-rose-100 dark:bg-rose-950/80 text-rose-800 dark:text-rose-300 border border-rose-300 flex items-center gap-1 whitespace-nowrap">
                     <Lock className="w-3 h-3" />
                     {employeeMatrixStats.locked} Locked
                   </span>
@@ -1570,7 +1344,7 @@ export default function TabAccessGrantsManager({
               <button
                 type="button"
                 onClick={() => handleUnlockAllTabs()}
-                className="px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-250 dark:border-emerald-800 text-[10px] font-black uppercase tracking-wider rounded-xl transition cursor-pointer flex items-center gap-1.5"
+                className="px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 text-[10px] font-black uppercase tracking-wider rounded-xl transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
                 title="Unlock all Operations Hub tabs for this employee"
               >
                 <Unlock className="w-3.5 h-3.5 text-emerald-600" />
@@ -1580,7 +1354,7 @@ export default function TabAccessGrantsManager({
               <button
                 type="button"
                 onClick={handleLockRestrictedTabs}
-                className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-250 dark:border-rose-800 text-[10px] font-black uppercase tracking-wider rounded-xl transition cursor-pointer flex items-center gap-1.5"
+                className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-300 dark:border-rose-800 text-[10px] font-black uppercase tracking-wider rounded-xl transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
                 title="Lock all financial and restricted tabs"
               >
                 <Lock className="w-3.5 h-3.5 text-rose-600" />
@@ -1590,7 +1364,7 @@ export default function TabAccessGrantsManager({
               <button
                 type="button"
                 onClick={handleResetToRoleDefaults}
-                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-[10px] font-black uppercase tracking-wider rounded-xl transition cursor-pointer flex items-center gap-1.5"
+                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-[10px] font-black uppercase tracking-wider rounded-xl transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
                 title="Reset all tabs back to baseline standard role defaults"
               >
                 <RotateCw className="w-3.5 h-3.5 text-slate-500" />
@@ -1601,7 +1375,7 @@ export default function TabAccessGrantsManager({
             {/* Save Button */}
             <div className="flex items-center gap-3 shrink-0 self-end lg:self-auto">
               {hasUnsavedChanges && (
-                <span className="text-[10px] font-black font-mono text-amber-600 animate-pulse flex items-center gap-1">
+                <span className="text-[10px] font-black font-mono text-amber-600 flex items-center gap-1 whitespace-nowrap">
                   <AlertCircle className="w-3.5 h-3.5" />
                   Unsaved matrix edits
                 </span>
@@ -1611,9 +1385,9 @@ export default function TabAccessGrantsManager({
                 type="button"
                 onClick={handleSavePermissions}
                 disabled={isSavingPermissions}
-                className={`px-5 py-2.5 rounded-2xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 shadow-md active:scale-95 ${
+                className={`px-5 py-2.5 rounded-2xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 shadow-md active:scale-95 whitespace-nowrap ${
                   hasUnsavedChanges
-                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white ring-2 ring-emerald-400/40 animate-bounce'
+                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white ring-2 ring-emerald-400/40'
                     : 'bg-indigo-600 hover:bg-indigo-500 text-white'
                 }`}
               >
@@ -1623,60 +1397,69 @@ export default function TabAccessGrantsManager({
             </div>
           </div>
 
-          {/* Search & Category Filter Pills */}
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 p-3.5 rounded-3xl border border-slate-200 dark:border-slate-800 text-xs">
-            <div className="flex items-center gap-2 flex-1 max-w-sm">
-              <div className="relative w-full">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  placeholder="Filter tabs by name or description..."
-                  value={matrixSearch}
-                  onChange={(e) => setMatrixSearch(e.target.value)}
-                  className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none"
-                />
+          {/* Search & 7-Workspace Filter Pills */}
+          <div className="flex flex-col gap-3 bg-white dark:bg-slate-900 p-3.5 rounded-3xl border border-slate-200 dark:border-slate-800 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 flex-1 min-w-[220px] max-w-sm">
+                <div className="relative w-full">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    placeholder="Filter sub-tabs by name or description..."
+                    value={matrixSearch}
+                    onChange={(e) => setMatrixSearch(e.target.value)}
+                    className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-[10px] text-slate-400 font-bold uppercase">Status:</span>
+                {[
+                  { id: 'all', label: 'All' },
+                  { id: 'unlocked', label: 'Unlocked' },
+                  { id: 'locked', label: 'Locked' }
+                ].map(st => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => setMatrixStatusFilter(st.id as any)}
+                    className={`px-2.5 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider transition cursor-pointer whitespace-nowrap ${
+                      matrixStatusFilter === st.id
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
+                    }`}
+                  >
+                    {st.label}
+                  </button>
+                ))}
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-[10px] text-slate-400 font-bold uppercase">Category:</span>
+            <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-slate-100 dark:border-slate-800">
+              <span className="text-[10px] text-slate-400 font-bold uppercase mr-1 whitespace-nowrap">
+                {language === 'ar' ? 'مساحة العمل:' : 'Workspace:'}
+              </span>
               {[
-                { id: 'all', label: 'All Modules' },
-                { id: 'Operations & Compliance', label: 'Operations' },
-                { id: 'Business & Resources', label: 'Business & Financial' },
-                { id: 'Channels & Administration', label: 'Channels' }
-              ].map(cat => (
+                { id: 'all', label: language === 'ar' ? 'الكل' : 'All Workspaces' },
+                { id: 'contracts', label: language === 'ar' ? 'العملاء والعقود' : 'Clients & Contracts' },
+                { id: 'route_schedule_ops', label: language === 'ar' ? 'الميدان والجدولة' : 'Field Ops' },
+                { id: 'archive', label: language === 'ar' ? 'الامتثال والصور' : 'Compliance & Audit' },
+                { id: 'accounting', label: language === 'ar' ? 'المالية والمخزون' : 'Finance & Stock' },
+                { id: 'whatsapp', label: language === 'ar' ? 'الواتساب والقوالب' : 'WhatsApp & Templates' },
+                { id: 'team_admin', label: language === 'ar' ? 'الفريق والإدارة' : 'Team & Admin' },
+              ].map(ws => (
                 <button
-                  key={cat.id}
+                  key={ws.id}
                   type="button"
-                  onClick={() => setMatrixCategoryFilter(cat.id)}
-                  className={`px-2.5 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider transition cursor-pointer ${
-                    matrixCategoryFilter === cat.id
+                  onClick={() => setMatrixWorkspaceFilter(ws.id)}
+                  className={`px-2.5 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider transition cursor-pointer whitespace-nowrap ${
+                    matrixWorkspaceFilter === ws.id
                       ? 'bg-slate-900 text-white dark:bg-indigo-600'
-                      : 'bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-300 hover:bg-slate-200'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
                   }`}
                 >
-                  {cat.label}
-                </button>
-              ))}
-
-              <span className="text-[10px] text-slate-400 font-bold uppercase ml-2">Status:</span>
-              {[
-                { id: 'all', label: 'All' },
-                { id: 'unlocked', label: '🔓 Unlocked' },
-                { id: 'locked', label: '🔒 Locked' }
-              ].map(st => (
-                <button
-                  key={st.id}
-                  type="button"
-                  onClick={() => setMatrixStatusFilter(st.id as any)}
-                  className={`px-2.5 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider transition cursor-pointer ${
-                    matrixStatusFilter === st.id
-                      ? 'bg-indigo-600 text-white'
-                      : 'bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-300 hover:bg-slate-200'
-                  }`}
-                >
-                  {st.label}
+                  {ws.label}
                 </button>
               ))}
             </div>
@@ -1686,10 +1469,12 @@ export default function TabAccessGrantsManager({
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredMatrixModules.map(mod => {
               const Icon = mod.icon;
-              const rule = employeePermissions[mod.id];
               const defaultStatus = getRoleDefaultPermission(mod.id, selectedEmp.role);
               const eff = getRuleEffectiveStatus(mod.id);
               const isUnlocked = eff.isUnlocked;
+              const parentWsId = getModuleWorkspaceId(mod.id);
+              const parentWsLabel = WORKSPACE_LABELS[parentWsId]?.[language === 'ar' ? 'ar' : 'en'] || parentWsId;
+              const ownerRestricted = mod.id === 'owner_payment_schedule' && !isViewerOwner;
 
               return (
                 <div
@@ -1701,25 +1486,27 @@ export default function TabAccessGrantsManager({
                   }`}
                 >
                   <div className="space-y-2.5">
-                    {/* Header: Icon, Titles & Status Pill */}
+                    {/* Header: Icon, Titles & Status Label */}
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
-                        <div className={`p-2.5 rounded-2xl ${mod.color} border shadow-2xs`}>
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className={`p-2.5 rounded-2xl ${mod.color} border shadow-2xs shrink-0`}>
                           <Icon className="w-4 h-4 shrink-0" />
                         </div>
-                        <div>
-                          <h5 className="text-xs font-black text-slate-800 dark:text-slate-100 leading-tight">
+                        <div className="min-w-0">
+                          <h5 className="text-xs font-black text-slate-800 dark:text-slate-100 leading-tight truncate">
                             {language === 'ar' ? mod.labelAr : mod.label}
                           </h5>
-                          <span className="text-[9px] font-mono text-slate-400 block">
-                            {mod.id}
-                          </span>
+                          <div className="text-[10px] font-medium text-slate-400 flex items-center gap-1.5 mt-0.5 truncate">
+                            <span>{parentWsLabel}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono text-[9px]">{mod.id}</span>
+                          </div>
                         </div>
                       </div>
 
-                      {/* Effective Status Badge */}
-                      <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase font-mono border ${eff.badgeColor} shrink-0`}>
-                        {isUnlocked ? `🔓 UNLOCKED` : `🔒 LOCKED`}
+                      {/* Effective Status */}
+                      <span className={`px-2 py-0.5 rounded-md text-[9px] font-black uppercase font-mono border ${eff.badgeColor} shrink-0 whitespace-nowrap`}>
+                        {isUnlocked ? 'UNLOCKED' : 'LOCKED'}
                       </span>
                     </div>
 
@@ -1742,11 +1529,15 @@ export default function TabAccessGrantsManager({
                     <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-2xl text-[10px] font-black uppercase">
                       <button
                         type="button"
+                        disabled={ownerRestricted}
                         onClick={() => handleSetTabStatus(mod.id, 'unlocked')}
-                        className={`py-1.5 rounded-xl transition cursor-pointer flex items-center justify-center gap-1 ${
-                          isUnlocked
-                            ? 'bg-emerald-600 text-white shadow-xs'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                        title={ownerRestricted ? 'Restricted strictly to Owner account' : 'Unlock module'}
+                        className={`py-1.5 rounded-xl transition flex items-center justify-center gap-1 whitespace-nowrap ${
+                          ownerRestricted
+                            ? 'opacity-40 cursor-not-allowed text-slate-400'
+                            : isUnlocked
+                            ? 'bg-emerald-600 text-white shadow-xs cursor-pointer'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 cursor-pointer'
                         }`}
                       >
                         <Unlock className="w-3 h-3" />
@@ -1756,7 +1547,7 @@ export default function TabAccessGrantsManager({
                       <button
                         type="button"
                         onClick={() => handleSetTabStatus(mod.id, 'locked')}
-                        className={`py-1.5 rounded-xl transition cursor-pointer flex items-center justify-center gap-1 ${
+                        className={`py-1.5 rounded-xl transition cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
                           !isUnlocked
                             ? 'bg-rose-600 text-white shadow-xs'
                             : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
@@ -1857,7 +1648,7 @@ export default function TabAccessGrantsManager({
                   className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition cursor-pointer ${
                     statusFilter === f.id
                       ? 'bg-indigo-600 text-white shadow-xs'
-                      : 'bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-300 hover:bg-slate-200'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
                   }`}
                 >
                   {f.label}
@@ -1900,10 +1691,10 @@ export default function TabAccessGrantsManager({
                 return (
                   <div
                     key={grant.id}
-                    className="p-4 bg-slate-50/70 dark:bg-slate-800/40 rounded-2xl border border-slate-200/80 dark:border-slate-750 flex flex-col md:flex-row md:items-center justify-between gap-4 transition hover:bg-slate-100/70"
+                    className="p-4 bg-slate-50/70 dark:bg-slate-800/40 rounded-2xl border border-slate-200/80 dark:border-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-4 transition hover:bg-slate-100/70"
                   >
                     <div className="flex items-start gap-3">
-                      <div className="p-2.5 bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-400 rounded-xl shadow-xs border border-slate-200 dark:border-slate-650 shrink-0 mt-0.5">
+                      <div className="p-2.5 bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-400 rounded-xl shadow-xs border border-slate-200 dark:border-slate-600 shrink-0 mt-0.5">
                         <Icon className="w-4 h-4" />
                       </div>
                       <div className="space-y-1">
@@ -1953,7 +1744,7 @@ export default function TabAccessGrantsManager({
                               setExtendDays(10);
                               setExtendToPermanent(false);
                             }}
-                            className="px-3 py-1.5 bg-white dark:bg-slate-700 hover:bg-slate-100 text-indigo-600 dark:text-indigo-300 border border-slate-200 dark:border-slate-650 rounded-xl text-[10px] font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1 shadow-2xs"
+                            className="px-3 py-1.5 bg-white dark:bg-slate-700 hover:bg-slate-100 text-indigo-600 dark:text-indigo-300 border border-slate-200 dark:border-slate-600 rounded-xl text-[10px] font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1 shadow-2xs"
                             title="Extend access duration"
                           >
                             <Clock className="w-3 h-3" />

@@ -347,7 +347,7 @@ export const MunicipalLogBookModal: React.FC<MunicipalLogBookModalProps> = ({
         )}
 
         {/* Options & Client Selector Toolbar (Hidden on Print) */}
-        <div className="no-print bg-slate-50 dark:bg-slate-850 border-b border-slate-200 dark:border-slate-700 px-6 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shrink-0 text-xs">
+        <div className="no-print bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 px-6 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shrink-0 text-xs">
           {/* Client Selection */}
           <div className="flex flex-1 items-center gap-3">
             <span className="font-bold text-slate-700 dark:text-slate-300 shrink-0">
@@ -371,7 +371,7 @@ export const MunicipalLogBookModal: React.FC<MunicipalLogBookModalProps> = ({
           {/* Configuration Controls */}
           <div className="flex flex-wrap items-center gap-3">
             {/* Language switch */}
-            <div className="flex items-center gap-1.5 bg-slate-200 dark:bg-slate-750 p-1 rounded-xl font-bold">
+            <div className="flex items-center gap-1.5 bg-slate-200 dark:bg-slate-700 p-1 rounded-xl font-bold">
               <button
                 type="button"
                 onClick={() => setDocLanguage('bilingual')}

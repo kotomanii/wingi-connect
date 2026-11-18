@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { Client, ServiceLog, ServiceLogStatus, BillingRecord, BillingStatus } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
@@ -6,6 +6,11 @@ import WingiLogo from './WingiLogo';
 import PhotoInspectionGallery, { InspectionPhotoItem } from './PhotoInspectionGallery';
 import { resolveMediaTrapInfo, getTrapShortBadge } from '../utils/trapUtils';
 import { showAppToast } from '../utils/appToast';
+import {
+  getFirestoreSyncSnapshot,
+  subscribeFirestoreSyncState,
+  SyncDiagnosticDetail,
+} from '../utils/firestoreSyncState';
 import { 
   History, 
   Search, 
@@ -31,7 +36,9 @@ import {
   CreditCard,
   Scale,
   MessageSquare,
-  Share2
+  Share2,
+  RefreshCw,
+  ShieldAlert
 } from 'lucide-react';
 import { downloadElementAsPdf, sendWhatsAppWithPdf } from '../utils/pdfGenerator';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
@@ -178,6 +185,44 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
   // Sub-tabs & Compliance states
   const [archiveTab, setArchiveTab] = useState<'logs' | 'bills'>('logs');
   const [complianceOnly, setComplianceOnly] = useState(false);
+
+  // Firestore archive sync diagnostic state
+  const [syncSnapshot, setSyncSnapshot] = useState(() => getFirestoreSyncSnapshot());
+  useEffect(() => {
+    setSyncSnapshot(getFirestoreSyncSnapshot());
+    return subscribeFirestoreSyncState(() => {
+      setSyncSnapshot(getFirestoreSyncSnapshot());
+    });
+  }, []);
+
+  const archiveSyncIssue: SyncDiagnosticDetail | null = useMemo(() => {
+    const isDeviceOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+    const logsRec = syncSnapshot.collections['service_logs'];
+    const billsRec = syncSnapshot.collections['billing_records'];
+    const clientsRec = syncSnapshot.collections['clients'];
+    const affectedRec = [logsRec, billsRec, clientsRec].find(
+      (r) => r && (r.status === 'error' || (isDeviceOnline && r.status === 'cache_only' && r.docCount === 0))
+    );
+    if (syncSnapshot.lastError && (!syncSnapshot.lastError.isNetworkIssue || syncSnapshot.lastError.isArchiveRelated)) {
+      return syncSnapshot.lastError;
+    }
+    if (affectedRec) {
+      return {
+        id: `archive_diag_${affectedRec.path}`,
+        category: affectedRec.category || (affectedRec.status === 'cache_only' ? 'cache_only' : 'unknown'),
+        code: affectedRec.code || (affectedRec.status === 'cache_only' ? 'from-cache-without-server-sync' : 'sync-error'),
+        operation: 'list',
+        path: affectedRec.path,
+        message:
+          affectedRec.message ||
+          `Collection "${affectedRec.path}" has not confirmed live cloud synchronization from Firestore.`,
+        isNetworkIssue: affectedRec.category === 'network' || !isDeviceOnline,
+        isArchiveRelated: true,
+        timestamp: affectedRec.updatedAt,
+      };
+    }
+    return null;
+  }, [syncSnapshot]);
 
   // Filters State
   const [searchQuery, setSearchQuery] = useState('');
@@ -718,7 +763,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
           <button
             onClick={handleExportCSV}
             disabled={archiveTab === 'logs' ? processedLogs.length === 0 : processedBills.length === 0}
-            className="px-4 py-2 bg-slate-900 hover:bg-slate-850 text-white border border-slate-800 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition cursor-pointer select-none flex items-center gap-2 shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
+            className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white border border-slate-800 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition cursor-pointer select-none flex items-center gap-2 shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <FileSpreadsheet className="w-4 h-4" />
             <span>{t.exportCsv}</span>
@@ -726,15 +771,72 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
         </div>
       </div>
 
+      {/* Archive Firestore Sync Diagnostic Banner */}
+      {archiveSyncIssue && (
+        <div
+          className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl border shadow-sm ${
+            archiveSyncIssue.isNetworkIssue
+              ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-100'
+              : 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-100'
+          }`}
+          role="alert"
+        >
+          <div className="flex items-start gap-3">
+            <ShieldAlert
+              className={`w-5 h-5 shrink-0 mt-0.5 ${
+                archiveSyncIssue.isNetworkIssue ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400'
+              }`}
+            />
+            <div className="space-y-0.5 text-xs">
+              <div className="font-black uppercase tracking-wider">
+                {archiveSyncIssue.isNetworkIssue
+                  ? isRtl
+                    ? 'الأرشيف غير متزامن (مشكلة شبكة / وضع عدم الاتصال)'
+                    : 'Archive Showing Local Cache (Network Offline)'
+                  : isRtl
+                  ? 'تنبيه Firestore: تعذر مزامنة الأرشيف (ليست مشكلة شبكة)'
+                  : 'Firestore Archive Sync Issue (Not a Network Issue)'}
+              </div>
+              <p className="text-[11px] opacity-90 leading-relaxed">
+                {isRtl
+                  ? `المجموعة المتأثرة: ${archiveSyncIssue.path} (${archiveSyncIssue.code}). قد لا تظهر بعض السجلات السحابية حتى تتم معالجة هذا الخطأ.`
+                  : `Affected collection: ${archiveSyncIssue.path} (${archiveSyncIssue.code}). Cloud archive records may be hidden until Firestore sync succeeds.`}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                window.dispatchEvent(new CustomEvent('wingi_open_sync_diagnosis', { detail: archiveSyncIssue }));
+              }}
+              className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 text-[10px] font-black uppercase tracking-wider hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer whitespace-nowrap"
+            >
+              {isRtl ? 'عرض التشخيص' : 'View Diagnosis'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                window.dispatchEvent(new CustomEvent('wingi_request_manual_sync'));
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-black uppercase tracking-wider transition cursor-pointer whitespace-nowrap"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>{isRtl ? 'إعادة المزامنة' : 'Retry Sync'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Tab Switcher & Compliance Filter Controls */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-4 bg-slate-50 border border-slate-200/85 rounded-2xl p-4">
-        <div className="flex items-center gap-1 bg-white p-1 border border-slate-200 rounded-xl w-full sm:w-auto">
+      <div className="flex flex-col sm:flex-row items-center justify-between gap-4 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
+        <div className="flex items-center gap-1 bg-white dark:bg-slate-950 p-1 border border-slate-200 dark:border-slate-800 rounded-xl w-full sm:w-auto">
           <button
             onClick={() => setArchiveTab('logs')}
             className={`flex-1 sm:flex-initial px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 ${
               archiveTab === 'logs'
-                ? 'bg-slate-900 text-white shadow-sm'
-                : 'text-slate-500 hover:text-slate-800'
+                ? 'bg-slate-900 dark:bg-indigo-600 text-white shadow-sm'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
             }`}
           >
             <History className="w-4 h-4" />
@@ -745,8 +847,8 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
               onClick={() => setArchiveTab('bills')}
               className={`flex-1 sm:flex-initial px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 ${
                 archiveTab === 'bills'
-                  ? 'bg-slate-900 text-white shadow-sm'
-                  : 'text-slate-500 hover:text-slate-800'
+                  ? 'bg-slate-900 dark:bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
             >
               <CreditCard className="w-4 h-4" />
@@ -759,11 +861,11 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
           onClick={() => setComplianceOnly(!complianceOnly)}
           className={`px-4 py-2.5 rounded-xl border text-[10px] font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-2 w-full sm:w-auto justify-center ${
             complianceOnly
-              ? 'bg-rose-50 text-rose-700 border-rose-200 ring-2 ring-rose-500/10'
-              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800 ring-2 ring-rose-500/10'
+              : 'bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
           }`}
         >
-          <ShieldCheck className={`w-4 h-4 ${complianceOnly ? 'text-rose-600' : 'text-slate-400'}`} />
+          <ShieldCheck className={`w-4 h-4 ${complianceOnly ? 'text-rose-600 dark:text-rose-400' : 'text-slate-400'}`} />
           <span>
             {complianceOnly
               ? (isRtl ? '🛡️ عرض الأرشيف التنظيمي (> 30 يوم)' : '🛡️ Compliance View Active (> 30 Days)')
@@ -778,158 +880,140 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-4">
           {archiveTab === 'logs' ? (
             <>
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm flex items-center justify-between">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm flex items-center justify-between">
                 <div className="space-y-1">
-                  <span className="block text-[9px] font-bold text-slate-400 uppercase tracking-widest leading-none">
+                  <span className="block text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest leading-none">
                     {t.totalVisits}
                   </span>
-                  <span 
-                    className="block text-2xl font-black text-slate-850 font-mono tracking-tight leading-none"
-                    style={{ color: '#7a7a7a' }}
-                  >
+                  <span className="block text-2xl font-black text-slate-900 dark:text-white font-mono tracking-tight leading-none tabular-nums">
                     {stats.total}
                   </span>
-                  <span 
-                    className="block text-[8px] text-slate-450 font-medium font-mono uppercase mt-1"
-                    style={{ color: '#7a7a7a' }}
-                  >
+                  <span className="block text-[8px] text-slate-500 dark:text-slate-400 font-medium font-mono uppercase mt-1">
                     Records in search bounds
                   </span>
                 </div>
-                <div 
-                  className="p-3 bg-slate-50 border border-slate-100 text-slate-650 rounded-xl"
-                  style={{ borderColor: '#7a7a7a', backgroundColor: '#c6c6c6' }}
-                >
-                  <History className="w-5 h-5" style={{ borderColor: '#7a7a7a', color: '#7a7a7a' }} />
+                <div className="p-3 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 rounded-xl">
+                  <History className="w-5 h-5" />
                 </div>
               </div>
 
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm flex items-center justify-between">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm flex items-center justify-between">
                 <div className="space-y-1">
-                  <span className="block text-[9px] font-bold text-slate-400 uppercase tracking-widest leading-none">
+                  <span className="block text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest leading-none">
                     {t.completedVisits}
                   </span>
-                  <span className="block text-2xl font-black text-emerald-600 font-mono tracking-tight leading-none">
+                  <span className="block text-2xl font-black text-emerald-600 dark:text-emerald-400 font-mono tracking-tight leading-none tabular-nums">
                     {stats.completed}
                   </span>
-                  <span className="block text-[8px] text-emerald-600 font-bold font-mono uppercase mt-1">
+                  <span className="block text-[8px] text-emerald-600 dark:text-emerald-400 font-bold font-mono uppercase mt-1">
                     Completed & Verified
                   </span>
                 </div>
-                <div className="p-3 bg-emerald-50 border border-emerald-100 text-emerald-600 rounded-xl">
+                <div className="p-3 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-100 dark:border-emerald-900 text-emerald-600 dark:text-emerald-400 rounded-xl">
                   <CheckCircle2 className="w-5 h-5" />
                 </div>
               </div>
 
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm flex items-center justify-between">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm flex items-center justify-between">
                 <div className="space-y-1">
-                  <span className="block text-[9px] font-bold text-slate-400 uppercase tracking-widest leading-none">
+                  <span className="block text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest leading-none">
                     {t.complianceRate}
                   </span>
-                  <span className="block text-2xl font-black text-indigo-600 font-mono tracking-tight leading-none">
+                  <span className="block text-2xl font-black text-indigo-600 dark:text-indigo-400 font-mono tracking-tight leading-none tabular-nums">
                     {stats.complianceRate}%
                   </span>
-                  <span className="block text-[8px] text-indigo-500 font-bold font-mono uppercase mt-1">
+                  <span className="block text-[8px] text-indigo-500 dark:text-indigo-400 font-bold font-mono uppercase mt-1">
                     Signed-off by clients
                   </span>
                 </div>
-                <div className="p-3 bg-indigo-50 border border-indigo-100 text-indigo-600 rounded-xl">
+                <div className="p-3 bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-100 dark:border-indigo-900 text-indigo-600 dark:text-indigo-400 rounded-xl">
                   <TrendingUp className="w-5 h-5" />
                 </div>
               </div>
 
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm flex items-center justify-between">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm flex items-center justify-between">
                 <div className="space-y-1">
-                  <span className="block text-[9px] font-bold text-slate-400 uppercase tracking-widest leading-none">
+                  <span className="block text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest leading-none">
                     {t.discrepancyRate}
                   </span>
-                  <span className="block text-2xl font-black text-rose-600 font-mono tracking-tight leading-none">
+                  <span className="block text-2xl font-black text-rose-600 dark:text-rose-400 font-mono tracking-tight leading-none tabular-nums">
                     {stats.cancellationRate}%
                   </span>
-                  <span className="block text-[8px] text-rose-500 font-bold font-mono uppercase mt-1">
+                  <span className="block text-[8px] text-rose-500 dark:text-rose-400 font-bold font-mono uppercase mt-1">
                     Rate of cancellations
                   </span>
                 </div>
-                <div className="p-3 bg-rose-50 border border-rose-100 text-rose-600 rounded-xl">
+                <div className="p-3 bg-rose-50 dark:bg-rose-950/50 border border-rose-100 dark:border-rose-900 text-rose-600 dark:text-rose-400 rounded-xl">
                   <XCircle className="w-5 h-5" />
                 </div>
               </div>
             </>
           ) : (
             <>
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm flex items-center justify-between">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm flex items-center justify-between">
                 <div className="space-y-1">
-                  <span className="block text-[9px] font-bold text-slate-400 uppercase tracking-widest leading-none">
+                  <span className="block text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest leading-none">
                     {isRtl ? 'إجمالي الفواتير المؤرشفة' : 'Total Archived Bills'}
                   </span>
-                  <span 
-                    className="block text-2xl font-black text-slate-850 font-mono tracking-tight leading-none"
-                    style={{ color: '#7a7a7a' }}
-                  >
+                  <span className="block text-2xl font-black text-slate-900 dark:text-white font-mono tracking-tight leading-none tabular-nums">
                     {billingStats.total}
                   </span>
-                  <span 
-                    className="block text-[8px] text-slate-450 font-medium font-mono uppercase mt-1"
-                    style={{ color: '#7a7a7a' }}
-                  >
+                  <span className="block text-[8px] text-slate-500 dark:text-slate-400 font-medium font-mono uppercase mt-1">
                     Invoices in search bounds
                   </span>
                 </div>
-                <div 
-                  className="p-3 bg-slate-50 border border-slate-100 text-slate-650 rounded-xl"
-                  style={{ borderColor: '#7a7a7a', backgroundColor: '#c6c6c6' }}
-                >
-                  <CreditCard className="w-5 h-5" style={{ borderColor: '#7a7a7a', color: '#7a7a7a' }} />
+                <div className="p-3 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 rounded-xl">
+                  <CreditCard className="w-5 h-5" />
                 </div>
               </div>
 
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm flex items-center justify-between">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm flex items-center justify-between">
                 <div className="space-y-1">
-                  <span className="block text-[9px] font-bold text-slate-400 uppercase tracking-widest leading-none">
+                  <span className="block text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest leading-none">
                     {isRtl ? 'إجمالي المحصل والمقبوض' : 'Total Collected (Paid)'}
                   </span>
-                  <span className="block text-2xl font-black text-emerald-600 font-mono tracking-tight leading-none">
+                  <span className="block text-2xl font-black text-emerald-600 dark:text-emerald-400 font-mono tracking-tight leading-none tabular-nums">
                     {billingStats.totalPaidSum.toLocaleString()} SR
                   </span>
-                  <span className="block text-[8px] text-emerald-600 font-bold font-mono uppercase mt-1">
+                  <span className="block text-[8px] text-emerald-600 dark:text-emerald-400 font-bold font-mono uppercase mt-1">
                     Paid sums cleared
                   </span>
                 </div>
-                <div className="p-3 bg-emerald-50 border border-emerald-100 text-emerald-600 rounded-xl">
+                <div className="p-3 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-100 dark:border-emerald-900 text-emerald-600 dark:text-emerald-400 rounded-xl">
                   <CheckCircle2 className="w-5 h-5" />
                 </div>
               </div>
 
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm flex items-center justify-between">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm flex items-center justify-between">
                 <div className="space-y-1">
-                  <span className="block text-[9px] font-bold text-slate-400 uppercase tracking-widest leading-none">
+                  <span className="block text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest leading-none">
                     {isRtl ? 'المبالغ غير المحصلة' : 'Outstanding Sums'}
                   </span>
-                  <span className="block text-2xl font-black text-amber-600 font-mono tracking-tight leading-none">
+                  <span className="block text-2xl font-black text-amber-600 dark:text-amber-400 font-mono tracking-tight leading-none tabular-nums">
                     {billingStats.outstandingSum.toLocaleString()} SR
                   </span>
-                  <span className="block text-[8px] text-amber-500 font-bold font-mono uppercase mt-1">
+                  <span className="block text-[8px] text-amber-500 dark:text-amber-400 font-bold font-mono uppercase mt-1">
                     Pending financial clearance
                   </span>
                 </div>
-                <div className="p-3 bg-amber-50 border border-amber-100 text-amber-600 rounded-xl">
+                <div className="p-3 bg-amber-50 dark:bg-amber-950/50 border border-amber-100 dark:border-amber-900 text-amber-600 dark:text-amber-400 rounded-xl">
                   <Scale className="w-5 h-5" />
                 </div>
               </div>
 
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm flex items-center justify-between">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm flex items-center justify-between">
                 <div className="space-y-1">
-                  <span className="block text-[9px] font-bold text-slate-400 uppercase tracking-widest leading-none">
+                  <span className="block text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest leading-none">
                     {isRtl ? 'نسبة التحصيل' : 'Collection Rate'}
                   </span>
-                  <span className="block text-2xl font-black text-indigo-600 font-mono tracking-tight leading-none">
+                  <span className="block text-2xl font-black text-indigo-600 dark:text-indigo-400 font-mono tracking-tight leading-none tabular-nums">
                     {billingStats.collectionRate}%
                   </span>
-                  <span className="block text-[8px] text-indigo-500 font-bold font-mono uppercase mt-1">
+                  <span className="block text-[8px] text-indigo-500 dark:text-indigo-400 font-bold font-mono uppercase mt-1">
                     Collection efficiency
                   </span>
                 </div>
-                <div className="p-3 bg-indigo-50 border border-indigo-100 text-indigo-600 rounded-xl">
+                <div className="p-3 bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-100 dark:border-indigo-900 text-indigo-600 dark:text-indigo-400 rounded-xl">
                   <TrendingUp className="w-5 h-5" />
                 </div>
               </div>
@@ -938,7 +1022,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
         </div>
 
         {/* Recharts Analytics Panel */}
-        <div className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col justify-between">
+        <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-sm flex flex-col justify-between">
           <div className="flex items-center justify-between mb-4">
             <div className="space-y-0.5">
               <h4 className="text-[10px] font-bold text-slate-800 uppercase tracking-widest">
@@ -948,7 +1032,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
                 {archiveTab === 'logs' ? 'Cleanings performance metric index' : 'Monthly billing performance in Saudi Riyals'}
               </p>
             </div>
-            <span className="text-[9px] font-bold text-indigo-650 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100 font-mono uppercase">
+            <span className="text-[9px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100 font-mono uppercase">
               {archiveTab === 'logs' ? 'Compliance Trend' : 'Billing Trend'}
             </span>
           </div>
@@ -1049,7 +1133,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
           {/* Text Search */}
           <div className={`${archiveTab === 'logs' ? 'md:col-span-1' : 'md:col-span-2'} space-y-1.5`}>
-            <label className="block text-[9px] font-extrabold text-slate-450 uppercase tracking-wider">
+            <label className="block text-[9px] font-extrabold text-slate-400 uppercase tracking-wider">
               Search Keyword
             </label>
             <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 focus-within:border-indigo-500 focus-within:ring-1 focus-within:ring-indigo-500 transition">
@@ -1068,7 +1152,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
             <>
               {/* Service Type */}
               <div className="space-y-1.5">
-                <label className="block text-[9px] font-extrabold text-slate-450 uppercase tracking-wider">
+                <label className="block text-[9px] font-extrabold text-slate-400 uppercase tracking-wider">
                   {t.filterService}
                 </label>
                 <select
@@ -1087,7 +1171,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
 
               {/* Visit Status */}
               <div className="space-y-1.5">
-                <label className="block text-[9px] font-extrabold text-slate-450 uppercase tracking-wider">
+                <label className="block text-[9px] font-extrabold text-slate-400 uppercase tracking-wider">
                   {t.filterStatus}
                 </label>
                 <select
@@ -1104,7 +1188,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
 
               {/* Sign-off compliance */}
               <div className="space-y-1.5">
-                <label className="block text-[9px] font-extrabold text-slate-450 uppercase tracking-wider">
+                <label className="block text-[9px] font-extrabold text-slate-400 uppercase tracking-wider">
                   {t.filterSignOff}
                 </label>
                 <select
@@ -1122,7 +1206,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
             <>
               {/* Billing Status */}
               <div className="space-y-1.5 md:col-span-2">
-                <label className="block text-[9px] font-extrabold text-slate-450 uppercase tracking-wider">
+                <label className="block text-[9px] font-extrabold text-slate-400 uppercase tracking-wider">
                   {isRtl ? 'حالة الفاتورة' : 'Billing Status'}
                 </label>
                 <select
@@ -1143,7 +1227,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
         {/* Date Filters Container */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4 pt-2 border-t border-slate-100">
           <div className="md:col-span-1 space-y-1.5">
-            <label className="block text-[9px] font-extrabold text-slate-450 uppercase tracking-wider">
+            <label className="block text-[9px] font-extrabold text-slate-400 uppercase tracking-wider">
               {t.filterDateRange}
             </label>
             <select
@@ -1165,7 +1249,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
           {dateRangeType === 'custom' && (
             <>
               <div className="space-y-1.5 animate-fade-in">
-                <label className="block text-[9px] font-extrabold text-slate-450 uppercase tracking-wider">
+                <label className="block text-[9px] font-extrabold text-slate-400 uppercase tracking-wider">
                   {t.startDate}
                 </label>
                 <input
@@ -1176,7 +1260,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
                 />
               </div>
               <div className="space-y-1.5 animate-fade-in">
-                <label className="block text-[9px] font-extrabold text-slate-450 uppercase tracking-wider">
+                <label className="block text-[9px] font-extrabold text-slate-400 uppercase tracking-wider">
                   {t.endDate}
                 </label>
                 <input
@@ -1199,7 +1283,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
               ? `Archive Registry (${processedLogs.length} Records)` 
               : `Billing & Invoices Registry (${processedBills.length} Records)`}
           </h3>
-          <span className="text-[9px] font-bold text-slate-450 uppercase font-mono tracking-wider">
+          <span className="text-[9px] font-bold text-slate-400 uppercase font-mono tracking-wider">
             Displaying chronological records
           </span>
         </div>
@@ -1213,71 +1297,125 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse min-w-[700px]">
-                <thead>
-                  <tr className="border-b border-slate-150 text-[9px] font-extrabold text-slate-400 uppercase tracking-widest bg-slate-50">
-                    <th className="py-3 px-4">{isRtl ? 'العميل' : 'Client Site'}</th>
-                    <th className="py-3 px-4">{isRtl ? 'فترة الفاتورة' : 'Billing Period'}</th>
-                    <th className="py-3 px-4">{isRtl ? 'تاريخ الاستحقاق' : 'Due Date'}</th>
-                    <th className="py-3 px-4">{isRtl ? 'المبلغ المطلوب' : 'Amount Due'}</th>
-                    <th className="py-3 px-4">{isRtl ? 'المبلغ المدفوع' : 'Amount Paid'}</th>
-                    <th className="py-3 px-4">{isRtl ? 'الحالة' : 'Status'}</th>
-                    <th className="py-3 px-4 text-center">{isRtl ? 'تاريخ الدفع' : 'Payment Date'}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {processedBills.map((bill) => {
-                    const diffTime = Date.now() - parseLocalDate(bill.dueDate).getTime();
-                    const diffDays = diffTime / (1000 * 60 * 60 * 24);
-                    const isPassed30Days = diffDays >= 30;
+            <>
+              {/* Mobile Billing Archive Cards (<768px) */}
+              <div className="md:hidden divide-y divide-slate-100">
+                {processedBills.map((bill) => {
+                  const diffTime = Date.now() - parseLocalDate(bill.dueDate).getTime();
+                  const diffDays = diffTime / (1000 * 60 * 60 * 24);
+                  const isPassed30Days = diffDays >= 30;
 
-                    return (
-                      <tr key={bill.id} className="hover:bg-slate-50 transition-colors text-[11px] text-slate-700">
-                        <td className="py-3.5 px-4 font-bold text-slate-800">
-                          <div className="flex flex-col">
-                            <span>{bill.clientName}</span>
-                            <span className="text-[8.5px] text-slate-400 font-mono tracking-tighter uppercase mt-0.5">
-                              ID: {bill.clientId} {isPassed30Days && (
-                                <span className="ml-1.5 px-1.5 py-0.5 bg-rose-50 text-rose-600 border border-rose-100 rounded text-[7.5px] font-extrabold font-sans">
-                                  🛡️ {isRtl ? 'أرشيف تنظيمي' : 'Compliance Archive'}
-                                </span>
-                              )}
-                            </span>
+                  return (
+                    <div key={`mob-bill-${bill.id}`} className="p-4 space-y-2.5 bg-white">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-800 text-xs truncate">{bill.clientName}</div>
+                          <div className="text-[9px] text-slate-400 font-mono uppercase mt-0.5 flex flex-wrap items-center gap-1.5">
+                            <span>ID: {bill.clientId}</span>
+                            {isPassed30Days && (
+                              <span className="px-1.5 py-0.5 bg-rose-50 text-rose-600 border border-rose-100 rounded text-[8px] font-extrabold font-sans">
+                                🛡️ {isRtl ? 'أرشيف تنظيمي' : 'Compliance Archive'}
+                              </span>
+                            )}
                           </div>
-                        </td>
-                        <td className="py-3.5 px-4 font-mono text-slate-650">
-                          {bill.billingPeriod}
-                        </td>
-                        <td className="py-3.5 px-4 font-mono font-bold text-slate-650">
-                          {bill.dueDate}
-                        </td>
-                        <td className="py-3.5 px-4 font-mono font-extrabold text-slate-800">
-                          {Number(bill.amountDue || 0).toLocaleString()} SR
-                        </td>
-                        <td className="py-3.5 px-4 font-mono text-emerald-600 font-extrabold">
-                          {Number(bill.amountPaid || 0).toLocaleString()} SR
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <span className={`px-2 py-0.5 border rounded text-[8.5px] font-black uppercase tracking-wide select-none ${
-                            bill.status === 'paid' 
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
-                              : bill.status === 'unpaid' 
-                                ? 'bg-amber-50 text-amber-700 border-amber-200' 
-                                : 'bg-rose-50 text-rose-700 border-rose-200'
-                          }`}>
-                            {bill.status}
+                        </div>
+                        <span className={`px-2 py-0.5 border rounded text-[8.5px] font-black uppercase tracking-wide whitespace-nowrap shrink-0 ${
+                          bill.status === 'paid' 
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
+                            : bill.status === 'unpaid' 
+                              ? 'bg-amber-50 text-amber-700 border-amber-200' 
+                              : 'bg-rose-50 text-rose-700 border-rose-200'
+                        }`}>
+                          {bill.status}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 bg-slate-50 rounded-xl p-2.5 text-[11px] font-mono tabular-nums">
+                        <div>
+                          <span className="text-[9px] uppercase font-sans font-bold text-slate-400 block">{isRtl ? 'الفترة / الاستحقاق' : 'Period / Due'}</span>
+                          <span className="text-slate-700 font-bold block">{bill.billingPeriod}</span>
+                          <span className="text-[10px] text-slate-500">Due: {bill.dueDate}</span>
+                        </div>
+                        <div className={isRtl ? 'text-left' : 'text-right'}>
+                          <span className="text-[9px] uppercase font-sans font-bold text-slate-400 block">{isRtl ? 'المطلوب / المدفوع' : 'Due / Paid'}</span>
+                          <span className="font-extrabold text-slate-800 block">{Number(bill.amountDue || 0).toLocaleString()} SR</span>
+                          <span className="font-extrabold text-emerald-600 block">
+                            Paid: {Number(bill.amountPaid || 0).toLocaleString()} SR {bill.paidDate ? `(${bill.paidDate})` : ''}
                           </span>
-                        </td>
-                        <td className="py-3.5 px-4 font-mono text-center text-slate-500">
-                          {bill.paidDate || '—'}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop Billing Archive Table */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left border-collapse min-w-[700px] tabular-nums">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[9px] font-extrabold text-slate-400 uppercase tracking-widest bg-slate-50">
+                      <th className="py-3 px-4">{isRtl ? 'العميل' : 'Client Site'}</th>
+                      <th className="py-3 px-4">{isRtl ? 'فترة الفاتورة' : 'Billing Period'}</th>
+                      <th className="py-3 px-4">{isRtl ? 'تاريخ الاستحقاق' : 'Due Date'}</th>
+                      <th className="py-3 px-4">{isRtl ? 'المبلغ المطلوب' : 'Amount Due'}</th>
+                      <th className="py-3 px-4">{isRtl ? 'المبلغ المدفوع' : 'Amount Paid'}</th>
+                      <th className="py-3 px-4">{isRtl ? 'الحالة' : 'Status'}</th>
+                      <th className="py-3 px-4 text-center">{isRtl ? 'تاريخ الدفع' : 'Payment Date'}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {processedBills.map((bill) => {
+                      const diffTime = Date.now() - parseLocalDate(bill.dueDate).getTime();
+                      const diffDays = diffTime / (1000 * 60 * 60 * 24);
+                      const isPassed30Days = diffDays >= 30;
+
+                      return (
+                        <tr key={bill.id} className="hover:bg-slate-50 transition-colors text-[11px] text-slate-700">
+                          <td className="py-3.5 px-4 font-bold text-slate-800">
+                            <div className="flex flex-col">
+                              <span>{bill.clientName}</span>
+                              <span className="text-[8.5px] text-slate-400 font-mono tracking-tighter uppercase mt-0.5">
+                                ID: {bill.clientId} {isPassed30Days && (
+                                  <span className="ml-1.5 px-1.5 py-0.5 bg-rose-50 text-rose-600 border border-rose-100 rounded text-[7.5px] font-extrabold font-sans">
+                                    🛡️ {isRtl ? 'أرشيف تنظيمي' : 'Compliance Archive'}
+                                  </span>
+                                )}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4 font-mono text-slate-600">
+                            {bill.billingPeriod}
+                          </td>
+                          <td className="py-3.5 px-4 font-mono font-bold text-slate-600">
+                            {bill.dueDate}
+                          </td>
+                          <td className="py-3.5 px-4 font-mono font-extrabold text-slate-800">
+                            {Number(bill.amountDue || 0).toLocaleString()} SR
+                          </td>
+                          <td className="py-3.5 px-4 font-mono text-emerald-600 font-extrabold">
+                            {Number(bill.amountPaid || 0).toLocaleString()} SR
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <span className={`px-2 py-0.5 border rounded text-[8.5px] font-black uppercase tracking-wide select-none whitespace-nowrap ${
+                              bill.status === 'paid' 
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
+                                : bill.status === 'unpaid' 
+                                  ? 'bg-amber-50 text-amber-700 border-amber-200' 
+                                  : 'bg-rose-50 text-rose-700 border-rose-200'
+                            }`}>
+                              {bill.status}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 font-mono text-center text-slate-500">
+                            {bill.paidDate || '—'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )
         ) : (
           processedLogs.length === 0 ? (
@@ -1288,121 +1426,216 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse min-w-[700px]">
-                <thead>
-                  <tr className="border-b border-slate-150 text-[9px] font-extrabold text-slate-400 uppercase tracking-widest bg-slate-50">
-                    <th className="py-3 px-4">{isRtl ? 'العميل' : 'Client Site'}</th>
-                    <th className="py-3 px-4">{isRtl ? 'التاريخ' : 'Service Date'}</th>
-                    <th className="py-3 px-4">{isRtl ? 'النوع والخدمة' : 'Type & Parameter'}</th>
-                    <th className="py-3 px-4">{isRtl ? 'الحالة' : 'Status'}</th>
-                    <th className="py-3 px-4">{isRtl ? 'وقت الدخول/الخروج' : 'Time Interval'}</th>
-                    <th className="py-3 px-4">{isRtl ? 'المصادقة والتوقيع' : 'Sign-Off'}</th>
-                    <th className="py-3 px-4 text-center">{isRtl ? 'الإجراءات' : 'Actions'}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {processedLogs.map((log) => {
-                    const clientObj = clients.find(c => c.id === log.clientId);
-                    const isSigned = log.isSigned === true || !!log.clientSignature;
-                    const logDate = parseLocalDate(log.originalDate);
-                    const diffTime = Date.now() - logDate.getTime();
-                    const diffDays = diffTime / (1000 * 60 * 60 * 24);
-                    const isPassed30Days = diffDays >= 30;
-                    
-                    return (
-                      <tr key={log.id} className="hover:bg-slate-50 transition-colors text-[11px] text-slate-700">
-                        <td className="py-3.5 px-4 font-bold text-slate-800">
-                          <div className="flex flex-col">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span>{log.clientName}</span>
-                              {clientObj?.nameAr && (
-                                <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200/60 font-sans">
-                                  {clientObj.nameAr}
-                                </span>
-                              )}
-                            </div>
-                            <span className="text-[8.5px] text-slate-400 font-mono tracking-tighter uppercase mt-0.5">
-                              ID: {log.clientId} {clientObj?.passcode && `| Passcode: ${clientObj.passcode}`} {isPassed30Days && (
-                                <span className="ml-1.5 px-1.5 py-0.5 bg-rose-50 text-rose-600 border border-rose-100 rounded text-[7.5px] font-extrabold font-sans">
-                                  🛡️ {isRtl ? 'أرشيف تنظيمي' : 'Compliance Archive'}
-                                </span>
-                              )}
-                            </span>
+            <>
+              {/* Mobile Service Logs Archive Cards (<768px) */}
+              <div className="md:hidden divide-y divide-slate-100">
+                {processedLogs.map((log) => {
+                  const clientObj = clients.find(c => c.id === log.clientId);
+                  const isSigned = log.isSigned === true || !!log.clientSignature;
+                  const logDate = parseLocalDate(log.originalDate);
+                  const diffTime = Date.now() - logDate.getTime();
+                  const diffDays = diffTime / (1000 * 60 * 60 * 24);
+                  const isPassed30Days = diffDays >= 30;
+
+                  return (
+                    <div key={`mob-arch-${log.id}`} className="p-4 space-y-2.5 bg-white">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-bold text-slate-800 text-xs">{log.clientName}</span>
+                            {clientObj?.nameAr && (
+                              <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200/60">
+                                {clientObj.nameAr}
+                              </span>
+                            )}
                           </div>
-                        </td>
-                      <td className="py-3.5 px-4 font-mono font-bold text-slate-650">
-                        {log.originalDate}
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <span className={`px-2 py-0.5 border rounded text-[9px] font-extrabold uppercase tracking-wide select-none ${getServiceColor(clientObj?.serviceType)}`}>
+                          <div className="text-[9px] text-slate-400 font-mono uppercase mt-0.5 flex flex-wrap items-center gap-1.5">
+                            <span>ID: {log.clientId}</span>
+                            {isPassed30Days && (
+                              <span className="px-1.5 py-0.5 bg-rose-50 text-rose-600 border border-rose-100 rounded text-[8px] font-extrabold font-sans">
+                                🛡️ {isRtl ? 'أرشيف تنظيمي' : 'Compliance Archive'}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <span className="font-mono font-bold text-slate-600 text-[10px] tabular-nums whitespace-nowrap shrink-0">
+                          {log.originalDate}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={`px-2 py-0.5 border rounded text-[9px] font-extrabold uppercase tracking-wide whitespace-nowrap ${getServiceColor(clientObj?.serviceType)}`}>
                           {getServiceLabel(clientObj?.serviceType)}
                         </span>
-                      </td>
-                      <td className="py-3.5 px-4">
                         {log.status === 'done' ? (
-                          <span className="px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded text-[9px] font-bold uppercase select-none inline-flex items-center gap-1">
+                          <span className="px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded text-[9px] font-bold uppercase inline-flex items-center gap-1 whitespace-nowrap">
                             <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
                             {t.done}
                           </span>
                         ) : log.status === 'cancelled' ? (
-                          <span className="px-2 py-0.5 bg-rose-50 text-rose-700 border border-rose-200 rounded text-[9px] font-bold uppercase select-none inline-flex items-center gap-1">
+                          <span className="px-2 py-0.5 bg-rose-50 text-rose-700 border border-rose-200 rounded text-[9px] font-bold uppercase inline-flex items-center gap-1 whitespace-nowrap">
                             <XCircle className="w-3 h-3 text-rose-600 shrink-0" />
                             {t.cancelled}
                           </span>
                         ) : (
-                          <span className="px-2 py-0.5 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded text-[9px] font-bold uppercase select-none inline-flex items-center gap-1">
+                          <span className="px-2 py-0.5 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded text-[9px] font-bold uppercase inline-flex items-center gap-1 whitespace-nowrap">
                             <AlertCircle className="w-3 h-3 text-indigo-600 shrink-0" />
                             {t.rescheduled}
                           </span>
                         )}
-                      </td>
-                      <td className="py-3.5 px-4 font-mono font-semibold text-slate-600">
-                        {log.timeIn && log.timeOut ? (
-                          <span className="inline-flex items-center gap-1">
+                        {log.timeIn && log.timeOut && (
+                          <span className="inline-flex items-center gap-1 font-mono text-[10px] text-slate-600 tabular-nums whitespace-nowrap">
                             <Clock className="w-3 h-3 text-slate-400" />
                             {log.timeIn} - {log.timeOut}
                           </span>
-                        ) : (
-                          <span className="text-slate-400">N/A</span>
                         )}
-                      </td>
-                      <td className="py-3.5 px-4">
-                        {isSigned ? (
-                          <span className="text-emerald-600 font-bold flex items-center gap-1 select-none">
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                            <span className="truncate max-w-[120px]" title={log.clientSigneeName}>
-                              {log.clientSigneeName || t.signedBy + ' Manager'}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                        <div className="text-[11px] min-w-0">
+                          {isSigned ? (
+                            <span className="text-emerald-600 font-bold inline-flex items-center gap-1">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                              <span className="truncate">{log.clientSigneeName || t.signedBy + ' Manager'}</span>
                             </span>
-                          </span>
-                        ) : (
-                          <span className="text-slate-400 font-medium select-none flex items-center gap-1">
-                            <BadgeAlert className="w-3.5 h-3.5 text-slate-350 shrink-0" />
-                            <span>{log.unsignedReasonCategory || t.notSigned}</span>
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-4 text-center">
-                        <div className="flex items-center justify-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedRecord(log);
-                              setShowCertModal(true);
-                            }}
-                            className="p-1.5 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-600 text-slate-600 border border-slate-200 hover:border-indigo-200 rounded-lg transition cursor-pointer select-none"
-                            title={t.viewDetails}
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                          </button>
+                          ) : (
+                            <span className="text-slate-400 font-medium inline-flex items-center gap-1">
+                              <BadgeAlert className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+                              <span>{log.unsignedReasonCategory || t.notSigned}</span>
+                            </span>
+                          )}
                         </div>
-                      </td>
-                    </tr>
+                        <button
+                          type="button"
+                          onClick={() => { setSelectedRecord(log); setShowCertModal(true); }}
+                          className="p-2 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-600 text-slate-600 border border-slate-200 hover:border-indigo-200 rounded-lg transition cursor-pointer shrink-0"
+                          title={t.viewDetails}
+                        >
+                          <Eye className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
                   );
                 })}
-              </tbody>
-            </table>
-          </div>
+              </div>
+
+              {/* Desktop Service Logs Archive Table */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left border-collapse min-w-[700px] tabular-nums">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[9px] font-extrabold text-slate-400 uppercase tracking-widest bg-slate-50">
+                      <th className="py-3 px-4">{isRtl ? 'العميل' : 'Client Site'}</th>
+                      <th className="py-3 px-4">{isRtl ? 'التاريخ' : 'Service Date'}</th>
+                      <th className="py-3 px-4">{isRtl ? 'النوع والخدمة' : 'Type & Parameter'}</th>
+                      <th className="py-3 px-4">{isRtl ? 'الحالة' : 'Status'}</th>
+                      <th className="py-3 px-4">{isRtl ? 'وقت الدخول/الخروج' : 'Time Interval'}</th>
+                      <th className="py-3 px-4">{isRtl ? 'المصادقة والتوقيع' : 'Sign-Off'}</th>
+                      <th className="py-3 px-4 text-center">{isRtl ? 'الإجراءات' : 'Actions'}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {processedLogs.map((log) => {
+                      const clientObj = clients.find(c => c.id === log.clientId);
+                      const isSigned = log.isSigned === true || !!log.clientSignature;
+                      const logDate = parseLocalDate(log.originalDate);
+                      const diffTime = Date.now() - logDate.getTime();
+                      const diffDays = diffTime / (1000 * 60 * 60 * 24);
+                      const isPassed30Days = diffDays >= 30;
+                      
+                      return (
+                        <tr key={log.id} className="hover:bg-slate-50 transition-colors text-[11px] text-slate-700">
+                          <td className="py-3.5 px-4 font-bold text-slate-800">
+                            <div className="flex flex-col">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span>{log.clientName}</span>
+                                {clientObj?.nameAr && (
+                                  <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200/60 font-sans">
+                                    {clientObj.nameAr}
+                                  </span>
+                                )}
+                              </div>
+                              <span className="text-[8.5px] text-slate-400 font-mono tracking-tighter uppercase mt-0.5">
+                                ID: {log.clientId} {clientObj?.passcode && `| Passcode: ${clientObj.passcode}`} {isPassed30Days && (
+                                  <span className="ml-1.5 px-1.5 py-0.5 bg-rose-50 text-rose-600 border border-rose-100 rounded text-[7.5px] font-extrabold font-sans">
+                                    🛡️ {isRtl ? 'أرشيف تنظيمي' : 'Compliance Archive'}
+                                  </span>
+                                )}
+                              </span>
+                            </div>
+                          </td>
+                        <td className="py-3.5 px-4 font-mono font-bold text-slate-600">
+                          {log.originalDate}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <span className={`px-2 py-0.5 border rounded text-[9px] font-extrabold uppercase tracking-wide select-none whitespace-nowrap ${getServiceColor(clientObj?.serviceType)}`}>
+                            {getServiceLabel(clientObj?.serviceType)}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          {log.status === 'done' ? (
+                            <span className="px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded text-[9px] font-bold uppercase select-none inline-flex items-center gap-1 whitespace-nowrap">
+                              <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                              {t.done}
+                            </span>
+                          ) : log.status === 'cancelled' ? (
+                            <span className="px-2 py-0.5 bg-rose-50 text-rose-700 border border-rose-200 rounded text-[9px] font-bold uppercase select-none inline-flex items-center gap-1 whitespace-nowrap">
+                              <XCircle className="w-3 h-3 text-rose-600 shrink-0" />
+                              {t.cancelled}
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded text-[9px] font-bold uppercase select-none inline-flex items-center gap-1 whitespace-nowrap">
+                              <AlertCircle className="w-3 h-3 text-indigo-600 shrink-0" />
+                              {t.rescheduled}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 font-mono font-semibold text-slate-600">
+                          {log.timeIn && log.timeOut ? (
+                            <span className="inline-flex items-center gap-1">
+                              <Clock className="w-3 h-3 text-slate-400" />
+                              {log.timeIn} - {log.timeOut}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">N/A</span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          {isSigned ? (
+                            <span className="text-emerald-600 font-bold flex items-center gap-1 select-none">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                              <span className="truncate max-w-[120px]" title={log.clientSigneeName}>
+                                {log.clientSigneeName || t.signedBy + ' Manager'}
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="text-slate-400 font-medium select-none flex items-center gap-1">
+                              <BadgeAlert className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+                              <span>{log.unsignedReasonCategory || t.notSigned}</span>
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 text-center">
+                          <div className="flex items-center justify-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedRecord(log);
+                                setShowCertModal(true);
+                              }}
+                              className="p-1.5 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-600 text-slate-600 border border-slate-200 hover:border-indigo-200 rounded-lg transition cursor-pointer select-none"
+                              title={t.viewDetails}
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            </>
         ))}
       </div>
 
@@ -1790,7 +2023,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
 
                 {/* Technician & Comments Section */}
                 <div className="bg-slate-50 border border-slate-200 rounded-2xl p-5 space-y-2">
-                  <h4 className="text-[10px] font-extrabold uppercase tracking-widest text-slate-450 border-b border-slate-200 pb-1.5 flex items-center gap-1.5">
+                  <h4 className="text-[10px] font-extrabold uppercase tracking-widest text-slate-400 border-b border-slate-200 pb-1.5 flex items-center gap-1.5">
                     <User className="w-3.5 h-3.5" />
                     {t.technicianNotes}
                   </h4>
@@ -1805,7 +2038,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
                     <h5 className="text-[9px] font-extrabold uppercase tracking-widest text-slate-400">
                       Technical Representative Sign-off
                     </h5>
-                    <div className="py-6 border border-dashed border-slate-250 bg-slate-50 rounded-2xl flex flex-col items-center justify-center text-slate-400 text-[10px] max-w-[280px] mx-auto sm:mx-0">
+                    <div className="py-6 border border-dashed border-slate-300 bg-slate-50 rounded-2xl flex flex-col items-center justify-center text-slate-400 text-[10px] max-w-[280px] mx-auto sm:mx-0">
                       <div className="font-serif italic font-bold text-base text-indigo-700 select-none">
                         Wingi Tech Representative
                       </div>
@@ -1837,13 +2070,13 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
                         </span>
                       </div>
                     ) : (
-                      <div className="py-6 px-4 border border-dashed border-slate-250 bg-slate-50 rounded-2xl flex flex-col items-center justify-center text-slate-450 text-[10px] max-w-[280px] w-full text-center">
+                      <div className="py-6 px-4 border border-dashed border-slate-300 bg-slate-50 rounded-2xl flex flex-col items-center justify-center text-slate-400 text-[10px] max-w-[280px] w-full text-center">
                         <AlertCircle className="w-5 h-5 text-amber-500 mb-1" />
                         <span className="font-semibold text-slate-600 block">
                           {selectedRecord.unsignedReasonCategory || t.notSigned}
                         </span>
                         {selectedRecord.unsignedReasonDetails && (
-                          <span className="text-[8.5px] text-slate-450 leading-tight block mt-1">
+                          <span className="text-[8.5px] text-slate-400 leading-tight block mt-1">
                             {selectedRecord.unsignedReasonDetails}
                           </span>
                         )}

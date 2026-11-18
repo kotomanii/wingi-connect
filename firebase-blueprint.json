@@ -733,12 +733,244 @@
         "changeSummary": { "type": "string" }
       },
       "required": ["timestamp", "actionType", "entityType", "entityId", "userName"]
+    },
+    "contract_chunk": {
+      "title": "Contract File Chunk",
+      "description": "Chunked base64 segment of a large client service contract stored under /clients/{clientId}/contract_chunks.",
+      "type": "object",
+      "properties": {
+        "index": { "type": "number" },
+        "data": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["index", "data"]
+    },
+    "job_inventory_item": {
+      "title": "Job Inventory Stock Item",
+      "description": "Stocked tools, PPE, chemicals, and equipment tracked in Consumables & Inventory.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "arabicName": { "type": "string" },
+        "category": { "type": "string" },
+        "quantity": { "type": "number" },
+        "unit": { "type": "string" },
+        "estimatedLifespan": { "type": "string" },
+        "minThreshold": { "type": "number" },
+        "notes": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "lastRestocked": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "quantity"]
+    },
+    "user_profile": {
+      "title": "Employee User Profile",
+      "description": "Employee profile, role assignment, hashed credentials, and granular tab permissions.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["owner", "admin", "technician", "accountant", "it", "sales"] },
+        "avatarColor": { "type": "string" },
+        "passcode": { "type": "string" },
+        "password": { "type": "string" },
+        "photo": { "type": "string" },
+        "phone": { "type": "string" },
+        "allowedTabs": { "type": "array", "items": { "type": "string" } },
+        "tabPermissions": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "role", "email"]
+    },
+    "pending_signup": {
+      "title": "Pending Staff Signup Request",
+      "description": "Self-registration appeal pending IT Admin OTP approval and activation.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "requestedRole": { "type": "string", "enum": ["admin", "technician", "accountant", "it", "sales"] },
+        "status": { "type": "string", "enum": ["pending", "approved", "declined", "completed"] },
+        "otp": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "email", "requestedRole", "status"]
+    },
+    "push_subscription": {
+      "title": "Web Push Device Subscription",
+      "description": "VAPID Web Push endpoint and encryption keys for background notifications.",
+      "type": "object",
+      "properties": {
+        "subscription": { "type": "object" },
+        "role": { "type": "string" },
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "clientId": { "type": "string" },
+        "clientName": { "type": "string" },
+        "userAgent": { "type": "string" },
+        "platform": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["subscription", "role", "updatedAt"]
+    },
+    "online_presence_entry": {
+      "title": "Staff Online Presence",
+      "description": "Real-time employee session heartbeat and active workspace.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "role": { "type": "string" },
+        "status": { "type": "string", "enum": ["online", "offline", "idle"] },
+        "currentActivity": { "type": "string" },
+        "lastActive": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "role", "status", "lastActive"]
+    },
+    "qr_scan_log": {
+      "title": "QR Scan Audit Log",
+      "description": "Immutable record of municipal certificate QR code scans.",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string" },
+        "clientName": { "type": "string" },
+        "branchName": { "type": "string" },
+        "certificateId": { "type": "string" },
+        "scannedAt": { "type": "string", "format": "date-time" },
+        "deviceType": { "type": "string" },
+        "deviceModel": { "type": "string" },
+        "browser": { "type": "string" },
+        "platform": { "type": "string" },
+        "verifiedStatus": { "type": "string" }
+      },
+      "required": ["clientId", "clientName", "scannedAt"]
+    },
+    "it_activity_log": {
+      "title": "IT Security & Activity Log",
+      "description": "Immutable audit feed of client logins, QR scans, and portal activity.",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string" },
+        "clientName": { "type": "string" },
+        "action": { "type": "string" },
+        "actionTitle": { "type": "string" },
+        "actionDetails": { "type": "string" },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "location": { "type": "string" }
+      },
+      "required": ["clientId", "clientName", "action", "timestamp"]
+    },
+    "portal_login_attempt": {
+      "title": "Client Portal Login Attempt",
+      "description": "Immutable security telemetry for successful and failed Client Portal sign-ins.",
+      "type": "object",
+      "properties": {
+        "timestamp": { "type": "string", "format": "date-time" },
+        "ipAddress": { "type": "string" },
+        "loginMethod": { "type": "string", "enum": ["unique_link", "credentials"] },
+        "identifierAttempted": { "type": "string" },
+        "matchedClientId": { "type": "string" },
+        "clientName": { "type": "string" },
+        "status": { "type": "string", "enum": ["SUCCESS", "FAILED"] },
+        "failureReason": { "type": "string" }
+      },
+      "required": ["timestamp", "loginMethod", "identifierAttempted", "status"]
+    },
+    "document_template": {
+      "title": "Document Template",
+      "description": "Custom document, contract, and notice template created in Template Studio.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "content": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "chat_group": {
+      "title": "Team Chat Channel",
+      "description": "Custom team chat channel metadata.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "extra_service": {
+      "title": "Extra Client Service",
+      "description": "Ad-hoc additional service or maintenance order linked to client billing.",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string" },
+        "clientName": { "type": "string" },
+        "serviceName": { "type": "string" },
+        "amount": { "type": "number" },
+        "status": { "type": "string" },
+        "invoiceId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "system_metadata_entry": {
+      "title": "System Metadata Singleton",
+      "description": "Shared operational sync markers such as timetable publication version.",
+      "type": "object",
+      "properties": {
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "version": { "type": "number" },
+        "status": { "type": "string" }
+      }
+    },
+    "app_setting": {
+      "title": "Application Settings Document",
+      "description": "Published service menu brochure and global portal configuration.",
+      "type": "object",
+      "properties": {
+        "companyNameEn": { "type": "string" },
+        "companyNameAr": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "services": { "type": "array", "items": { "type": "object" } },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "publishedBy": { "type": "string" }
+      }
+    },
+    "client_presence_entry": {
+      "title": "Client Portal Live Presence",
+      "description": "Real-time heartbeat status of an active Client Portal session.",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string" },
+        "clientName": { "type": "string" },
+        "status": { "type": "string", "enum": ["online", "idle", "offline"] },
+        "lastActive": { "type": "string", "format": "date-time" },
+        "currentActivity": { "type": "string" }
+      },
+      "required": ["clientId", "clientName", "status", "lastActive"]
+    },
+    "client_telemetry_entry": {
+      "title": "Client QR Scan Telemetry",
+      "description": "Aggregated QR certificate verification counters per client.",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string" },
+        "clientName": { "type": "string" },
+        "lastScannedAt": { "type": "string", "format": "date-time" },
+        "totalScansCount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clientId", "clientName", "totalScansCount"]
     }
   },
   "firestore": {
     "/clients/{clientId}": {
       "schema": "client",
-      "description": "Root collection storing of client information."
+      "description": "Root collection storing client contract, schedule, and portal credentials."
+    },
+    "/clients/{clientId}/contract_chunks/{chunkId}": {
+      "schema": "contract_chunk",
+      "description": "Subcollection storing chunked contract document attachments."
     },
     "/off_days/{offDayId}": {
       "schema": "off_day",
@@ -754,19 +986,39 @@
     },
     "/invoice_history/{historyId}": {
       "schema": "invoice_history_entry",
-      "description": "Chronological audit events, printings, payments, and lifecycle history for invoices."
+      "description": "Immutable chronological audit events, printings, payments, and lifecycle history for invoices."
     },
     "/consumables/{expenseId}": {
       "schema": "consumable_expense",
       "description": "Invoice and details of consumable purchases by technicians or accountants."
     },
+    "/job_inventory/{itemId}": {
+      "schema": "job_inventory_item",
+      "description": "Stock inventory quantities and restock thresholds for consumables and PPE."
+    },
+    "/user_profiles/{profileId}": {
+      "schema": "user_profile",
+      "description": "Employee user accounts, roles, hashed credentials, and tab access flags."
+    },
+    "/pending_signups/{signupId}": {
+      "schema": "pending_signup",
+      "description": "Staff self-registration requests pending IT Admin approval."
+    },
+    "/push_subscriptions/{subId}": {
+      "schema": "push_subscription",
+      "description": "Web Push subscriptions for background alert delivery."
+    },
+    "/online_presence/{presenceId}": {
+      "schema": "online_presence_entry",
+      "description": "Real-time employee portal presence heartbeats."
+    },
     "/whatsapp_logs/{logId}": {
       "schema": "whatsapp_log",
-      "description": "Historical logs of all composed/transmitted client WhatsApp communications."
+      "description": "Immutable historical logs of composed/transmitted client WhatsApp communications."
     },
     "/leads/{leadId}": {
       "schema": "lead",
-      "description": "Details of sales leads and potential restaurant/café clients."
+      "description": "Details of sales leads and potential restaurant/cafe clients."
     },
     "/activities/{activityId}": {
       "schema": "activity",
@@ -778,7 +1030,7 @@
     },
     "/sales_call_sessions/{sessionId}": {
       "schema": "sales_call_session",
-      "description": "AI sales call recording logs and win deal probability intelligence."
+      "description": "Sales call recording logs and win deal probability intelligence."
     },
     "/service_requests/{requestId}": {
       "schema": "service_request",
@@ -790,11 +1042,27 @@
     },
     "/broadcasts/{broadcastId}": {
       "schema": "broadcast",
-      "description": "Company wide announcements for client portal."
+      "description": "Company-wide announcements for client portal."
     },
     "/client_feedback/{feedbackId}": {
       "schema": "client_feedback",
       "description": "Client service ratings and feedback."
+    },
+    "/qr_scan_logs/{logId}": {
+      "schema": "qr_scan_log",
+      "description": "Immutable audit log of public QR certificate verification scans."
+    },
+    "/it_activity_logs/{logId}": {
+      "schema": "it_activity_log",
+      "description": "Immutable audit feed of client portal actions and security events."
+    },
+    "/portal_login_attempts/{attemptId}": {
+      "schema": "portal_login_attempt",
+      "description": "Immutable audit trail of Client Portal login attempts."
+    },
+    "/document_templates/{templateId}": {
+      "schema": "document_template",
+      "description": "Saved PDF and WhatsApp document templates."
     },
     "/financial_allocations/{allocationId}": {
       "schema": "financial_allocation",
@@ -803,6 +1071,10 @@
     "/chat_messages/{messageId}": {
       "schema": "chat_message",
       "description": "Real-time employee team communication channels and direct messages."
+    },
+    "/chat_groups/{groupId}": {
+      "schema": "chat_group",
+      "description": "Team communication channels metadata."
     },
     "/tab_access_grants/{grantId}": {
       "schema": "tab_access_grant",
@@ -815,6 +1087,26 @@
     "/passcode_actions_history/{auditId}": {
       "schema": "passcode_action_audit",
       "description": "Immutable Actions History audit log for all password-confirmed deletions and security operations."
+    },
+    "/extra_services/{extraId}": {
+      "schema": "extra_service",
+      "description": "Ad-hoc extra services billed alongside regular maintenance."
+    },
+    "/system_metadata/{metaId}": {
+      "schema": "system_metadata_entry",
+      "description": "Shared operational sync markers and timetable publication versions."
+    },
+    "/app_settings/{settingId}": {
+      "schema": "app_setting",
+      "description": "Published service menu brochure and global application settings."
+    },
+    "/client_presence/{presenceId}": {
+      "schema": "client_presence_entry",
+      "description": "Real-time client portal session heartbeats."
+    },
+    "/client_telemetry/{clientId}": {
+      "schema": "client_telemetry_entry",
+      "description": "Aggregated QR certificate verification counters per client."
     }
   }
 }

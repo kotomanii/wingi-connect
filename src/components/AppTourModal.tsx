@@ -300,14 +300,14 @@ const EMPLOYEE_STEPS: TourStep[] = [
     targetSelector: '[data-tour="emp-nav-tabs"]',
     fallbackSelector: 'header',
     icon: Settings,
-    tagEn: 'Operations Hub · لوحة العمليات',
-    tagAr: 'أقسام النظام · الإدارة والتشغيل',
-    titleEn: '1. Operations Navigation Tabs Bar',
-    titleAr: '١. شريط أقسام العمليات والإدارة التشغيلية',
-    buttonNameEn: 'Operations Hub Tabs Bar',
-    buttonNameAr: 'شريط أقسام العمليات اليومية',
-    whatItMakesEn: 'Central hub for switching between Active Contracts, Client Records, Interactive Schedule Calendar, Fleet Logistics, Accounting, and the IT Support Desk based on your role.',
-    whatItMakesAr: 'المحور الرئيسي للتنقل السريع بين إدارة العقود، ملفات العملاء، جدول المواعيد، حركة الصهاريج، العمليات المالية، ومكتب الدعم التقني حسب صلاحيات حسابك.',
+    tagEn: 'Workspaces · مساحات العمل',
+    tagAr: 'مساحات العمل · الإدارة والتشغيل',
+    titleEn: '1. Unified Workspaces Navigation Bar',
+    titleAr: '١. شريط مساحات العمل الموحدة السبع',
+    buttonNameEn: 'Workspaces Navigation Bar',
+    buttonNameAr: 'شريط التنقل بين مساحات العمل',
+    whatItMakesEn: 'Central hub for switching between the 7 unified workspaces: Clients & Contracts, Field Ops & Schedule, Compliance & Audit, Finance & Stock, WhatsApp & Templates, Team Messages, and IT Admin Desk based on your role.',
+    whatItMakesAr: 'المحور الرئيسي للتنقل السريع بين مساحات العمل السبع الموحدة: العملاء والعقود، الميدان والجدولة، الامتثال والصور، المالية والمخزون، الواتساب والقوالب، المحادثات، وإدارة تقنية المعلومات حسب صلاحيات حسابك.',
     preferredPlacement: 'bottom'
   },
   {
@@ -639,7 +639,7 @@ export default function AppTourModal({
                 className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-400 via-amber-500 to-orange-500 hover:from-amber-300 hover:to-orange-400 text-slate-950 font-black text-xs uppercase tracking-wider shadow-lg shadow-amber-500/40 border border-amber-300 ring-2 ring-amber-400/50 hover:scale-[1.03] active:scale-95 transition-all cursor-pointer flex items-center gap-1.5"
                 title="Skip this walkthrough and remember on device"
               >
-                <Zap className="w-3.5 h-3.5 fill-slate-950 text-slate-950 animate-bounce" />
+                <Zap className="w-3.5 h-3.5 fill-slate-950 text-slate-950" />
                 <span>Skip Tour · تخطي</span>
               </button>
 
@@ -659,7 +659,7 @@ export default function AppTourModal({
           <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
             {/* Active Target Button Identification */}
             <div className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-cyan-950/40 border border-cyan-500/30 text-cyan-300 text-xs font-black">
-              <Icon className="w-4 h-4 shrink-0 text-cyan-400 animate-pulse" />
+              <Icon className="w-4 h-4 shrink-0 text-cyan-400" />
               <div className="truncate">
                 <span className="text-[10px] uppercase tracking-wider text-cyan-400/80 block">
                   HIGHLIGHTED BUTTON · الزر المحدد في الشاشة:

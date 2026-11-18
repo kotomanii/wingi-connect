@@ -427,7 +427,7 @@ export default function OwnerPaymentScheduleDesk({
     <div id="owner-payment-schedule-desk" className="space-y-6">
       {/* Toast Notification */}
       {feedbackMessage && (
-        <div className={`fixed bottom-6 right-6 z-50 px-5 py-3 rounded-2xl shadow-xl flex items-center gap-3 border text-xs font-bold transition-all animate-bounce ${
+        <div className={`fixed bottom-6 right-6 z-50 px-5 py-3 rounded-2xl shadow-xl flex items-center gap-3 border text-xs font-bold transition-all animate-fade-in ${
           feedbackMessage.type === 'success'
             ? 'bg-emerald-600 text-white border-emerald-500'
             : feedbackMessage.type === 'error'

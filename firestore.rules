@@ -1,107 +1,898 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // Global safety net: deny any unmatched collection or subcollection by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Shared Validation Helpers (Eight Pillars)
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 200 && id.matches('^[a-zA-Z0-9_\\-.:@]+$');
+    }
+
+    function isBoundedListQuery() {
+      return request.query.limit == null || (request.query.limit is int && request.query.limit > 0 && request.query.limit <= 20000);
+    }
+
+    function isReqStr(data, key, minLen, maxLen) {
+      return key in data && data[key] is string && data[key].size() >= minLen && data[key].size() <= maxLen;
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptNum(data, key) {
+      return !(key in data) || data[key] == null || data[key] is number;
+    }
+
+    function isOptBool(data, key) {
+      return !(key in data) || data[key] == null || data[key] is bool;
+    }
+
+    function isOptList(data, key, maxSize) {
+      return !(key in data) || data[key] == null || (data[key] is list && data[key].size() <= maxSize);
+    }
+
+    function isOptMap(data, key) {
+      return !(key in data) || data[key] == null || data[key] is map;
+    }
+
+    function isValidRole(r) {
+      return r is string && r.size() >= 2 && r.size() <= 32 && r in ['owner', 'manager', 'accountant', 'technician', 'it', 'admin', 'sales', 'operator'];
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidClient(data) {
+      return data is map
+        && data.keys().size() >= 5 && data.keys().size() <= 80
+        && data.keys().hasAll(['name', 'phone', 'location', 'frequency', 'serviceType', 'startDate', 'endDate'])
+        && isReqStr(data, 'name', 1, 300)
+        && isOptStr(data, 'nameAr', 300)
+        && isOptStr(data, 'clientUniqueCode', 64)
+        && isReqStr(data, 'phone', 1, 80)
+        && isOptStr(data, 'email', 254)
+        && isReqStr(data, 'location', 1, 500)
+        && isOptNum(data, 'trapCapacity')
+        && isOptNum(data, 'numberOfTraps')
+        && isOptList(data, 'trapLabels', 30)
+        && (!( 'trapLabels' in data ) || data.trapLabels == null || data.trapLabels.size() == 0 || data.trapLabels[0] is string)
+        && isReqStr(data, 'frequency', 1, 32)
+        && isReqStr(data, 'serviceType', 2, 100)
+        && isOptStr(data, 'duration', 64)
+        && isReqStr(data, 'startDate', 4, 40)
+        && isReqStr(data, 'endDate', 4, 40)
+        && isOptNum(data, 'pricePerClean')
+        && (!('status' in data) || data.status in ['active', 'suspended', 'expired', 'completed', 'pending'])
+        && isOptStr(data, 'mostRecentVisit', 40)
+        && isOptStr(data, 'notes', 10000)
+        && isOptStr(data, 'createdAt', 64)
+        && isOptList(data, 'additionalPhones', 20)
+        && isOptList(data, 'additionalPhoneTitles', 20)
+        && isOptStr(data, 'phoneTitle', 120)
+        && isOptStr(data, 'passcode', 150)
+        && isOptNum(data, 'latitude')
+        && isOptNum(data, 'longitude')
+        && isOptStr(data, 'paymentTiming', 20)
+        && isOptStr(data, 'paymentType', 40)
+        && isOptStr(data, 'paymentDuePeriod', 64)
+        && isOptNum(data, 'paymentDueDayStart')
+        && isOptNum(data, 'paymentDueDayEnd')
+        && isOptStr(data, 'paymentNotes', 5000)
+        && isOptStr(data, 'contractTerms', 30000)
+        && isOptStr(data, 'contractFile', 950000)
+        && isOptStr(data, 'contractFileName', 300)
+        && isOptStr(data, 'contractFileType', 150)
+        && isOptNum(data, 'contractChunksCount')
+        && isOptBool(data, 'contractIsAlreadySigned')
+        && isOptStr(data, 'contractOMSignature', 400000)
+        && isOptStr(data, 'contractClientSignature', 400000)
+        && isOptStr(data, 'contractOMSigneeName', 200)
+        && isOptStr(data, 'contractClientSigneeName', 200)
+        && isOptStr(data, 'contractSignedAt', 64)
+        && isOptBool(data, 'isFranchise')
+        && isOptStr(data, 'franchiseName', 250)
+        && isOptStr(data, 'franchiseId', 120)
+        && isOptStr(data, 'branchName', 250)
+        && isOptStr(data, 'billingResponsible', 40)
+        && isOptBool(data, 'paysVat')
+        && isOptStr(data, 'vatNumber', 64)
+        && isOptNum(data, 'technicianCost')
+        && isOptNum(data, 'fuelCost')
+        && isOptNum(data, 'materialCost')
+        && isOptNum(data, 'timeCost')
+        && isOptNum(data, 'profit')
+        && isOptStr(data, 'lastPaymentDate', 40)
+        && isOptNum(data, 'lastPaymentAmount')
+        && isOptNum(data, 'lastPaymentCoveredMonths')
+        && isOptStr(data, 'paidThroughDate', 40)
+        && isOptStr(data, 'lastPaymentMethod', 40)
+        && isOptStr(data, 'lastPaymentReference', 120)
+        && isOptBool(data, 'isPrepaidUpfront')
+        && isOptNum(data, 'monthlyAmountExclTax')
+        && isOptNum(data, 'monthlyAmountInclTax')
+        && isOptNum(data, 'monthlyAmountTyped')
+        && isOptStr(data, 'monthlyAmountTaxType', 40);
+    }
+
+    function isValidContractChunk(data) {
+      return data is map
+        && data.keys().hasAll(['index', 'data'])
+        && data.keys().hasOnly(['index', 'data', 'createdAt'])
+        && data.index is int && data.index >= 0 && data.index <= 200
+        && isReqStr(data, 'data', 1, 550000)
+        && isOptStr(data, 'createdAt', 64);
+    }
+
+    function isValidOffDay(data) {
+      return data is map
+        && data.keys().hasAll(['date', 'reason'])
+        && data.keys().hasOnly(['date', 'reason', 'createdAt'])
+        && isReqStr(data, 'date', 4, 40)
+        && isReqStr(data, 'reason', 1, 500)
+        && isOptStr(data, 'createdAt', 64);
+    }
+
+    function isValidServiceLog(data) {
+      return data is map
+        && data.keys().size() >= 3 && data.keys().size() <= 40
+        && data.keys().hasAll(['clientId', 'originalDate', 'status'])
+        && isReqStr(data, 'clientId', 1, 150)
+        && isOptStr(data, 'clientName', 300)
+        && isOptStr(data, 'locationName', 400)
+        && isReqStr(data, 'originalDate', 4, 40)
+        && data.status in ['done', 'cancelled', 'rescheduled']
+        && isOptStr(data, 'rescheduledDate', 40)
+        && isOptStr(data, 'timeIn', 40)
+        && isOptStr(data, 'timeOut', 40)
+        && isOptStr(data, 'beforePicture', 950000)
+        && isOptStr(data, 'afterPicture', 950000)
+        && isOptList(data, 'beforeMedia', 30)
+        && isOptList(data, 'afterMedia', 30)
+        && isOptList(data, 'beforeMediaMeta', 30)
+        && isOptList(data, 'afterMediaMeta', 30)
+        && isOptList(data, 'damagePhotos', 30)
+        && isOptList(data, 'damageMediaMeta', 30)
+        && isOptStr(data, 'comments', 10000)
+        && isOptStr(data, 'updatedAt', 64)
+        && isOptStr(data, 'clientSignature', 400000)
+        && isOptStr(data, 'clientSigneeName', 200)
+        && isOptStr(data, 'signedAt', 64)
+        && isOptBool(data, 'isSigned')
+        && isOptStr(data, 'unsignedReasonCategory', 300)
+        && isOptStr(data, 'unsignedReasonDetails', 2000)
+        && isOptBool(data, 'isSynthesized')
+        && isOptBool(data, 'isOfflineQueued')
+        && isOptBool(data, 'hasIssue')
+        && isOptList(data, 'issueTypes', 20)
+        && isOptStr(data, 'issueSeverity', 32)
+        && isOptStr(data, 'issueDetails', 5000)
+        && isOptBool(data, 'notifyManagement')
+        && isOptBool(data, 'notifyClient');
+    }
+
+    function isValidBillingRecord(data) {
+      return data is map
+        && data.keys().size() >= 5 && data.keys().size() <= 55
+        && data.keys().hasAll(['clientId', 'clientName', 'amountDue', 'dueDate', 'status'])
+        && isReqStr(data, 'clientId', 1, 150)
+        && isReqStr(data, 'clientName', 1, 300)
+        && data.amountDue is number && data.amountDue >= 0 && data.amountDue <= 10000000
+        && isOptNum(data, 'amountPaid')
+        && (!('amountPaid' in data) || data.amountPaid == null || (data.amountPaid >= 0 && data.amountPaid <= 10000000))
+        && isReqStr(data, 'dueDate', 4, 40)
+        && isOptStr(data, 'paidDate', 40)
+        && data.status in ['paid', 'unpaid', 'late']
+        && isOptStr(data, 'paymentType', 32)
+        && isOptStr(data, 'billingPeriod', 100)
+        && isOptStr(data, 'notes', 10000)
+        && isOptBool(data, 'paysVat')
+        && isOptNum(data, 'vatAmount')
+        && isOptStr(data, 'createdAt', 64)
+        && isOptBool(data, 'isArchived')
+        && isOptStr(data, 'archivedAt', 64)
+        && isOptStr(data, 'dispatchedToCollector', 200)
+        && isOptStr(data, 'dispatchedAt', 64)
+        && isOptStr(data, 'collectionMethod', 40)
+        && isOptStr(data, 'collectorNotes', 5000)
+        && isOptStr(data, 'collectionReceiptRef', 150)
+        && isOptStr(data, 'collectionSettledAt', 64)
+        && isOptStr(data, 'clientSignature', 400000)
+        && isOptStr(data, 'clientSignerName', 200)
+        && isOptStr(data, 'clientSignedAt', 64)
+        && isOptStr(data, 'issuerSignature', 400000)
+        && isOptStr(data, 'issuerSignerName', 200)
+        && isOptStr(data, 'issuerSignedAt', 64)
+        && isOptStr(data, 'signatureType', 32)
+        && isOptList(data, 'history', 200);
+    }
+
+    function isValidInvoiceHistory(data) {
+      return data is map
+        && data.keys().size() >= 3 && data.keys().size() <= 25
+        && data.keys().hasAll(['invoiceId', 'action', 'timestamp'])
+        && isReqStr(data, 'invoiceId', 1, 150)
+        && isOptStr(data, 'invoiceRef', 150)
+        && isOptStr(data, 'clientName', 300)
+        && isOptStr(data, 'clientId', 150)
+        && isReqStr(data, 'action', 1, 64)
+        && isOptStr(data, 'actionTitle', 300)
+        && isOptStr(data, 'actionTitleAr', 300)
+        && isOptStr(data, 'details', 5000)
+        && isOptStr(data, 'detailsAr', 5000)
+        && isOptNum(data, 'amountDue')
+        && isOptNum(data, 'amountPaid')
+        && isOptStr(data, 'paymentMethod', 64)
+        && isOptStr(data, 'performedBy', 200)
+        && isReqStr(data, 'timestamp', 4, 64);
+    }
+
+    function isValidConsumable(data) {
+      return data is map
+        && data.keys().size() >= 6 && data.keys().size() <= 25
+        && data.keys().hasAll(['productName', 'quantity', 'price', 'totalAmount', 'category', 'purchaseDate', 'invoiceFile'])
+        && isReqStr(data, 'productName', 1, 300)
+        && data.quantity is number && data.quantity >= 0 && data.quantity <= 1000000
+        && data.price is number && data.price >= 0 && data.price <= 10000000
+        && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 10000000
+        && isOptNum(data, 'vatAmount')
+        && isOptNum(data, 'totalPrice')
+        && isOptStr(data, 'vendor', 300)
+        && isOptStr(data, 'vendorTaxNumber', 100)
+        && data.category in ['Cleaning Supplies', 'PPE & Safety', 'Equipment Maintenance', 'Fuel', 'Vehicle Care', 'Office Supplies', 'Others']
+        && isReqStr(data, 'purchaseDate', 4, 40)
+        && isOptStr(data, 'invoiceFile', 950000)
+        && isOptStr(data, 'invoiceFileName', 300)
+        && isOptStr(data, 'invoiceFileType', 150)
+        && isOptStr(data, 'submittedBy', 200)
+        && isOptStr(data, 'submittedById', 150)
+        && isOptStr(data, 'submittedByRole', 40)
+        && isOptStr(data, 'notes', 5000)
+        && isOptStr(data, 'createdAt', 64);
+    }
+
+    function isValidInventoryItem(data) {
+      return data is map
+        && data.keys().size() >= 2 && data.keys().size() <= 18
+        && data.keys().hasAll(['name', 'quantity'])
+        && isReqStr(data, 'name', 1, 300)
+        && isOptStr(data, 'arabicName', 300)
+        && isOptStr(data, 'category', 120)
+        && data.quantity is number && data.quantity >= 0 && data.quantity <= 10000000
+        && isOptStr(data, 'unit', 64)
+        && isOptStr(data, 'estimatedLifespan', 120)
+        && isOptNum(data, 'minThreshold')
+        && isOptStr(data, 'notes', 5000)
+        && isOptStr(data, 'updatedBy', 200)
+        && isOptStr(data, 'lastRestocked', 64)
+        && isOptStr(data, 'createdAt', 64);
+    }
+
+    function isValidUserProfile(data) {
+      return data is map
+        && data.keys().size() >= 3 && data.keys().size() <= 20
+        && data.keys().hasAll(['name', 'role', 'email'])
+        && isReqStr(data, 'name', 1, 200)
+        && isValidRole(data.role)
+        && isReqStr(data, 'email', 3, 254)
+        && isOptStr(data, 'avatarColor', 64)
+        && isOptStr(data, 'passcode', 150)
+        && isOptStr(data, 'password', 150)
+        && isOptStr(data, 'photo', 500000)
+        && isOptStr(data, 'phone', 64)
+        && isOptList(data, 'allowedTabs', 40)
+        && isOptMap(data, 'tabPermissions')
+        && isOptStr(data, 'permissionsUpdatedAt', 64)
+        && isOptStr(data, 'permissionsUpdatedBy', 200)
+        && isOptStr(data, 'createdAt', 64)
+        && isOptStr(data, 'updatedAt', 64);
+    }
+
+    function isValidPendingSignup(data) {
+      return data is map
+        && data.keys().size() >= 3 && data.keys().size() <= 15
+        && data.keys().hasAll(['name', 'email', 'status'])
+        && isReqStr(data, 'name', 1, 200)
+        && isReqStr(data, 'email', 3, 254)
+        && (!('role' in data) || isValidRole(data.role))
+        && (!('requestedRole' in data) || isValidRole(data.requestedRole))
+        && data.status in ['pending', 'approved', 'declined', 'completed']
+        && isOptStr(data, 'passcode', 150)
+        && isOptStr(data, 'password', 150)
+        && isOptStr(data, 'avatarColor', 64)
+        && isOptStr(data, 'otp', 20)
+        && isOptStr(data, 'requestedAt', 64)
+        && isOptStr(data, 'createdAt', 64);
+    }
+
+    function isValidPushSubscription(data) {
+      return data is map
+        && data.keys().size() >= 3 && data.keys().size() <= 20
+        && data.keys().hasAll(['subscription', 'role', 'updatedAt'])
+        && data.subscription is map
+        && isReqStr(data.subscription, 'endpoint', 10, 2000)
+        && isReqStr(data, 'role', 1, 40)
+        && isOptStr(data, 'userId', 200)
+        && isOptStr(data, 'userName', 200)
+        && isOptStr(data, 'userEmail', 254)
+        && isOptStr(data, 'clientId', 200)
+        && isOptStr(data, 'clientName', 300)
+        && isOptStr(data, 'userAgent', 1000)
+        && isOptStr(data, 'platform', 100)
+        && isReqStr(data, 'updatedAt', 4, 64);
+    }
+
+    function isValidOnlinePresence(data) {
+      return data is map
+        && data.keys().hasAll(['name', 'role', 'status', 'lastActive'])
+        && data.keys().hasOnly(['name', 'role', 'status', 'currentActivity', 'lastActive'])
+        && isReqStr(data, 'name', 1, 200)
+        && isReqStr(data, 'role', 1, 40)
+        && data.status in ['online', 'offline', 'idle']
+        && isOptStr(data, 'currentActivity', 300)
+        && isReqStr(data, 'lastActive', 4, 64);
+    }
+
+    function isValidWhatsAppLog(data) {
+      return data is map
+        && data.keys().size() >= 7 && data.keys().size() <= 15
+        && data.keys().hasAll(['clientId', 'clientName', 'phone', 'templateType', 'messageText', 'sentAt', 'sentBy', 'status'])
+        && isReqStr(data, 'clientId', 1, 150)
+        && isReqStr(data, 'clientName', 1, 300)
+        && isReqStr(data, 'phone', 1, 80)
+        && isReqStr(data, 'templateType', 1, 80)
+        && isReqStr(data, 'messageText', 1, 20000)
+        && isReqStr(data, 'sentAt', 4, 64)
+        && isReqStr(data, 'sentBy', 1, 200)
+        && data.status in ['sent', 'failed', 'simulated']
+        && isOptStr(data, 'language', 10);
+    }
+
+    function isValidLead(data) {
+      return data is map
+        && data.keys().size() >= 3 && data.keys().size() <= 30
+        && data.keys().hasAll(['companyName', 'status', 'estimatedValue'])
+        && isReqStr(data, 'companyName', 1, 300)
+        && isOptStr(data, 'contactPerson', 200)
+        && isOptStr(data, 'phone', 80)
+        && isOptStr(data, 'location', 400)
+        && isOptNum(data, 'numBranches')
+        && data.estimatedValue is number && data.estimatedValue >= 0 && data.estimatedValue <= 100000000
+        && isOptStr(data, 'source', 120)
+        && data.status in ['new', 'contacted', 'meeting_scheduled', 'quotation_sent', 'negotiation', 'won', 'lost']
+        && isOptStr(data, 'lastContact', 120)
+        && isOptStr(data, 'nextAction', 500)
+        && isOptStr(data, 'salesPerson', 200)
+        && isOptStr(data, 'createdAt', 64)
+        && isOptStr(data, 'notes', 20000)
+        && isOptStr(data, 'lostReason', 2000)
+        && isOptList(data, 'actionHistory', 200)
+        && isOptMap(data, 'quotationDetails');
+    }
+
+    function isValidActivity(data) {
+      return data is map
+        && data.keys().size() >= 4 && data.keys().size() <= 20
+        && data.keys().hasAll(['leadId', 'date', 'type', 'notes'])
+        && isReqStr(data, 'leadId', 1, 150)
+        && isOptStr(data, 'companyName', 300)
+        && isReqStr(data, 'date', 4, 40)
+        && isReqStr(data, 'type', 1, 80)
+        && isReqStr(data, 'notes', 1, 10000)
+        && isOptStr(data, 'nextFollowUp', 40)
+        && isOptStr(data, 'createdAt', 64)
+        && isOptStr(data, 'createdBy', 200);
+    }
+
+    function isValidSalesSettings(data) {
+      return data is map
+        && data.keys().hasAll(['monthlyTarget', 'averageContractValue'])
+        && data.keys().hasOnly(['monthlyTarget', 'averageContractValue', 'updatedAt'])
+        && data.monthlyTarget is number && data.monthlyTarget >= 0 && data.monthlyTarget <= 100000000
+        && data.averageContractValue is number && data.averageContractValue >= 0 && data.averageContractValue <= 10000000
+        && isOptStr(data, 'updatedAt', 64);
+    }
+
+    function isValidSalesCallSession(data) {
+      return data is map
+        && data.keys().size() >= 3 && data.keys().size() <= 35
+        && data.keys().hasAll(['companyName', 'date', 'winProbability'])
+        && isReqStr(data, 'companyName', 1, 300)
+        && isReqStr(data, 'date', 4, 64)
+        && data.winProbability is number && data.winProbability >= 0 && data.winProbability <= 100
+        && isOptStr(data, 'executiveSummary', 20000)
+        && isOptList(data, 'transcript', 500);
+    }
+
+    function isValidServiceRequest(data) {
+      return data is map
+        && data.keys().size() >= 4 && data.keys().size() <= 28
+        && data.keys().hasAll(['clientId', 'clientName', 'serviceType', 'status'])
+        && isReqStr(data, 'clientId', 1, 150)
+        && isReqStr(data, 'clientName', 1, 300)
+        && isReqStr(data, 'serviceType', 1, 200)
+        && data.status in ['pending', 'booked', 'scheduled', 'in-progress', 'en-route', 'completed', 'rejected', 'cancelled']
+        && isOptStr(data, 'notes', 10000)
+        && isOptStr(data, 'adminNotes', 10000);
+    }
+
+    function isValidClientReport(data) {
+      return data is map
+        && data.keys().size() >= 4 && data.keys().size() <= 20
+        && data.keys().hasAll(['clientId', 'clientName', 'issueCategory', 'description'])
+        && isReqStr(data, 'clientId', 1, 150)
+        && isReqStr(data, 'clientName', 1, 300)
+        && isReqStr(data, 'issueCategory', 1, 200)
+        && isReqStr(data, 'description', 1, 15000)
+        && isOptStr(data, 'photoUrl', 900000)
+        && (!('status' in data) || data.status in ['open', 'investigating', 'resolved']);
+    }
+
+    function isValidBroadcast(data) {
+      return data is map
+        && data.keys().size() >= 4 && data.keys().size() <= 22
+        && data.keys().hasAll(['title', 'message'])
+        && isReqStr(data, 'title', 1, 300)
+        && isOptStr(data, 'titleAr', 300)
+        && isReqStr(data, 'message', 1, 20000)
+        && isOptStr(data, 'messageAr', 20000)
+        && isOptList(data, 'recipientIds', 200)
+        && isOptList(data, 'recipientNames', 200)
+        && isOptStr(data, 'mediaUrl', 900000);
+    }
+
+    function isValidClientFeedback(data) {
+      return data is map
+        && data.keys().size() >= 3 && data.keys().size() <= 15
+        && data.keys().hasAll(['clientId', 'rating'])
+        && isReqStr(data, 'clientId', 1, 150)
+        && isOptStr(data, 'clientName', 300)
+        && data.rating is number && data.rating >= 1 && data.rating <= 5
+        && isOptList(data, 'tags', 20)
+        && isOptStr(data, 'comments', 10000);
+    }
+
+    function isValidQrScanLog(data) {
+      return data is map
+        && data.keys().size() >= 3 && data.keys().size() <= 22
+        && data.keys().hasAll(['clientId', 'clientName', 'scannedAt'])
+        && isReqStr(data, 'clientId', 1, 150)
+        && isReqStr(data, 'clientName', 1, 300)
+        && isReqStr(data, 'scannedAt', 4, 64)
+        && isOptStr(data, 'userAgent', 1000);
+    }
+
+    function isValidItActivityLog(data) {
+      return data is map
+        && data.keys().size() >= 4 && data.keys().size() <= 15
+        && data.keys().hasAll(['clientId', 'clientName', 'action', 'timestamp'])
+        && isReqStr(data, 'clientId', 1, 200)
+        && isReqStr(data, 'clientName', 1, 300)
+        && isReqStr(data, 'action', 1, 80)
+        && isOptStr(data, 'actionTitle', 400)
+        && isOptStr(data, 'actionDetails', 5000)
+        && isReqStr(data, 'timestamp', 4, 64);
+    }
+
+    function isValidPortalLoginAttempt(data) {
+      return data is map
+        && data.keys().size() >= 4 && data.keys().size() <= 15
+        && data.keys().hasAll(['timestamp', 'loginMethod', 'identifierAttempted', 'status'])
+        && isReqStr(data, 'timestamp', 4, 64)
+        && data.loginMethod in ['unique_link', 'credentials']
+        && isReqStr(data, 'identifierAttempted', 1, 300)
+        && data.status in ['SUCCESS', 'FAILED'];
+    }
+
+    function isValidDocumentTemplate(data) {
+      return data is map
+        && data.keys().size() >= 3 && data.keys().size() <= 20
+        && data.keys().hasAll(['title', 'content'])
+        && isReqStr(data, 'title', 1, 300)
+        && isReqStr(data, 'content', 1, 100000)
+        && isOptList(data, 'variables', 50);
+    }
+
+    function isValidFinancialAllocation(data) {
+      return data is map
+        && data.keys().size() >= 4 && data.keys().size() <= 22
+        && data.keys().hasAll(['clientId', 'clientName', 'targetPurpose', 'allocatedAmount'])
+        && isReqStr(data, 'clientId', 1, 150)
+        && isReqStr(data, 'clientName', 1, 300)
+        && isReqStr(data, 'targetPurpose', 1, 500)
+        && data.allocatedAmount is number && data.allocatedAmount >= 0 && data.allocatedAmount <= 10000000
+        && isOptNum(data, 'actualExpenseAmount')
+        && (!('status' in data) || data.status in ['planned', 'paid', 'pending', 'over_budget'])
+        && isOptStr(data, 'notes', 5000);
+    }
+
+    function isValidChatMessage(data) {
+      return data is map
+        && data.keys().size() >= 5 && data.keys().size() <= 25
+        && data.keys().hasAll(['channelId', 'senderId', 'senderName', 'content', 'timestamp'])
+        && isReqStr(data, 'channelId', 1, 200)
+        && isReqStr(data, 'senderId', 1, 200)
+        && isReqStr(data, 'senderName', 1, 200)
+        && isReqStr(data, 'content', 0, 20000)
+        && isReqStr(data, 'timestamp', 4, 64)
+        && isOptStr(data, 'mediaUrl', 900000)
+        && isOptList(data, 'recipientIds', 200);
+    }
+
+    function isValidChatGroup(data) {
+      return data is map
+        && data.keys().size() >= 3 && data.keys().size() <= 18
+        && data.keys().hasAll(['name', 'createdBy', 'createdAt'])
+        && isReqStr(data, 'name', 1, 200)
+        && isReqStr(data, 'createdBy', 1, 200)
+        && isReqStr(data, 'createdAt', 4, 64)
+        && isOptList(data, 'memberIds', 200)
+        && isOptList(data, 'memberNames', 200);
+    }
+
+    function isValidTabAccessGrant(data) {
+      return data is map
+        && data.keys().size() >= 7 && data.keys().size() <= 20
+        && data.keys().hasAll(['employeeId', 'employeeName', 'employeeEmail', 'tab', 'accessType', 'status', 'grantedBy', 'grantedAt'])
+        && isReqStr(data, 'employeeId', 1, 200)
+        && isReqStr(data, 'employeeName', 1, 200)
+        && isReqStr(data, 'employeeEmail', 1, 254)
+        && isReqStr(data, 'tab', 1, 80)
+        && data.accessType in ['temporary', 'permanent']
+        && data.status in ['active', 'revoked', 'expired']
+        && isReqStr(data, 'grantedBy', 1, 200)
+        && isReqStr(data, 'grantedAt', 4, 64);
+    }
+
+    function isValidEmployeeTabPermissions(data) {
+      return data is map
+        && data.keys().size() >= 3 && data.keys().size() <= 12
+        && data.keys().hasAll(['employeeId', 'permissions', 'updatedAt'])
+        && isReqStr(data, 'employeeId', 1, 200)
+        && data.permissions is map
+        && data.permissions.keys().size() <= 50
+        && isReqStr(data, 'updatedAt', 4, 64);
+    }
+
+    function isValidPasscodeAudit(data) {
+      return data is map
+        && data.keys().size() >= 5 && data.keys().size() <= 20
+        && data.keys().hasAll(['timestamp', 'actionType', 'entityType', 'entityId', 'userName'])
+        && isReqStr(data, 'timestamp', 4, 64)
+        && isReqStr(data, 'actionType', 1, 120)
+        && isReqStr(data, 'entityType', 1, 120)
+        && isReqStr(data, 'entityId', 1, 200)
+        && isReqStr(data, 'userName', 1, 200)
+        && isOptStr(data, 'changeSummary', 10000);
+    }
+
+    function isValidExtraService(data) {
+      return data is map
+        && data.keys().size() >= 4 && data.keys().size() <= 18
+        && data.keys().hasAll(['clientId', 'clientName', 'serviceName', 'status'])
+        && isReqStr(data, 'clientId', 1, 150)
+        && isReqStr(data, 'clientName', 1, 300)
+        && isReqStr(data, 'serviceName', 1, 300)
+        && isOptNum(data, 'priceExclTax')
+        && isOptNum(data, 'totalPrice')
+        && data.status in ['pending', 'invoiced', 'paid', 'completed'];
+    }
+
+    function isValidSystemMetadata(data) {
+      return data is map
+        && data.keys().hasOnly(['updatedAt', 'version', 'status'])
+        && isOptStr(data, 'updatedAt', 64)
+        && isOptNum(data, 'version')
+        && isOptStr(data, 'status', 64);
+    }
+
+    function isValidAppSettings(data) {
+      return data is map
+        && data.keys().size() >= 2 && data.keys().size() <= 20
+        && isOptStr(data, 'companyNameEn', 300)
+        && isOptStr(data, 'companyNameAr', 300)
+        && isOptStr(data, 'phone', 80)
+        && isOptStr(data, 'email', 254)
+        && isOptList(data, 'services', 30)
+        && isOptStr(data, 'updatedAt', 64);
+    }
+
+    function isValidClientPresence(data) {
+      return data is map
+        && data.keys().size() >= 4 && data.keys().size() <= 18
+        && data.keys().hasAll(['clientId', 'clientName', 'status', 'lastActive'])
+        && isReqStr(data, 'clientId', 1, 200)
+        && isReqStr(data, 'clientName', 1, 300)
+        && data.status in ['online', 'idle', 'offline']
+        && isReqStr(data, 'lastActive', 4, 64);
+    }
+
+    function isValidClientTelemetry(data) {
+      return data is map
+        && data.keys().size() >= 3 && data.keys().size() <= 16
+        && data.keys().hasAll(['clientId', 'clientName', 'totalScansCount'])
+        && isReqStr(data, 'clientId', 1, 200)
+        && isReqStr(data, 'clientName', 1, 300)
+        && data.totalScansCount is number && data.totalScansCount >= 0 && data.totalScansCount <= 100000000;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
     match /clients/{clientId} {
-      allow read, write: if true;
-      match /{allChildren=**} {
-        allow read, write: if true;
+      allow get: if isValidId(clientId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(clientId) && isValidClient(incoming());
+      allow delete: if isValidId(clientId);
+
+      match /contract_chunks/{chunkId} {
+        allow get: if isValidId(clientId) && isValidId(chunkId);
+        allow list: if isValidId(clientId) && isBoundedListQuery();
+        allow create, update: if isValidId(clientId) && isValidId(chunkId) && isValidContractChunk(incoming());
+        allow delete: if isValidId(clientId) && isValidId(chunkId);
       }
     }
+
     match /off_days/{offDayId} {
-      allow read, write: if true;
+      allow get: if isValidId(offDayId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(offDayId) && isValidOffDay(incoming());
+      allow delete: if isValidId(offDayId);
     }
+
     match /service_logs/{logId} {
-      allow read, write: if true;
+      allow get: if isValidId(logId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(logId) && isValidServiceLog(incoming());
+      allow delete: if isValidId(logId);
     }
+
     match /billing_records/{recordId} {
-      allow read, write: if true;
+      allow get: if isValidId(recordId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(recordId) && isValidBillingRecord(incoming());
+      allow delete: if isValidId(recordId);
     }
+
+    // Immutable financial history audit trail
     match /invoice_history/{historyId} {
-      allow read, write: if true;
+      allow get: if isValidId(historyId);
+      allow list: if isBoundedListQuery();
+      allow create: if isValidId(historyId) && isValidInvoiceHistory(incoming());
+      allow update, delete: if false;
     }
+
     match /consumables/{expenseId} {
-      allow read, write: if true;
+      allow get: if isValidId(expenseId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(expenseId) && isValidConsumable(incoming());
+      allow delete: if isValidId(expenseId);
     }
+
     match /job_inventory/{itemId} {
-      allow read, write: if true;
+      allow get: if isValidId(itemId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(itemId) && isValidInventoryItem(incoming());
+      allow delete: if isValidId(itemId);
     }
+
     match /user_profiles/{profileId} {
-      allow read, write: if true;
+      allow get: if isValidId(profileId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(profileId) && isValidUserProfile(incoming());
+      allow delete: if isValidId(profileId) && (!('role' in existing()) || existing().role != 'owner');
     }
+
     match /pending_signups/{signupId} {
-      allow read, write: if true;
+      allow get: if isValidId(signupId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(signupId) && isValidPendingSignup(incoming());
+      allow delete: if isValidId(signupId);
     }
+
     match /push_subscriptions/{subId} {
-      allow read, write: if true;
+      allow get: if isValidId(subId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(subId) && isValidPushSubscription(incoming());
+      allow delete: if isValidId(subId);
     }
+
     match /online_presence/{presenceId} {
-      allow read, write: if true;
+      allow get: if isValidId(presenceId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(presenceId) && isValidOnlinePresence(incoming());
+      allow delete: if isValidId(presenceId);
     }
+
+    // Immutable WhatsApp communications audit log
     match /whatsapp_logs/{logId} {
-      allow read, write: if true;
+      allow get: if isValidId(logId);
+      allow list: if isBoundedListQuery();
+      allow create: if isValidId(logId) && isValidWhatsAppLog(incoming());
+      allow update, delete: if false;
     }
+
     match /leads/{leadId} {
-      allow read, write: if true;
+      allow get: if isValidId(leadId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(leadId) && isValidLead(incoming());
+      allow delete: if isValidId(leadId);
     }
+
     match /activities/{activityId} {
-      allow read, write: if true;
+      allow get: if isValidId(activityId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(activityId) && isValidActivity(incoming());
+      allow delete: if isValidId(activityId);
     }
+
     match /sales_settings/{settingId} {
-      allow read, write: if true;
+      allow get: if isValidId(settingId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(settingId) && isValidSalesSettings(incoming());
+      allow delete: if false;
     }
+
     match /sales_call_sessions/{sessionId} {
-      allow read, write: if true;
+      allow get: if isValidId(sessionId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(sessionId) && isValidSalesCallSession(incoming());
+      allow delete: if isValidId(sessionId);
     }
+
     match /service_requests/{requestId} {
-      allow read, write: if true;
+      allow get: if isValidId(requestId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(requestId) && isValidServiceRequest(incoming());
+      allow delete: if isValidId(requestId);
     }
+
     match /client_reports/{reportId} {
-      allow read, write: if true;
+      allow get: if isValidId(reportId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(reportId) && isValidClientReport(incoming());
+      allow delete: if isValidId(reportId);
     }
+
     match /broadcasts/{broadcastId} {
-      allow read, write: if true;
+      allow get: if isValidId(broadcastId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(broadcastId) && isValidBroadcast(incoming());
+      allow delete: if isValidId(broadcastId);
     }
+
     match /client_feedback/{feedbackId} {
-      allow read, write: if true;
+      allow get: if isValidId(feedbackId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(feedbackId) && isValidClientFeedback(incoming());
+      allow delete: if isValidId(feedbackId);
     }
+
+    // Immutable IT / QR / Portal audit logs
     match /qr_scan_logs/{logId} {
-      allow read, write: if true;
+      allow get: if isValidId(logId);
+      allow list: if isBoundedListQuery();
+      allow create: if isValidId(logId) && isValidQrScanLog(incoming());
+      allow update, delete: if false;
     }
+
     match /it_activity_logs/{logId} {
-      allow read, write: if true;
+      allow get: if isValidId(logId);
+      allow list: if isBoundedListQuery();
+      allow create: if isValidId(logId) && isValidItActivityLog(incoming());
+      allow update, delete: if false;
     }
+
     match /portal_login_attempts/{attemptId} {
-      allow read, write: if true;
+      allow get: if isValidId(attemptId);
+      allow list: if isBoundedListQuery();
+      allow create: if isValidId(attemptId) && isValidPortalLoginAttempt(incoming());
+      allow update, delete: if false;
     }
+
     match /document_templates/{templateId} {
-      allow read, write: if true;
+      allow get: if isValidId(templateId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(templateId) && isValidDocumentTemplate(incoming());
+      allow delete: if isValidId(templateId);
     }
+
     match /financial_allocations/{allocationId} {
-      allow read, write: if true;
+      allow get: if isValidId(allocationId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(allocationId) && isValidFinancialAllocation(incoming());
+      allow delete: if isValidId(allocationId);
     }
+
     match /chat_messages/{messageId} {
-      allow read, write: if true;
+      allow get: if isValidId(messageId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(messageId) && isValidChatMessage(incoming());
+      allow delete: if isValidId(messageId);
     }
+
     match /chat_groups/{groupId} {
-      allow read, write: if true;
+      allow get: if isValidId(groupId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(groupId) && isValidChatGroup(incoming());
+      allow delete: if isValidId(groupId);
     }
+
     match /tab_access_grants/{grantId} {
-      allow read, write: if true;
+      allow get: if isValidId(grantId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(grantId) && isValidTabAccessGrant(incoming());
+      allow delete: if isValidId(grantId);
     }
+
     match /employee_tab_permissions/{docId} {
-      allow read, write: if true;
+      allow get: if isValidId(docId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(docId) && isValidEmployeeTabPermissions(incoming());
+      allow delete: if isValidId(docId);
     }
+
+    // Immutable security action audit log
     match /passcode_actions_history/{auditId} {
-      allow read, write: if true;
+      allow get: if isValidId(auditId);
+      allow list: if isBoundedListQuery();
+      allow create: if isValidId(auditId) && isValidPasscodeAudit(incoming());
+      allow update, delete: if false;
     }
+
     match /extra_services/{extraId} {
-      allow read, write: if true;
+      allow get: if isValidId(extraId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(extraId) && isValidExtraService(incoming());
+      allow delete: if isValidId(extraId);
     }
+
     match /system_metadata/{metaId} {
-      allow read, write: if true;
+      allow get: if isValidId(metaId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(metaId) && isValidSystemMetadata(incoming());
+      allow delete: if false;
     }
+
+    match /app_settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(settingId) && isValidAppSettings(incoming());
+      allow delete: if isValidId(settingId);
+    }
+
+    match /client_presence/{presenceId} {
+      allow get: if isValidId(presenceId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(presenceId) && isValidClientPresence(incoming());
+      allow delete: if isValidId(presenceId);
+    }
+
+    match /client_telemetry/{clientId} {
+      allow get: if isValidId(clientId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(clientId) && isValidClientTelemetry(incoming());
+      allow delete: if isValidId(clientId);
+    }
+
+    // Connection probe only
     match /test/{testId} {
-      allow read, write: if true;
+      allow get: if testId == 'connection';
+      allow list, write: if false;
     }
   }
 }

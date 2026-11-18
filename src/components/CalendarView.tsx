@@ -2253,7 +2253,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
           {/* Route Fuel/Time Savings Alert Box */}
           {filteredCleans.length > 1 && (
-            <div className="mb-4 p-3.5 bg-emerald-50 border border-emerald-150 rounded-xl flex items-start gap-3 animate-fade-in shadow-sm">
+            <div className="mb-4 p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start gap-3 animate-fade-in shadow-sm">
               <div className="p-1.5 bg-emerald-500 text-white rounded-lg shrink-0">
                 <Route className="w-4 h-4 text-emerald-100" />
               </div>
@@ -2275,7 +2275,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
           {filteredCleans.length === 0 ? (
             <div className="text-center py-16 text-slate-400 border border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
-              <Calendar className="w-9 h-9 text-slate-300 mx-auto mb-2 animate-pulse" />
+              <Calendar className="w-9 h-9 text-slate-300 mx-auto mb-2" />
               <p className="text-xs font-bold uppercase tracking-widest text-slate-500">
                 {language === 'ar' ? (
                   scheduleFilter === 'today' ? "لا توجد عمليات تنظيف مجدولة اليوم" :
@@ -2324,7 +2324,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                           scheduled.status === 'cancelled' ? 'bg-rose-500 text-white border-rose-500' :
                           scheduled.status === 'rescheduled' ? 'bg-indigo-600 text-white border-indigo-600' :
                           scheduled.isOffDay ? 'bg-amber-555 text-white border-amber-555' :
-                          isToday ? 'bg-blue-600 text-white border-blue-600' : 'bg-slate-50 hover:bg-indigo-50 text-slate-700 hover:text-indigo-900 border-slate-250 hover:border-indigo-300'
+                          isToday ? 'bg-blue-600 text-white border-blue-600' : 'bg-slate-50 hover:bg-indigo-50 text-slate-700 hover:text-indigo-900 border-slate-300 hover:border-indigo-300'
                         }`}
                         title={language === 'ar' ? `فتح صفحة ملء الشاشة لليوم (${scheduled.currentDateStr})` : `Open full screen page view for ${scheduled.currentDateStr}`}
                       >
@@ -2356,8 +2356,8 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                           {scheduled.status === 'cancelled' && <XCircle className="w-3.5 h-3.5 text-rose-500 shrink-0" />}
                           {scheduled.status === 'rescheduled' && <RefreshCw className="w-3.5 h-3.5 text-indigo-500 shrink-0" />}
                           {(scheduled.log as any)?.isOfflinePending && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[8px] font-black uppercase tracking-wider bg-amber-50 text-amber-700 border border-amber-200 animate-pulse">
-                              <AlertTriangle className="w-2.5 h-2.5 text-amber-550 shrink-0" />
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[8px] font-black uppercase tracking-wider bg-amber-50 text-amber-700 border border-amber-200 whitespace-nowrap">
+                              <AlertTriangle className="w-2.5 h-2.5 text-amber-500 shrink-0" />
                               {language === 'ar' ? 'مزامنة معلقة' : 'Pending Sync'}
                             </span>
                           )}
@@ -2566,7 +2566,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
           {/* ➕ Schedule Maker Toolbar & Drawer */}
           <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-4 space-y-4 shadow-2xs">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-indigo-150 pb-3 gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-indigo-200 pb-3 gap-3">
               <div className="flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-indigo-600" />
                 <h4 className="text-xs font-black uppercase tracking-wider text-indigo-950">
@@ -2712,7 +2712,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
               <form onSubmit={handleGenerateClientMonthlySchedule} className="space-y-4 animate-fade-in">
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
                   {/* Select Client & Month */}
-                  <div className="md:col-span-6 bg-white p-3.5 rounded-xl border border-indigo-150 space-y-3">
+                  <div className="md:col-span-6 bg-white p-3.5 rounded-xl border border-indigo-200 space-y-3">
                     <div>
                       <label className="block text-[10px] font-bold uppercase tracking-wider text-indigo-950 mb-1">
                         {language === 'ar' ? '1. اختر العميل:' : '1. Select Client:'}
@@ -2747,7 +2747,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                   </div>
 
                   {/* Pattern Configuration */}
-                  <div className="md:col-span-6 bg-white p-3.5 rounded-xl border border-indigo-150 space-y-3">
+                  <div className="md:col-span-6 bg-white p-3.5 rounded-xl border border-indigo-200 space-y-3">
                     <label className="block text-[10px] font-bold uppercase tracking-wider text-indigo-950 mb-1">
                       {language === 'ar' ? '3. نمط التكرار الشهري:' : '3. Monthly Frequency Pattern:'}
                     </label>
@@ -2852,7 +2852,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                   </div>
                 </div>
 
-                <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2 border-t border-indigo-150">
+                <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2 border-t border-indigo-200">
                   <div className="flex items-center gap-2 w-full sm:w-1/2">
                     <input
                       type="time"
@@ -3224,7 +3224,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                 <span className="text-[9px] font-bold text-slate-500 bg-slate-100 border border-slate-200 px-2.5 py-0.5 rounded-full uppercase tracking-wider font-mono">
                   {language === 'ar' ? `تم العثور على ${filteredLogs.length} سجل` : `${filteredLogs.length} Records Found`}
                 </span>
-                <span className="text-[9px] font-bold text-indigo-650 bg-indigo-50 border border-indigo-100 px-2.5 py-0.5 rounded-full uppercase tracking-wider font-mono">
+                <span className="text-[9px] font-bold text-indigo-600 bg-indigo-50 border border-indigo-100 px-2.5 py-0.5 rounded-full uppercase tracking-wider font-mono">
                   {language === 'ar' ? 'انقر للمراجعة' : 'Click to Review'}
                 </span>
               </div>
@@ -3271,7 +3271,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                   className={`px-3 py-1.5 text-[9px] font-bold uppercase tracking-wider rounded-xl transition cursor-pointer ${
                     logStatusFilter === 'all'
                       ? 'bg-indigo-600 text-white shadow-md shadow-indigo-200'
-                      : 'bg-slate-50 text-slate-650 hover:bg-slate-100 border border-slate-200'
+                      : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200'
                   }`}
                 >
                   All
@@ -3282,7 +3282,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                   className={`px-3 py-1.5 text-[9px] font-bold uppercase tracking-wider rounded-xl transition cursor-pointer ${
                     logStatusFilter === 'done'
                       ? 'bg-green-600 text-white shadow-md shadow-green-200'
-                      : 'bg-slate-50 text-slate-650 hover:bg-slate-100 border border-slate-200'
+                      : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200'
                   }`}
                 >
                   Completed
@@ -3293,7 +3293,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                   className={`px-3 py-1.5 text-[9px] font-bold uppercase tracking-wider rounded-xl transition cursor-pointer ${
                     logStatusFilter === 'cancelled'
                       ? 'bg-rose-600 text-white shadow-md shadow-rose-200'
-                      : 'bg-slate-50 text-slate-650 hover:bg-slate-100 border border-slate-200'
+                      : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200'
                   }`}
                 >
                   Cancelled
@@ -3304,7 +3304,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                   className={`px-3 py-1.5 text-[9px] font-bold uppercase tracking-wider rounded-xl transition cursor-pointer ${
                     logStatusFilter === 'rescheduled'
                       ? 'bg-indigo-600 text-white shadow-md shadow-indigo-200'
-                      : 'bg-slate-50 text-slate-650 hover:bg-slate-100 border border-slate-200'
+                      : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200'
                   }`}
                 >
                   Rescheduled
@@ -3316,7 +3316,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
           {/* Logs List */}
           {filteredLogs.length === 0 ? (
             <div className="text-center py-16 text-slate-400 border border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
-              <ClipboardList className="w-9 h-9 text-slate-300 mx-auto mb-2 animate-pulse" />
+              <ClipboardList className="w-9 h-9 text-slate-300 mx-auto mb-2" />
               <p className="text-xs font-bold uppercase tracking-widest text-slate-500">
                 No matching visit logs found
               </p>
@@ -3375,8 +3375,8 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                           {log.status === 'cancelled' && <XCircle className="w-3.5 h-3.5 text-rose-500 shrink-0" />}
                           {log.status === 'rescheduled' && <RefreshCw className="w-3.5 h-3.5 text-indigo-500 shrink-0" />}
                           {(log as any).isOfflinePending && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[8px] font-black uppercase tracking-wider bg-amber-50 text-amber-700 border border-amber-200 animate-pulse">
-                              <AlertTriangle className="w-2.5 h-2.5 text-amber-550 shrink-0" />
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[8px] font-black uppercase tracking-wider bg-amber-50 text-amber-700 border border-amber-200 whitespace-nowrap">
+                              <AlertTriangle className="w-2.5 h-2.5 text-amber-500 shrink-0" />
                               {language === 'ar' ? 'معلق' : 'Pending'}
                             </span>
                           )}
@@ -3394,7 +3394,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                               <Clock className="w-3 h-3 text-slate-400 shrink-0" />
                               <span>Time: {log.timeIn} - {log.timeOut}</span>
                               {log.clientSigneeName && (
-                                <span className="bg-emerald-50 text-emerald-700 font-extrabold px-1.5 py-0.5 rounded border border-emerald-150 text-[8px] ml-1">
+                                <span className="bg-emerald-50 text-emerald-700 font-extrabold px-1.5 py-0.5 rounded border border-emerald-200 text-[8px] ml-1">
                                   ✍️ Signed by {log.clientSigneeName}
                                 </span>
                               )}
@@ -3531,7 +3531,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
           {/* Scannable Compact Table/Grid */}
           {briefFilteredLogs.length === 0 ? (
             <div className="text-center py-16 text-slate-400 border border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
-              <ClipboardList className="w-9 h-9 text-slate-300 mx-auto mb-2 animate-pulse" />
+              <ClipboardList className="w-9 h-9 text-slate-300 mx-auto mb-2" />
               <p className="text-xs font-bold uppercase tracking-widest text-slate-500">
                 {language === 'ar' ? 'لم يتم العثور على تقارير مطابقة' : 'No matching brief logs found'}
               </p>
@@ -3541,106 +3541,196 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
             </div>
           ) : (
             <div className="border border-slate-200 rounded-xl overflow-hidden bg-white shadow-sm max-h-[420px] overflow-y-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-slate-50 border-b border-slate-100 text-[9px] font-black uppercase tracking-wider text-slate-400 font-mono">
-                    <th className="py-2.5 px-3">{language === 'ar' ? 'التاريخ' : 'Date'}</th>
-                    <th className="py-2.5 px-3">{language === 'ar' ? 'العميل والفرع' : 'Client & Branch'}</th>
-                    <th className="py-2.5 px-3">{language === 'ar' ? 'الخدمة والسعر' : 'Service & Price'}</th>
-                    <th className="py-2.5 px-3">{language === 'ar' ? 'التوقيت' : 'Timing'}</th>
-                    <th className="py-2.5 px-3">{language === 'ar' ? 'الحالة' : 'Status'}</th>
-                    <th className="py-2.5 px-3 text-right">{language === 'ar' ? 'الإجراءات' : 'Actions'}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-[11px]">
-                  {briefFilteredLogs.map((log, index) => {
-                    const client = clients.find(c => c.id === log.clientId);
-                    const serviceType = client?.serviceType || 'GTC';
-                    const price = client?.pricePerClean || 0;
-
-                    let displayLogDate = '';
-                    try {
-                      if (log.originalDate) {
-                        const parsed = parseLocalDate(log.originalDate);
-                        displayLogDate = parsed.toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
-                      }
-                    } catch (e) {
-                      displayLogDate = log.originalDate || '';
+              {/* Mobile Stacked Cards (<768px) */}
+              <div className="md:hidden divide-y divide-slate-100">
+                {briefFilteredLogs.map((log, index) => {
+                  const client = clients.find(c => c.id === log.clientId);
+                  const serviceType = client?.serviceType || 'GTC';
+                  const price = client?.pricePerClean || 0;
+                  let displayLogDate = '';
+                  try {
+                    if (log.originalDate) {
+                      const parsed = parseLocalDate(log.originalDate);
+                      displayLogDate = parsed.toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
                     }
+                  } catch (e) {
+                    displayLogDate = log.originalDate || '';
+                  }
 
-                    return (
-                      <tr 
-                        key={`brief-${log.id}-${index}`} 
-                        className="hover:bg-slate-50/50 transition cursor-pointer"
-                        onClick={() => handleLogClick(log)}
-                      >
-                        <td className="py-2.5 px-3 font-mono font-bold text-slate-600 whitespace-nowrap">
-                          {displayLogDate}
-                        </td>
-                        <td className="py-2.5 px-3">
-                          <div className="font-bold text-slate-800">{log.clientName || 'Unknown Client'}</div>
-                          {client?.branchName ? (
-                            <div className="text-[9px] text-indigo-600 font-bold bg-indigo-50 border border-indigo-100 px-1.5 py-0.5 rounded inline-block mt-0.5 leading-none font-sans capitalize">
+                  return (
+                    <div
+                      key={`mob-brief-${log.id}-${index}`}
+                      className="p-3.5 space-y-2 hover:bg-slate-50/70 transition cursor-pointer"
+                      onClick={() => handleLogClick(log)}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-800 text-xs truncate">{log.clientName || 'Unknown Client'}</div>
+                          {client?.branchName && (
+                            <span className="text-[9px] text-indigo-600 font-bold bg-indigo-50 border border-indigo-100 px-1.5 py-0.5 rounded inline-block mt-0.5">
                               {language === 'ar' ? `الفرع: ${client.branchName}` : `Branch: ${client.branchName}`}
-                            </div>
-                          ) : (
-                            <div className="text-[9px] text-slate-400 italic">No Branch Assigned</div>
+                            </span>
                           )}
-                        </td>
-                        <td className="py-2.5 px-3 whitespace-nowrap">
-                          <span className={`text-[8px] font-black tracking-widest uppercase px-1.5 py-0.5 border rounded ${getServiceColor(serviceType)}`}>
+                        </div>
+                        <span className="font-mono font-bold text-slate-600 text-[10px] tabular-nums whitespace-nowrap shrink-0">
+                          {displayLogDate}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={`text-[8px] font-black tracking-widest uppercase px-1.5 py-0.5 border rounded whitespace-nowrap ${getServiceColor(serviceType)}`}>
                             {getServiceLabel(serviceType)}
                           </span>
                           {price > 0 && canViewFinancials(userRole) && (
-                            <span className="ml-1.5 text-[10px] font-bold text-slate-600 font-mono">
+                            <span className="text-[10px] font-bold text-slate-600 font-mono tabular-nums whitespace-nowrap">
                               د.إ {price}
                             </span>
                           )}
-                        </td>
-                        <td className="py-2.5 px-3 font-mono text-slate-500 whitespace-nowrap">
-                          {log.status === 'done' && log.timeIn && log.timeOut ? (
-                            <span className="flex items-center gap-1">
+                          {log.status === 'done' && log.timeIn && log.timeOut && (
+                            <span className="inline-flex items-center gap-1 font-mono text-[10px] text-slate-500 tabular-nums whitespace-nowrap">
                               <Clock className="w-3 h-3 text-slate-400 shrink-0" />
-                              <span>{log.timeIn} - {log.timeOut}</span>
+                              {log.timeIn}-{log.timeOut}
                             </span>
-                          ) : (
-                            <span className="text-slate-400">-</span>
                           )}
-                        </td>
-                        <td className="py-2.5 px-3 whitespace-nowrap">
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
                           {log.status === 'done' && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-green-50 text-green-700 border border-green-200 text-[9px] font-bold font-sans">
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-green-50 text-green-700 border border-green-200 text-[9px] font-bold whitespace-nowrap">
                               <CheckCircle className="w-3 h-3 shrink-0 text-green-600" />
                               {language === 'ar' ? 'مكتمل' : 'Completed'}
                             </span>
                           )}
                           {log.status === 'cancelled' && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[9px] font-bold font-sans">
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[9px] font-bold whitespace-nowrap">
                               <XCircle className="w-3 h-3 shrink-0 text-rose-500" />
                               {language === 'ar' ? 'ملغي' : 'Cancelled'}
                             </span>
                           )}
                           {log.status === 'rescheduled' && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[9px] font-bold font-sans">
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[9px] font-bold whitespace-nowrap">
                               <RefreshCw className="w-3 h-3 shrink-0 text-indigo-500" />
                               {language === 'ar' ? 'مؤجل' : 'Rescheduled'}
                             </span>
                           )}
-                        </td>
-                        <td className="py-2.5 px-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                           <button
                             type="button"
                             onClick={() => handleLogClick(log)}
-                            className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 border border-indigo-200 rounded text-[9px] font-bold uppercase tracking-wider transition cursor-pointer font-sans"
+                            className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 border border-indigo-200 rounded text-[9px] font-bold uppercase tracking-wider transition cursor-pointer whitespace-nowrap"
                           >
                             {language === 'ar' ? 'مراجعة' : 'Review'}
                           </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left border-collapse tabular-nums">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-100 text-[9px] font-black uppercase tracking-wider text-slate-400 font-mono">
+                      <th className="py-2.5 px-3">{language === 'ar' ? 'التاريخ' : 'Date'}</th>
+                      <th className="py-2.5 px-3">{language === 'ar' ? 'العميل والفرع' : 'Client & Branch'}</th>
+                      <th className="py-2.5 px-3">{language === 'ar' ? 'الخدمة والسعر' : 'Service & Price'}</th>
+                      <th className="py-2.5 px-3">{language === 'ar' ? 'التوقيت' : 'Timing'}</th>
+                      <th className="py-2.5 px-3">{language === 'ar' ? 'الحالة' : 'Status'}</th>
+                      <th className="py-2.5 px-3 text-right">{language === 'ar' ? 'الإجراءات' : 'Actions'}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-[11px]">
+                    {briefFilteredLogs.map((log, index) => {
+                      const client = clients.find(c => c.id === log.clientId);
+                      const serviceType = client?.serviceType || 'GTC';
+                      const price = client?.pricePerClean || 0;
+
+                      let displayLogDate = '';
+                      try {
+                        if (log.originalDate) {
+                          const parsed = parseLocalDate(log.originalDate);
+                          displayLogDate = parsed.toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
+                        }
+                      } catch (e) {
+                        displayLogDate = log.originalDate || '';
+                      }
+
+                      return (
+                        <tr 
+                          key={`brief-${log.id}-${index}`} 
+                          className="hover:bg-slate-50/50 transition cursor-pointer"
+                          onClick={() => handleLogClick(log)}
+                        >
+                          <td className="py-2.5 px-3 font-mono font-bold text-slate-600 whitespace-nowrap">
+                            {displayLogDate}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div className="font-bold text-slate-800">{log.clientName || 'Unknown Client'}</div>
+                            {client?.branchName ? (
+                              <div className="text-[9px] text-indigo-600 font-bold bg-indigo-50 border border-indigo-100 px-1.5 py-0.5 rounded inline-block mt-0.5 leading-none font-sans capitalize">
+                                {language === 'ar' ? `الفرع: ${client.branchName}` : `Branch: ${client.branchName}`}
+                              </div>
+                            ) : (
+                              <div className="text-[9px] text-slate-400 italic">No Branch Assigned</div>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            <span className={`text-[8px] font-black tracking-widest uppercase px-1.5 py-0.5 border rounded ${getServiceColor(serviceType)}`}>
+                              {getServiceLabel(serviceType)}
+                            </span>
+                            {price > 0 && canViewFinancials(userRole) && (
+                              <span className="ml-1.5 text-[10px] font-bold text-slate-600 font-mono">
+                                د.إ {price}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-slate-500 whitespace-nowrap">
+                            {log.status === 'done' && log.timeIn && log.timeOut ? (
+                              <span className="flex items-center gap-1">
+                                <Clock className="w-3 h-3 text-slate-400 shrink-0" />
+                                <span>{log.timeIn} - {log.timeOut}</span>
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">-</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            {log.status === 'done' && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-green-50 text-green-700 border border-green-200 text-[9px] font-bold font-sans">
+                                <CheckCircle className="w-3 h-3 shrink-0 text-green-600" />
+                                {language === 'ar' ? 'مكتمل' : 'Completed'}
+                              </span>
+                            )}
+                            {log.status === 'cancelled' && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[9px] font-bold font-sans">
+                                <XCircle className="w-3 h-3 shrink-0 text-rose-500" />
+                                {language === 'ar' ? 'ملغي' : 'Cancelled'}
+                              </span>
+                            )}
+                            {log.status === 'rescheduled' && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[9px] font-bold font-sans">
+                                <RefreshCw className="w-3 h-3 shrink-0 text-indigo-500" />
+                                {language === 'ar' ? 'مؤجل' : 'Rescheduled'}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              onClick={() => handleLogClick(log)}
+                              className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 border border-indigo-200 rounded text-[9px] font-bold uppercase tracking-wider transition cursor-pointer font-sans"
+                            >
+                              {language === 'ar' ? 'مراجعة' : 'Review'}
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </>
@@ -3738,7 +3828,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                   onClick={() => setShowJobCardPreview(true)}
                   className="w-full py-3 px-4 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-xl text-[10px] font-black uppercase tracking-widest transition flex items-center justify-center gap-2 border border-indigo-200 cursor-pointer shadow-xs mb-1 animate-fade-in"
                 >
-                  <FileText className="w-4 h-4 text-indigo-650" />
+                  <FileText className="w-4 h-4 text-indigo-600" />
                   <span>{language === 'ar' ? 'عرض وتصدير بطاقة العمل الرسمية' : 'View & Export Official Job Card'}</span>
                 </button>
               )}
@@ -3836,7 +3926,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
                       <div className="flex flex-wrap gap-2 text-[11px]">
                         {beforeMediaMeta.map((meta, idx) => (
-                          <div key={idx} className="flex items-center gap-1.5 bg-white px-3 py-1.5 rounded-xl border border-indigo-150 shadow-2xs">
+                          <div key={idx} className="flex items-center gap-1.5 bg-white px-3 py-1.5 rounded-xl border border-indigo-200 shadow-2xs">
                             <span className="text-slate-500 font-bold">
                               {language === 'ar' ? `صورة قبل ${idx + 1}:` : `Before #${idx + 1}:`}
                             </span>
@@ -3856,7 +3946,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                           </div>
                         ))}
                         {afterMediaMeta.map((meta, idx) => (
-                          <div key={idx} className="flex items-center gap-1.5 bg-white px-3 py-1.5 rounded-xl border border-indigo-150 shadow-2xs">
+                          <div key={idx} className="flex items-center gap-1.5 bg-white px-3 py-1.5 rounded-xl border border-indigo-200 shadow-2xs">
                             <span className="text-slate-500 font-bold">
                               {language === 'ar' ? `صورة بعد ${idx + 1}:` : `After #${idx + 1}:`}
                             </span>
@@ -3936,7 +4026,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                     };
 
                     return (
-                      <div className="space-y-3 p-3.5 bg-slate-50 border border-slate-250/70 rounded-xl">
+                      <div className="space-y-3 p-3.5 bg-slate-50 border border-slate-300/70 rounded-xl">
                         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
                           <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
                             <Camera className="w-4 h-4 text-slate-400" />
@@ -4084,7 +4174,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                               })}
                               
                               {/* Dotted Upload Card for Before */}
-                              <label className="border-2 border-dashed border-slate-250 hover:border-amber-500 rounded-lg p-2 bg-white hover:bg-amber-50/30 flex flex-col items-center justify-center text-center transition cursor-pointer aspect-video group">
+                              <label className="border-2 border-dashed border-slate-300 hover:border-amber-500 rounded-lg p-2 bg-white hover:bg-amber-50/30 flex flex-col items-center justify-center text-center transition cursor-pointer aspect-video group">
                                 <Upload className="w-4 h-4 text-slate-400 group-hover:text-amber-600 transition-colors" />
                                 <span className="text-[8px] text-slate-600 group-hover:text-amber-800 font-black uppercase tracking-wider mt-1">
                                   {clientTrapCount > 1
@@ -4205,7 +4295,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                               })}
                               
                               {/* Dotted Upload Card for After */}
-                              <label className="border-2 border-dashed border-slate-250 hover:border-emerald-500 rounded-lg p-2 bg-white hover:bg-emerald-50/30 flex flex-col items-center justify-center text-center transition cursor-pointer aspect-video group">
+                              <label className="border-2 border-dashed border-slate-300 hover:border-emerald-500 rounded-lg p-2 bg-white hover:bg-emerald-50/30 flex flex-col items-center justify-center text-center transition cursor-pointer aspect-video group">
                                 <Upload className="w-4 h-4 text-slate-400 group-hover:text-emerald-600 transition-colors" />
                                 <span className="text-[8px] text-slate-600 group-hover:text-emerald-800 font-black uppercase tracking-wider mt-1">
                                   {clientTrapCount > 1
@@ -4231,7 +4321,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                   })()}
 
                   {/* Client Signature & Sign-off */}
-                  <div className="space-y-3 p-3.5 bg-slate-50 border border-slate-250/70 rounded-xl">
+                  <div className="space-y-3 p-3.5 bg-slate-50 border border-slate-300/70 rounded-xl">
                     <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5 border-b border-slate-100 pb-2">
                       <PenTool className="w-4 h-4 text-slate-400" />
                       {language === 'ar' ? 'توقيع العميل والتحقق' : 'Client Sign-off & Verification'}
@@ -4250,7 +4340,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                             className={`py-2 rounded-xl text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition border cursor-pointer ${
                               isSigned
                                 ? 'bg-indigo-50 text-indigo-700 border-indigo-500 ring-1 ring-indigo-500 font-extrabold'
-                                : 'bg-white border-slate-200 text-slate-450 hover:text-slate-650'
+                                : 'bg-white border-slate-200 text-slate-400 hover:text-slate-600'
                             }`}
                           >
                             <Check className="w-3.5 h-3.5" />
@@ -4262,7 +4352,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                             className={`py-2 rounded-xl text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition border cursor-pointer ${
                               !isSigned
                                 ? 'bg-amber-50 text-amber-700 border-amber-500 ring-1 ring-amber-500 font-extrabold'
-                                : 'bg-white border-slate-200 text-slate-450 hover:text-slate-650'
+                                : 'bg-white border-slate-200 text-slate-400 hover:text-slate-600'
                             }`}
                           >
                             <AlertTriangle className="w-3.5 h-3.5" />
@@ -4307,7 +4397,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                               </div>
                             ) : (
                               <div className="space-y-2">
-                                <div className="relative border border-slate-250 rounded-lg bg-white overflow-hidden">
+                                <div className="relative border border-slate-300 rounded-lg bg-white overflow-hidden">
                                   <canvas
                                     ref={canvasRef}
                                     onMouseDown={startDrawing}
@@ -4822,7 +4912,6 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
             <div className="bg-slate-100 border-b border-slate-200 px-6 py-3 flex flex-col md:flex-row md:items-center justify-between gap-4 no-print shrink-0">
               <div className="flex flex-col sm:flex-row sm:items-center gap-4">
                 <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-indigo-600 animate-pulse"></span>
                   <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">Document Layout:</span>
                 </div>
                 <div className="flex bg-slate-200/80 p-1 rounded-xl">
@@ -4853,7 +4942,6 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
               <div className="flex flex-col sm:flex-row sm:items-center gap-4">
                 <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-indigo-600 animate-pulse"></span>
                   <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">Language:</span>
                 </div>
                 <div className="flex bg-slate-200/80 p-1 rounded-xl">
@@ -6221,7 +6309,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
             <div className="px-6 py-5 bg-gradient-to-r from-rose-600 to-rose-700 text-white flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <div className="p-2.5 rounded-2xl bg-white/20 backdrop-blur-md">
-                  <AlertTriangle className="w-6 h-6 text-white animate-bounce" />
+                  <AlertTriangle className="w-6 h-6 text-white" />
                 </div>
                 <div>
                   <h3 className="text-base font-black tracking-tight text-white">

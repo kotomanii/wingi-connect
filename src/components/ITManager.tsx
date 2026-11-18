@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
 import { db, handleFirestoreError, OperationType, collection, addDoc, updateDoc, deleteDoc, doc, onSnapshot, query, getDocs, where } from '../firebase';
 import { UserProfile, UserRole, PendingSignup } from '../types';
 import { deduplicateProfiles, getCanonicalEmail, isOwnerEmail, isOwnerUser, maskEmailForViewer, shouldHideEmailForViewer } from '../utils/userPrivacy';
@@ -37,12 +37,14 @@ import {
   Copy,
   History
 } from 'lucide-react';
-import ITQrScanTelemetry from './ITQrScanTelemetry';
-import ITClientActivityDesk from './ITClientActivityDesk';
-import TabAccessGrantsManager from './TabAccessGrantsManager';
-import ITActionsHistoryDesk from './ITActionsHistoryDesk';
 import { runVapidPushHandshakeDiagnostic, testDeviceBackgroundPush, VapidHandshakeDiagnosticResult } from '../utils/pushNotifications';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
+import WingiLoader from './WingiLoader';
+
+const ITQrScanTelemetry = lazy(() => import('./ITQrScanTelemetry'));
+const ITClientActivityDesk = lazy(() => import('./ITClientActivityDesk'));
+const TabAccessGrantsManager = lazy(() => import('./TabAccessGrantsManager'));
+const ITActionsHistoryDesk = lazy(() => import('./ITActionsHistoryDesk'));
 
 interface ITManagerProps {
   profiles: UserProfile[];
@@ -738,7 +740,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
               className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white dark:bg-purple-600 dark:hover:bg-purple-500 rounded-2xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2.5 border border-slate-700 shadow-md active:scale-95"
               title="IT Admin Console Hub Menu"
             >
-              <Shield className="w-4 h-4 text-purple-300 animate-pulse" />
+              <Shield className="w-4 h-4 text-purple-300" />
               <span className="font-extrabold">IT Console Hub</span>
               <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${isConsoleMenuOpen ? 'rotate-180' : ''}`} />
             </button>
@@ -791,7 +793,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                         className={`w-full px-3.5 py-2.5 rounded-2xl text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-between border ${
                           activeSubTab === item.id
                             ? 'bg-purple-600 text-white border-purple-500 shadow-md'
-                            : 'bg-slate-50 dark:bg-slate-950/40 border-slate-150 dark:border-slate-800 hover:bg-slate-100 text-slate-700 dark:text-slate-300'
+                            : 'bg-slate-50 dark:bg-slate-950/40 border-slate-200 dark:border-slate-800 hover:bg-slate-100 text-slate-700 dark:text-slate-300'
                         }`}
                       >
                         <span className="flex items-center gap-2 text-left">
@@ -832,7 +834,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
               className={`px-3.5 py-2 rounded-2xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 shrink-0 border ${
                 isActive
                   ? 'bg-indigo-600 text-white border-indigo-700 shadow-md'
-                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-650 dark:text-slate-400 hover:bg-slate-50 hover:text-slate-900'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-50 hover:text-slate-900'
               }`}
             >
               <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-amber-300' : 'text-indigo-600 dark:text-indigo-400'}`} />
@@ -1005,18 +1007,22 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
 
       {/* VIEW SUB TAB: OPERATIONS HUB ACCESS GRANTS */}
       {activeSubTab === 'tab_access_grants' && (
-        <TabAccessGrantsManager
-          profiles={uniqueProfiles}
-          currentUserId={currentUserId}
-          currentUserName={currentUser?.name || "IT Admin Desk"}
-          currentUser={currentUser}
-          onGrantChanged={onGrantChanged}
-        />
+        <Suspense fallback={<div className="min-h-[240px] flex items-center justify-center"><WingiLoader fullScreen={false} size="sm" /></div>}>
+          <TabAccessGrantsManager
+            profiles={uniqueProfiles}
+            currentUserId={currentUserId}
+            currentUserName={currentUser?.name || "IT Admin Desk"}
+            currentUser={currentUser}
+            onGrantChanged={onGrantChanged}
+          />
+        </Suspense>
       )}
 
       {/* VIEW SUB TAB: ACTIONS HISTORY (PASSCODE AUDIT LEDGER) */}
       {activeSubTab === 'actions_history' && (
-        <ITActionsHistoryDesk currentUser={currentUser} />
+        <Suspense fallback={<div className="min-h-[240px] flex items-center justify-center"><WingiLoader fullScreen={false} size="sm" /></div>}>
+          <ITActionsHistoryDesk currentUser={currentUser} />
+        </Suspense>
       )}
 
       {activeSubTab === 'overview_list' && (
@@ -1036,7 +1042,42 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
 
             <div className="space-y-4">
               <h5 className="text-[11px] font-black uppercase tracking-wider text-slate-700">Pending Authorization Requests ({pendingRequests.length})</h5>
-              <div className="overflow-x-auto border border-slate-200 rounded-2xl">
+              {/* Mobile Pending Authorization Cards (<768px) */}
+              <div className="md:hidden border border-slate-200 rounded-2xl divide-y divide-slate-100 overflow-hidden">
+                {pendingRequests.length === 0 ? (
+                  <div className="p-6 text-center text-slate-400 italic text-xs">No pending requests found.</div>
+                ) : (
+                  pendingRequests.map((req) => (
+                    <div key={`mob-pend-${req.id}`} className="p-3.5 space-y-2 bg-white">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-800 text-xs truncate">{req.name}</div>
+                          <div className="text-[11px] text-slate-600 font-mono truncate">{maskEmailForViewer(req.email, req.role, currentUser)}</div>
+                        </div>
+                        <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase shrink-0 whitespace-nowrap ${req.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : req.status === 'declined' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'}`}>
+                          {req.status || 'pending'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="px-2 py-0.5 bg-purple-50 text-purple-800 border border-purple-200 rounded-lg text-[10px] font-bold uppercase whitespace-nowrap">{req.role}</span>
+                        {(req.status || 'pending') === 'pending' && (
+                          <div className="flex items-center gap-1.5">
+                            <button type="button" onClick={() => handleApproveRequest(req)} className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-bold uppercase cursor-pointer whitespace-nowrap">
+                              Approve
+                            </button>
+                            <button type="button" onClick={() => handleDeclineRequest(req.id!, req.name)} className="px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[10px] font-bold uppercase cursor-pointer whitespace-nowrap">
+                              Decline
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Desktop Pending Authorization Table */}
+              <div className="hidden md:block overflow-x-auto border border-slate-200 rounded-2xl">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-black uppercase text-slate-500 tracking-wider">
@@ -1057,9 +1098,9 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                         <tr key={req.id} className="hover:bg-slate-50/80 transition">
                           <td className="p-3.5 font-bold text-slate-800">{req.name}</td>
                           <td className="p-3.5 text-slate-600 font-mono text-[11px]">{maskEmailForViewer(req.email, req.role, currentUser)}</td>
-                          <td className="p-3.5"><span className="px-2 py-0.5 bg-purple-50 text-purple-800 border border-purple-200 rounded-lg text-[10px] font-bold uppercase">{req.role}</span></td>
+                          <td className="p-3.5"><span className="px-2 py-0.5 bg-purple-50 text-purple-800 border border-purple-200 rounded-lg text-[10px] font-bold uppercase whitespace-nowrap">{req.role}</span></td>
                           <td className="p-3.5">
-                            <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase ${req.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : req.status === 'declined' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'}`}>
+                            <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase whitespace-nowrap ${req.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : req.status === 'declined' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'}`}>
                               {req.status || 'pending'}
                             </span>
                           </td>
@@ -1093,7 +1134,29 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
 
             <div className="space-y-4 pt-4">
               <h5 className="text-[11px] font-black uppercase tracking-wider text-slate-700">Active Team Directory ({uniqueProfiles.length})</h5>
-              <div className="overflow-x-auto border border-slate-200 rounded-2xl">
+              {/* Mobile Active Team Directory Cards (<768px) */}
+              <div className="md:hidden border border-slate-200 rounded-2xl divide-y divide-slate-100 overflow-hidden">
+                {uniqueProfiles.map((p) => (
+                  <div key={`mob-dir-${p.id}`} className="p-3.5 flex items-center justify-between gap-2 bg-white">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-7 h-7 rounded-full bg-indigo-600 text-white flex items-center justify-center text-[10px] font-bold shrink-0">
+                        {p.name.charAt(0)}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-800 text-xs truncate">{p.name}</div>
+                        <div className="text-[10px] text-slate-500 font-mono truncate">{maskEmailForViewer(p.email, p.role, currentUser)}</div>
+                      </div>
+                    </div>
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <span className="px-2 py-0.5 bg-indigo-50 text-indigo-800 border border-indigo-200 rounded-lg text-[9px] font-bold uppercase whitespace-nowrap">{p.role}</span>
+                      <span className="text-[9px] text-slate-500">{(p as any).department || 'Operations'}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Desktop Active Team Directory Table */}
+              <div className="hidden md:block overflow-x-auto border border-slate-200 rounded-2xl">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-black uppercase text-slate-500 tracking-wider">
@@ -1113,7 +1176,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                           <span>{p.name}</span>
                         </td>
                         <td className="p-3.5 text-slate-600 font-mono text-[11px]">{maskEmailForViewer(p.email, p.role, currentUser)}</td>
-                        <td className="p-3.5"><span className="px-2 py-0.5 bg-indigo-50 text-indigo-800 border border-indigo-200 rounded-lg text-[10px] font-bold uppercase">{p.role}</span></td>
+                        <td className="p-3.5"><span className="px-2 py-0.5 bg-indigo-50 text-indigo-800 border border-indigo-200 rounded-lg text-[10px] font-bold uppercase whitespace-nowrap">{p.role}</span></td>
                         <td className="p-3.5 text-slate-600 font-medium">{(p as any).department || 'Operations'}</td>
                       </tr>
                     ))}
@@ -1311,12 +1374,16 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
 
       {/* VIEW SUB TAB: QR SCANS TELEMETRY */}
       {activeSubTab === 'qr_scans' && (
-        <ITQrScanTelemetry />
+        <Suspense fallback={<div className="min-h-[240px] flex items-center justify-center"><WingiLoader fullScreen={false} size="sm" /></div>}>
+          <ITQrScanTelemetry />
+        </Suspense>
       )}
 
       {/* VIEW SUB TAB: CLIENT SESSION & ACTIVITY AUDITS */}
       {activeSubTab === 'client_activity' && (
-        <ITClientActivityDesk />
+        <Suspense fallback={<div className="min-h-[240px] flex items-center justify-center"><WingiLoader fullScreen={false} size="sm" /></div>}>
+          <ITClientActivityDesk />
+        </Suspense>
       )}
 
       {/* VIEW SUB TAB A: ACTIVE DIRECTORY MANAGMENT */}
@@ -1341,7 +1408,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
           {isFormOpen && (
             <form onSubmit={handleFormSubmit} className="bg-white rounded-2xl border border-slate-200 overflow-hidden animate-fade-in shadow-sm">
               <div className="px-6 py-4 bg-slate-50 border-b border-slate-100 flex items-center justify-between">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-705 flex items-center gap-1.5">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
                   <Sparkles className="w-4 h-4 text-purple-500" />
                   {editingProfile ? `Configure User: ${editingProfile.name}` : 'Provision Custom Access Credentials'}
                 </h4>
@@ -1369,7 +1436,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                   
                   {/* Name Input */}
                   <div className="space-y-2 text-left">
-                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-450">Requester Full Name</label>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">Requester Full Name</label>
                     <div className="relative">
                       <UserCheck className="w-4 h-4 text-slate-400 absolute left-3 top-3.5" />
                       <input
@@ -1385,7 +1452,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
 
                   {/* Email */}
                   <div className="space-y-2 text-left">
-                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-450">Institutional Email Address</label>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">Institutional Email Address</label>
                     <div className="relative">
                       <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3.5" />
                       <input
@@ -1401,7 +1468,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
 
                   {/* Corporate User Role Selector */}
                   <div className="space-y-2 text-left">
-                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-450">Corporate Authorization Level (RBAC Role)</label>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">Corporate Authorization Level (RBAC Role)</label>
                     <select
                       value={role}
                       onChange={(e) => setRole(e.target.value as UserRole)}
@@ -1418,7 +1485,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
 
                   {/* Access Pin Code (Password) */}
                   <div className="space-y-2 text-left">
-                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-450">Numeric Entry Passcode (PIN Password)</label>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">Numeric Entry Passcode (PIN Password)</label>
                     <div className="flex gap-2">
                       <div className="relative flex-1">
                         <Key className="w-4 h-4 text-slate-400 absolute left-3 top-3.5" />
@@ -1429,7 +1496,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                           value={passcode}
                           onChange={(e) => setPasscode(e.target.value.replace(/\D/g, '').substring(0, 4))}
                           placeholder="4 Digit Passcode e.g. 1234"
-                          className="w-full pl-9 pr-4 py-3 bg-slate-105 border border-slate-200 focus:border-purple-550 focus:bg-white rounded-xl text-xs font-semibold text-slate-800 tracking-widest font-mono transition outline-none"
+                          className="w-full pl-9 pr-4 py-3 bg-slate-105 border border-slate-200 focus:border-purple-500 focus:bg-white rounded-xl text-xs font-semibold text-slate-800 tracking-widest font-mono transition outline-none"
                         />
                       </div>
                       <button
@@ -1484,113 +1551,192 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
             </div>
 
             {isLoading ? (
-              <div className="p-12 text-center text-slate-450 text-xs font-bold animate-pulse flex flex-col items-center justify-center gap-3">
-                <RefreshCw className="w-6 h-6 animate-spin text-purple-550" />
+              <div className="p-12 text-center text-slate-400 text-xs font-bold flex flex-col items-center justify-center gap-3">
+                <RefreshCw className="w-6 h-6 animate-spin text-purple-500" />
                 Synchronizing team ledger with Firestore...
               </div>
             ) : uniqueProfiles.length === 0 ? (
-              <div className="p-12 text-center text-slate-450 text-xs font-medium">
+              <div className="p-12 text-center text-slate-400 text-xs font-medium">
                 No authorized profiles found. Click "Initialize Single Account" to provision.
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-100">
-                      <th className="px-6 py-3.5 text-[9px] font-bold text-slate-400 uppercase tracking-widest">Team Profile Name</th>
-                      <th className="px-6 py-3.5 text-[9px] font-bold text-slate-400 uppercase tracking-widest font-mono">Institutional Email</th>
-                      <th className="px-6 py-3.5 text-[9px] font-bold text-slate-400 uppercase tracking-widest text-center">Authorization Role</th>
-                      <th className="px-6 py-3.5 text-[9px] font-bold text-slate-400 uppercase tracking-widest text-center font-mono">Active PIN passcode</th>
-                      <th className="px-6 py-3.5 text-[9px] font-bold text-slate-400 uppercase tracking-widest text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {uniqueProfiles.map((profile) => {
-                      const isSelf = profile.id === currentUserId;
-                      const profileIsOwner = isOwnerEmail(profile.email) || (profile.role || '').toLowerCase() === 'owner';
-                      const hideEmail = shouldHideEmailForViewer(profile.email, profile.role, currentUser);
-                      const profilePasscode = hideEmail ? '••••' : (profile.passcode || '----');
+              <>
+                {/* Mobile Team Profiles Cards (<768px) */}
+                <div className="md:hidden divide-y divide-slate-100">
+                  {uniqueProfiles.map((profile) => {
+                    const isSelf = profile.id === currentUserId;
+                    const profileIsOwner = isOwnerEmail(profile.email) || (profile.role || '').toLowerCase() === 'owner';
+                    const hideEmail = shouldHideEmailForViewer(profile.email, profile.role, currentUser);
+                    const profilePasscode = hideEmail ? '••••' : (profile.passcode || '----');
 
-                      return (
-                        <tr key={profile.id} className="hover:bg-slate-50/50 transition">
-                          <td className="px-6 py-4.5">
-                            <div className="flex items-center gap-3">
-                              {profile.photo ? (
-                                <img 
-                                  src={profile.photo} 
-                                  alt={profile.name} 
-                                  className="w-8.5 h-8.5 rounded-xl object-cover shrink-0 select-none border border-slate-200" 
-                                />
-                              ) : (
-                                <div className={`w-8.5 h-8.5 rounded-xl flex items-center justify-center text-white font-black text-xs shrink-0 select-none ${profile.avatarColor}`}>
-                                  {profile.name.split(' ').map(n => n[0]).join('')}
-                                </div>
-                              )}
-                              <div>
-                                <span className="block text-xs font-bold text-slate-800">{profile.name}</span>
-                                {isSelf && (
-                                  <span className="inline-flex items-center gap-1 text-[8px] font-extrabold uppercase tracking-wide text-purple-600 font-mono mt-0.5">
-                                    [ Active IT Administrative Session ]
-                                  </span>
-                                )}
+                    return (
+                      <div key={`mob-prof-${profile.id}`} className="p-4 space-y-2.5 bg-white">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-3 min-w-0">
+                            {profile.photo ? (
+                              <img src={profile.photo} alt={profile.name} className="w-9 h-9 rounded-xl object-cover shrink-0 border border-slate-200" />
+                            ) : (
+                              <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-white font-black text-xs shrink-0 ${profile.avatarColor}`}>
+                                {profile.name.split(' ').map(n => n[0]).join('')}
                               </div>
+                            )}
+                            <div className="min-w-0">
+                              <span className="block text-xs font-bold text-slate-800 truncate">{profile.name}</span>
+                              <span className="text-[11px] font-bold font-mono text-slate-500 block truncate" style={theme === 'dark' ? { color: '#000000' } : undefined}>
+                                {maskEmailForViewer(profile.email, profile.role, currentUser)}
+                              </span>
                             </div>
-                          </td>
-                          <td className="px-6 py-4.5">
-                            <span className="text-xs font-bold font-mono text-slate-450" style={theme === 'dark' ? { color: '#000000' } : undefined}>
-                              {maskEmailForViewer(profile.email, profile.role, currentUser)}
-                            </span>
-                          </td>
-                          <td className="px-6 py-4.5 text-center">
-                            <span className={`text-[9px] font-black uppercase tracking-wider px-2 py-1 rounded-md inline-block border ${
-                              profile.role === 'owner' ? 'bg-indigo-50 text-indigo-700 border-indigo-100' :
-                              profile.role === 'manager' ? 'bg-emerald-50 text-emerald-700 border-emerald-100' :
-                              profile.role === 'sales' ? 'bg-cyan-50 text-cyan-700 border-cyan-100 font-bold' :
-                              profile.role === 'accountant' ? 'bg-amber-50 text-amber-700 border-amber-100' :
-                              profile.role === 'it' ? 'bg-purple-50 text-purple-700 border-purple-100 font-bold' :
-                              'bg-sky-50 text-sky-700 border-sky-100'
-                            }`}>
-                              {profile.role}
-                            </span>
-                          </td>
-                          <td className="px-6 py-4.5 text-center">
-                            <span className="px-2.5 py-1 bg-slate-100 border border-slate-200 font-mono text-xs font-black text-slate-705 rounded-lg select-all" style={theme === 'dark' ? { color: '#000000' } : undefined}>
+                          </div>
+                          <span className={`text-[9px] font-black uppercase tracking-wider px-2 py-1 rounded-md border whitespace-nowrap shrink-0 ${
+                            profile.role === 'owner' ? 'bg-indigo-50 text-indigo-700 border-indigo-100' :
+                            profile.role === 'manager' ? 'bg-emerald-50 text-emerald-700 border-emerald-100' :
+                            profile.role === 'sales' ? 'bg-cyan-50 text-cyan-700 border-cyan-100' :
+                            profile.role === 'accountant' ? 'bg-amber-50 text-amber-700 border-amber-100' :
+                            profile.role === 'it' ? 'bg-purple-50 text-purple-700 border-purple-100' :
+                            'bg-sky-50 text-sky-700 border-sky-100'
+                          }`}>
+                            {profile.role}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[10px] font-bold text-slate-400 uppercase font-mono">PIN:</span>
+                            <span className="px-2 py-0.5 bg-slate-100 border border-slate-200 font-mono text-xs font-black text-slate-700 rounded-lg tabular-nums" style={theme === 'dark' ? { color: '#000000' } : undefined}>
                               {profilePasscode}
                             </span>
-                          </td>
-                          <td className="px-6 py-4.5">
-                            <div className="flex items-center justify-end gap-2">
-                              <button
-                                type="button"
-                                disabled={profileIsOwner && !isOwnerUser(currentUser)}
-                                onClick={() => handleEditClick(profile)}
-                                className={`p-1.5 text-slate-500 hover:text-purple-650 hover:bg-purple-50 border border-slate-200 hover:border-purple-100 rounded-lg transition ${
-                                  profileIsOwner && !isOwnerUser(currentUser) ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'
-                                }`}
-                                title={profileIsOwner && !isOwnerUser(currentUser) ? 'Protected Owner Account' : 'Edit details'}
-                              >
-                                <Edit2 className="w-3.5 h-3.5" />
-                              </button>
-                              
-                              <button
-                                type="button"
-                                disabled={isSelf || profileIsOwner}
-                                onClick={() => handleDeleteProfile(profile.id, profile.name, profile.email, profile.role)}
-                                className={`p-1.5 text-slate-400 hover:text-rose-650 hover:bg-rose-50 border border-slate-200 hover:border-rose-100 rounded-lg transition ${
-                                  isSelf || profileIsOwner ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'
-                                }`}
-                                title={profileIsOwner ? 'Owner account is protected' : isSelf ? 'Cannot delete current IT session' : 'Revoke profile'}
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                            {isSelf && (
+                              <span className="text-[8px] font-extrabold uppercase text-purple-600 font-mono">Active Session</span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={profileIsOwner && !isOwnerUser(currentUser)}
+                              onClick={() => handleEditClick(profile)}
+                              className={`p-1.5 text-slate-500 hover:text-purple-600 hover:bg-purple-50 border border-slate-200 rounded-lg transition ${
+                                profileIsOwner && !isOwnerUser(currentUser) ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'
+                              }`}
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSelf || profileIsOwner}
+                              onClick={() => handleDeleteProfile(profile.id, profile.name, profile.email, profile.role)}
+                              className={`p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 rounded-lg transition ${
+                                isSelf || profileIsOwner ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'
+                              }`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop Team Directory Table */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-100">
+                        <th className="px-6 py-3.5 text-[9px] font-bold text-slate-400 uppercase tracking-widest">Team Profile Name</th>
+                        <th className="px-6 py-3.5 text-[9px] font-bold text-slate-400 uppercase tracking-widest font-mono">Institutional Email</th>
+                        <th className="px-6 py-3.5 text-[9px] font-bold text-slate-400 uppercase tracking-widest text-center">Authorization Role</th>
+                        <th className="px-6 py-3.5 text-[9px] font-bold text-slate-400 uppercase tracking-widest text-center font-mono">Active PIN passcode</th>
+                        <th className="px-6 py-3.5 text-[9px] font-bold text-slate-400 uppercase tracking-widest text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {uniqueProfiles.map((profile) => {
+                        const isSelf = profile.id === currentUserId;
+                        const profileIsOwner = isOwnerEmail(profile.email) || (profile.role || '').toLowerCase() === 'owner';
+                        const hideEmail = shouldHideEmailForViewer(profile.email, profile.role, currentUser);
+                        const profilePasscode = hideEmail ? '••••' : (profile.passcode || '----');
+
+                        return (
+                          <tr key={profile.id} className="hover:bg-slate-50/50 transition">
+                            <td className="px-6 py-4.5">
+                              <div className="flex items-center gap-3">
+                                {profile.photo ? (
+                                  <img 
+                                    src={profile.photo} 
+                                    alt={profile.name} 
+                                    className="w-8.5 h-8.5 rounded-xl object-cover shrink-0 select-none border border-slate-200" 
+                                  />
+                                ) : (
+                                  <div className={`w-8.5 h-8.5 rounded-xl flex items-center justify-center text-white font-black text-xs shrink-0 select-none ${profile.avatarColor}`}>
+                                    {profile.name.split(' ').map(n => n[0]).join('')}
+                                  </div>
+                                )}
+                                <div>
+                                  <span className="block text-xs font-bold text-slate-800">{profile.name}</span>
+                                  {isSelf && (
+                                    <span className="inline-flex items-center gap-1 text-[8px] font-extrabold uppercase tracking-wide text-purple-600 font-mono mt-0.5">
+                                      [ Active IT Administrative Session ]
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </td>
+                            <td className="px-6 py-4.5">
+                              <span className="text-xs font-bold font-mono text-slate-400" style={theme === 'dark' ? { color: '#000000' } : undefined}>
+                                {maskEmailForViewer(profile.email, profile.role, currentUser)}
+                              </span>
+                            </td>
+                            <td className="px-6 py-4.5 text-center">
+                              <span className={`text-[9px] font-black uppercase tracking-wider px-2 py-1 rounded-md inline-block border whitespace-nowrap ${
+                                profile.role === 'owner' ? 'bg-indigo-50 text-indigo-700 border-indigo-100' :
+                                profile.role === 'manager' ? 'bg-emerald-50 text-emerald-700 border-emerald-100' :
+                                profile.role === 'sales' ? 'bg-cyan-50 text-cyan-700 border-cyan-100 font-bold' :
+                                profile.role === 'accountant' ? 'bg-amber-50 text-amber-700 border-amber-100' :
+                                profile.role === 'it' ? 'bg-purple-50 text-purple-700 border-purple-100 font-bold' :
+                                'bg-sky-50 text-sky-700 border-sky-100'
+                              }`}>
+                                {profile.role}
+                              </span>
+                            </td>
+                            <td className="px-6 py-4.5 text-center">
+                              <span className="px-2.5 py-1 bg-slate-100 border border-slate-200 font-mono text-xs font-black text-slate-700 rounded-lg select-all tabular-nums" style={theme === 'dark' ? { color: '#000000' } : undefined}>
+                                {profilePasscode}
+                              </span>
+                            </td>
+                            <td className="px-6 py-4.5">
+                              <div className="flex items-center justify-end gap-2">
+                                <button
+                                  type="button"
+                                  disabled={profileIsOwner && !isOwnerUser(currentUser)}
+                                  onClick={() => handleEditClick(profile)}
+                                  className={`p-1.5 text-slate-500 hover:text-purple-600 hover:bg-purple-50 border border-slate-200 hover:border-purple-100 rounded-lg transition ${
+                                    profileIsOwner && !isOwnerUser(currentUser) ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'
+                                  }`}
+                                  title={profileIsOwner && !isOwnerUser(currentUser) ? 'Protected Owner Account' : 'Edit details'}
+                                >
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                </button>
+                                
+                                <button
+                                  type="button"
+                                  disabled={isSelf || profileIsOwner}
+                                  onClick={() => handleDeleteProfile(profile.id, profile.name, profile.email, profile.role)}
+                                  className={`p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 hover:border-rose-100 rounded-lg transition ${
+                                    isSelf || profileIsOwner ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'
+                                  }`}
+                                  title={profileIsOwner ? 'Owner account is protected' : isSelf ? 'Cannot delete current IT session' : 'Revoke profile'}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </div>
         </div>
@@ -1613,8 +1759,8 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                 {[
                   { value: 'all', label: 'All', count: pendingRequests.length, activeColor: 'bg-white text-slate-800 shadow-sm border border-slate-200 font-extrabold' },
                   { value: 'pending', label: 'Pending', count: pendingRequests.filter(r => (r.status || 'pending') === 'pending').length, activeColor: 'bg-white text-amber-600 shadow-sm border border-slate-200 font-extrabold' },
-                  { value: 'approved', label: 'Approved', count: pendingRequests.filter(r => r.status === 'approved').length, activeColor: 'bg-white text-emerald-650 shadow-sm border border-slate-200 font-extrabold' },
-                  { value: 'declined', label: 'Declined', count: pendingRequests.filter(r => r.status === 'declined').length, activeColor: 'bg-white text-rose-650 shadow-sm border border-slate-200 font-extrabold' }
+                  { value: 'approved', label: 'Approved', count: pendingRequests.filter(r => r.status === 'approved').length, activeColor: 'bg-white text-emerald-600 shadow-sm border border-slate-200 font-extrabold' },
+                  { value: 'declined', label: 'Declined', count: pendingRequests.filter(r => r.status === 'declined').length, activeColor: 'bg-white text-rose-600 shadow-sm border border-slate-200 font-extrabold' }
                 ].map(tab => (
                   <button
                     key={tab.value}
@@ -1640,12 +1786,12 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
             </div>
 
             {pendingLoading ? (
-              <div className="p-12 text-center text-slate-450 text-xs font-bold animate-pulse flex flex-col items-center justify-center gap-3">
+              <div className="p-12 text-center text-slate-400 text-xs font-bold flex flex-col items-center justify-center gap-3">
                 <RefreshCw className="w-6 h-6 animate-spin text-amber-500" />
                 Querying verification queue from Firestore...
               </div>
             ) : pendingRequests.length === 0 ? (
-              <div className="p-12 text-center text-slate-450 text-xs font-medium bg-slate-50/50">
+              <div className="p-12 text-center text-slate-400 text-xs font-medium bg-slate-50/50">
                 <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto mb-3" />
                 All clear! No signup requests currently recorded.
               </div>
@@ -1654,178 +1800,252 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                 if (statusFilter === 'all') return true;
                 return status === statusFilter;
               }).length === 0 ? (
-              <div className="p-12 text-center text-slate-450 text-xs font-medium bg-slate-50/50">
+              <div className="p-12 text-center text-slate-400 text-xs font-medium bg-slate-50/50">
                 No onboardings in database match the "{statusFilter.toUpperCase()}" filter category.
               </div>
             ) : (
-              <div className="overflow-x-auto text-left">
-                <table className="w-full border-collapse">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-100 font-sans">
-                      <th className="px-6 py-3.5 text-[9px] font-bold text-slate-400 uppercase tracking-widest">Requester Profiling</th>
-                      <th className="px-6 py-3.5 text-[9px] font-bold text-slate-400 uppercase tracking-widest font-mono">Email Address</th>
-                      <th className="px-6 py-3.5 text-[9px] font-bold text-slate-400 uppercase tracking-widest text-center">Requested Authorization Role</th>
-                      <th className="px-6 py-3.5 text-[9px] font-bold text-slate-400 uppercase tracking-widest text-center font-mono">Clearance Credentials</th>
-                      <th className="px-6 py-3.5 text-[9px] font-bold text-slate-400 uppercase tracking-widest text-center font-mono">Timestamp</th>
-                      <th className="px-6 py-3.5 text-[9px] font-bold text-slate-400 uppercase tracking-widest text-right">Approval Decision</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 font-sans">
-                    {pendingRequests
-                      .filter(req => {
-                        const status = req.status || 'pending';
-                        if (statusFilter === 'all') return true;
-                        return status === statusFilter;
-                      })
-                      .map((req) => {
-                        const isApproved = req.status === 'approved';
-                        const isDeclined = req.status === 'declined';
-                        const isPending = !isApproved && !isDeclined;
-
-                        return (
-                          <tr key={req.id} className="hover:bg-slate-50/50 transition">
-                            {/* Name Info & Visual Status Sub-badge */}
-                            <td className="px-6 py-4.5">
-                              <div className="flex items-center gap-3">
-                                <div className={`w-8.5 h-8.5 rounded-xl flex items-center justify-center text-white font-black text-xs shrink-0 select-none ${
-                                  isApproved ? 'bg-emerald-600' : isDeclined ? 'bg-rose-600' : 'bg-amber-600 animate-pulse'
-                                }`}>
-                                  {req.name.split(' ').map(n => n[0]).join('')}
-                                </div>
-                                <div>
-                                  <span className="block text-xs font-bold text-slate-800">{req.name}</span>
-                                  {isApproved && (
-                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[7px] font-extrabold uppercase bg-emerald-55 text-emerald-700 border border-emerald-100 rounded-md mt-0.5">
-                                      <span className="h-1 w-1 bg-emerald-500 rounded-full"></span>
-                                      Approved & Active
-                                    </span>
-                                  )}
-                                  {isDeclined && (
-                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[7px] font-extrabold uppercase bg-rose-50 text-rose-700 border border-rose-100 rounded-md mt-0.5">
-                                      <span className="h-1 w-1 bg-rose-500 rounded-full"></span>
-                                      Declined/Rejected
-                                    </span>
-                                  )}
-                                  {isPending && (
-                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[7px] font-extrabold uppercase bg-amber-50 text-amber-700 border border-amber-100 rounded-md mt-0.5 animate-pulse">
-                                      <span className="h-1 w-1 bg-amber-500 rounded-full animate-ping"></span>
-                                      Awaiting Clearance
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-                            </td>
-
-                            {/* Email */}
-                            <td className="px-6 py-4.5">
-                              <span className="text-xs font-bold font-mono text-slate-450">{maskEmailForViewer(req.email, req.role, currentUser)}</span>
-                            </td>
-
-                            {/* Role Requested */}
-                            <td className="px-6 py-4.5 text-center">
-                              <span className={`text-[9px] font-black uppercase tracking-wider px-2 py-1 rounded-md inline-block border ${
-                                req.role === 'owner' ? 'bg-indigo-50 text-indigo-700 border-indigo-100' :
-                                req.role === 'manager' ? 'bg-emerald-50 text-emerald-700 border-emerald-100' :
-                                req.role === 'sales' ? 'bg-cyan-50 text-cyan-700 border-cyan-100 font-bold' :
-                                req.role === 'accountant' ? 'bg-amber-50 text-amber-700 border-amber-100' :
-                                req.role === 'it' ? 'bg-purple-50 text-purple-700 border-purple-100' :
-                                'bg-sky-50 text-sky-700 border-sky-100'
+              <>
+                {/* Mobile Signup Verification Cards (<768px) */}
+                <div className="md:hidden divide-y divide-slate-100">
+                  {pendingRequests
+                    .filter(req => {
+                      const status = req.status || 'pending';
+                      if (statusFilter === 'all') return true;
+                      return status === statusFilter;
+                    })
+                    .map((req) => {
+                      const isApproved = req.status === 'approved';
+                      const isDeclined = req.status === 'declined';
+                      return (
+                        <div key={`mob-ver-${req.id}`} className="p-4 space-y-2.5 bg-white">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className={`w-8.5 h-8.5 rounded-xl flex items-center justify-center text-white font-black text-xs shrink-0 ${
+                                isApproved ? 'bg-emerald-600' : isDeclined ? 'bg-rose-600' : 'bg-amber-600'
                               }`}>
-                                {req.role}
-                              </span>
-                            </td>
+                                {req.name.split(' ').map(n => n[0]).join('')}
+                              </div>
+                              <div className="min-w-0">
+                                <span className="block text-xs font-bold text-slate-800 truncate">{req.name}</span>
+                                <span className="text-[11px] font-bold font-mono text-slate-500 block truncate">{maskEmailForViewer(req.email, req.role, currentUser)}</span>
+                              </div>
+                            </div>
+                            <span className="text-[9px] font-black uppercase tracking-wider px-2 py-1 rounded-md border bg-slate-50 text-slate-700 border-slate-200 whitespace-nowrap shrink-0">
+                              {req.role}
+                            </span>
+                          </div>
 
-                            {/* PIN & OTP code clearings */}
-                            <td className="px-6 py-4.5 text-center">
-                              <div className="flex flex-col items-center justify-center gap-1">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-[8px] font-extrabold uppercase tracking-widest text-slate-400 font-mono">PIN:</span>
-                                  <span className="px-1.5 py-0.5 bg-slate-100 border border-slate-200 font-mono text-[10px] font-black text-slate-705 rounded">
-                                    {req.passcode}
-                                  </span>
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono tabular-nums">
+                            <div className="flex items-center gap-2">
+                              <span className="px-1.5 py-0.5 bg-slate-100 border border-slate-200 font-black text-slate-700 rounded">PIN: {req.passcode}</span>
+                              {isApproved && (
+                                <span className="px-1.5 py-0.5 bg-emerald-50 border border-emerald-200 font-black text-emerald-700 rounded">OTP: {req.otp || '------'}</span>
+                              )}
+                            </div>
+                            <span className="text-slate-400">{new Date(req.requestedAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</span>
+                          </div>
+
+                          <div className="flex items-center justify-end gap-2 pt-0.5">
+                            {isApproved ? (
+                              <button type="button" onClick={() => handleDeclineRequest(req.id!, req.name)} className="px-2.5 py-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 rounded-lg text-[9px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer whitespace-nowrap">
+                                <ThumbsDown className="w-3.5 h-3.5" />
+                                <span>Reject</span>
+                              </button>
+                            ) : isDeclined ? (
+                              <div className="px-2.5 py-1.5 bg-rose-50 text-rose-700 border border-rose-100 rounded-lg flex items-center gap-1 text-[9px] font-black uppercase tracking-wider whitespace-nowrap">
+                                <X className="w-3.5 h-3.5 text-rose-500" />
+                                <span>Declined</span>
+                              </div>
+                            ) : (
+                              <button type="button" onClick={() => handleDeclineRequest(req.id!, req.name)} className="px-2.5 py-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 rounded-lg text-[9px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer whitespace-nowrap">
+                                <ThumbsDown className="w-3.5 h-3.5" />
+                                <span>Reject</span>
+                              </button>
+                            )}
+                            {isApproved ? (
+                              <div className="px-2.5 py-1.5 bg-emerald-50 text-emerald-700 border border-emerald-100 rounded-lg flex items-center gap-1 text-[9px] font-black uppercase tracking-wider whitespace-nowrap">
+                                <Check className="w-3.5 h-3.5 text-emerald-500" />
+                                <span>Cleared</span>
+                              </div>
+                            ) : (
+                              <button type="button" onClick={() => handleApproveRequest(req)} className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[9px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer whitespace-nowrap">
+                                <ThumbsUp className="w-3.5 h-3.5" />
+                                <span>{isDeclined ? 'Approve' : 'Approve User'}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+
+                {/* Desktop Signup Verification Table */}
+                <div className="hidden md:block overflow-x-auto text-left">
+                  <table className="w-full border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-100 font-sans">
+                        <th className="px-6 py-3.5 text-[9px] font-bold text-slate-400 uppercase tracking-widest">Requester Profiling</th>
+                        <th className="px-6 py-3.5 text-[9px] font-bold text-slate-400 uppercase tracking-widest font-mono">Email Address</th>
+                        <th className="px-6 py-3.5 text-[9px] font-bold text-slate-400 uppercase tracking-widest text-center">Requested Authorization Role</th>
+                        <th className="px-6 py-3.5 text-[9px] font-bold text-slate-400 uppercase tracking-widest text-center font-mono">Clearance Credentials</th>
+                        <th className="px-6 py-3.5 text-[9px] font-bold text-slate-400 uppercase tracking-widest text-center font-mono">Timestamp</th>
+                        <th className="px-6 py-3.5 text-[9px] font-bold text-slate-400 uppercase tracking-widest text-right">Approval Decision</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 font-sans">
+                      {pendingRequests
+                        .filter(req => {
+                          const status = req.status || 'pending';
+                          if (statusFilter === 'all') return true;
+                          return status === statusFilter;
+                        })
+                        .map((req) => {
+                          const isApproved = req.status === 'approved';
+                          const isDeclined = req.status === 'declined';
+                          const isPending = !isApproved && !isDeclined;
+
+                          return (
+                            <tr key={req.id} className="hover:bg-slate-50/50 transition">
+                              {/* Name Info & Visual Status Sub-badge */}
+                              <td className="px-6 py-4.5">
+                                <div className="flex items-center gap-3">
+                                  <div className={`w-8.5 h-8.5 rounded-xl flex items-center justify-center text-white font-black text-xs shrink-0 select-none ${
+                                    isApproved ? 'bg-emerald-600' : isDeclined ? 'bg-rose-600' : 'bg-amber-600'
+                                  }`}>
+                                    {req.name.split(' ').map(n => n[0]).join('')}
+                                  </div>
+                                  <div>
+                                    <span className="block text-xs font-bold text-slate-800">{req.name}</span>
+                                    {isApproved && (
+                                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[7px] font-extrabold uppercase bg-emerald-50 text-emerald-700 border border-emerald-100 rounded-md mt-0.5">
+                                        Approved & Active
+                                      </span>
+                                    )}
+                                    {isDeclined && (
+                                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[7px] font-extrabold uppercase bg-rose-50 text-rose-700 border border-rose-100 rounded-md mt-0.5">
+                                        Declined/Rejected
+                                      </span>
+                                    )}
+                                    {isPending && (
+                                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[7px] font-extrabold uppercase bg-amber-50 text-amber-700 border border-amber-100 rounded-md mt-0.5">
+                                        Awaiting Clearance
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
-                                {isApproved && (
-                                  <div className="flex items-center gap-1.5 animate-fade-in">
-                                    <span className="text-[8px] font-extrabold uppercase tracking-widest text-emerald-600 font-mono">OTP:</span>
-                                    <span className="px-1.5 py-0.5 bg-emerald-50 border border-emerald-150 font-mono text-[10px] font-black text-emerald-700 rounded-md">
-                                      {req.otp || '------'}
+                              </td>
+
+                              {/* Email */}
+                              <td className="px-6 py-4.5">
+                                <span className="text-xs font-bold font-mono text-slate-400">{maskEmailForViewer(req.email, req.role, currentUser)}</span>
+                              </td>
+
+                              {/* Role Requested */}
+                              <td className="px-6 py-4.5 text-center">
+                                <span className={`text-[9px] font-black uppercase tracking-wider px-2 py-1 rounded-md inline-block border whitespace-nowrap ${
+                                  req.role === 'owner' ? 'bg-indigo-50 text-indigo-700 border-indigo-100' :
+                                  req.role === 'manager' ? 'bg-emerald-50 text-emerald-700 border-emerald-100' :
+                                  req.role === 'sales' ? 'bg-cyan-50 text-cyan-700 border-cyan-100 font-bold' :
+                                  req.role === 'accountant' ? 'bg-amber-50 text-amber-700 border-amber-100' :
+                                  req.role === 'it' ? 'bg-purple-50 text-purple-700 border-purple-100' :
+                                  'bg-sky-50 text-sky-700 border-sky-100'
+                                }`}>
+                                  {req.role}
+                                </span>
+                              </td>
+
+                              {/* PIN & OTP code clearings */}
+                              <td className="px-6 py-4.5 text-center">
+                                <div className="flex flex-col items-center justify-center gap-1 tabular-nums">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-[8px] font-extrabold uppercase tracking-widest text-slate-400 font-mono">PIN:</span>
+                                    <span className="px-1.5 py-0.5 bg-slate-100 border border-slate-200 font-mono text-[10px] font-black text-slate-700 rounded">
+                                      {req.passcode}
                                     </span>
                                   </div>
-                                )}
-                              </div>
-                            </td>
+                                  {isApproved && (
+                                    <div className="flex items-center gap-1.5 animate-fade-in">
+                                      <span className="text-[8px] font-extrabold uppercase tracking-widest text-emerald-600 font-mono">OTP:</span>
+                                      <span className="px-1.5 py-0.5 bg-emerald-50 border border-emerald-200 font-mono text-[10px] font-black text-emerald-700 rounded-md">
+                                        {req.otp || '------'}
+                                      </span>
+                                    </div>
+                                  )}
+                                </div>
+                              </td>
 
-                            {/* Timestamp */}
-                            <td className="px-6 py-4.5 text-center font-mono text-[10px] text-slate-450 font-bold">
-                              {new Date(req.requestedAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
-                            </td>
+                              {/* Timestamp */}
+                              <td className="px-6 py-4.5 text-center font-mono text-[10px] text-slate-400 font-bold tabular-nums">
+                                {new Date(req.requestedAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
+                              </td>
 
-                            {/* Interactive Approve / Decline Decision Actions */}
-                            <td className="px-6 py-4.5">
-                              <div className="flex items-center justify-end gap-2.5">
-                                {/* Decline / Reject Trigger */}
-                                {isApproved ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeclineRequest(req.id!, req.name)}
-                                    className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 hover:border-rose-100 rounded-lg transition cursor-pointer flex items-center gap-1 text-[9px] font-black uppercase tracking-wider"
-                                    title="Revoke and Reject Clearance"
-                                  >
-                                    <ThumbsDown className="w-3.5 h-3.5" />
-                                    <span className="hidden lg:inline pr-1">Reject</span>
-                                  </button>
-                                ) : isDeclined ? (
-                                  <div className="px-2.5 py-1.5 bg-rose-50 text-rose-700 border border-rose-100 rounded-lg flex items-center gap-1 text-[9px] font-black uppercase tracking-wider select-none">
-                                    <X className="w-3.5 h-3.5 text-rose-500" />
-                                    <span>Declined</span>
-                                  </div>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeclineRequest(req.id!, req.name)}
-                                    className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 hover:border-rose-100 rounded-lg transition cursor-pointer flex items-center gap-1 text-[9px] font-black uppercase tracking-wider"
-                                    title="Decline Account Review Appeal"
-                                  >
-                                    <ThumbsDown className="w-3.5 h-3.5" />
-                                    <span className="hidden lg:inline pr-1">Reject</span>
-                                  </button>
-                                )}
+                              {/* Interactive Approve / Decline Decision Actions */}
+                              <td className="px-6 py-4.5">
+                                <div className="flex items-center justify-end gap-2.5">
+                                  {/* Decline / Reject Trigger */}
+                                  {isApproved ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeclineRequest(req.id!, req.name)}
+                                      className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 hover:border-rose-100 rounded-lg transition cursor-pointer flex items-center gap-1 text-[9px] font-black uppercase tracking-wider whitespace-nowrap"
+                                      title="Revoke and Reject Clearance"
+                                    >
+                                      <ThumbsDown className="w-3.5 h-3.5" />
+                                      <span className="hidden lg:inline pr-1">Reject</span>
+                                    </button>
+                                  ) : isDeclined ? (
+                                    <div className="px-2.5 py-1.5 bg-rose-50 text-rose-700 border border-rose-100 rounded-lg flex items-center gap-1 text-[9px] font-black uppercase tracking-wider select-none whitespace-nowrap">
+                                      <X className="w-3.5 h-3.5 text-rose-500" />
+                                      <span>Declined</span>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeclineRequest(req.id!, req.name)}
+                                      className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 hover:border-rose-100 rounded-lg transition cursor-pointer flex items-center gap-1 text-[9px] font-black uppercase tracking-wider whitespace-nowrap"
+                                      title="Decline Account Review Appeal"
+                                    >
+                                      <ThumbsDown className="w-3.5 h-3.5" />
+                                      <span className="hidden lg:inline pr-1">Reject</span>
+                                    </button>
+                                  )}
 
-                                {/* Approval Trigger */}
-                                {isApproved ? (
-                                  <div className="px-2.5 py-1.5 bg-emerald-50 text-emerald-700 border border-emerald-100 rounded-lg flex items-center gap-1 text-[9px] font-black uppercase tracking-wider select-none animate-fade-in">
-                                    <Check className="w-3.5 h-3.5 text-emerald-500 font-extrabold" />
-                                    <span>Cleared</span>
-                                  </div>
-                                ) : isDeclined ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleApproveRequest(req)}
-                                    className="p-1.5 px-3 bg-indigo-50 hover:bg-indigo-600 border border-indigo-200 hover:border-indigo-600 text-indigo-700 hover:text-white rounded-lg transition cursor-pointer flex items-center gap-1 text-[9px] font-black uppercase tracking-wider shadow-xs"
-                                    title="Authorize & Dispatch OTP Code"
-                                  >
-                                    <ThumbsUp className="w-3.5 h-3.5" />
-                                    <span className="hidden lg:inline pr-1">Approve</span>
-                                  </button>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleApproveRequest(req)}
-                                    className="p-1.5 px-3 bg-indigo-600 hover:bg-indigo-700 border border-indigo-500 hover:border-indigo-600 text-white rounded-lg transition cursor-pointer flex items-center gap-1 text-[9px] font-black uppercase tracking-wider shadow-sm"
-                                    title="Authorize & Dispatch OTP Code"
-                                  >
-                                    <ThumbsUp className="w-3.5 h-3.5" />
-                                    <span className="hidden lg:inline pr-1">Approve User</span>
-                                  </button>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                  </tbody>
-                </table>
-              </div>
+                                  {/* Approval Trigger */}
+                                  {isApproved ? (
+                                    <div className="px-2.5 py-1.5 bg-emerald-50 text-emerald-700 border border-emerald-100 rounded-lg flex items-center gap-1 text-[9px] font-black uppercase tracking-wider select-none animate-fade-in whitespace-nowrap">
+                                      <Check className="w-3.5 h-3.5 text-emerald-500 font-extrabold" />
+                                      <span>Cleared</span>
+                                    </div>
+                                  ) : isDeclined ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleApproveRequest(req)}
+                                      className="p-1.5 px-3 bg-indigo-50 hover:bg-indigo-600 border border-indigo-200 hover:border-indigo-600 text-indigo-700 hover:text-white rounded-lg transition cursor-pointer flex items-center gap-1 text-[9px] font-black uppercase tracking-wider shadow-xs whitespace-nowrap"
+                                      title="Authorize & Dispatch OTP Code"
+                                    >
+                                      <ThumbsUp className="w-3.5 h-3.5" />
+                                      <span className="hidden lg:inline pr-1">Approve</span>
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleApproveRequest(req)}
+                                      className="p-1.5 px-3 bg-indigo-600 hover:bg-indigo-700 border border-indigo-500 hover:border-indigo-600 text-white rounded-lg transition cursor-pointer flex items-center gap-1 text-[9px] font-black uppercase tracking-wider shadow-sm whitespace-nowrap"
+                                      title="Authorize & Dispatch OTP Code"
+                                    >
+                                      <ThumbsUp className="w-3.5 h-3.5" />
+                                      <span className="hidden lg:inline pr-1">Approve User</span>
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </div>
         </div>
@@ -1841,7 +2061,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                   <Mail className="w-4 h-4 text-slate-500" />
                   Access OTP Requests
                 </h4>
-                <p className="text-[10px] text-slate-450 mt-0.5">Filter and review credentials requested by operators during institutional registration.</p>
+                <p className="text-[10px] text-slate-400 mt-0.5">Filter and review credentials requested by operators during institutional registration.</p>
               </div>
 
               {/* Filtering Controls */}
@@ -1878,151 +2098,228 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                 </div>
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-slate-50/50 border-b border-slate-200/60">
-                      <th className="px-6 py-4.5 text-[10px] font-black uppercase tracking-wider text-slate-450 font-mono">Requested Operator</th>
-                      <th className="px-6 py-4.5 text-[10px] font-black uppercase tracking-wider text-slate-450 font-mono text-center">Assigned Role</th>
-                      <th className="px-6 py-4.5 text-[10px] font-black uppercase tracking-wider text-slate-450 font-mono text-center">Security Clearance</th>
-                      <th className="px-6 py-4.5 text-[10px] font-black uppercase tracking-wider text-slate-450 font-mono text-center">Requested Date</th>
-                      <th className="px-6 py-4.5 text-[10px] font-black uppercase tracking-wider text-slate-450 font-mono text-right">Gate Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {pendingRequests
-                      .filter(req => {
-                        if (statusFilter === 'all') return true;
-                        if (statusFilter === 'pending') return req.status === 'pending' || !req.status;
-                        return req.status === statusFilter;
-                      })
-                      .map((req) => {
-                        const isApproved = req.status === 'approved';
-                        const isDeclined = req.status === 'declined';
-                        const isPending = !isApproved && !isDeclined;
-
-                        return (
-                          <tr key={req.id} className="hover:bg-slate-50/50 transition">
-                            {/* Name Info & Visual Status Sub-badge */}
-                            <td className="px-6 py-4.5">
-                              <div className="flex items-center gap-3">
-                                <div className={`w-8.5 h-8.5 rounded-xl flex items-center justify-center text-white font-black text-xs shrink-0 select-none ${
-                                  isApproved ? 'bg-emerald-600' : isDeclined ? 'bg-rose-600' : 'bg-amber-600 animate-pulse'
-                                }`}>
-                                  {req.name.split(' ').map(n => n[0]).join('')}
-                                </div>
-                                <div>
-                                  <span className="block text-xs font-bold text-slate-800">{req.name}</span>
-                                  <span className="text-xs font-bold font-mono text-slate-450">{maskEmailForViewer(req.email, req.role, currentUser)}</span>
-                                </div>
-                              </div>
-                            </td>
-
-                            {/* Role Requested */}
-                            <td className="px-6 py-4.5 text-center">
-                              <span className={`text-[9px] font-black uppercase tracking-wider px-2 py-1 rounded-md inline-block border ${
-                                req.role === 'owner' ? 'bg-indigo-50 text-indigo-700 border-indigo-100' :
-                                req.role === 'manager' ? 'bg-emerald-50 text-emerald-700 border-emerald-100' :
-                                req.role === 'sales' ? 'bg-cyan-50 text-cyan-700 border-cyan-100 font-bold' :
-                                req.role === 'accountant' ? 'bg-amber-50 text-amber-700 border-amber-100' :
-                                req.role === 'it' ? 'bg-purple-50 text-purple-700 border-purple-100' :
-                                'bg-sky-50 text-sky-700 border-sky-100'
+              <>
+                {/* Mobile Access OTP Cards (<768px) */}
+                <div className="md:hidden divide-y divide-slate-100">
+                  {pendingRequests
+                    .filter(req => {
+                      if (statusFilter === 'all') return true;
+                      if (statusFilter === 'pending') return req.status === 'pending' || !req.status;
+                      return req.status === statusFilter;
+                    })
+                    .map((req) => {
+                      const isApproved = req.status === 'approved';
+                      const isDeclined = req.status === 'declined';
+                      return (
+                        <div key={`mob-otp-${req.id}`} className="p-4 space-y-2.5 bg-white">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className={`w-8.5 h-8.5 rounded-xl flex items-center justify-center text-white font-black text-xs shrink-0 ${
+                                isApproved ? 'bg-emerald-600' : isDeclined ? 'bg-rose-600' : 'bg-amber-600'
                               }`}>
-                                {req.role}
-                              </span>
-                            </td>
+                                {req.name.split(' ').map(n => n[0]).join('')}
+                              </div>
+                              <div className="min-w-0">
+                                <span className="block text-xs font-bold text-slate-800 truncate">{req.name}</span>
+                                <span className="text-[11px] font-bold font-mono text-slate-500 block truncate">{maskEmailForViewer(req.email, req.role, currentUser)}</span>
+                              </div>
+                            </div>
+                            <span className="text-[9px] font-black uppercase tracking-wider px-2 py-1 rounded-md border bg-slate-50 text-slate-700 border-slate-200 whitespace-nowrap shrink-0">
+                              {req.role}
+                            </span>
+                          </div>
 
-                            {/* PIN & OTP code clearings */}
-                            <td className="px-6 py-4.5 text-center">
-                              <div className="flex flex-col items-center justify-center gap-1">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-[8px] font-extrabold uppercase tracking-widest text-slate-400 font-mono">PIN:</span>
-                                  <span className="px-1.5 py-0.5 bg-slate-100 border border-slate-200 font-mono text-[10px] font-black text-slate-705 rounded">
-                                    {req.passcode}
-                                  </span>
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono tabular-nums">
+                            <div className="flex items-center gap-2">
+                              <span className="px-1.5 py-0.5 bg-slate-100 border border-slate-200 font-black text-slate-700 rounded">PIN: {req.passcode}</span>
+                              {isApproved && (
+                                <span className="px-1.5 py-0.5 bg-emerald-50 border border-emerald-200 font-black text-emerald-700 rounded">OTP: {req.otp || '------'}</span>
+                              )}
+                            </div>
+                            <span className="text-slate-400">{new Date(req.requestedAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</span>
+                          </div>
+
+                          <div className="flex items-center justify-end gap-2 pt-0.5">
+                            {isApproved ? (
+                              <button type="button" onClick={() => handleDeclineRequest(req.id!, req.name)} className="px-2.5 py-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 rounded-lg text-[9px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer whitespace-nowrap">
+                                <ThumbsDown className="w-3.5 h-3.5" />
+                                <span>Reject</span>
+                              </button>
+                            ) : isDeclined ? (
+                              <div className="px-2.5 py-1.5 bg-rose-50 text-rose-700 border border-rose-100 rounded-lg flex items-center gap-1 text-[9px] font-black uppercase tracking-wider whitespace-nowrap">
+                                <X className="w-3.5 h-3.5 text-rose-500" />
+                                <span>Declined</span>
+                              </div>
+                            ) : (
+                              <button type="button" onClick={() => handleDeclineRequest(req.id!, req.name)} className="px-2.5 py-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 rounded-lg text-[9px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer whitespace-nowrap">
+                                <ThumbsDown className="w-3.5 h-3.5" />
+                                <span>Reject</span>
+                              </button>
+                            )}
+                            {isApproved ? (
+                              <div className="px-2.5 py-1.5 bg-emerald-50 text-emerald-700 border border-emerald-100 rounded-lg flex items-center gap-1 text-[9px] font-black uppercase tracking-wider whitespace-nowrap">
+                                <Check className="w-3.5 h-3.5 text-emerald-500" />
+                                <span>Cleared</span>
+                              </div>
+                            ) : (
+                              <button type="button" onClick={() => handleApproveRequest(req)} className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[9px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer whitespace-nowrap">
+                                <ThumbsUp className="w-3.5 h-3.5" />
+                                <span>{isDeclined ? 'Approve' : 'Approve User'}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+
+                {/* Desktop Access OTP Table */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50/50 border-b border-slate-200/60">
+                        <th className="px-6 py-4.5 text-[10px] font-black uppercase tracking-wider text-slate-400 font-mono">Requested Operator</th>
+                        <th className="px-6 py-4.5 text-[10px] font-black uppercase tracking-wider text-slate-400 font-mono text-center">Assigned Role</th>
+                        <th className="px-6 py-4.5 text-[10px] font-black uppercase tracking-wider text-slate-400 font-mono text-center">Security Clearance</th>
+                        <th className="px-6 py-4.5 text-[10px] font-black uppercase tracking-wider text-slate-400 font-mono text-center">Requested Date</th>
+                        <th className="px-6 py-4.5 text-[10px] font-black uppercase tracking-wider text-slate-400 font-mono text-right">Gate Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pendingRequests
+                        .filter(req => {
+                          if (statusFilter === 'all') return true;
+                          if (statusFilter === 'pending') return req.status === 'pending' || !req.status;
+                          return req.status === statusFilter;
+                        })
+                        .map((req) => {
+                          const isApproved = req.status === 'approved';
+                          const isDeclined = req.status === 'declined';
+                          const isPending = !isApproved && !isDeclined;
+
+                          return (
+                            <tr key={req.id} className="hover:bg-slate-50/50 transition">
+                              {/* Name Info & Visual Status Sub-badge */}
+                              <td className="px-6 py-4.5">
+                                <div className="flex items-center gap-3">
+                                  <div className={`w-8.5 h-8.5 rounded-xl flex items-center justify-center text-white font-black text-xs shrink-0 select-none ${
+                                    isApproved ? 'bg-emerald-600' : isDeclined ? 'bg-rose-600' : 'bg-amber-600'
+                                  }`}>
+                                    {req.name.split(' ').map(n => n[0]).join('')}
+                                  </div>
+                                  <div>
+                                    <span className="block text-xs font-bold text-slate-800">{req.name}</span>
+                                    <span className="text-xs font-bold font-mono text-slate-400">{maskEmailForViewer(req.email, req.role, currentUser)}</span>
+                                  </div>
                                 </div>
-                                {isApproved && (
-                                  <div className="flex items-center gap-1.5 animate-fade-in">
-                                    <span className="text-[8px] font-extrabold uppercase tracking-widest text-emerald-600 font-mono">OTP:</span>
-                                    <span className="px-1.5 py-0.5 bg-emerald-50 border border-emerald-150 font-mono text-[10px] font-black text-emerald-700 rounded-md">
-                                      {req.otp || '------'}
+                              </td>
+
+                              {/* Role Requested */}
+                              <td className="px-6 py-4.5 text-center">
+                                <span className={`text-[9px] font-black uppercase tracking-wider px-2 py-1 rounded-md inline-block border whitespace-nowrap ${
+                                  req.role === 'owner' ? 'bg-indigo-50 text-indigo-700 border-indigo-100' :
+                                  req.role === 'manager' ? 'bg-emerald-50 text-emerald-700 border-emerald-100' :
+                                  req.role === 'sales' ? 'bg-cyan-50 text-cyan-700 border-cyan-100 font-bold' :
+                                  req.role === 'accountant' ? 'bg-amber-50 text-amber-700 border-amber-100' :
+                                  req.role === 'it' ? 'bg-purple-50 text-purple-700 border-purple-100' :
+                                  'bg-sky-50 text-sky-700 border-sky-100'
+                                }`}>
+                                  {req.role}
+                                </span>
+                              </td>
+
+                              {/* PIN & OTP code clearings */}
+                              <td className="px-6 py-4.5 text-center">
+                                <div className="flex flex-col items-center justify-center gap-1 tabular-nums">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-[8px] font-extrabold uppercase tracking-widest text-slate-400 font-mono">PIN:</span>
+                                    <span className="px-1.5 py-0.5 bg-slate-100 border border-slate-200 font-mono text-[10px] font-black text-slate-700 rounded">
+                                      {req.passcode}
                                     </span>
                                   </div>
-                                )}
-                              </div>
-                            </td>
+                                  {isApproved && (
+                                    <div className="flex items-center gap-1.5 animate-fade-in">
+                                      <span className="text-[8px] font-extrabold uppercase tracking-widest text-emerald-600 font-mono">OTP:</span>
+                                      <span className="px-1.5 py-0.5 bg-emerald-50 border border-emerald-200 font-mono text-[10px] font-black text-emerald-700 rounded-md">
+                                        {req.otp || '------'}
+                                      </span>
+                                    </div>
+                                  )}
+                                </div>
+                              </td>
 
-                            {/* Timestamp */}
-                            <td className="px-6 py-4.5 text-center font-mono text-[10px] text-slate-450 font-bold">
-                              {new Date(req.requestedAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
-                            </td>
+                              {/* Timestamp */}
+                              <td className="px-6 py-4.5 text-center font-mono text-[10px] text-slate-400 font-bold tabular-nums">
+                                {new Date(req.requestedAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
+                              </td>
 
-                            {/* Interactive Approve / Decline Decision Actions */}
-                            <td className="px-6 py-4.5">
-                              <div className="flex items-center justify-end gap-2.5">
-                                {/* Decline / Reject Trigger */}
-                                {isApproved ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeclineRequest(req.id!, req.name)}
-                                    className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 hover:border-rose-100 rounded-lg transition cursor-pointer flex items-center gap-1 text-[9px] font-black uppercase tracking-wider"
-                                    title="Revoke and Reject Clearance"
-                                  >
-                                    <ThumbsDown className="w-3.5 h-3.5" />
-                                    <span className="hidden lg:inline pr-1">Reject</span>
-                                  </button>
-                                ) : isDeclined ? (
-                                  <div className="px-2.5 py-1.5 bg-rose-50 text-rose-700 border border-rose-100 rounded-lg flex items-center gap-1 text-[9px] font-black uppercase tracking-wider select-none">
-                                    <X className="w-3.5 h-3.5 text-rose-500" />
-                                    <span>Declined</span>
-                                  </div>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeclineRequest(req.id!, req.name)}
-                                    className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 hover:border-rose-100 rounded-lg transition cursor-pointer flex items-center gap-1 text-[9px] font-black uppercase tracking-wider"
-                                    title="Decline Account Review Appeal"
-                                  >
-                                    <ThumbsDown className="w-3.5 h-3.5" />
-                                    <span className="hidden lg:inline pr-1">Reject</span>
-                                  </button>
-                                )}
+                              {/* Interactive Approve / Decline Decision Actions */}
+                              <td className="px-6 py-4.5">
+                                <div className="flex items-center justify-end gap-2.5">
+                                  {/* Decline / Reject Trigger */}
+                                  {isApproved ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeclineRequest(req.id!, req.name)}
+                                      className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 hover:border-rose-100 rounded-lg transition cursor-pointer flex items-center gap-1 text-[9px] font-black uppercase tracking-wider whitespace-nowrap"
+                                      title="Revoke and Reject Clearance"
+                                    >
+                                      <ThumbsDown className="w-3.5 h-3.5" />
+                                      <span className="hidden lg:inline pr-1">Reject</span>
+                                    </button>
+                                  ) : isDeclined ? (
+                                    <div className="px-2.5 py-1.5 bg-rose-50 text-rose-700 border border-rose-100 rounded-lg flex items-center gap-1 text-[9px] font-black uppercase tracking-wider select-none whitespace-nowrap">
+                                      <X className="w-3.5 h-3.5 text-rose-500" />
+                                      <span>Declined</span>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeclineRequest(req.id!, req.name)}
+                                      className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 hover:border-rose-100 rounded-lg transition cursor-pointer flex items-center gap-1 text-[9px] font-black uppercase tracking-wider whitespace-nowrap"
+                                      title="Decline Account Review Appeal"
+                                    >
+                                      <ThumbsDown className="w-3.5 h-3.5" />
+                                      <span className="hidden lg:inline pr-1">Reject</span>
+                                    </button>
+                                  )}
 
-                                {/* Approval Trigger */}
-                                {isApproved ? (
-                                  <div className="px-2.5 py-1.5 bg-emerald-50 text-emerald-700 border border-emerald-100 rounded-lg flex items-center gap-1 text-[9px] font-black uppercase tracking-wider select-none animate-fade-in">
-                                    <Check className="w-3.5 h-3.5 text-emerald-500 font-extrabold" />
-                                    <span>Cleared</span>
-                                  </div>
-                                ) : isDeclined ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleApproveRequest(req)}
-                                    className="p-1.5 px-3 bg-indigo-50 hover:bg-indigo-600 border border-indigo-200 hover:border-indigo-600 text-indigo-700 hover:text-white rounded-lg transition cursor-pointer flex items-center gap-1 text-[9px] font-black uppercase tracking-wider shadow-xs"
-                                    title="Authorize & Dispatch OTP Code"
-                                  >
-                                    <ThumbsUp className="w-3.5 h-3.5" />
-                                    <span className="hidden lg:inline pr-1">Approve</span>
-                                  </button>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleApproveRequest(req)}
-                                    className="p-1.5 px-3 bg-indigo-600 hover:bg-indigo-700 border border-indigo-500 hover:border-indigo-600 text-white rounded-lg transition cursor-pointer flex items-center gap-1 text-[9px] font-black uppercase tracking-wider shadow-sm"
-                                    title="Authorize & Dispatch OTP Code"
-                                  >
-                                    <ThumbsUp className="w-3.5 h-3.5" />
-                                    <span className="hidden lg:inline pr-1">Approve User</span>
-                                  </button>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                  </tbody>
-                </table>
-              </div>
+                                  {/* Approval Trigger */}
+                                  {isApproved ? (
+                                    <div className="px-2.5 py-1.5 bg-emerald-50 text-emerald-700 border border-emerald-100 rounded-lg flex items-center gap-1 text-[9px] font-black uppercase tracking-wider select-none animate-fade-in whitespace-nowrap">
+                                      <Check className="w-3.5 h-3.5 text-emerald-500 font-extrabold" />
+                                      <span>Cleared</span>
+                                    </div>
+                                  ) : isDeclined ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleApproveRequest(req)}
+                                      className="p-1.5 px-3 bg-indigo-50 hover:bg-indigo-600 border border-indigo-200 hover:border-indigo-600 text-indigo-700 hover:text-white rounded-lg transition cursor-pointer flex items-center gap-1 text-[9px] font-black uppercase tracking-wider shadow-xs whitespace-nowrap"
+                                      title="Authorize & Dispatch OTP Code"
+                                    >
+                                      <ThumbsUp className="w-3.5 h-3.5" />
+                                      <span className="hidden lg:inline pr-1">Approve</span>
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleApproveRequest(req)}
+                                      className="p-1.5 px-3 bg-indigo-600 hover:bg-indigo-700 border border-indigo-500 hover:border-indigo-600 text-white rounded-lg transition cursor-pointer flex items-center gap-1 text-[9px] font-black uppercase tracking-wider shadow-sm whitespace-nowrap"
+                                      title="Authorize & Dispatch OTP Code"
+                                    >
+                                      <ThumbsUp className="w-3.5 h-3.5" />
+                                      <span className="hidden lg:inline pr-1">Approve User</span>
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </div>
         </div>
@@ -2035,10 +2332,10 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
             <div className="flex justify-between items-start">
               <div className="text-left">
                 <h4 className="text-xs font-black uppercase tracking-widest text-slate-800 flex items-center gap-1.5 font-mono">
-                  <Activity className="w-4 h-4 text-emerald-500 animate-pulse" />
+                  <Activity className="w-4 h-4 text-emerald-500" />
                   Live Platform Presence & Concurrent Workloads
                 </h4>
-                <p className="text-[10px] text-slate-450 mt-1">
+                <p className="text-[10px] text-slate-400 mt-1">
                   Track in real-time which active operators, dispatch technical service teams, and management admins are currently browsing or performing workflows on the Wingi client portal.
                 </p>
               </div>
@@ -2090,7 +2387,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                       className={`p-5 rounded-2xl border text-left flex flex-col justify-between transition-all duration-350 shadow-xs hover:shadow-md hover:border-slate-300 bg-white ${
                         liveStatus === 'online' ? 'border-emerald-200 bg-emerald-500/[0.01]' :
                         liveStatus === 'idle' ? 'border-amber-200 bg-amber-500/[0.01]' :
-                        'border-slate-150 bg-slate-50/30 opacity-70'
+                        'border-slate-200 bg-slate-50/30 opacity-70'
                       }`}
                     >
                       <div className="space-y-3">
@@ -2107,9 +2404,9 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                             <div>
                               <h5 className="text-xs font-black text-slate-800 line-clamp-1">{presence.name || 'Anonymous User'}</h5>
                               <span className={`text-[8.5px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-md border ${
-                                presence.role === 'admin' ? 'bg-indigo-50 text-indigo-700 border-indigo-150' :
+                                presence.role === 'admin' ? 'bg-indigo-50 text-indigo-700 border-indigo-200' :
                                 presence.role === 'manager' ? 'bg-teal-50 text-teal-700 border-teal-150' :
-                                presence.role === 'sales' ? 'bg-cyan-50 text-cyan-700 border-cyan-150' :
+                                presence.role === 'sales' ? 'bg-cyan-50 text-cyan-700 border-cyan-200' :
                                 'bg-indigo-50 text-indigo-600 border-indigo-100'
                               }`}>
                                 {presence.role === 'admin' ? 'Owner / Admin' : presence.role}
@@ -2129,25 +2426,25 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                               Idle
                             </span>
                           ) : (
-                            <span className="flex items-center gap-1 bg-slate-100 text-slate-400 px-2 py-0.5 border border-slate-250 rounded-full text-[8.5px] font-bold uppercase tracking-widest font-mono">
+                            <span className="flex items-center gap-1 bg-slate-100 text-slate-400 px-2 py-0.5 border border-slate-300 rounded-full text-[8.5px] font-bold uppercase tracking-widest font-mono">
                               Offline
                             </span>
                           )}
                         </div>
 
                         {/* Current action description */}
-                        <div className="bg-slate-50 border border-slate-150 p-3 rounded-xl space-y-1">
+                        <div className="bg-slate-50 border border-slate-200 p-3 rounded-xl space-y-1">
                           <span className="block text-[8px] font-black uppercase tracking-wider text-slate-400 font-mono">Concurrent Workflow:</span>
-                          <p className="text-[11px] font-semibold text-slate-705 leading-relaxed truncate">
+                          <p className="text-[11px] font-semibold text-slate-700 leading-relaxed truncate">
                             {liveStatus === 'offline' ? 'No active operation' : (presence.currentActivity || 'Browsing Dashboard')}
                           </p>
                         </div>
                       </div>
 
-                      <div className="flex justify-between items-center pt-3 border-t border-slate-100 mt-4 text-[9px] text-slate-450 font-mono">
+                      <div className="flex justify-between items-center pt-3 border-t border-slate-100 mt-4 text-[9px] text-slate-400 font-mono">
                         <span>Active heartbeat</span>
                         <span className="font-bold text-slate-600 flex items-center gap-1">
-                          <Clock className="w-3 h-3 text-slate-450" />
+                          <Clock className="w-3 h-3 text-slate-400" />
                           {timeElapsedText}
                         </span>
                       </div>
@@ -2166,17 +2463,17 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
           <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-6 text-left">
             <div>
               <h4 className="text-xs font-black uppercase tracking-widest text-slate-800 flex items-center gap-1.5 font-mono">
-                <Radio className="w-4 h-4 text-rose-500 animate-pulse" />
+                <Radio className="w-4 h-4 text-rose-500" />
                 Centralized Web-Push Notification Broadcaster
               </h4>
-              <p className="text-[10px] text-slate-450 mt-1">
+              <p className="text-[10px] text-slate-400 mt-1">
                 Trigger high-priority real-time push notifications that are delivered directly to clients' system trays and lockscreeens, even if their web browsers or tabs are completely closed.
               </p>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               {/* Template quick fill side-panel */}
-              <div className="lg:col-span-4 bg-slate-50 border border-slate-150 p-5 rounded-2xl space-y-4 h-full flex flex-col justify-between">
+              <div className="lg:col-span-4 bg-slate-50 border border-slate-200 p-5 rounded-2xl space-y-4 h-full flex flex-col justify-between">
                 <div className="space-y-3">
                   <h5 className="text-[10px] font-black uppercase tracking-widest text-indigo-700 font-mono flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
@@ -2193,10 +2490,10 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                         'Compliance Inspection Scheduled',
                         'A dynamic grease trap hygiene audit has been scheduled for your establishment tomorrow. Ensure access to the pit area.'
                       )}
-                      className="w-full text-left p-3 bg-white hover:bg-indigo-50/50 border border-slate-150 hover:border-indigo-200 rounded-xl transition cursor-pointer text-xs"
+                      className="w-full text-left p-3 bg-white hover:bg-indigo-50/50 border border-slate-200 hover:border-indigo-200 rounded-xl transition cursor-pointer text-xs"
                     >
                       <span className="block font-bold text-slate-800 text-[11px] mb-0.5">🗓️ Inspection Scheduled</span>
-                      <span className="block text-[10px] text-slate-450 line-clamp-2">Alert client of upcoming compliance inspection and specialised technical team cleaning.</span>
+                      <span className="block text-[10px] text-slate-400 line-clamp-2">Alert client of upcoming compliance inspection and specialised technical team cleaning.</span>
                     </button>
 
                     <button
@@ -2205,10 +2502,10 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                         'Logistics Team Dispatched',
                         'Your Al Ain grease waste service specialised technical team is on its way. Tracker active. Driver: +971 50 234 5678.'
                       )}
-                      className="w-full text-left p-3 bg-white hover:bg-indigo-50/50 border border-slate-150 hover:border-indigo-200 rounded-xl transition cursor-pointer text-xs"
+                      className="w-full text-left p-3 bg-white hover:bg-indigo-50/50 border border-slate-200 hover:border-indigo-200 rounded-xl transition cursor-pointer text-xs"
                     >
                       <span className="block font-bold text-slate-800 text-[11px] mb-0.5">🚚 Specialised Team En-Route</span>
-                      <span className="block text-[10px] text-slate-450 line-clamp-2">Notify clients that a specialised technical team is currently traveling to site.</span>
+                      <span className="block text-[10px] text-slate-400 line-clamp-2">Notify clients that a specialised technical team is currently traveling to site.</span>
                     </button>
 
                     <button
@@ -2217,22 +2514,22 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                         'Outstanding Invoice Overdue',
                         'Your waste disposal utility invoice remains pending clearance. Please pay via client portal to avoid gate lock.'
                       )}
-                      className="w-full text-left p-3 bg-white hover:bg-indigo-50/50 border border-slate-150 hover:border-indigo-200 rounded-xl transition cursor-pointer text-xs"
+                      className="w-full text-left p-3 bg-white hover:bg-indigo-50/50 border border-slate-200 hover:border-indigo-200 rounded-xl transition cursor-pointer text-xs"
                     >
                       <span className="block font-bold text-slate-800 text-[11px] mb-0.5">💸 Payment Overdue Alert</span>
-                      <span className="block text-[10px] text-slate-450 line-clamp-2">Request immediate settlement of unsettled commercial service balances.</span>
+                      <span className="block text-[10px] text-slate-400 line-clamp-2">Request immediate settlement of unsettled commercial service balances.</span>
                     </button>
                   </div>
                 </div>
 
-                <div className="text-[9px] text-slate-450 font-mono leading-relaxed pt-4 border-t border-slate-150 flex items-start gap-1">
+                <div className="text-[9px] text-slate-400 font-mono leading-relaxed pt-4 border-t border-slate-200 flex items-start gap-1">
                   💡
                   <span>Devices will only receive notifications if they have authorized browser push permissions on their Client Portal dashboard.</span>
                 </div>
               </div>
 
               {/* Compose and dispatch form */}
-              <form onSubmit={handleSendPushBroadcast} className="lg:col-span-8 bg-slate-50/40 border border-slate-150 p-6 rounded-2xl space-y-5">
+              <form onSubmit={handleSendPushBroadcast} className="lg:col-span-8 bg-slate-50/40 border border-slate-200 p-6 rounded-2xl space-y-5">
                 <h5 className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono flex items-center gap-1.5">
                   <Bell className="w-3.5 h-3.5 text-slate-400" />
                   Broadcast Composer
@@ -2291,7 +2588,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                 )}
 
                 {broadcastSuccess && (
-                  <div className="bg-emerald-50 border border-emerald-150 p-3.5 rounded-xl text-[11px] text-emerald-600 font-medium leading-relaxed flex items-start gap-2">
+                  <div className="bg-emerald-50 border border-emerald-200 p-3.5 rounded-xl text-[11px] text-emerald-600 font-medium leading-relaxed flex items-start gap-2">
                     <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-500" />
                     <span>{broadcastSuccess}</span>
                   </div>
@@ -2301,7 +2598,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                   <button
                     type="submit"
                     disabled={broadcastSending}
-                    className="w-full py-3.5 bg-rose-600 hover:bg-rose-500 border border-rose-500 text-white font-extrabold text-xs uppercase tracking-widest rounded-xl transition cursor-pointer disabled:opacity-50 select-none text-center shadow-md hover:shadow-rose-650/15 flex items-center justify-center gap-1.5"
+                    className="w-full py-3.5 bg-rose-600 hover:bg-rose-500 border border-rose-500 text-white font-extrabold text-xs uppercase tracking-widest rounded-xl transition cursor-pointer disabled:opacity-50 select-none text-center shadow-md hover:shadow-rose-600/15 flex items-center justify-center gap-1.5"
                   >
                     {broadcastSending ? (
                       <>
@@ -2406,7 +2703,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                 <div className="bg-slate-950 text-slate-100 rounded-2xl p-5 border border-slate-800 space-y-4 font-mono text-xs animate-fade-in shadow-xl">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
                     <div className="flex items-center gap-2">
-                      <span className={`w-2.5 h-2.5 rounded-full ${diagnosticResult.success ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
+                      <span className={`w-2.5 h-2.5 rounded-full ${diagnosticResult.success ? 'bg-emerald-500' : 'bg-rose-500'}`} />
                       <span className="font-black tracking-wider uppercase text-[11px] text-slate-300">
                         Handshake Status: {diagnosticResult.success ? 'READY & REGISTERED (200 OK)' : 'DIAGNOSTIC WARNING / FAILED'}
                       </span>
@@ -2522,14 +2819,14 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                   : 'bg-emerald-50 text-emerald-600 border border-emerald-100'
               }`}>
                 {dialog.type === 'confirm' ? (
-                  <Shield className="w-6 h-6 animate-pulse" />
+                  <Shield className="w-6 h-6" />
                 ) : (
                   <Check className="w-6 h-6" />
                 )}
               </div>
               <div className="space-y-2 flex-1">
                 <h4 className="text-sm font-black uppercase tracking-wider text-slate-800">{dialog.title}</h4>
-                <p className="text-xs text-slate-550 font-semibold leading-relaxed whitespace-pre-line">{dialog.message}</p>
+                <p className="text-xs text-slate-500 font-semibold leading-relaxed whitespace-pre-line">{dialog.message}</p>
               </div>
             </div>
 

@@ -251,15 +251,15 @@ export default function ClientNotificationBell({
           isOpen
             ? 'bg-indigo-50 dark:bg-indigo-950/70 border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300'
             : unreadCount > 0
-            ? 'bg-indigo-50/80 dark:bg-indigo-950/40 border-indigo-250 dark:border-indigo-800 text-indigo-800 dark:text-indigo-300'
+            ? 'bg-indigo-50/80 dark:bg-indigo-950/40 border-indigo-300 dark:border-indigo-800 text-indigo-800 dark:text-indigo-300'
             : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
         }`}
         title={language === 'ar' ? 'التنبيهات والإشعارات المباشرة' : 'Live Client Notifications'}
       >
-        <Bell className={`w-4.5 h-4.5 ${unreadCount > 0 ? 'animate-bounce text-indigo-600 dark:text-indigo-400' : ''}`} />
+        <Bell className={`w-4.5 h-4.5 ${unreadCount > 0 ? 'text-indigo-600 dark:text-indigo-400' : ''}`} />
 
         {unreadCount > 0 && (
-          <span className="absolute -top-1.5 -right-1.5 bg-rose-600 text-white text-[9.5px] font-black font-mono w-5 h-5 rounded-full flex items-center justify-center border-2 border-white dark:border-slate-900 shadow-sm animate-pulse">
+          <span className="absolute -top-1.5 -right-1.5 bg-rose-600 text-white text-[9.5px] font-black font-mono tabular-nums w-5 h-5 rounded-full flex items-center justify-center border-2 border-white dark:border-slate-900 shadow-sm">
             {unreadCount > 9 ? '9+' : unreadCount}
           </span>
         )}
@@ -364,7 +364,7 @@ export default function ClientNotificationBell({
             </div>
 
             {/* Footer */}
-            <div className="p-3 bg-slate-50 dark:bg-slate-950 border-t border-slate-150 dark:border-slate-800 text-center text-[10px] text-slate-400 font-mono">
+            <div className="p-3 bg-slate-50 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 text-center text-[10px] text-slate-400 font-mono">
               Wingi Connect Notification Hub • Live Sync
             </div>
           </div>

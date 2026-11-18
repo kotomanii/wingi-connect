@@ -151,7 +151,7 @@ export default function GoogleMiniMap({ latitude, longitude, onChange }: GoogleM
     <div className="relative w-full h-full rounded-xl overflow-hidden border border-slate-200 shadow-inner">
       {/* Reverse Geocoding spinner */}
       {isGeocoding && (
-        <div className="absolute top-2 left-2 z-[1000] bg-white/95 backdrop-blur border border-indigo-150 px-2.5 py-1.5 rounded-xl text-[10px] font-bold text-indigo-700 flex items-center gap-1.5 shadow-sm animate-pulse">
+        <div className="absolute top-2 left-2 z-[1000] bg-white/95 backdrop-blur border border-indigo-200 px-2.5 py-1.5 rounded-xl text-[10px] font-bold text-indigo-700 flex items-center gap-1.5 shadow-sm animate-pulse">
           <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 animate-ping"></span>
           Resolving Address...
         </div>
@@ -211,7 +211,7 @@ export default function GoogleMiniMap({ latitude, longitude, onChange }: GoogleM
 
         {/* Suggestions list drop-down */}
         {showSuggestions && (suggestions.length > 0 || isSearching) && (
-          <div className="max-h-48 overflow-y-auto border-t border-slate-150 divide-y divide-slate-100 bg-white rounded-b-xl shadow-lg">
+          <div className="max-h-48 overflow-y-auto border-t border-slate-200 divide-y divide-slate-100 bg-white rounded-b-xl shadow-lg">
             {isSearching ? (
               <div className="p-3 text-center text-slate-400 text-[10px] font-medium flex items-center justify-center gap-1.5">
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600" />
@@ -241,7 +241,7 @@ export default function GoogleMiniMap({ latitude, longitude, onChange }: GoogleM
         )}
         
         {showSuggestions && searchQuery && !isSearching && suggestions.length === 0 && (
-          <div className="p-3 text-center text-slate-500 text-[10px] font-medium border-t border-slate-150 bg-slate-50 rounded-b-xl">
+          <div className="p-3 text-center text-slate-500 text-[10px] font-medium border-t border-slate-200 bg-slate-50 rounded-b-xl">
             No locations found. Try adding "Al Ain" to query.
           </div>
         )}

@@ -68,7 +68,7 @@
   }
 }
 
-@variant dark (&:where(.dark, .dark *));
+@custom-variant dark (&:where(.dark, .dark *));
 
 /* Custom modern scrollbar styles */
 .custom-scrollbar::-webkit-scrollbar {

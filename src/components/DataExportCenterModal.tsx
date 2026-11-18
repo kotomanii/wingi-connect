@@ -758,7 +758,6 @@ export default function DataExportCenterModal({
         {vatSummaryMetrics && (
           <div className="px-5 py-3 bg-emerald-50 dark:bg-emerald-950/40 border-b border-emerald-200 dark:border-emerald-800 flex flex-wrap items-center justify-between gap-3 shrink-0 animate-fade-in">
             <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
               <span className="text-xs font-black uppercase text-emerald-900 dark:text-emerald-200">
                 {isAr ? 'المطابقة الضريبية لهيئة الاتحادية للضرائب (UAE FTA):' : 'UAE FTA Tax Return Allocation Summary:'}
               </span>
@@ -1698,7 +1697,7 @@ export default function DataExportCenterModal({
                             current: 'bg-emerald-100 text-emerald-800 border-emerald-300',
                             '31-60': 'bg-amber-100 text-amber-800 border-amber-300',
                             '61-90': 'bg-orange-100 text-orange-800 border-orange-300',
-                            '90+': 'bg-rose-100 text-rose-800 border-rose-300 font-black animate-pulse'
+                            '90+': 'bg-rose-100 text-rose-800 border-rose-300 font-black whitespace-nowrap'
                           };
 
                           return (
@@ -1755,7 +1754,7 @@ export default function DataExportCenterModal({
             {activeTab === 'fta_faf' && (
               <div className="space-y-5">
                 {/* FTA Official Compliance Header Card */}
-                <div className="p-4 bg-gradient-to-r from-amber-50 to-orange-50 dark:from-slate-800 dark:to-slate-850 border border-amber-200 dark:border-amber-700/50 rounded-2xl flex flex-wrap items-center justify-between gap-4">
+                <div className="p-4 bg-gradient-to-r from-amber-50 to-orange-50 dark:from-slate-800 dark:to-slate-800 border border-amber-200 dark:border-amber-700/50 rounded-2xl flex flex-wrap items-center justify-between gap-4">
                   <div>
                     <div className="flex items-center gap-2">
                       <ShieldCheck className="w-5 h-5 text-amber-600 dark:text-amber-400" />

@@ -649,13 +649,13 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
   const bgClass = theme === 'dark' ? 'bg-slate-950 text-white' : 'bg-slate-50 text-slate-800';
   const cardClass = theme === 'dark' ? 'bg-slate-900 border border-slate-800 text-white shadow-sm' : 'bg-white border border-slate-200 text-slate-800 shadow-sm';
   const textMutedClass = theme === 'dark' ? 'text-slate-400 text-[10.5px]' : 'text-slate-500 text-[10.5px]';
-  const labelClass = 'text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono';
+  const labelClass = 'text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono';
   const titleClass = 'text-base sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight uppercase break-words max-w-full';
   const descClass = 'text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto font-medium';
   const inputClass = 'w-full pl-10 pr-4 py-3 bg-slate-50 border border-slate-200 text-slate-800 rounded-xl text-xs font-mono placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none transition uppercase font-bold';
-  const btnPrimaryClass = 'w-full py-3 bg-indigo-600 hover:bg-indigo-550 border border-indigo-500 text-white font-extrabold text-xs uppercase tracking-widest rounded-xl transition cursor-pointer select-none text-center shadow-lg hover:shadow-indigo-500/10';
-  const btnSecondaryClass = theme === 'dark' ? 'bg-slate-800 hover:bg-slate-750 border border-slate-750 text-slate-300 py-2.5 px-4 rounded-xl text-xs uppercase tracking-wider text-center transition cursor-pointer' : 'bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-600 py-2.5 px-4 rounded-xl text-xs uppercase tracking-wider text-center transition cursor-pointer';
-  const tagClass = 'text-[8px] font-black bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-400 border border-indigo-150 dark:border-indigo-900/40 px-2 py-0.5 rounded-full uppercase tracking-widest font-mono';
+  const btnPrimaryClass = 'w-full py-3 bg-indigo-600 hover:bg-indigo-500 border border-indigo-500 text-white font-extrabold text-xs uppercase tracking-widest rounded-xl transition cursor-pointer select-none text-center shadow-lg hover:shadow-indigo-500/10';
+  const btnSecondaryClass = theme === 'dark' ? 'bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 py-2.5 px-4 rounded-xl text-xs uppercase tracking-wider text-center transition cursor-pointer' : 'bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-600 py-2.5 px-4 rounded-xl text-xs uppercase tracking-wider text-center transition cursor-pointer';
+  const tagClass = 'text-[8px] font-black bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-900/40 px-2 py-0.5 rounded-full uppercase tracking-widest font-mono';
 
   const fontScaleClass = (normalClass: string, _seniorClass: string) => {
     return normalClass;
@@ -672,8 +672,8 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
     } else {
       return `px-4 py-3 text-xs uppercase tracking-widest font-black border-b-2 transition cursor-pointer shrink-0 ${
         isActive
-          ? 'border-indigo-650 text-slate-950 dark:text-white'
-          : 'border-transparent text-slate-450 hover:text-slate-700 dark:text-slate-450 dark:hover:text-slate-300'
+          ? 'border-indigo-600 text-slate-950 dark:text-white'
+          : 'border-transparent text-slate-400 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-300'
       }`;
     }
   };
@@ -2806,8 +2806,8 @@ const contractChunkCache = new Map<string, string>();
     return (
       <div className={`${cardClass} p-6 rounded-3xl space-y-4 shadow-sm`}>
         <div className="flex items-center gap-3">
-          <div className={`p-2.5 ${seniorMode ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-900 dark:text-amber-300 border-2 border-amber-300' : 'bg-indigo-50 text-indigo-650 border border-indigo-150'} rounded-xl`}>
-            <Calendar className={`w-5 h-5 ${seniorMode ? 'text-amber-800' : 'text-indigo-600'} animate-pulse`} />
+          <div className={`p-2.5 ${seniorMode ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-900 dark:text-amber-300 border-2 border-amber-300' : 'bg-indigo-50 text-indigo-600 border border-indigo-200'} rounded-xl`}>
+            <Calendar className={`w-5 h-5 ${seniorMode ? 'text-amber-800' : 'text-indigo-600'}`} />
           </div>
           <div>
             <h4 className={labelClass}>
@@ -2826,12 +2826,12 @@ const contractChunkCache = new Map<string, string>();
         </p>
 
         {upcomingVisits.length === 0 ? (
-          <div className={`p-6 ${seniorMode ? 'bg-amber-50/50 dark:bg-[#201D1A] border-2 border-dashed border-amber-350' : 'bg-slate-50 border border-dashed border-slate-200'} rounded-2xl text-center space-y-2`}>
+          <div className={`p-6 ${seniorMode ? 'bg-amber-50/50 dark:bg-[#201D1A] border-2 border-dashed border-amber-300' : 'bg-slate-50 border border-dashed border-slate-200'} rounded-2xl text-center space-y-2`}>
             <Clock className={`w-6 h-6 ${seniorMode ? 'text-amber-700' : 'text-slate-400'} mx-auto`} />
             <p className={`font-black uppercase tracking-widest ${seniorMode ? 'text-sm text-amber-950 dark:text-amber-300' : 'text-xs text-slate-500'}`}>
               {language === 'ar' ? 'لا توجد زيارات مجدولة في الـ 30 يوماً القادمة' : 'No scheduled visits in the next 30 days'}
             </p>
-            <p className={`${seniorMode ? 'text-xs font-bold text-slate-650 dark:text-slate-400' : 'text-[10px] text-slate-450'} max-w-xs mx-auto`}>
+            <p className={`${seniorMode ? 'text-xs font-bold text-slate-600 dark:text-slate-400' : 'text-[10px] text-slate-400'} max-w-xs mx-auto`}>
               {language === 'ar'
                 ? 'إذا كنت بحاجة إلى عملية شفط طارئة أو صيانة عاجلة للمصيدة، يرجى الاتصال بمركز الاتصال مباشرة.'
                 : 'If you require an emergency grease trap pumping or urgent service adjustment, please contact Al Ain dispatch directly.'}
@@ -2868,8 +2868,8 @@ const contractChunkCache = new Map<string, string>();
                   key={index} 
                   className={`p-4 rounded-2xl flex flex-col gap-2 transition group shadow-sm ${
                     seniorMode 
-                      ? 'bg-amber-50/50 hover:bg-amber-100/60 dark:bg-[#201D1A] dark:hover:bg-[#2A231C] border-2 border-amber-250 dark:border-amber-900 hover:border-amber-400' 
-                      : 'bg-slate-50 hover:bg-slate-100 border border-slate-150 hover:border-slate-250'
+                      ? 'bg-amber-50/50 hover:bg-amber-100/60 dark:bg-[#201D1A] dark:hover:bg-[#2A231C] border-2 border-amber-300 dark:border-amber-900 hover:border-amber-400' 
+                      : 'bg-slate-50 hover:bg-slate-100 border border-slate-200 hover:border-slate-300'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-4 w-full">
@@ -2882,7 +2882,7 @@ const contractChunkCache = new Map<string, string>();
                               ? 'bg-amber-800 text-white text-[10px]' 
                               : (index === 0 || index === 1 || index === 2)
                                 ? ''
-                                : 'bg-indigo-650 text-white text-[8px]'
+                                : 'bg-indigo-600 text-white text-[8px]'
                           } font-black tracking-widest py-0.5 uppercase font-mono`}
                           style={
                             index === 0 
@@ -2903,10 +2903,10 @@ const contractChunkCache = new Map<string, string>();
 
                       <div className="text-left space-y-1">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className={`${seniorMode ? 'text-[#1E1E1C] dark:text-[#EFEAE2] text-sm md:text-base' : 'text-xs text-slate-750 group-hover:text-slate-900'} font-black transition`}>
+                          <span className={`${seniorMode ? 'text-[#1E1E1C] dark:text-[#EFEAE2] text-sm md:text-base' : 'text-xs text-slate-700 group-hover:text-slate-900'} font-black transition`}>
                             {weekdayStr}, {formattedDate}</span>
                           {activeClient?.isFranchise && showAllBranchesLogs && (
-                            <span className={`${seniorMode ? 'text-[10px] bg-amber-200 text-amber-950 border-2 border-amber-400' : 'text-[8px] bg-cyan-50 text-cyan-700 border border-cyan-150'} px-1.5 py-0.5 rounded font-mono font-bold uppercase`}>
+                            <span className={`${seniorMode ? 'text-[10px] bg-amber-200 text-amber-950 border-2 border-amber-400' : 'text-[8px] bg-cyan-50 text-cyan-700 border border-cyan-200'} px-1.5 py-0.5 rounded font-mono font-bold uppercase`}>
                               {visit.clientName}
                             </span>
                           )}
@@ -2925,19 +2925,19 @@ const contractChunkCache = new Map<string, string>();
                     {/* Status Badge */}
                     <div className="shrink-0">
                       {visit.status === 'rescheduled' ? (
-                        <span className={`px-2.5 py-1 ${seniorMode ? 'bg-sky-100 text-sky-950 border-2 border-sky-400 text-xs' : 'bg-sky-50 text-sky-700 border border-sky-150 text-[9px]'} font-black uppercase tracking-wider rounded-xl font-mono`}>
+                        <span className={`px-2.5 py-1 ${seniorMode ? 'bg-sky-100 text-sky-950 border-2 border-sky-400 text-xs' : 'bg-sky-50 text-sky-700 border border-sky-200 text-[9px]'} font-black uppercase tracking-wider rounded-xl font-mono`}>
                           {language === 'ar' ? 'مؤجل' : 'Rescheduled'}
                         </span>
                       ) : visit.status === 'done' ? (
-                        <span className={`px-2.5 py-1 ${seniorMode ? 'bg-emerald-100 text-emerald-950 border-2 border-emerald-400 text-xs' : 'bg-emerald-50 text-emerald-700 border border-emerald-150 text-[9px]'} font-black uppercase tracking-wider rounded-xl font-mono`}>
+                        <span className={`px-2.5 py-1 ${seniorMode ? 'bg-emerald-100 text-emerald-950 border-2 border-emerald-400 text-xs' : 'bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px]'} font-black uppercase tracking-wider rounded-xl font-mono`}>
                           {language === 'ar' ? 'مكتمل' : 'Completed'}
                         </span>
                       ) : visit.status === 'cancelled' ? (
-                        <span className={`px-2.5 py-1 ${seniorMode ? 'bg-rose-100 text-rose-950 border-2 border-rose-400 text-xs' : 'bg-rose-50 text-rose-700 border border-rose-150 text-[9px]'} font-black uppercase tracking-wider rounded-xl font-mono`}>
+                        <span className={`px-2.5 py-1 ${seniorMode ? 'bg-rose-100 text-rose-950 border-2 border-rose-400 text-xs' : 'bg-rose-50 text-rose-700 border border-rose-200 text-[9px]'} font-black uppercase tracking-wider rounded-xl font-mono`}>
                           {language === 'ar' ? 'ملغي' : 'Cancelled'}
                         </span>
                       ) : (
-                        <span className={`px-2.5 py-1 ${seniorMode ? 'bg-amber-100 text-amber-950 border-2 border-amber-450 text-xs' : 'bg-amber-50 text-amber-700 border border-amber-150 text-[9px]'} font-black uppercase tracking-wider rounded-xl font-mono animate-pulse`}>
+                        <span className={`px-2.5 py-1 ${seniorMode ? 'bg-amber-100 text-amber-950 border-2 border-amber-400 text-xs' : 'bg-amber-50 text-amber-700 border border-amber-200 text-[9px]'} font-black uppercase tracking-wider rounded-xl font-mono whitespace-nowrap`}>
                           {language === 'ar' ? 'معلق (بانتظار الإجراء)' : 'Pending Completion'}
                         </span>
                       )}
@@ -2946,9 +2946,9 @@ const contractChunkCache = new Map<string, string>();
 
                   {/* Reassuring Footer: Previous Completed Service Log Info */}
                   {visit.status === 'pending' && previousCompletedLog && (
-                    <div className={`pt-2 border-t flex flex-wrap items-center gap-1.5 text-[11px] ${seniorMode ? 'border-amber-200/80 text-amber-900/90 font-bold' : 'border-slate-150 text-slate-550'}`}>
+                    <div className={`pt-2 border-t flex flex-wrap items-center gap-1.5 text-[11px] ${seniorMode ? 'border-amber-200/80 text-amber-900/90 font-bold' : 'border-slate-200 text-slate-500'}`}>
                       <span className={`shrink-0 font-extrabold uppercase text-[9px] px-1.5 py-0.5 rounded border ${
-                        seniorMode ? 'bg-emerald-100 text-emerald-950 border-emerald-400' : 'bg-emerald-50 text-emerald-700 border-emerald-150'
+                        seniorMode ? 'bg-emerald-100 text-emerald-950 border-emerald-400' : 'bg-emerald-50 text-emerald-700 border-emerald-200'
                       }`}>
                         {language === 'ar' ? 'الخدمة السابقة' : 'Previous Service'}
                       </span>
@@ -3954,31 +3954,31 @@ const contractChunkCache = new Map<string, string>();
                     </div>
 
                     <div className="grid grid-cols-2 gap-4">
-                      <div className="bg-slate-50 border border-slate-150 p-4 rounded-xl">
+                      <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
                         <span className={labelClass}>{language === 'ar' ? 'نوع الخدمة' : 'Service Type'}</span>
                         <span className="text-xs font-extrabold text-slate-800 mt-1 block uppercase">{activeClient.serviceType}</span>
                       </div>
-                      <div className="bg-slate-50 border border-slate-150 p-4 rounded-xl">
+                      <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
                         <span className={labelClass}>{language === 'ar' ? 'تكرار الزيارات' : 'Visit Frequency'}</span>
                         <span className="text-xs font-extrabold text-slate-800 mt-1 block">{formatClientFrequency(activeClient.frequency, language === 'ar')}</span>
                       </div>
-                      <div className="bg-slate-50 border border-slate-150 p-4 rounded-xl">
+                      <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
                         <span className={labelClass}>{language === 'ar' ? 'سعر الخدمة' : 'Service Price Rate'}</span>
                         <span className="text-xs font-black text-emerald-700 mt-1 block font-mono">{(activeClient.pricePerClean || 0).toLocaleString()} {language === 'ar' ? 'د.إ / زيارة' : 'AED / visit'}</span>
                       </div>
-                      <div className="bg-slate-50 border border-slate-150 p-4 rounded-xl">
+                      <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
                         <span className={labelClass}>{language === 'ar' ? 'مدة العقد' : 'Contract Duration'}</span>
                         <span className="text-xs font-extrabold text-slate-800 mt-1 block">{activeClient.duration || (language === 'ar' ? '12 شهر' : '12 Months')}</span>
                       </div>
-                      <div className="bg-slate-50 border border-slate-150 p-4 rounded-xl">
+                      <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
                         <span className={labelClass}>{language === 'ar' ? 'توقيت الدفع' : 'Payment Timing'}</span>
                         <span className="text-xs font-extrabold text-slate-800 mt-1 block capitalize">{activeClient.paymentTiming === 'prepaid' ? (language === 'ar' ? 'مسبق الدفع' : 'prepaid') : (language === 'ar' ? 'آجل' : 'postpaid')}</span>
                       </div>
-                      <div className="bg-slate-50 border border-slate-150 p-4 rounded-xl">
+                      <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
                         <span className={labelClass}>{language === 'ar' ? 'دورة الدفع' : 'Payment Cycle'}</span>
                         <span className="text-xs font-extrabold text-slate-800 mt-1 block capitalize">{activeClient.paymentType === 'monthly' ? (language === 'ar' ? 'شهري' : 'monthly') : activeClient.paymentType}</span>
                       </div>
-                      <div className="bg-slate-50 border border-slate-150 p-4 rounded-xl col-span-2">
+                      <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl col-span-2">
                         <span className={labelClass}>{language === 'ar' ? 'عدد مصائد الدهون' : 'Grease Traps Registered'}</span>
                         <div className="flex flex-wrap items-center gap-1.5 mt-1">
                           <span className="text-xs font-extrabold text-indigo-700 font-mono">
@@ -3999,7 +3999,7 @@ const contractChunkCache = new Map<string, string>();
                     {activeClient.duration === 'No Contract' ? (
                       <div className={`p-4 ${seniorMode ? 'bg-amber-100/20 dark:bg-[#231F1B] border-2 border-amber-300' : 'bg-slate-50 border border-slate-200'} rounded-xl space-y-1 text-center`}>
                         <span className={labelClass}>Contract Status</span>
-                        <span className={`${seniorMode ? 'text-sm font-black text-amber-900 dark:text-amber-400' : 'text-xs font-extrabold text-indigo-650'} font-mono block uppercase`}>No Contract (Open-Ended Duration)</span>
+                        <span className={`${seniorMode ? 'text-sm font-black text-amber-900 dark:text-amber-400' : 'text-xs font-extrabold text-indigo-600'} font-mono block uppercase`}>No Contract (Open-Ended Duration)</span>
                         <p className={descClass}>This subscription continues month-to-month without a fixed-term contract.</p>
                       </div>
                     ) : (
@@ -4010,7 +4010,7 @@ const contractChunkCache = new Map<string, string>();
                         </div>
                         <div className={`w-full ${seniorMode ? 'h-3.5 bg-amber-100/55 dark:bg-[#25211D] border-2 border-amber-300' : 'h-2.5 bg-slate-100 border border-slate-200'} rounded-full overflow-hidden`}>
                           <div 
-                            className={`h-full ${seniorMode ? 'bg-amber-600' : 'bg-indigo-650'} rounded-full transition-all duration-500`}
+                            className={`h-full ${seniorMode ? 'bg-amber-600' : 'bg-indigo-600'} rounded-full transition-all duration-500`}
                             style={{ width: `${getContractProgress(activeClient.startDate, activeClient.endDate)}%` }}
                           />
                         </div>
@@ -4038,11 +4038,11 @@ const contractChunkCache = new Map<string, string>();
                           } rounded-2xl flex items-center justify-between transition cursor-pointer group`}
                         >
                           <div className="flex items-center gap-3">
-                            <div className={`w-12 h-12 rounded-xl ${seniorMode ? 'bg-amber-100 border-2 border-amber-350 text-amber-900' : 'bg-rose-50 border border-rose-150 text-rose-600'} flex items-center justify-center shrink-0`}>
+                            <div className={`w-12 h-12 rounded-xl ${seniorMode ? 'bg-amber-100 border-2 border-amber-300 text-amber-900' : 'bg-rose-50 border border-rose-200 text-rose-600'} flex items-center justify-center shrink-0`}>
                               <FileText className="w-6 h-6" />
                             </div>
                             <div>
-                              <span className={`block ${seniorMode ? 'text-sm font-black text-slate-900 dark:text-white' : 'text-xs font-bold text-slate-750'} group-hover:text-indigo-600 transition leading-snug`}>
+                              <span className={`block ${seniorMode ? 'text-sm font-black text-slate-900 dark:text-white' : 'text-xs font-bold text-slate-700'} group-hover:text-indigo-600 transition leading-snug`}>
                                 {activeClient.contractFileName || `SLA_Contract_${activeClient.id?.substring(0, 8).toUpperCase() || 'WINGI'}.pdf`}
                               </span>
                               <span className={`block ${textMutedClass} font-mono mt-0.5 font-bold`}>
@@ -4053,7 +4053,7 @@ const contractChunkCache = new Map<string, string>();
                           <div className={`px-3 py-1.5 ${
                             seniorMode 
                               ? 'bg-amber-200 border-2 border-amber-400 text-amber-950 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-900' 
-                              : 'bg-indigo-50 border border-indigo-150 text-indigo-600'
+                              : 'bg-indigo-50 border border-indigo-200 text-indigo-600'
                           } rounded-lg text-xs font-black uppercase tracking-widest transition flex items-center gap-1`}>
                             Open Document <ExternalLink className="w-3.5 h-3.5" />
                           </div>
@@ -4087,7 +4087,7 @@ const contractChunkCache = new Map<string, string>();
                               <FileText className="w-4 h-4" />
                               AI-Analyzed Contract terms
                             </div>
-                            <p className={`${seniorMode ? 'text-[#3E3830] dark:text-[#E2DAD1] text-sm font-bold' : 'text-slate-350 text-xs'} leading-relaxed whitespace-pre-line`}>
+                            <p className={`${seniorMode ? 'text-[#3E3830] dark:text-[#E2DAD1] text-sm font-bold' : 'text-slate-300 text-xs'} leading-relaxed whitespace-pre-line`}>
                               {activeClient.contractTerms}
                             </p>
                           </div>
@@ -4096,7 +4096,7 @@ const contractChunkCache = new Map<string, string>();
                     )}
 
                     {activeClient.contractFile && activeClient.contractIsAlreadySigned === false && (
-                      <div className={`pt-4 ${seniorMode ? 'border-t-2 border-amber-350' : 'border-t border-slate-200'} space-y-4`}>
+                      <div className={`pt-4 ${seniorMode ? 'border-t-2 border-amber-300' : 'border-t border-slate-200'} space-y-4`}>
                         <div className="flex items-center gap-2">
                           <PenTool className={`w-4 h-4 ${seniorMode ? 'text-amber-800 dark:text-amber-400' : 'text-indigo-400'}`} />
                           <h4 className={labelClass}>
@@ -4117,7 +4117,7 @@ const contractChunkCache = new Map<string, string>();
 
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                           {/* OM Signature Panel */}
-                          <div className={`p-4 ${seniorMode ? 'bg-amber-50/50 dark:bg-[#201D1A] border-2 border-amber-300 dark:border-amber-900/85' : 'bg-slate-50 border border-slate-250'} rounded-2xl`}>
+                          <div className={`p-4 ${seniorMode ? 'bg-amber-50/50 dark:bg-[#201D1A] border-2 border-amber-300 dark:border-amber-900/85' : 'bg-slate-50 border border-slate-300'} rounded-2xl`}>
                             <span className={labelClass}>
                               1. Operations Manager Signature
                             </span>
@@ -4153,7 +4153,7 @@ const contractChunkCache = new Map<string, string>();
                           </div>
 
                           {/* Client Signature Panel */}
-                          <div className={`p-4 ${seniorMode ? 'bg-amber-50/50 dark:bg-[#201D1A] border-2 border-amber-300 dark:border-amber-900/85' : 'bg-slate-50 border border-slate-250'} rounded-2xl`}>
+                          <div className={`p-4 ${seniorMode ? 'bg-amber-50/50 dark:bg-[#201D1A] border-2 border-amber-300 dark:border-amber-900/85' : 'bg-slate-50 border border-slate-300'} rounded-2xl`}>
                             <span className={labelClass}>
                               2. Client Representative Signature
                             </span>
@@ -4383,17 +4383,17 @@ const contractChunkCache = new Map<string, string>();
                     )}
 
                     <h4 className={labelClass + ' flex items-center gap-1.5'} style={{ color: '#ffffff' }}>
-                      <Activity className={`w-3.5 h-3.5 animate-pulse ${seniorMode ? 'text-amber-800 dark:text-amber-400' : 'text-indigo-500'}`} />
+                      <Activity className={`w-3.5 h-3.5 ${seniorMode ? 'text-amber-800 dark:text-amber-400' : 'text-indigo-500'}`} />
                       Wastewater Disposal & Trap Cleansing Metrics
                     </h4>
 
                     {/* Visual Before/After mockup frames */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                       {/* Before view */}
-                      <div className={`${seniorMode ? 'bg-amber-100/30 dark:bg-[#1C1814] border-2 border-amber-250 dark:border-amber-900/60' : 'bg-slate-900/60 border border-slate-850'} rounded-xl p-3.5 space-y-2`}>
+                      <div className={`${seniorMode ? 'bg-amber-100/30 dark:bg-[#1C1814] border-2 border-amber-300 dark:border-amber-900/60' : 'bg-slate-900/60 border border-slate-800'} rounded-xl p-3.5 space-y-2`}>
                         <div className="flex justify-between items-center text-[9px] font-bold text-slate-400 font-mono">
-                          <span className={`flex items-center gap-1 uppercase font-black ${seniorMode ? 'text-amber-950 dark:text-amber-450' : 'text-slate-400'}`}><Camera className="w-3 h-3 text-rose-500" /> BEFORE OPERATION</span>
-                          <span className={`font-extrabold ${seniorMode ? 'bg-rose-100 dark:bg-rose-950 text-rose-950 dark:text-rose-300 border border-rose-350' : 'bg-rose-500/10 text-rose-400'} px-1.5 py-0.5 rounded`}>95% FOG Saturated</span>
+                          <span className={`flex items-center gap-1 uppercase font-black ${seniorMode ? 'text-amber-950 dark:text-amber-400' : 'text-slate-400'}`}><Camera className="w-3 h-3 text-rose-500" /> BEFORE OPERATION</span>
+                          <span className={`font-extrabold ${seniorMode ? 'bg-rose-100 dark:bg-rose-950 text-rose-950 dark:text-rose-300 border border-rose-300' : 'bg-rose-500/10 text-rose-400'} px-1.5 py-0.5 rounded`}>95% FOG Saturated</span>
                         </div>
                         {log.beforePicture ? (() => {
                           const primaryTrap = resolveMediaTrapInfo(log, 'before', log.beforePicture, 0);
@@ -4414,17 +4414,17 @@ const contractChunkCache = new Map<string, string>();
                             </div>
                           );
                         })() : (
-                          <div className={`h-28 ${seniorMode ? 'bg-amber-100/15 border-2 border-amber-200' : 'bg-slate-950/80 border border-slate-850'} rounded-lg flex flex-col items-center justify-center p-3 relative overflow-hidden`}>
+                          <div className={`h-28 ${seniorMode ? 'bg-amber-100/15 border-2 border-amber-200' : 'bg-slate-950/80 border border-slate-800'} rounded-lg flex flex-col items-center justify-center p-3 relative overflow-hidden`}>
                             {seniorMode ? null : <div className="absolute inset-0 bg-gradient-to-b from-rose-950/10 to-amber-950/15 pointer-events-none"></div>}
                             <span className="text-[20px]">🛢️</span>
-                            <span className={`text-[9.5px] font-black mt-1 uppercase font-mono tracking-wider ${seniorMode ? 'text-amber-950 dark:text-amber-450' : 'text-rose-300'}`}>Thick Grease Cap</span>
+                            <span className={`text-[9.5px] font-black mt-1 uppercase font-mono tracking-wider ${seniorMode ? 'text-amber-950 dark:text-amber-400' : 'text-rose-300'}`}>Thick Grease Cap</span>
                             <p className={`${seniorMode ? 'text-[10px] text-amber-800 dark:text-amber-400 font-bold' : 'text-[8.5px] text-slate-400'} text-center leading-normal mt-1 max-w-[200px]`}>Solid FOG fat layers fully blocking baffle plate inflow.</p>
                           </div>
                         )}
 
                         {/* Additional Before Media Uploads */}
                         {log.beforeMedia && log.beforeMedia.length > 0 && (
-                          <div className={`space-y-1 mt-2 border-t ${seniorMode ? 'border-amber-250 dark:border-amber-900/60' : 'border-slate-900/60'} pt-2`}>
+                          <div className={`space-y-1 mt-2 border-t ${seniorMode ? 'border-amber-300 dark:border-amber-900/60' : 'border-slate-900/60'} pt-2`}>
                             <span className={`text-[8px] uppercase font-mono block ${seniorMode ? 'text-amber-900 dark:text-amber-400 font-bold' : 'text-slate-500'}`}>Additional Photos Uploaded:</span>
                             <div className="flex flex-wrap gap-1.5 pt-1">
                               {log.beforeMedia.map((mediaSrc, idx) => {
@@ -4453,10 +4453,10 @@ const contractChunkCache = new Map<string, string>();
                       </div>
 
                       {/* After view */}
-                      <div className={`${seniorMode ? 'bg-amber-100/30 dark:bg-[#1C1814] border-2 border-amber-250 dark:border-amber-900/60' : 'bg-slate-900/60 border border-slate-850'} rounded-xl p-3.5 space-y-2`}>
+                      <div className={`${seniorMode ? 'bg-amber-100/30 dark:bg-[#1C1814] border-2 border-amber-300 dark:border-amber-900/60' : 'bg-slate-900/60 border border-slate-800'} rounded-xl p-3.5 space-y-2`}>
                         <div className="flex justify-between items-center text-[9px] font-bold text-slate-400 font-mono">
-                          <span className={`flex items-center gap-1 uppercase font-black ${seniorMode ? 'text-amber-950 dark:text-amber-450' : 'text-slate-400'}`}><Camera className="w-3 h-3 text-emerald-500" /> AFTER OPERATION</span>
-                          <span className={`font-extrabold ${seniorMode ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-950 dark:text-emerald-300 border border-emerald-350' : 'bg-emerald-500/10 text-emerald-400'} px-1.5 py-0.5 rounded`}>0% FOG (Cleared)</span>
+                          <span className={`flex items-center gap-1 uppercase font-black ${seniorMode ? 'text-amber-950 dark:text-amber-400' : 'text-slate-400'}`}><Camera className="w-3 h-3 text-emerald-500" /> AFTER OPERATION</span>
+                          <span className={`font-extrabold ${seniorMode ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-950 dark:text-emerald-300 border border-emerald-300' : 'bg-emerald-500/10 text-emerald-400'} px-1.5 py-0.5 rounded`}>0% FOG (Cleared)</span>
                         </div>
                         {log.afterPicture ? (() => {
                           const primaryAfterTrap = resolveMediaTrapInfo(log, 'after', log.afterPicture, 0);
@@ -4477,17 +4477,17 @@ const contractChunkCache = new Map<string, string>();
                             </div>
                           );
                         })() : (
-                          <div className={`h-28 ${seniorMode ? 'bg-amber-100/15 border-2 border-amber-200' : 'bg-slate-950/80 border border-slate-850'} rounded-lg flex flex-col items-center justify-center p-3 relative overflow-hidden`}>
+                          <div className={`h-28 ${seniorMode ? 'bg-amber-100/15 border-2 border-amber-200' : 'bg-slate-950/80 border border-slate-800'} rounded-lg flex flex-col items-center justify-center p-3 relative overflow-hidden`}>
                             {seniorMode ? null : <div className="absolute inset-0 bg-gradient-to-b from-emerald-950/10 to-indigo-950/15 pointer-events-none"></div>}
                             <span className="text-[20px]">💧</span>
-                            <span className={`text-[9.5px] font-black mt-1 uppercase font-mono tracking-wider ${seniorMode ? 'text-amber-950 dark:text-amber-450' : 'text-emerald-300'}`}>Trap Decanted & Flushed</span>
+                            <span className={`text-[9.5px] font-black mt-1 uppercase font-mono tracking-wider ${seniorMode ? 'text-amber-950 dark:text-amber-400' : 'text-emerald-300'}`}>Trap Decanted & Flushed</span>
                             <p className={`${seniorMode ? 'text-[10px] text-amber-800 dark:text-amber-400 font-bold' : 'text-[8.5px] text-slate-400'} text-center leading-normal mt-1 max-w-[200px]`}>Grease siphoned, high-pressure hot water flushed, and deodorized.</p>
                           </div>
                         )}
 
                         {/* Additional After Media Uploads */}
                         {log.afterMedia && log.afterMedia.length > 0 && (
-                          <div className={`space-y-1 mt-2 border-t ${seniorMode ? 'border-amber-250 dark:border-amber-900/60' : 'border-slate-900/60'} pt-2`}>
+                          <div className={`space-y-1 mt-2 border-t ${seniorMode ? 'border-amber-300 dark:border-amber-900/60' : 'border-slate-900/60'} pt-2`}>
                             <span className={`text-[8px] uppercase font-mono block ${seniorMode ? 'text-amber-900 dark:text-amber-400 font-bold' : 'text-slate-500'}`}>Additional Photos Uploaded:</span>
                             <div className="flex flex-wrap gap-1.5 pt-1">
                               {log.afterMedia.map((mediaSrc, idx) => {
@@ -4517,10 +4517,10 @@ const contractChunkCache = new Map<string, string>();
                     </div>
 
                     {/* Signature details */}
-                    <div className={`flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pt-3 border-t ${seniorMode ? 'border-amber-250 dark:border-amber-900/60' : 'border-slate-900/60'}`}>
+                    <div className={`flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pt-3 border-t ${seniorMode ? 'border-amber-300 dark:border-amber-900/60' : 'border-slate-900/60'}`}>
                       <div className="space-y-0.5">
                         <span className={`text-[8.5px] font-mono uppercase block ${seniorMode ? 'text-amber-900 dark:text-amber-400 font-bold' : 'text-slate-500'}`} style={{ color: '#ffffff' }}>Authorized Client Signee</span>
-                        <span className={`${seniorMode ? 'text-slate-900 dark:text-white text-sm font-black' : 'text-xs text-slate-350 font-extrabold'} uppercase`} style={{ color: '#ffffff', fontFamily: 'Georgia, serif' }}>
+                        <span className={`${seniorMode ? 'text-slate-900 dark:text-white text-sm font-black' : 'text-xs text-slate-300 font-extrabold'} uppercase`} style={{ color: '#ffffff', fontFamily: 'Georgia, serif' }}>
                           {log.isSigned === false ? 'Unsigned Visit' : (log.clientSigneeName || activeClient?.name || 'Site Supervisor')}
                         </span>
                       </div>
@@ -4530,7 +4530,7 @@ const contractChunkCache = new Map<string, string>();
                         {log.clientSignature ? (
                           <div 
                             onClick={() => setLightboxImage(log.clientSignature || null)}
-                            className={`h-12 border border-dashed rounded px-3 py-1 bg-white flex items-center justify-center cursor-zoom-in transition ${seniorMode ? 'border-amber-450' : 'border-slate-800'}`}
+                            className={`h-12 border border-dashed rounded px-3 py-1 bg-white flex items-center justify-center cursor-zoom-in transition ${seniorMode ? 'border-amber-400' : 'border-slate-800'}`}
                           >
                             <img src={log.clientSignature} alt="Signature" className="h-full object-contain" referrerPolicy="no-referrer" />
                           </div>
@@ -4597,8 +4597,8 @@ const contractChunkCache = new Map<string, string>();
                           ? 'bg-amber-50 dark:bg-[#23201C] border-2 border-amber-500 shadow-md' 
                           : 'bg-gradient-to-r from-indigo-950/20 via-slate-900/40 to-indigo-950/10 border-2 border-indigo-500/40'
                       } p-6 rounded-3xl space-y-4 shadow-xl relative overflow-hidden`}>
-                        <div className={`absolute top-0 right-0 ${seniorMode ? 'bg-amber-600' : 'bg-indigo-505 bg-indigo-500'} text-white text-[9px] font-black uppercase tracking-widest px-4 py-2 rounded-bl-2xl font-mono flex items-center gap-1`}>
-                          <Sparkles className="w-3.5 h-3.5 text-white animate-pulse" />
+                        <div className={`absolute top-0 right-0 ${seniorMode ? 'bg-amber-600' : 'bg-indigo-505 bg-indigo-500'} text-white text-[9px] font-black uppercase tracking-widest px-4 py-2 rounded-bl-2xl font-mono flex items-center gap-1 whitespace-nowrap`}>
+                          <Sparkles className="w-3.5 h-3.5 text-white" />
                           Most Recent Compliance Service
                         </div>
 
@@ -4607,7 +4607,7 @@ const contractChunkCache = new Map<string, string>();
                             <div className="flex flex-wrap items-center gap-2">
                               <span className={labelClass}>CURRENT COMPLIANCE STATUS: ACTIVE & CERTIFIED</span>
                               {activeClient.isFranchise && (
-                                <span className={`inline-block ${seniorMode ? 'bg-amber-200 border-2 border-amber-400 text-amber-950' : 'bg-cyan-950/90 text-cyan-450 border border-cyan-800/50'} text-[9px] font-extrabold uppercase px-2 py-0.5 rounded font-mono`}>
+                                <span className={`inline-block ${seniorMode ? 'bg-amber-200 border-2 border-amber-400 text-amber-950' : 'bg-cyan-950/90 text-cyan-400 border border-cyan-800/50'} text-[9px] font-extrabold uppercase px-2 py-0.5 rounded font-mono`}>
                                   Branch: {branchNameForBill(mostRecentLog.clientId || '')}
                                 </span>
                               )}
@@ -4617,7 +4617,7 @@ const contractChunkCache = new Map<string, string>();
                           </div>
 
                           <div className="flex flex-wrap items-center gap-2.5">
-                            <span className={`px-3.5 py-1.5 ${seniorMode ? 'bg-emerald-100 border-2 border-emerald-450 text-emerald-950 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-900 text-xs' : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[10px]'} font-black uppercase tracking-widest rounded-full font-mono flex items-center gap-1`}>
+                            <span className={`px-3.5 py-1.5 ${seniorMode ? 'bg-emerald-100 border-2 border-emerald-400 text-emerald-950 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-900 text-xs' : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[10px]'} font-black uppercase tracking-widest rounded-full font-mono flex items-center gap-1`}>
                               <ShieldCheck className="w-4 h-4 text-emerald-500" />
                               {mostRecentLog.status}
                             </span>
@@ -4626,7 +4626,7 @@ const contractChunkCache = new Map<string, string>();
                                 <button
                                   type="button"
                                   onClick={() => setShowInstantQrModal(true)}
-                                  className={`px-3.5 py-2.5 ${seniorMode ? 'bg-emerald-700 hover:bg-emerald-600 border-2 border-emerald-800' : 'bg-emerald-600 hover:bg-emerald-550'} text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer select-none flex items-center gap-1.5 font-mono shadow-md`}
+                                  className={`px-3.5 py-2.5 ${seniorMode ? 'bg-emerald-700 hover:bg-emerald-600 border-2 border-emerald-800' : 'bg-emerald-600 hover:bg-emerald-500'} text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer select-none flex items-center gap-1.5 font-mono shadow-md`}
                                   title="Generate Instant QR for Municipal Health Inspectors"
                                 >
                                   <QrCode className="w-4 h-4 text-emerald-200" />
@@ -4636,7 +4636,7 @@ const contractChunkCache = new Map<string, string>();
                                 <button
                                   type="button"
                                   onClick={() => setSelectedCertificateLog(mostRecentLog)}
-                                  className={`px-4 py-2.5 ${seniorMode ? 'bg-amber-600 hover:bg-amber-500 border-2 border-amber-700' : 'bg-indigo-600 hover:bg-indigo-550'} text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer select-none flex items-center gap-1.5 font-mono shadow-md`}
+                                  className={`px-4 py-2.5 ${seniorMode ? 'bg-amber-600 hover:bg-amber-500 border-2 border-amber-700' : 'bg-indigo-600 hover:bg-indigo-500'} text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer select-none flex items-center gap-1.5 font-mono shadow-md`}
                                 >
                                   <FileText className="w-4 h-4" />
                                   View Certificate
@@ -4648,7 +4648,7 @@ const contractChunkCache = new Map<string, string>();
 
                         {/* Detailed feedback and specs for most recent */}
                         {mostRecentLog.comments && (
-                          <div className={`space-y-1 text-left ${seniorMode ? 'bg-amber-100/30 dark:bg-[#1A1815] border-2 border-amber-250 dark:border-amber-900/60' : 'bg-slate-950/40 border border-slate-900/60'} p-3.5 rounded-xl`}>
+                          <div className={`space-y-1 text-left ${seniorMode ? 'bg-amber-100/30 dark:bg-[#1A1815] border-2 border-amber-300 dark:border-amber-900/60' : 'bg-slate-950/40 border border-slate-900/60'} p-3.5 rounded-xl`}>
                             <span className={labelClass}>Technician Dispatch Feedback</span>
                             <p className={`${seniorMode ? 'text-slate-900 dark:text-[#EFEAE2] text-sm font-bold' : 'text-slate-300 text-xs'} leading-relaxed`}>"{mostRecentLog.comments}"</p>
                           </div>
@@ -4661,7 +4661,7 @@ const contractChunkCache = new Map<string, string>();
 
                     {/* Certificates Archive Section */}
                     <div className="space-y-3 pt-4">
-                      <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-3 ${seniorMode ? 'border-amber-350' : 'border-slate-200'}`}>
+                      <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-3 ${seniorMode ? 'border-amber-300' : 'border-slate-200'}`}>
                         <div>
                           <h4 className={labelClass}>
                             Compliance Records Archive
@@ -4704,7 +4704,7 @@ const contractChunkCache = new Map<string, string>();
 
                       {/* Date Picking Filters */}
                       {logViewType === 'brief' && (
-                        <div className={`p-4 rounded-2xl space-y-3 ${seniorMode ? 'bg-amber-50/50 dark:bg-[#1E1B18] border-2 border-amber-300' : 'bg-slate-50 dark:bg-slate-900/40 border border-slate-150 dark:border-slate-850'}`}>
+                        <div className={`p-4 rounded-2xl space-y-3 ${seniorMode ? 'bg-amber-50/50 dark:bg-[#1E1B18] border-2 border-amber-300' : 'bg-slate-50 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-800'}`}>
                           <div className="flex items-center gap-2">
                             <Calendar className={`w-4 h-4 ${seniorMode ? 'text-amber-700' : 'text-indigo-500'}`} />
                             <span className={`text-xs font-black uppercase tracking-wider ${seniorMode ? 'text-[#1E1E1C] dark:text-[#EFEAE2]' : 'text-slate-700 dark:text-slate-300'}`}>
@@ -4723,7 +4723,7 @@ const contractChunkCache = new Map<string, string>();
                                 className={`w-full p-2.5 rounded-xl text-xs font-semibold ${
                                   seniorMode 
                                     ? 'bg-[#FCF8F2] dark:bg-[#151311] border-2 border-[#8A7F72] text-[#221F1D] dark:text-[#EFEAE2]' 
-                                    : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-750 dark:text-slate-300'
+                                    : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
                                 }`}
                               />
                             </div>
@@ -4738,7 +4738,7 @@ const contractChunkCache = new Map<string, string>();
                                 className={`w-full p-2.5 rounded-xl text-xs font-semibold ${
                                   seniorMode 
                                     ? 'bg-[#FCF8F2] dark:bg-[#151311] border-2 border-[#8A7F72] text-[#221F1D] dark:text-[#EFEAE2]' 
-                                    : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-750 dark:text-slate-300'
+                                    : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
                                 }`}
                               />
                             </div>
@@ -4751,8 +4751,8 @@ const contractChunkCache = new Map<string, string>();
                                 }}
                                 className={`py-2.5 px-4 text-xs font-black uppercase tracking-wider rounded-xl transition-colors cursor-pointer text-center select-none ${
                                   seniorMode 
-                                    ? 'bg-amber-100 hover:bg-amber-200 border-2 border-amber-350 text-amber-950 font-bold' 
-                                    : 'bg-slate-200 hover:bg-slate-300 text-slate-600 dark:bg-slate-800 dark:hover:bg-slate-750 dark:text-slate-400'
+                                    ? 'bg-amber-100 hover:bg-amber-200 border-2 border-amber-300 text-amber-950 font-bold' 
+                                    : 'bg-slate-200 hover:bg-slate-300 text-slate-600 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-400'
                                 }`}
                               >
                                 Clear Date Filter
@@ -4763,7 +4763,7 @@ const contractChunkCache = new Map<string, string>();
                       )}
 
                       {pastLogs.length === 0 ? (
-                        <div className={`text-center py-10 ${seniorMode ? 'bg-amber-50/10 border-2 border-dashed border-amber-350' : 'bg-slate-50 border border-dashed border-slate-200'} rounded-2xl`}>
+                        <div className={`text-center py-10 ${seniorMode ? 'bg-amber-50/10 border-2 border-dashed border-amber-300' : 'bg-slate-50 border border-dashed border-slate-200'} rounded-2xl`}>
                           <Folder className={`w-6 h-6 ${seniorMode ? 'text-amber-700' : 'text-slate-400'} mx-auto`} />
                           <p className={`font-black uppercase tracking-widest mt-1 ${seniorMode ? 'text-xs text-amber-950' : 'text-[10px] text-slate-500'}`}>No additional archive logs</p>
                         </div>
@@ -4772,7 +4772,7 @@ const contractChunkCache = new Map<string, string>();
                           {(Object.entries(groupedPastLogs) as [string, ServiceLog[]][]).map(([monthYear, logs]) => {
                             const isMonthExpanded = expandedMonths[monthYear] ?? true;
                             return (
-                              <div key={monthYear} className={`${seniorMode ? 'bg-amber-50/45 dark:bg-[#1E1B18] border-2 border-amber-300 dark:border-amber-900/60' : 'bg-slate-50 border border-slate-150'} rounded-2xl overflow-hidden`}>
+                              <div key={monthYear} className={`${seniorMode ? 'bg-amber-50/45 dark:bg-[#1E1B18] border-2 border-amber-300 dark:border-amber-900/60' : 'bg-slate-50 border border-slate-200'} rounded-2xl overflow-hidden`}>
                                 {/* Folder Header */}
                                 <button
                                   type="button"
@@ -4780,7 +4780,7 @@ const contractChunkCache = new Map<string, string>();
                                   className={`w-full px-5 py-4 ${seniorMode ? 'bg-amber-100/40 hover:bg-amber-200/50 dark:bg-[#201D1A] dark:hover:bg-[#26211C]' : 'bg-slate-100/40 hover:bg-slate-100/85'} flex items-center justify-between text-left transition select-none cursor-pointer`}
                                 >
                                   <div className="flex items-center gap-3">
-                                    <div className={`p-2 rounded-lg ${seniorMode ? 'bg-amber-100 border-2 border-amber-350 text-amber-850' : 'bg-indigo-50 border border-indigo-100 text-indigo-500'}`}>
+                                    <div className={`p-2 rounded-lg ${seniorMode ? 'bg-amber-100 border-2 border-amber-300 text-amber-800' : 'bg-indigo-50 border border-indigo-100 text-indigo-500'}`}>
                                       {isMonthExpanded ? <FolderOpen className="w-4 h-4" /> : <Folder className="w-4 h-4" />}
                                     </div>
                                     <div>
@@ -4789,14 +4789,14 @@ const contractChunkCache = new Map<string, string>();
                                     </div>
                                   </div>
                                   <div className="flex items-center gap-2">
-                                    <span className={`text-[9px] ${seniorMode ? 'bg-amber-200 border-2 border-amber-350 text-amber-950' : 'bg-slate-200 text-slate-600'} px-2 py-0.5 rounded font-mono font-bold uppercase`}>ARCHIVE</span>
+                                    <span className={`text-[9px] ${seniorMode ? 'bg-amber-200 border-2 border-amber-300 text-amber-950' : 'bg-slate-200 text-slate-600'} px-2 py-0.5 rounded font-mono font-bold uppercase`}>ARCHIVE</span>
                                     {isMonthExpanded ? <ChevronUp className="w-4 h-4 text-slate-500" /> : <ChevronDown className="w-4 h-4 text-slate-500" />}
                                   </div>
                                 </button>
 
                                 {/* Folder Contents */}
                                 {isMonthExpanded && (
-                                  <div className={`p-4 ${seniorMode ? 'bg-amber-50/20 dark:bg-[#1C1814] border-t-2 border-amber-250' : 'bg-white border-t border-slate-150'} divide-y divide-slate-200`}>
+                                  <div className={`p-4 ${seniorMode ? 'bg-amber-50/20 dark:bg-[#1C1814] border-t-2 border-amber-300' : 'bg-white border-t border-slate-200'} divide-y divide-slate-200`}>
                                     {logs.map((log) => {
                                       const isLogExpanded = expandedLogId === log.id;
                                       return (
@@ -4808,7 +4808,7 @@ const contractChunkCache = new Map<string, string>();
                                                 <span className={fontScaleClass('text-xs font-bold text-slate-800 dark:text-slate-300 font-mono', 'text-sm font-black text-slate-900 dark:text-white font-mono')}>WT-LOG-{log.id?.substring(0, 6).toUpperCase()}</span>
                                                 <span className={textMutedClass}>({log.originalDate})</span>
                                                 {activeClient.isFranchise && (
-                                                  <span className={`text-[8px] ${seniorMode ? 'bg-amber-200 text-amber-950 border border-amber-300' : 'bg-cyan-50 text-cyan-700 border border-cyan-150'} px-1.5 py-0.5 rounded font-mono font-bold uppercase tracking-wider`}>
+                                                  <span className={`text-[8px] ${seniorMode ? 'bg-amber-200 text-amber-950 border border-amber-300' : 'bg-cyan-50 text-cyan-700 border border-cyan-200'} px-1.5 py-0.5 rounded font-mono font-bold uppercase tracking-wider`}>
                                                     Branch: {branchNameForBill(log.clientId || '')}
                                                   </span>
                                                 )}
@@ -4819,7 +4819,7 @@ const contractChunkCache = new Map<string, string>();
                                               <button
                                                 type="button"
                                                 onClick={() => setExpandedLogId(isLogExpanded ? null : log.id || '')}
-                                                className={`px-3 py-1.5 ${seniorMode ? 'bg-amber-100 hover:bg-amber-200 dark:bg-amber-950/60 dark:hover:bg-amber-950 border-2 border-amber-350 dark:border-amber-900 text-amber-950 dark:text-amber-300 text-xs' : 'bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-600 text-[9.5px]'} font-bold uppercase transition flex items-center gap-1 select-none`}
+                                                className={`px-3 py-1.5 ${seniorMode ? 'bg-amber-100 hover:bg-amber-200 dark:bg-amber-950/60 dark:hover:bg-amber-950 border-2 border-amber-300 dark:border-amber-900 text-amber-950 dark:text-amber-300 text-xs' : 'bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-600 text-[9.5px]'} font-bold uppercase transition flex items-center gap-1 select-none`}
                                               >
                                                 {isLogExpanded ? 'Hide Details' : 'View Details'}
                                                 {isLogExpanded ? <ChevronUp className="w-3.5 h-3.5 text-slate-400" /> : <ChevronDown className="w-3.5 h-3.5 text-slate-400" />}
@@ -4828,7 +4828,7 @@ const contractChunkCache = new Map<string, string>();
                                               <button
                                                 type="button"
                                                 onClick={() => setSelectedCertificateLog(log)}
-                                                className={`p-1.5 ${seniorMode ? 'text-amber-850 hover:text-amber-600 dark:text-amber-450 dark:hover:text-amber-300' : 'text-indigo-500 hover:text-indigo-650'} transition`}
+                                                className={`p-1.5 ${seniorMode ? 'text-amber-800 hover:text-amber-600 dark:text-amber-400 dark:hover:text-amber-300' : 'text-indigo-500 hover:text-indigo-600'} transition`}
                                                 title="View certificate"
                                               >
                                                 <FileText className="w-5 h-5" />
@@ -4840,7 +4840,7 @@ const contractChunkCache = new Map<string, string>();
                                           {isLogExpanded && (
                                             <div className="pt-2 animate-fade-in text-left">
                                               {log.comments && (
-                                                <div className={`${seniorMode ? 'bg-amber-100/30 dark:bg-[#1A1815] border-2 border-amber-250 dark:border-amber-900/80' : 'bg-slate-50 border border-slate-200'} p-2.5 rounded-lg mb-2 text-left`}>
+                                                <div className={`${seniorMode ? 'bg-amber-100/30 dark:bg-[#1A1815] border-2 border-amber-300 dark:border-amber-900/80' : 'bg-slate-50 border border-slate-200'} p-2.5 rounded-lg mb-2 text-left`}>
                                                   <span className={labelClass}>Technician comments</span>
                                                   <p className={`${seniorMode ? 'text-slate-950 dark:text-[#EFEAE2] text-xs font-bold' : 'text-slate-500 text-[10.5px]'}`}>"{log.comments}"</p>
                                                 </div>
@@ -4871,21 +4871,21 @@ const contractChunkCache = new Map<string, string>();
                         return (
                           <div className="space-y-3">
                             {filteredBriefLogs.length === 0 ? (
-                              <div className={`text-center py-10 ${seniorMode ? 'bg-amber-50/10 border-2 border-dashed border-amber-350' : 'bg-slate-50 dark:bg-slate-900/10 border border-dashed border-slate-200 dark:border-slate-800'} rounded-2xl`}>
-                                <p className={`font-black uppercase tracking-widest ${seniorMode ? 'text-xs text-amber-950 dark:text-amber-350' : 'text-[10px] text-slate-500'}`}>
+                              <div className={`text-center py-10 ${seniorMode ? 'bg-amber-50/10 border-2 border-dashed border-amber-300' : 'bg-slate-50 dark:bg-slate-900/10 border border-dashed border-slate-200 dark:border-slate-800'} rounded-2xl`}>
+                                <p className={`font-black uppercase tracking-widest ${seniorMode ? 'text-xs text-amber-950 dark:text-amber-300' : 'text-[10px] text-slate-500'}`}>
                                   No compliance logs match the date range
                                 </p>
                               </div>
                             ) : (
                               <div className={`overflow-x-auto rounded-2xl border ${
-                                seniorMode ? 'border-amber-300' : 'border-slate-150 dark:border-slate-800'
+                                seniorMode ? 'border-amber-300' : 'border-slate-200 dark:border-slate-800'
                               }`}>
                                 <table className="w-full text-left border-collapse min-w-[500px]">
                                   <thead>
                                     <tr className={`border-b ${
                                       seniorMode 
                                         ? 'bg-amber-100 border-amber-300 text-amber-950 font-black text-xs' 
-                                        : 'bg-slate-50 dark:bg-slate-900 border-slate-150 dark:border-slate-800 text-slate-450 text-[10px] uppercase font-mono font-bold'
+                                        : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-400 text-[10px] uppercase font-mono font-bold'
                                     }`}>
                                       <th className="p-4">Date</th>
                                       <th className="p-4">Ticket ID</th>
@@ -4896,7 +4896,7 @@ const contractChunkCache = new Map<string, string>();
                                     </tr>
                                   </thead>
                                   <tbody className={`divide-y ${
-                                    seniorMode ? 'divide-amber-250 text-xs text-slate-900 font-bold' : 'divide-slate-150 dark:divide-slate-850 text-xs text-slate-700 dark:text-slate-350'
+                                    seniorMode ? 'divide-amber-300 text-xs text-slate-900 font-bold' : 'divide-slate-200 dark:divide-slate-800 text-xs text-slate-700 dark:text-slate-300'
                                   }`}>
                                     {filteredBriefLogs.map((log) => (
                                       <tr 
@@ -4925,7 +4925,7 @@ const contractChunkCache = new Map<string, string>();
                                           <span className={`inline-block px-2 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide border ${
                                             log.status === 'done' 
                                               ? 'bg-green-50 text-green-700 border-green-200' 
-                                              : 'bg-amber-50 text-amber-750 border-amber-200'
+                                              : 'bg-amber-50 text-amber-700 border-amber-200'
                                           }`}>
                                             {log.status === 'done' ? 'Completed' : log.status}
                                           </span>
@@ -4937,7 +4937,7 @@ const contractChunkCache = new Map<string, string>();
                                             className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer select-none font-mono ${
                                               seniorMode 
                                                 ? 'bg-amber-200 hover:bg-amber-300 text-amber-950 border border-amber-400 font-bold' 
-                                                : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-600 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/40 dark:text-indigo-400 border border-indigo-150'
+                                                : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-600 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/40 dark:text-indigo-400 border border-indigo-200'
                                             }`}
                                           >
                                             View Certificate
@@ -4963,14 +4963,14 @@ const contractChunkCache = new Map<string, string>();
                 <div className="space-y-4 animate-fade-in">
                   {/* Franchise Consolidated/Unified Billing Information */}
                   {activeClient.isFranchise && activeClient.billingResponsible === 'franchise_level' && (
-                    <div className={`${seniorMode ? 'bg-amber-50 dark:bg-[#201D1A] border-2 border-amber-350 dark:border-amber-900' : 'bg-slate-900/10 border border-slate-900'} rounded-2xl p-4`}>
+                    <div className={`${seniorMode ? 'bg-amber-50 dark:bg-[#201D1A] border-2 border-amber-300 dark:border-amber-900' : 'bg-slate-900/10 border border-slate-900'} rounded-2xl p-4`}>
                       <h4 className={fontScaleClass('text-xs font-bold text-white uppercase tracking-wider', 'text-sm font-black text-amber-950 dark:text-amber-300 uppercase tracking-wider')}>Unified Franchise Billing Active</h4>
                       <p className={descClass}>Billing is configured at the franchise level. Invoices for all branches are consolidated here under your single login account.</p>
                     </div>
                   )}
 
                   {activeClient.isFranchise && activeClient.billingResponsible !== 'franchise_level' && (
-                    <div className={`flex justify-between items-center ${seniorMode ? 'bg-amber-50 dark:bg-[#201D1A] border-2 border-amber-350 dark:border-amber-900' : 'bg-slate-900/30 border border-slate-900'} rounded-2xl p-4 gap-4`}>
+                    <div className={`flex justify-between items-center ${seniorMode ? 'bg-amber-50 dark:bg-[#201D1A] border-2 border-amber-300 dark:border-amber-900' : 'bg-slate-900/30 border border-slate-900'} rounded-2xl p-4 gap-4`}>
                       <div className="text-left">
                         <h4 className={fontScaleClass('text-xs font-bold text-white uppercase tracking-wider', 'text-sm font-black text-amber-950 dark:text-amber-300 uppercase tracking-wider')}>Multi-Branch Consolidated Billing</h4>
                         <p className={descClass}>Toggle to aggregate invoice statements for all branches of this franchise in one unified view.</p>
@@ -5001,17 +5001,17 @@ const contractChunkCache = new Map<string, string>();
                   </div>
 
                   {clientBills.length === 0 ? (
-                    <div className={`text-center py-16 ${seniorMode ? 'bg-amber-50/10 border-2 border-dashed border-amber-350' : 'bg-slate-50 border border-dashed border-slate-200'} rounded-3xl space-y-2`}>
+                    <div className={`text-center py-16 ${seniorMode ? 'bg-amber-50/10 border-2 border-dashed border-amber-300' : 'bg-slate-50 border border-dashed border-slate-200'} rounded-3xl space-y-2`}>
                       <CreditCard className={`w-8 h-8 ${seniorMode ? 'text-amber-700' : 'text-slate-400'} mx-auto`} />
                       <p className={`font-black uppercase tracking-widest ${seniorMode ? 'text-sm text-amber-950' : 'text-xs text-slate-500'}`}>No invoices registered</p>
                       <p className={descClass}>Invoice lists are processed by Accounting department upon scheduled clean cycles.</p>
                     </div>
                   ) : (
-                    <div className={`${seniorMode ? 'border-2 border-amber-350 bg-amber-50/20 dark:bg-[#1E1B18] dark:border-amber-900/60' : 'border border-slate-200 bg-white'} rounded-2xl overflow-hidden shadow-lg`}>
+                    <div className={`${seniorMode ? 'border-2 border-amber-300 bg-amber-50/20 dark:bg-[#1E1B18] dark:border-amber-900/60' : 'border border-slate-200 bg-white'} rounded-2xl overflow-hidden shadow-lg`}>
                       <div className="overflow-x-auto">
                         <table className="w-full text-left border-collapse">
                           <thead>
-                            <tr className={`border-b bg-slate-50 dark:bg-[#201D1A] ${seniorMode ? 'border-amber-350 text-xs text-amber-950 dark:text-amber-300' : 'border-slate-200 text-[9.5px] text-slate-500'} font-black uppercase tracking-widest font-mono`}>
+                            <tr className={`border-b bg-slate-50 dark:bg-[#201D1A] ${seniorMode ? 'border-amber-300 text-xs text-amber-950 dark:text-amber-300' : 'border-slate-200 text-[9.5px] text-slate-500'} font-black uppercase tracking-widest font-mono`}>
                               <th className="p-4">Reference</th>
                               <th className="p-4">Billing Period</th>
                               <th className="p-4">Due Date</th>
@@ -5089,7 +5089,7 @@ const contractChunkCache = new Map<string, string>();
                                         setSelectedInvoice(bill);
                                         setPaymentSuccess(false);
                                       }}
-                                      className={`px-4 py-2 ${seniorMode ? 'bg-emerald-700 hover:bg-emerald-600 border-2 border-emerald-850 text-xs' : 'bg-emerald-600 hover:bg-emerald-500 text-[9px]'} text-white font-black uppercase tracking-widest rounded-lg transition cursor-pointer select-none shadow-md`}
+                                      className={`px-4 py-2 ${seniorMode ? 'bg-emerald-700 hover:bg-emerald-600 border-2 border-emerald-800 text-xs' : 'bg-emerald-600 hover:bg-emerald-500 text-[9px]'} text-white font-black uppercase tracking-widest rounded-lg transition cursor-pointer select-none shadow-md`}
                                     >
                                       Pay Invoice
                                     </button>
@@ -5315,8 +5315,8 @@ const contractChunkCache = new Map<string, string>();
                   <div className="bg-white border border-slate-200 p-6 rounded-3xl space-y-5 text-left animate-fade-in shadow-sm">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div className="space-y-1">
-                        <h4 className="text-xs font-black uppercase tracking-widest text-indigo-650 font-mono flex items-center gap-1.5">
-                          <Activity className="w-4 h-4 text-indigo-550" />
+                        <h4 className="text-xs font-black uppercase tracking-widest text-indigo-600 font-mono flex items-center gap-1.5">
+                          <Activity className="w-4 h-4 text-indigo-500" />
                           Platform Web-Push Background Notifications
                         </h4>
                         <p className="text-[10.5px] text-slate-600 leading-relaxed max-w-2xl font-medium">
@@ -5327,16 +5327,16 @@ const contractChunkCache = new Map<string, string>();
                       {/* Status indicator badge */}
                       <div>
                         {isSubscribed ? (
-                          <span className="inline-flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-widest text-emerald-750 font-mono animate-pulse">
+                          <span className="inline-flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-widest text-emerald-700 font-mono animate-pulse">
                             <span className="w-2 h-2 rounded-full bg-emerald-500" />
                             Activated
                           </span>
                         ) : !pushSupported ? (
-                          <span className="inline-flex items-center gap-1.5 bg-rose-50 border border-rose-200 px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase tracking-widest text-rose-750 font-mono">
+                          <span className="inline-flex items-center gap-1.5 bg-rose-50 border border-rose-200 px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase tracking-widest text-rose-700 font-mono">
                             Unsupported
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1.5 bg-slate-100 border border-slate-250 px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase tracking-widest text-slate-600 font-mono">
+                          <span className="inline-flex items-center gap-1.5 bg-slate-100 border border-slate-300 px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase tracking-widest text-slate-600 font-mono">
                             Deactivated
                           </span>
                         )}
@@ -5345,7 +5345,7 @@ const contractChunkCache = new Map<string, string>();
 
                     {pushSupported ? (
                       <div className="space-y-4">
-                        <div className="bg-slate-50 p-4 rounded-2xl space-y-3 border border-slate-150">
+                        <div className="bg-slate-50 p-4 rounded-2xl space-y-3 border border-slate-200">
                           <div className="flex items-center justify-between text-xs text-slate-500 font-mono">
                             <span>Device Compatibility:</span>
                             <span className="text-slate-800 font-bold">Standard Web Push API Detected</span>
@@ -5378,7 +5378,7 @@ const contractChunkCache = new Map<string, string>();
                             type="button"
                             disabled={isSubscribing || isSubscribed}
                             onClick={handleSubscribePush}
-                            className={`px-6 py-3.5 border text-white font-extrabold text-xs uppercase tracking-widest rounded-xl transition cursor-pointer select-none text-center shadow-lg hover:shadow-indigo-500/10 animate-fade-in ${seniorMode ? 'bg-indigo-700 hover:bg-indigo-600 border-indigo-850' : 'bg-indigo-600 hover:bg-indigo-550 border-indigo-500'}`}
+                            className={`px-6 py-3.5 border text-white font-extrabold text-xs uppercase tracking-widest rounded-xl transition cursor-pointer select-none text-center shadow-lg hover:shadow-indigo-500/10 animate-fade-in ${seniorMode ? 'bg-indigo-700 hover:bg-indigo-600 border-indigo-800' : 'bg-indigo-600 hover:bg-indigo-500 border-indigo-500'}`}
                           >
                             {isSubscribing ? 'Configuring System...' : isSubscribed ? 'Notifications Activated' : 'Authorize Desktop & Mobile Push'}
                           </button>
@@ -5501,7 +5501,7 @@ const contractChunkCache = new Map<string, string>();
                     
                     {/* Service Request Form Column */}
                     <div className={`lg:col-span-7 ${cardClass} p-6 rounded-3xl space-y-6 text-left shadow-sm`}>
-                      <div className="border-b border-slate-150 dark:border-slate-800 pb-4 flex items-center justify-between">
+                      <div className="border-b border-slate-200 dark:border-slate-800 pb-4 flex items-center justify-between">
                         <div>
                           <h4 className="text-xs font-black uppercase tracking-widest text-indigo-600 dark:text-indigo-400 font-mono">
                             {language === 'ar' ? 'تفاصيل طلب الخدمة' : 'Service Request Specifications'}
@@ -5724,7 +5724,7 @@ const contractChunkCache = new Map<string, string>();
 
                     {/* Service Request Tracking & History Column */}
                     <div className={`lg:col-span-5 ${cardClass} p-6 rounded-3xl space-y-5 text-left shadow-sm flex flex-col`}>
-                      <div className="border-b border-slate-150 dark:border-slate-800 pb-3 flex items-center justify-between">
+                      <div className="border-b border-slate-200 dark:border-slate-800 pb-3 flex items-center justify-between">
                         <div>
                           <h4 className="text-xs font-black uppercase tracking-widest text-slate-800 dark:text-slate-200 font-mono">
                             {language === 'ar' ? 'سجل ومتابعة الطلبات' : 'Request Tracking History'}
@@ -5791,7 +5791,7 @@ const contractChunkCache = new Map<string, string>();
                               </div>
 
                               {req.notes && (
-                                <p className="text-[10.5px] text-slate-600 dark:text-slate-400 bg-white dark:bg-slate-950 p-2 rounded-xl border border-slate-150 dark:border-slate-850 font-medium italic">
+                                <p className="text-[10.5px] text-slate-600 dark:text-slate-400 bg-white dark:bg-slate-950 p-2 rounded-xl border border-slate-200 dark:border-slate-800 font-medium italic">
                                   "{req.notes}"
                                 </p>
                               )}
@@ -6007,7 +6007,7 @@ const contractChunkCache = new Map<string, string>();
 
                     {/* Feedback History Log */}
                     <div className={`lg:col-span-5 ${cardClass} p-6 rounded-3xl space-y-4 text-left shadow-sm flex flex-col`}>
-                      <div className="border-b border-slate-150 dark:border-slate-800 pb-3 flex items-center justify-between">
+                      <div className="border-b border-slate-200 dark:border-slate-800 pb-3 flex items-center justify-between">
                         <h4 className="text-xs font-black uppercase tracking-widest text-slate-800 dark:text-slate-200 font-mono flex items-center gap-2">
                           <MessageSquare className="w-4 h-4 text-amber-500" />
                           <span>{language === 'ar' ? 'سجل التقييمات المرفوعة' : 'Feedback History'}</span>
@@ -6045,7 +6045,7 @@ const contractChunkCache = new Map<string, string>();
                                 {fb.serviceType}
                               </span>
                               {fb.comments && (
-                                <p className="text-xs text-slate-600 dark:text-slate-400 italic bg-white dark:bg-slate-950/60 p-2.5 rounded-xl border border-slate-150 dark:border-slate-800">
+                                <p className="text-xs text-slate-600 dark:text-slate-400 italic bg-white dark:bg-slate-950/60 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800">
                                   "{fb.comments}"
                                 </p>
                               )}
@@ -6257,7 +6257,7 @@ const contractChunkCache = new Map<string, string>();
 
                     {/* Reports Tracker History */}
                     <div className={`lg:col-span-5 ${cardClass} p-6 rounded-3xl space-y-4 text-left shadow-sm flex flex-col`}>
-                      <div className="border-b border-slate-150 dark:border-slate-800 pb-3 flex items-center justify-between">
+                      <div className="border-b border-slate-200 dark:border-slate-800 pb-3 flex items-center justify-between">
                         <h4 className="text-xs font-black uppercase tracking-widest text-slate-800 dark:text-slate-200 font-mono flex items-center gap-2 text-rose-600">
                           <ShieldAlert className="w-4 h-4" />
                           <span>{language === 'ar' ? 'سجل متابعة البلاغات' : 'Active Incidents History'}</span>
@@ -6297,7 +6297,7 @@ const contractChunkCache = new Map<string, string>();
                               {rep.photoUrl && (
                                 <img src={rep.photoUrl} alt="Incident" className="w-16 h-16 object-cover rounded-xl border border-slate-200 dark:border-slate-700 mt-1" />
                               )}
-                              <div className="pt-1 flex items-center justify-between text-[10px] font-mono text-slate-400 border-t border-slate-150 dark:border-slate-800">
+                              <div className="pt-1 flex items-center justify-between text-[10px] font-mono text-slate-400 border-t border-slate-200 dark:border-slate-800">
                                 <span>Severity: {rep.severity?.toUpperCase()}</span>
                                 <span>{rep.createdAt ? new Date(rep.createdAt).toLocaleDateString() : ''}</span>
                               </div>
@@ -6402,7 +6402,7 @@ const contractChunkCache = new Map<string, string>();
                           key={idx}
                           type="button"
                           onClick={() => handleSendAiMessage(language === 'ar' ? prompt.ar : prompt.en)}
-                          className="px-3 py-1.5 bg-slate-100 hover:bg-indigo-50 dark:bg-slate-800 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer border border-slate-200 dark:border-slate-700"
+                          className="px-3 py-1.5 bg-slate-100 hover:bg-indigo-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer border border-slate-200 dark:border-slate-700"
                         >
                           {language === 'ar' ? prompt.ar : prompt.en}
                         </button>
@@ -6521,7 +6521,7 @@ const contractChunkCache = new Map<string, string>();
       {/* SECURE ONLINE INVOICE CHECKOUT MODAL */}
       {selectedInvoice && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4 animate-fade-in">
-          <div className={`${seniorMode ? 'bg-[#FCF8F2] dark:bg-[#1C1A17] border-4 border-amber-450 dark:border-amber-900 text-slate-950 dark:text-white' : 'bg-slate-900 border border-slate-800 text-white'} rounded-3xl overflow-hidden shadow-2xl max-w-md w-full p-6 md:p-8 space-y-6 text-left`}>
+          <div className={`${seniorMode ? 'bg-[#FCF8F2] dark:bg-[#1C1A17] border-4 border-amber-400 dark:border-amber-900 text-slate-950 dark:text-white' : 'bg-slate-900 border border-slate-800 text-white'} rounded-3xl overflow-hidden shadow-2xl max-w-md w-full p-6 md:p-8 space-y-6 text-left`}>
             <div className="flex justify-between items-start">
               <div>
                 <span className={`text-[8.5px] font-black uppercase tracking-widest font-mono flex items-center gap-1 ${seniorMode ? 'text-amber-800 dark:text-amber-400 text-xs font-black' : 'text-indigo-400'}`}>
@@ -6529,13 +6529,13 @@ const contractChunkCache = new Map<string, string>();
                   Secure SSL Checkout
                 </span>
                 <h3 className={`font-black mt-1 ${seniorMode ? 'text-slate-950 dark:text-white text-lg' : 'text-base text-white'}`}>Settle Service Invoice</h3>
-                <p className={`text-[10px] font-mono mt-0.5 ${seniorMode ? 'text-slate-800 dark:text-slate-350 text-xs font-bold' : 'text-slate-450 font-semibold'}`}>
+                <p className={`text-[10px] font-mono mt-0.5 ${seniorMode ? 'text-slate-800 dark:text-slate-300 text-xs font-bold' : 'text-slate-400 font-semibold'}`}>
                   Ref: WN-INV-{selectedInvoice.id?.substring(0, 6).toUpperCase()}
                 </p>
               </div>
               <button
                 onClick={() => setSelectedInvoice(null)}
-                className={`p-1.5 rounded-lg cursor-pointer transition ${seniorMode ? 'bg-amber-200 hover:bg-amber-300 dark:bg-[#2D2924] text-amber-950 dark:text-[#EFEAE2]' : 'bg-slate-950 hover:bg-slate-850 border border-slate-800 text-slate-455 hover:text-white'}`}
+                className={`p-1.5 rounded-lg cursor-pointer transition ${seniorMode ? 'bg-amber-200 hover:bg-amber-300 dark:bg-[#2D2924] text-amber-950 dark:text-[#EFEAE2]' : 'bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-455 hover:text-white'}`}
               >
                 <XCircle className="w-5 h-5" />
               </button>
@@ -6543,9 +6543,9 @@ const contractChunkCache = new Map<string, string>();
 
             {!paymentSuccess ? (
               <form onSubmit={handlePayInvoice} className="space-y-4">
-                <div className={`p-4 rounded-2xl ${seniorMode ? 'bg-amber-100/60 dark:bg-[#25221F] border-2 border-amber-250 dark:border-amber-900' : 'bg-slate-950/60 border border-slate-900'}`}>
+                <div className={`p-4 rounded-2xl ${seniorMode ? 'bg-amber-100/60 dark:bg-[#25221F] border-2 border-amber-300 dark:border-amber-900' : 'bg-slate-950/60 border border-slate-900'}`}>
                   <div className="flex items-center justify-between">
-                    <span className={`text-xs font-semibold ${seniorMode ? 'text-amber-950 dark:text-amber-350 text-sm font-black' : 'text-slate-400'}`}>Total Amount Due (Tax Included)</span>
+                    <span className={`text-xs font-semibold ${seniorMode ? 'text-amber-950 dark:text-amber-300 text-sm font-black' : 'text-slate-400'}`}>Total Amount Due (Tax Included)</span>
                     <span className={`text-lg font-black font-mono ${seniorMode ? 'text-emerald-800 dark:text-emerald-400 text-xl' : 'text-emerald-400'}`}>
                       {selectedInvoice.amountDue.toLocaleString()} AED
                     </span>
@@ -6558,7 +6558,7 @@ const contractChunkCache = new Map<string, string>();
 
                 {/* Cardholder Input */}
                 <div className="space-y-1.5">
-                  <label className={`text-[9px] font-extrabold uppercase tracking-wider font-mono ${seniorMode ? 'text-amber-950 dark:text-amber-300 text-xs font-black' : 'text-slate-450'}`}>
+                  <label className={`text-[9px] font-extrabold uppercase tracking-wider font-mono ${seniorMode ? 'text-amber-950 dark:text-amber-300 text-xs font-black' : 'text-slate-400'}`}>
                     Cardholder Name
                   </label>
                   <input
@@ -6569,15 +6569,15 @@ const contractChunkCache = new Map<string, string>();
                     onChange={(e) => setCardName(e.target.value)}
                     className={`w-full px-3.5 py-3 rounded-xl focus:border-indigo-500 focus:outline-none transition ${
                       seniorMode 
-                        ? 'bg-white dark:bg-[#282522] border-2 border-amber-350 dark:border-amber-900 text-slate-950 dark:text-[#EFEAE2] text-sm font-black placeholder:text-slate-400' 
-                        : 'bg-slate-950 border border-slate-850 text-white text-xs placeholder:text-slate-700'
+                        ? 'bg-white dark:bg-[#282522] border-2 border-amber-300 dark:border-amber-900 text-slate-950 dark:text-[#EFEAE2] text-sm font-black placeholder:text-slate-400' 
+                        : 'bg-slate-950 border border-slate-800 text-white text-xs placeholder:text-slate-700'
                     }`}
                   />
                 </div>
 
                 {/* Card Number Input */}
                 <div className="space-y-1.5">
-                  <label className={`text-[9px] font-extrabold uppercase tracking-wider font-mono ${seniorMode ? 'text-amber-950 dark:text-amber-300 text-xs font-black' : 'text-slate-450'}`}>
+                  <label className={`text-[9px] font-extrabold uppercase tracking-wider font-mono ${seniorMode ? 'text-amber-950 dark:text-amber-300 text-xs font-black' : 'text-slate-400'}`}>
                     Card Number
                   </label>
                   <input
@@ -6602,8 +6602,8 @@ const contractChunkCache = new Map<string, string>();
                     }}
                     className={`w-full px-3.5 py-3 rounded-xl font-mono focus:border-indigo-500 focus:outline-none transition ${
                       seniorMode 
-                        ? 'bg-white dark:bg-[#282522] border-2 border-amber-350 dark:border-amber-900 text-slate-950 dark:text-[#EFEAE2] text-sm font-black placeholder:text-slate-400' 
-                        : 'bg-slate-950 border border-slate-850 text-white text-xs placeholder:text-slate-700'
+                        ? 'bg-white dark:bg-[#282522] border-2 border-amber-300 dark:border-amber-900 text-slate-950 dark:text-[#EFEAE2] text-sm font-black placeholder:text-slate-400' 
+                        : 'bg-slate-950 border border-slate-800 text-white text-xs placeholder:text-slate-700'
                     }`}
                   />
                 </div>
@@ -6611,7 +6611,7 @@ const contractChunkCache = new Map<string, string>();
                 {/* Expiry and CVV */}
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-1.5">
-                    <label className={`text-[9px] font-extrabold uppercase tracking-wider font-mono ${seniorMode ? 'text-amber-950 dark:text-amber-300 text-xs font-black' : 'text-slate-450'}`}>
+                    <label className={`text-[9px] font-extrabold uppercase tracking-wider font-mono ${seniorMode ? 'text-amber-950 dark:text-amber-300 text-xs font-black' : 'text-slate-400'}`}>
                       Expiry Date
                     </label>
                     <input
@@ -6630,13 +6630,13 @@ const contractChunkCache = new Map<string, string>();
                       }}
                       className={`w-full px-3.5 py-3 rounded-xl font-mono text-center focus:border-indigo-500 focus:outline-none transition ${
                         seniorMode 
-                          ? 'bg-white dark:bg-[#282522] border-2 border-amber-350 dark:border-amber-900 text-slate-950 dark:text-[#EFEAE2] text-sm font-black placeholder:text-slate-400' 
-                          : 'bg-slate-950 border border-slate-850 text-white text-xs placeholder:text-slate-700'
+                          ? 'bg-white dark:bg-[#282522] border-2 border-amber-300 dark:border-amber-900 text-slate-950 dark:text-[#EFEAE2] text-sm font-black placeholder:text-slate-400' 
+                          : 'bg-slate-950 border border-slate-800 text-white text-xs placeholder:text-slate-700'
                       }`}
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <label className={`text-[9px] font-extrabold uppercase tracking-wider font-mono ${seniorMode ? 'text-amber-950 dark:text-amber-300 text-xs font-black' : 'text-slate-450'}`}>
+                    <label className={`text-[9px] font-extrabold uppercase tracking-wider font-mono ${seniorMode ? 'text-amber-950 dark:text-amber-300 text-xs font-black' : 'text-slate-400'}`}>
                       CVV Code
                     </label>
                     <input
@@ -6648,8 +6648,8 @@ const contractChunkCache = new Map<string, string>();
                       onChange={(e) => setCardCvv(e.target.value.replace(/[^0-9]/gi, ''))}
                       className={`w-full px-3.5 py-3 rounded-xl font-mono text-center focus:border-indigo-500 focus:outline-none transition ${
                         seniorMode 
-                          ? 'bg-white dark:bg-[#282522] border-2 border-amber-350 dark:border-amber-900 text-slate-950 dark:text-[#EFEAE2] text-sm font-black placeholder:text-slate-400' 
-                          : 'bg-slate-950 border border-slate-850 text-white text-xs placeholder:text-slate-700'
+                          ? 'bg-white dark:bg-[#282522] border-2 border-amber-300 dark:border-amber-900 text-slate-950 dark:text-[#EFEAE2] text-sm font-black placeholder:text-slate-400' 
+                          : 'bg-slate-950 border border-slate-800 text-white text-xs placeholder:text-slate-700'
                       }`}
                     />
                   </div>
@@ -6658,7 +6658,7 @@ const contractChunkCache = new Map<string, string>();
                 <div className={`text-[9.5px] leading-relaxed font-mono p-3 rounded-xl flex items-start gap-1.5 mt-2 ${
                   seniorMode 
                     ? 'text-amber-950 dark:text-amber-300 text-xs font-bold bg-amber-100/50 dark:bg-[#25221F] border-2 border-amber-200 dark:border-amber-900/60' 
-                    : 'text-slate-455 bg-slate-950/20 border border-slate-850/40'
+                    : 'text-slate-455 bg-slate-950/20 border border-slate-800/40'
                 }`}>
                   <span className="text-emerald-400">🛡️</span>
                   <span>SSL encrypted banking channel. Funds will instantly clear the ledger. No processing surcharges applicable in Al Ain region.</span>
@@ -6669,7 +6669,7 @@ const contractChunkCache = new Map<string, string>();
                   disabled={isPaying}
                   className={`w-full py-4 rounded-xl transition cursor-pointer select-none text-center flex items-center justify-center gap-1.5 ${
                     seniorMode 
-                      ? 'bg-emerald-700 hover:bg-emerald-600 text-sm font-black border-2 border-emerald-900 text-white shadow-md shadow-emerald-750/25' 
+                      ? 'bg-emerald-700 hover:bg-emerald-600 text-sm font-black border-2 border-emerald-900 text-white shadow-md shadow-emerald-700/25' 
                       : 'bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 text-white font-extrabold text-xs uppercase tracking-widest shadow-lg shadow-emerald-600/20'
                   }`}
                 >
@@ -6687,7 +6687,7 @@ const contractChunkCache = new Map<string, string>();
               /* SUCCESS STATE DISPLAY */
               <div className="py-8 flex flex-col items-center text-center space-y-4 animate-fade-in">
                 <div className="w-16 h-16 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 rounded-full flex items-center justify-center">
-                  <CheckCircle2 className="w-8 h-8 animate-bounce text-emerald-400" />
+                  <CheckCircle2 className="w-8 h-8 text-emerald-400" />
                 </div>
                 <div className="space-y-1.5">
                   <h4 className={`font-black ${seniorMode ? 'text-lg text-slate-950 dark:text-white' : 'text-base text-white'}`}>Payment Completed Successfully!</h4>
@@ -6698,7 +6698,7 @@ const contractChunkCache = new Map<string, string>();
                 
                 <div className={`p-4 rounded-2xl w-full text-xs font-mono space-y-1.5 text-left border ${
                   seniorMode 
-                    ? 'bg-white dark:bg-[#25221F] border-2 border-amber-350 dark:border-amber-900 text-slate-950 dark:text-[#EFEAE2] text-sm' 
+                    ? 'bg-white dark:bg-[#25221F] border-2 border-amber-300 dark:border-amber-900 text-slate-950 dark:text-[#EFEAE2] text-sm' 
                     : 'bg-slate-950 border border-slate-900 text-slate-400'
                 }`}>
                   <div className="flex justify-between">
@@ -6707,7 +6707,7 @@ const contractChunkCache = new Map<string, string>();
                   </div>
                   <div className="flex justify-between">
                     <span>Reference Token:</span>
-                    <span className="text-emerald-550 dark:text-emerald-400 font-bold">WN-PAY-{Math.floor(100000 + Math.random() * 900000)}</span>
+                    <span className="text-emerald-500 dark:text-emerald-400 font-bold">WN-PAY-{Math.floor(100000 + Math.random() * 900000)}</span>
                   </div>
                   <div className="flex justify-between">
                     <span>Receipt Date:</span>
@@ -6722,8 +6722,8 @@ const contractChunkCache = new Map<string, string>();
                   }}
                   className={`px-6 py-3 rounded-xl transition cursor-pointer select-none font-bold uppercase tracking-widest ${
                     seniorMode 
-                      ? 'bg-amber-200 hover:bg-amber-300. dark:bg-[#2D2924] border-2 border-amber-350 dark:border-amber-900 text-amber-950 dark:text-[#EFEAE2] text-xs font-black' 
-                      : 'bg-slate-950 hover:bg-slate-850 border border-slate-800 text-[10px] text-slate-300'
+                      ? 'bg-amber-200 hover:bg-amber-300. dark:bg-[#2D2924] border-2 border-amber-300 dark:border-amber-900 text-amber-950 dark:text-[#EFEAE2] text-xs font-black' 
+                      : 'bg-slate-950 hover:bg-slate-800 border border-slate-800 text-[10px] text-slate-300'
                   }`}
                 >
                   Close Receipt View
@@ -7343,7 +7343,7 @@ const contractChunkCache = new Map<string, string>();
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-850 border border-slate-800 text-[10px] font-bold text-slate-300 uppercase tracking-wider rounded-xl transition cursor-pointer select-none flex items-center gap-1.5"
+                  className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[10px] font-bold text-slate-300 uppercase tracking-wider rounded-xl transition cursor-pointer select-none flex items-center gap-1.5"
                 >
                   <Printer className="w-3.5 h-3.5 text-slate-400" />
                   Print Contract
@@ -7443,7 +7443,7 @@ const contractChunkCache = new Map<string, string>();
                         <a
                           href={contractBlobUrl || loadedContractFile}
                           download={activeClient.contractFileName || `SLA_Contract_${activeClient.id?.substring(0, 8).toUpperCase()}.pdf`}
-                          className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-750 border border-slate-700 text-[10px] font-bold text-slate-300 uppercase tracking-wider rounded-xl transition cursor-pointer select-none"
+                          className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] font-bold text-slate-300 uppercase tracking-wider rounded-xl transition cursor-pointer select-none"
                         >
                           Download PDF
                         </a>
@@ -7475,7 +7475,7 @@ const contractChunkCache = new Map<string, string>();
                               <p className="text-[10px] text-slate-500 font-sans mt-0.5">This file type is not natively embeddable in the browser. Please use the "Download Original" button to view it.</p>
                             </div>
                           </div>
-                          <p className="text-slate-550 italic">The uploaded document has been securely stored on the compliance ledger. Use the "Download Original" button in the top bar to inspect files locally.</p>
+                          <p className="text-slate-500 italic">The uploaded document has been securely stored on the compliance ledger. Use the "Download Original" button in the top bar to inspect files locally.</p>
                         </div>
                       )}
                     </div>
@@ -7485,8 +7485,8 @@ const contractChunkCache = new Map<string, string>();
                   <div className="w-full max-w-3xl bg-white border border-slate-200 rounded-2xl p-6 md:p-8 shadow-sm text-left text-slate-800 print:border-none print:shadow-none animate-fade-in">
                     <div className="flex items-center justify-between pb-4 border-b border-slate-200 mb-6 gap-4">
                       <div className="flex items-center gap-3">
-                        <div className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-650 shrink-0">
-                          <Sparkles className="w-5 h-5 animate-pulse" />
+                        <div className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 shrink-0">
+                          <Sparkles className="w-5 h-5" />
                         </div>
                         <div>
                           <h4 className="text-xs font-black uppercase tracking-wider text-slate-900 font-sans">AI-Extracted Compliance SLA Terms</h4>
@@ -7499,7 +7499,7 @@ const contractChunkCache = new Map<string, string>();
                     </div>
                     
                     <div className="space-y-4 font-sans text-xs leading-relaxed max-h-[60vh] overflow-y-auto pr-2">
-                      <p className="whitespace-pre-wrap text-slate-650 font-medium font-sans">
+                      <p className="whitespace-pre-wrap text-slate-600 font-medium font-sans">
                         {activeClient.contractTerms}
                       </p>
                     </div>
@@ -7885,7 +7885,7 @@ const contractChunkCache = new Map<string, string>();
               )}
 
               {empClientSuccess && (
-                <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-xl text-xs text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-2 animate-bounce">
+                <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-xl text-xs text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-2 animate-fade-in">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
                   <span>{empClientSuccess}</span>
                 </div>
@@ -7973,7 +7973,7 @@ const contractChunkCache = new Map<string, string>();
             <img 
               src={lightboxImage} 
               alt="Zoomed document proof" 
-              className="max-w-full max-h-[75vh] object-contain rounded-2xl shadow-2xl border border-slate-850"
+              className="max-w-full max-h-[75vh] object-contain rounded-2xl shadow-2xl border border-slate-800"
               referrerPolicy="no-referrer"
               onClick={(e) => e.stopPropagation()} // Prevent closing when clicking the image itself
             />
@@ -7990,7 +7990,7 @@ const contractChunkCache = new Map<string, string>();
               </a>
               <button
                 onClick={() => setLightboxImage(null)}
-                className="px-4 py-2 bg-slate-850 hover:bg-slate-800 border border-slate-700 text-slate-300 text-[10px] font-bold uppercase tracking-wider rounded-xl transition"
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-800 border border-slate-700 text-slate-300 text-[10px] font-bold uppercase tracking-wider rounded-xl transition"
               >
                 Close
               </button>

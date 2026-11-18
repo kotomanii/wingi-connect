@@ -139,7 +139,7 @@ export default function EmployeeAwaitingAccessView({
 
           {/* Central Security Shield & Lock Badge */}
           <div className="relative mx-auto w-24 h-24">
-            <div className="w-24 h-24 rounded-3xl bg-amber-50 dark:bg-amber-950/60 border-2 border-amber-300 dark:border-amber-700 text-amber-600 dark:text-amber-400 flex items-center justify-center shadow-lg shadow-amber-500/10 mx-auto animate-pulse">
+            <div className="w-24 h-24 rounded-3xl bg-amber-50 dark:bg-amber-950/60 border-2 border-amber-300 dark:border-amber-700 text-amber-600 dark:text-amber-400 flex items-center justify-center shadow-lg shadow-amber-500/10 mx-auto">
               <ShieldAlert className="w-12 h-12" />
             </div>
             <div className="absolute -bottom-2 -right-2 w-9 h-9 rounded-2xl bg-slate-900 text-white flex items-center justify-center border-2 border-white dark:border-slate-800 shadow-md">

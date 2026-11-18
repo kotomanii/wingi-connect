@@ -701,7 +701,7 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
             <button
               type="button"
               onClick={() => setRevealRevenues(!revealRevenues)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[11px] font-extrabold uppercase tracking-wider border transition cursor-pointer bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-300 border-slate-250 dark:border-slate-700"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[11px] font-extrabold uppercase tracking-wider border transition cursor-pointer bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700"
               title={isAr ? 'إظهار / إخفاء قيم الإيرادات المالية' : 'Show / Hide financial revenue numbers'}
             >
               {revealRevenues ? <EyeOff className="w-3.5 h-3.5 text-slate-500" /> : <Eye className="w-3.5 h-3.5 text-slate-500" />}
@@ -821,7 +821,7 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
         </div>
 
         {/* PRIMARY VIEW NAVIGATION TABS (The Two Pages) */}
-        <div className="pt-2 border-t border-slate-150 dark:border-slate-800">
+        <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2 p-1.5 bg-slate-100 dark:bg-slate-800 rounded-2xl">
               <button
@@ -963,7 +963,7 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
 
             {/* Filter Explanation Notification */}
             {clientAvailabilityFilter === 'available' && (
-              <div className="p-3 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-150 dark:border-indigo-900/60 flex items-center gap-2.5 text-xs text-indigo-900 dark:text-indigo-200">
+              <div className="p-3 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-900/60 flex items-center gap-2.5 text-xs text-indigo-900 dark:text-indigo-200">
                 <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
                 <span>
                   {isAr 
@@ -974,7 +974,7 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
             )}
 
             {clientAvailabilityFilter === 'paid_used' && (
-              <div className="p-3 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-150 dark:border-emerald-900/60 flex items-center gap-2.5 text-xs text-emerald-900 dark:text-emerald-200">
+              <div className="p-3 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/60 flex items-center gap-2.5 text-xs text-emerald-900 dark:text-emerald-200">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 <span>
                   {isAr 
@@ -1161,7 +1161,7 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
                           {clientAllocs.map(alloc => (
                             <div 
                               key={alloc.id}
-                              className="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-slate-950/50 border border-slate-150 dark:border-slate-800 text-xs"
+                              className="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-slate-950/50 border border-slate-200 dark:border-slate-800 text-xs"
                             >
                               <div className="min-w-0 pr-2">
                                 <span className="block font-extrabold text-[11px] text-slate-800 dark:text-slate-200 truncate">
@@ -1438,7 +1438,7 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
                                 return (
                                   <div 
                                     key={exp.id}
-                                    className="p-3 rounded-2xl bg-white dark:bg-slate-950 border border-slate-150 dark:border-slate-800 shadow-2xs space-y-2"
+                                    className="p-3 rounded-2xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-2xs space-y-2"
                                   >
                                     <div className="flex items-start justify-between gap-2">
                                       <div className="flex items-center gap-2">
@@ -1540,9 +1540,92 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
                 </span>
               </div>
 
-              {/* Table */}
-              <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800">
-                <table className="w-full text-left text-xs border-collapse">
+              {/* Mobile Stacked Cards (<768px) */}
+              <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+                {filteredAllocations.length === 0 ? (
+                  <div className="py-10 text-center text-slate-400 text-xs">
+                    {isAr ? 'لا توجد مصروفات تطابق شروط التصفية الحالية' : 'No expenses found matching the filter criteria.'}
+                  </div>
+                ) : (
+                  filteredAllocations.map(alloc => {
+                    const catInfo = DEFAULT_CATEGORIES.find(c => c.id === alloc.category) || DEFAULT_CATEGORIES[0];
+                    const Icon = catInfo.icon;
+                    const clientObj = clients.find(c => c.id === alloc.clientId);
+
+                    return (
+                      <div key={`mob-${alloc.id}`} className="p-4 space-y-2.5 bg-white dark:bg-slate-900">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 space-y-0.5">
+                            <span className="font-black text-slate-900 dark:text-slate-100 text-xs block">{alloc.targetPurpose}</span>
+                            {alloc.receiptNumber && (
+                              <span className="text-[10px] font-mono text-indigo-600 dark:text-indigo-400 block">Ref: {alloc.receiptNumber}</span>
+                            )}
+                            {alloc.notes && (
+                              <span className="text-[10px] text-slate-400 line-clamp-1 block">{alloc.notes}</span>
+                            )}
+                          </div>
+                          <span className="font-mono font-black text-xs text-indigo-600 dark:text-indigo-400 tabular-nums whitespace-nowrap shrink-0">
+                            {revealRevenues ? `${alloc.allocatedAmount.toLocaleString()} AED` : '••••'}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-indigo-50/80 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800/80 text-[10px] font-bold text-slate-800 dark:text-slate-100">
+                            <span className="px-1 py-0.5 rounded font-mono text-[9px] font-black bg-indigo-600 text-white">#{alloc.clientCode || '---'}</span>
+                            <span className="truncate max-w-[180px]">{alloc.clientName}{clientObj?.location ? ` · ${clientObj.location}` : ''}</span>
+                          </span>
+                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold border whitespace-nowrap ${catInfo.color}`}>
+                            <Icon className="w-3 h-3 shrink-0" />
+                            <span>{isAr ? catInfo.nameAr : catInfo.nameEn}</span>
+                          </span>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">{alloc.billingMonth}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleTogglePaidStatus(alloc)}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition cursor-pointer border whitespace-nowrap ${
+                                alloc.status === 'paid' 
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                                  : alloc.status === 'pending'
+                                    ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700'
+                              }`}
+                            >
+                              {alloc.status === 'paid' ? <CheckCircle2 className="w-3 h-3 text-emerald-500" /> : <Clock className="w-3 h-3 text-amber-500" />}
+                              <span>{alloc.status.toUpperCase()}</span>
+                            </button>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditModal(alloc)}
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                              title={isAr ? 'تعديل' : 'Edit'}
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteAllocation(alloc.id)}
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition cursor-pointer"
+                              title={isAr ? 'حذف' : 'Delete'}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden md:block overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800">
+                <table className="w-full text-left text-xs border-collapse tabular-nums">
                   <thead>
                     <tr className="bg-slate-50 dark:bg-slate-950 text-slate-400 font-mono uppercase text-[9px] tracking-wider border-b border-slate-200 dark:border-slate-800">
                       <th className="py-3.5 px-4">{isAr ? 'المصروف والغرض' : 'Expense & Purpose'}</th>
@@ -1568,7 +1651,7 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
                         const clientObj = clients.find(c => c.id === alloc.clientId);
 
                         return (
-                          <tr key={alloc.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-850/40 transition">
+                          <tr key={alloc.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition">
                             {/* Expense & Purpose */}
                             <td className="py-3.5 px-4">
                               <div className="space-y-0.5">
@@ -1609,19 +1692,19 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
 
                             {/* Category */}
                             <td className="py-3.5 px-4">
-                              <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[10px] font-bold border ${catInfo.color}`}>
+                              <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[10px] font-bold border whitespace-nowrap ${catInfo.color}`}>
                                 <Icon className="w-3 h-3 shrink-0" />
                                 <span>{isAr ? catInfo.nameAr : catInfo.nameEn}</span>
                               </span>
                             </td>
 
                             {/* Billing Cycle */}
-                            <td className="py-3.5 px-4 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                            <td className="py-3.5 px-4 font-mono text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
                               {alloc.billingMonth}
                             </td>
 
                             {/* Amount */}
-                            <td className="py-3.5 px-4 text-right font-mono font-black text-xs text-indigo-600 dark:text-indigo-400">
+                            <td className="py-3.5 px-4 text-right font-mono font-black text-xs text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
                               {revealRevenues ? `${alloc.allocatedAmount.toLocaleString()} AED` : '••••'}
                             </td>
 
@@ -1630,7 +1713,7 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
                               <button
                                 type="button"
                                 onClick={() => handleTogglePaidStatus(alloc)}
-                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider transition cursor-pointer border ${
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider transition cursor-pointer border whitespace-nowrap ${
                                   alloc.status === 'paid' 
                                     ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
                                     : alloc.status === 'pending'

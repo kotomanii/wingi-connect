@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { 
   db, 
   handleFirestoreError, 
@@ -15,8 +15,10 @@ import {
 import { Lead, LeadActivity, SalesSetting, Client, LeadActionHistoryEntry, UserProfile } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
 import { motion, AnimatePresence } from 'motion/react';
-import SalesCallCopilot from './SalesCallCopilot';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
+import WingiLoader from './WingiLoader';
+
+const SalesCallCopilot = lazy(() => import('./SalesCallCopilot'));
 import { 
   Briefcase, 
   TrendingUp, 
@@ -755,7 +757,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
       )}
 
       {/* Navigation Sub-Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-150 dark:border-slate-800 pb-3">
+      <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
         {[
           { id: 'dashboard', label: 'Sales Dashboard', labelAr: 'لوحة قيادة المبيعات', icon: TrendingUp },
           { id: 'call_copilot', label: 'AI Call Studio & Copilot', labelAr: 'مكالمات المبيعات وذكاء AI', icon: PhoneCall },
@@ -774,7 +776,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
               className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition duration-200 cursor-pointer border ${
                 isActive 
                   ? 'bg-slate-900 dark:bg-slate-800 border-slate-950 dark:border-slate-700 text-white shadow-sm' 
-                  : 'bg-white dark:bg-slate-900 border-slate-100 dark:border-slate-850 hover:bg-slate-50 dark:hover:bg-slate-850 text-slate-600 dark:text-slate-400'
+                  : 'bg-white dark:bg-slate-900 border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400'
               }`}
             >
               <Icon className="w-4 h-4" />
@@ -885,7 +887,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                         </span>
                       </div>
 
-                      <div className="bg-slate-50 dark:bg-slate-850 p-4 rounded-xl space-y-1.5">
+                      <div className="bg-slate-50 dark:bg-slate-800 p-4 rounded-xl space-y-1.5">
                         <span className="text-[10px] font-bold text-slate-400 block uppercase tracking-wide">{isAr ? 'معايير حساب الصفقات' : 'Sales Benchmarks'}</span>
                         <div className="flex justify-between text-xs">
                           <span className="text-slate-500">{isAr ? 'مستهدف الشهر الحالي:' : 'Monthly Target:'}</span>
@@ -900,7 +902,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                   </div>
                   <button 
                     onClick={() => setActiveTab('calculator')}
-                    className="w-full mt-4 text-center py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-300 rounded-lg text-[11px] font-bold uppercase tracking-wider transition cursor-pointer"
+                    className="w-full mt-4 text-center py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-lg text-[11px] font-bold uppercase tracking-wider transition cursor-pointer"
                   >
                     {isAr ? 'فتح حاسبة المستهدفات بالتفصيل' : 'Launch Customer Calculator'}
                   </button>
@@ -1113,7 +1115,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                                   </span>
                                 </div>
                                 {lead.nextAction && (
-                                  <div className="mt-1.5 p-1.5 bg-slate-50 dark:bg-slate-850 rounded border border-slate-100 dark:border-slate-800 text-[9px] text-slate-600 dark:text-slate-400">
+                                  <div className="mt-1.5 p-1.5 bg-slate-50 dark:bg-slate-800 rounded border border-slate-100 dark:border-slate-800 text-[9px] text-slate-600 dark:text-slate-400">
                                     <span className="font-semibold block">{isAr ? 'الإجراء التالي:' : 'Next Action:'}</span>
                                     <span>{lead.nextAction}</span>
                                   </div>
@@ -1155,7 +1157,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
               className="space-y-4"
             >
               {/* Search & filters */}
-              <div className="p-4 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-850 rounded-2xl flex flex-col md:flex-row gap-3">
+              <div className="p-4 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-2xl flex flex-col md:flex-row gap-3">
                 <div className="relative flex-1">
                   <Search className="w-4.5 h-4.5 text-slate-400 absolute left-3 top-3" />
                   <input
@@ -1163,7 +1165,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder={isAr ? "البحث باسم المطعم، اسم جهة الاتصال، أو الهاتف..." : "Search restaurant, contact person, phone..."}
-                    className="w-full pl-10 pr-4 py-2 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl text-xs"
+                    className="w-full pl-10 pr-4 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl text-xs"
                   />
                 </div>
 
@@ -1171,7 +1173,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                   <select
                     value={statusFilter}
                     onChange={(e) => setStatusFilter(e.target.value)}
-                    className="px-3 py-2 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold"
+                    className="px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold"
                   >
                     <option value="all">{isAr ? "كل الحالات" : "All Statuses"}</option>
                     {PIPELINE_STAGES.map(s => (
@@ -1182,7 +1184,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                   <select
                     value={locationFilter}
                     onChange={(e) => setLocationFilter(e.target.value)}
-                    className="px-3 py-2 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold"
+                    className="px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold"
                   >
                     <option value="all">{isAr ? "كل المواقع" : "All Locations"}</option>
                     {uniqueLocations.map(l => (
@@ -1193,7 +1195,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                   <select
                     value={salespersonFilter}
                     onChange={(e) => setSalespersonFilter(e.target.value)}
-                    className="px-3 py-2 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold"
+                    className="px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold"
                   >
                     <option value="all">{isAr ? "كل البائعين" : "All Salespersons"}</option>
                     {uniqueSalespersons.map(s => (
@@ -1203,12 +1205,80 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                 </div>
               </div>
 
-              {/* Table list */}
-              <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-850 rounded-2xl overflow-hidden shadow-sm">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs border-collapse">
+              {/* Table list + Mobile cards */}
+              <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm">
+                {/* Mobile Stacked Cards (<768px) */}
+                <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800/80">
+                  {filteredLeads.length === 0 ? (
+                    <div className="text-center py-10 text-slate-400 text-xs">
+                      {isAr ? 'لا توجد فرص مطابقة للبحث' : 'No matching leads found.'}
+                    </div>
+                  ) : (
+                    filteredLeads.map((lead) => {
+                      const stage = PIPELINE_STAGES.find(s => s.id === lead.status);
+                      return (
+                        <div key={`mob-${lead.id}`} className="p-4 space-y-2.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-bold text-slate-900 dark:text-white text-sm truncate">{lead.companyName}</div>
+                              <div className="text-[11px] text-slate-500 mt-0.5">{lead.location}</div>
+                            </div>
+                            <span className={`text-[9px] px-2.5 py-1 rounded-full font-black uppercase tracking-wider border shrink-0 whitespace-nowrap ${stage?.color}`}>
+                              {isAr ? stage?.labelAr : stage?.label}
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 bg-slate-50 dark:bg-slate-800/40 rounded-xl p-2.5 text-[11px] tabular-nums">
+                            <div>
+                              <span className="text-[9px] uppercase font-bold text-slate-400 block">{isAr ? 'جهة الاتصال' : 'Contact'}</span>
+                              <span className="font-semibold text-slate-800 dark:text-slate-200 block truncate">{lead.contactPerson}</span>
+                              <span className="text-[10px] text-slate-400 font-mono">{lead.phone}</span>
+                            </div>
+                            <div className={isAr ? 'text-left' : 'text-right'}>
+                              <span className="text-[9px] uppercase font-bold text-slate-400 block">{isAr ? 'القيمة / الفروع' : 'Est Value / Branches'}</span>
+                              <span className="font-bold font-mono text-indigo-600 dark:text-emerald-400 block">{lead.estimatedValue} AED</span>
+                              <span className="text-[10px] text-slate-500 font-mono">{lead.numBranches} {isAr ? 'فروع' : 'branches'}</span>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 pt-0.5 text-[10px]">
+                            <div className="text-slate-500 truncate">
+                              <span className="font-bold text-indigo-700 dark:text-indigo-300">{lead.registeredByName || lead.salesPerson || '—'}</span>
+                              {lead.createdAt && (
+                                <span className="font-mono text-slate-400 ml-2">{new Date(lead.createdAt).toLocaleDateString()}</span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                onClick={() => {
+                                  setSelectedLead(lead);
+                                  setShowLeadDetailsModal(true);
+                                }}
+                                className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg transition cursor-pointer"
+                                title={isAr ? 'عرض التفاصيل' : 'View details'}
+                              >
+                                <Eye className="w-4 h-4" />
+                              </button>
+                              <button
+                                onClick={() => handleDeleteLead(lead.id!)}
+                                className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                                title={isAr ? 'حذف' : 'Delete'}
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Desktop Table */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse tabular-nums">
                     <thead>
-                      <tr className="bg-slate-550 dark:bg-slate-850/50 border-b border-slate-100 dark:border-slate-800 text-slate-400 dark:text-slate-450 uppercase text-[9px] font-black tracking-widest">
+                      <tr className="bg-slate-500 dark:bg-slate-800/50 border-b border-slate-100 dark:border-slate-800 text-slate-400 dark:text-slate-400 uppercase text-[9px] font-black tracking-widest">
                         <th className="p-4">{isAr ? 'المطعم' : 'Restaurant Name'}</th>
                         <th className="p-4">{isAr ? 'الموقع' : 'Location'}</th>
                         <th className="p-4">{isAr ? 'جهة الاتصال' : 'Contact'}</th>
@@ -1231,7 +1301,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                         filteredLeads.map((lead) => {
                           const stage = PIPELINE_STAGES.find(s => s.id === lead.status);
                           return (
-                            <tr key={lead.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-850/40 transition">
+                            <tr key={lead.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40 transition">
                               <td className="p-4 font-bold text-slate-900 dark:text-white">
                                 {lead.companyName}
                               </td>
@@ -1253,15 +1323,15 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                               <td className="p-4 font-mono font-bold text-slate-600 dark:text-slate-400">
                                 {lead.numBranches}
                               </td>
-                              <td className="p-4 font-bold font-mono text-indigo-600 dark:text-emerald-400">
+                              <td className="p-4 font-bold font-mono text-indigo-600 dark:text-emerald-400 whitespace-nowrap">
                                 {lead.estimatedValue} AED
                               </td>
                               <td className="p-4">
-                                <span className={`text-[9px] px-2.5 py-1 rounded-full font-black uppercase tracking-wider border ${stage?.color}`}>
+                                <span className={`text-[9px] px-2.5 py-1 rounded-full font-black uppercase tracking-wider border whitespace-nowrap ${stage?.color}`}>
                                   {isAr ? stage?.labelAr : stage?.label}
                                 </span>
                               </td>
-                              <td className="p-4 text-slate-400 font-mono text-[10px]">
+                              <td className="p-4 text-slate-400 font-mono text-[10px] whitespace-nowrap">
                                 {lead.createdAt ? new Date(lead.createdAt).toLocaleDateString() : '-'}
                               </td>
                               <td className="p-4 text-center">
@@ -1304,7 +1374,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
               exit={{ opacity: 0 }}
               className="space-y-4"
             >
-              <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-850 p-5 rounded-2xl">
+              <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 p-5 rounded-2xl">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-white border-b border-slate-100 dark:border-slate-800 pb-3">
                   {isAr ? 'سجل الأنشطة والاتصالات الأخير' : 'Master Sales Activity Log'}
                 </h3>
@@ -1315,7 +1385,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                     </div>
                   ) : (
                     activities.map((act) => (
-                      <div key={act.id} className="flex gap-4 items-start p-3 bg-slate-50 dark:bg-slate-850 rounded-xl border border-slate-100 dark:border-slate-800">
+                      <div key={act.id} className="flex gap-4 items-start p-3 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-100 dark:border-slate-800">
                         <div className="p-2 bg-indigo-50 dark:bg-indigo-950 text-indigo-600 rounded-lg shrink-0">
                           <ActivityIcon className="w-4.5 h-4.5" />
                         </div>
@@ -1361,14 +1431,14 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
               {/* Portfolio Dashboard */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                 {/* Main KPIs */}
-                <div className="md:col-span-2 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-850 p-6 rounded-2xl shadow-sm space-y-4">
+                <div className="md:col-span-2 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 p-6 rounded-2xl shadow-sm space-y-4">
                   <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-slate-200 border-b border-slate-100 dark:border-slate-800 pb-3 flex items-center gap-2">
                     <PieChart className="w-4.5 h-4.5 text-indigo-600 dark:text-emerald-400" />
                     {isAr ? 'لوحة أداء أرباح عقود الخدمات (SLA)' : 'SLA Contract Profitability Dashboard'}
                   </h3>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
-                    <div className="p-4 bg-slate-50 dark:bg-slate-850 rounded-xl border border-slate-100 dark:border-slate-800">
+                    <div className="p-4 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-100 dark:border-slate-800">
                       <span className="text-[9px] font-bold text-slate-455 dark:text-slate-400 block uppercase tracking-wider">{isAr ? 'إيرادات العقود الشهرية' : 'Portfolio Monthly Revenue'}</span>
                       <span className="text-xl font-black text-slate-950 dark:text-white mt-1 block font-mono">
                         {profTotalRevenue.toLocaleString()} <span className="text-xs font-medium">AED</span>
@@ -1468,7 +1538,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                 </div>
 
                 {/* Contract Health Breakdown */}
-                <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-850 p-6 rounded-2xl shadow-sm flex flex-col justify-between">
+                <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 p-6 rounded-2xl shadow-sm flex flex-col justify-between">
                   <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-slate-200 border-b border-slate-100 dark:border-slate-800 pb-3 flex items-center gap-2">
                     <Target className="w-4.5 h-4.5 text-indigo-600 dark:text-indigo-400" />
                     {isAr ? 'توزيع صحة عقود المحفظة' : 'Contract Portfolio Health'}
@@ -1506,7 +1576,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                     </div>
                   </div>
 
-                  <div className="mt-4 p-3 bg-slate-50 dark:bg-slate-850 rounded-xl text-[10px] text-slate-500 flex items-start gap-1.5">
+                  <div className="mt-4 p-3 bg-slate-50 dark:bg-slate-800 rounded-xl text-[10px] text-slate-500 flex items-start gap-1.5">
                     <AlertCircle className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
                     <span>
                       {isAr 
@@ -1518,7 +1588,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
               </div>
 
               {/* Search, Filter, and Sort Bar */}
-              <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-850 p-4 rounded-2xl shadow-sm flex flex-col lg:flex-row gap-3">
+              <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 p-4 rounded-2xl shadow-sm flex flex-col lg:flex-row gap-3">
                 {/* Search Bar */}
                 <div className="relative flex-1">
                   <Search className="w-4.5 h-4.5 text-slate-400 absolute left-3 top-3" />
@@ -1527,7 +1597,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                     value={profSearchQuery}
                     onChange={(e) => setProfSearchQuery(e.target.value)}
                     placeholder={isAr ? "البحث باسم العميل أو المنطقة..." : "Search client name or area..."}
-                    className="w-full pl-10 pr-4 py-2 bg-slate-50/70 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl text-xs focus:ring-1 focus:ring-indigo-500 transition-all font-medium"
+                    className="w-full pl-10 pr-4 py-2 bg-slate-50/70 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl text-xs focus:ring-1 focus:ring-indigo-500 transition-all font-medium"
                   />
                 </div>
 
@@ -1539,7 +1609,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                     <select
                       value={profMarginFilter}
                       onChange={(e) => setProfMarginFilter(e.target.value as any)}
-                      className="px-3 py-2 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer"
+                      className="px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer"
                     >
                       <option value="all">{isAr ? "كل هوامش الربح" : "All Profit Margins"}</option>
                       <option value="high">{isAr ? "مرتفع (>= 50%)" : "High (>= 50%)"}</option>
@@ -1552,7 +1622,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                   <select
                     value={profLocationFilter}
                     onChange={(e) => setProfLocationFilter(e.target.value)}
-                    className="px-3 py-2 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer"
+                    className="px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer"
                   >
                     <option value="all">{isAr ? "كل المناطق" : "All Locations"}</option>
                     {profUniqueLocations.map(loc => (
@@ -1564,7 +1634,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                   <select
                     value={profSortBy}
                     onChange={(e) => setProfSortBy(e.target.value as any)}
-                    className="px-3 py-2 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer"
+                    className="px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer"
                   >
                     <option value="profit_desc">{isAr ? "صافي الربح (الأعلى للأقل)" : "Profit (High to Low)"}</option>
                     <option value="profit_asc">{isAr ? "صافي الربح (الأقل للأعلى)" : "Profit (Low to High)"}</option>
@@ -1578,14 +1648,14 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
               {/* Client List */}
               <div className="space-y-4">
                 {filteredProfitableClients.length === 0 ? (
-                  <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-850 p-12 text-center text-slate-400 rounded-2xl shadow-xs">
+                  <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 p-12 text-center text-slate-400 rounded-2xl shadow-xs">
                     <p className="text-xs font-medium">{isAr ? 'لا يوجد عملاء يطابقون خيارات البحث أو التصفية الحالية' : 'No clients match your filter criteria.'}</p>
                   </div>
                 ) : (
                   filteredProfitableClients.map((client) => {
                     const clientTotalCost = client.t + client.f + client.m + client.tm;
                     return (
-                      <div key={client.id} className="p-5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-100 dark:border-slate-850 shadow-xs hover:shadow-md hover:border-slate-200 dark:hover:border-slate-800 transition duration-205 space-y-4">
+                      <div key={client.id} className="p-5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-xs hover:shadow-md hover:border-slate-200 dark:hover:border-slate-800 transition duration-205 space-y-4">
                         {/* Header details */}
                         <div className="flex flex-col md:flex-row justify-between md:items-center gap-3 border-b border-slate-100 dark:border-slate-800/80 pb-3">
                           <div>
@@ -1605,12 +1675,12 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                           <div className="flex items-center gap-6 text-xs shrink-0 font-medium">
                             <div className="text-right font-mono">
                               <span className="text-[9px] text-slate-400 block uppercase font-mono">{isAr ? 'الإيراد شهرياً' : 'Revenues'}</span>
-                              <span className="font-bold text-slate-850 dark:text-slate-200 text-xs">{client.revenue} AED</span>
+                              <span className="font-bold text-slate-800 dark:text-slate-200 text-xs">{client.revenue} AED</span>
                             </div>
 
                             <div className="text-right font-mono">
                               <span className="text-[9px] text-slate-400 block uppercase font-mono">{isAr ? 'إجمالي التكاليف' : 'Total Costs'}</span>
-                              <span className="font-bold text-slate-550 dark:text-slate-400 text-xs">{clientTotalCost} AED</span>
+                              <span className="font-bold text-slate-500 dark:text-slate-400 text-xs">{clientTotalCost} AED</span>
                             </div>
 
                             <div className="text-right font-mono">
@@ -1650,7 +1720,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                         {/* Interactive Sliders Grid */}
                         <div className="grid grid-cols-1 sm:grid-cols-4 gap-5 text-xs font-medium pt-1">
                           <div className="space-y-1.5">
-                            <label className="text-[10px] text-slate-450 dark:text-slate-400 uppercase tracking-wide flex justify-between">
+                            <label className="text-[10px] text-slate-400 dark:text-slate-400 uppercase tracking-wide flex justify-between">
                               <span>{isAr ? 'أجور الفنيين:' : 'Technician Wages:'}</span>
                               <span className="font-bold text-slate-800 dark:text-slate-200 font-mono">{client.t} AED</span>
                             </label>
@@ -1660,12 +1730,12 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                               max={Math.ceil(client.revenue * 0.7)}
                               value={client.t}
                               onChange={(e) => handleUpdateClientProfitability(client.id!, Number(e.target.value), client.f, client.m, client.tm)}
-                              className="w-full accent-indigo-600 dark:accent-emerald-400 bg-slate-150 dark:bg-slate-800 h-1.5 rounded-lg appearance-none cursor-pointer"
+                              className="w-full accent-indigo-600 dark:accent-emerald-400 bg-slate-200 dark:bg-slate-800 h-1.5 rounded-lg appearance-none cursor-pointer"
                             />
                           </div>
 
                           <div className="space-y-1.5">
-                            <label className="text-[10px] text-slate-450 dark:text-slate-400 uppercase tracking-wide flex justify-between">
+                            <label className="text-[10px] text-slate-400 dark:text-slate-400 uppercase tracking-wide flex justify-between">
                               <span>{isAr ? 'تكلفة المحروقات:' : 'Fuel & Transport:'}</span>
                               <span className="font-bold text-slate-800 dark:text-slate-200 font-mono">{client.f} AED</span>
                             </label>
@@ -1675,12 +1745,12 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                               max="500"
                               value={client.f}
                               onChange={(e) => handleUpdateClientProfitability(client.id!, client.t, Number(e.target.value), client.m, client.tm)}
-                              className="w-full accent-indigo-600 dark:accent-emerald-400 bg-slate-150 dark:bg-slate-800 h-1.5 rounded-lg appearance-none cursor-pointer"
+                              className="w-full accent-indigo-600 dark:accent-emerald-400 bg-slate-200 dark:bg-slate-800 h-1.5 rounded-lg appearance-none cursor-pointer"
                             />
                           </div>
 
                           <div className="space-y-1.5">
-                            <label className="text-[10px] text-slate-450 dark:text-slate-400 uppercase tracking-wide flex justify-between">
+                            <label className="text-[10px] text-slate-400 dark:text-slate-400 uppercase tracking-wide flex justify-between">
                               <span>{isAr ? 'الكيماويات والمواد:' : 'Chemicals & Tools:'}</span>
                               <span className="font-bold text-slate-800 dark:text-slate-200 font-mono">{client.m} AED</span>
                             </label>
@@ -1690,12 +1760,12 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                               max="300"
                               value={client.m}
                               onChange={(e) => handleUpdateClientProfitability(client.id!, client.t, client.f, Number(e.target.value), client.tm)}
-                              className="w-full accent-indigo-600 dark:accent-emerald-400 bg-slate-150 dark:bg-slate-800 h-1.5 rounded-lg appearance-none cursor-pointer"
+                              className="w-full accent-indigo-600 dark:accent-emerald-400 bg-slate-200 dark:bg-slate-800 h-1.5 rounded-lg appearance-none cursor-pointer"
                             />
                           </div>
 
                           <div className="space-y-1.5">
-                            <label className="text-[10px] text-slate-450 dark:text-slate-400 uppercase tracking-wide flex justify-between">
+                            <label className="text-[10px] text-slate-400 dark:text-slate-400 uppercase tracking-wide flex justify-between">
                               <span>{isAr ? 'المكتب والمصاريف الإدارية:' : 'Overhead Allocation:'}</span>
                               <span className="font-bold text-slate-800 dark:text-slate-200 font-mono">{client.tm} AED</span>
                             </label>
@@ -1705,7 +1775,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                               max="400"
                               value={client.tm}
                               onChange={(e) => handleUpdateClientProfitability(client.id!, client.t, client.f, client.m, Number(e.target.value))}
-                              className="w-full accent-indigo-600 dark:accent-emerald-400 bg-slate-150 dark:bg-slate-800 h-1.5 rounded-lg appearance-none cursor-pointer"
+                              className="w-full accent-indigo-600 dark:accent-emerald-400 bg-slate-200 dark:bg-slate-800 h-1.5 rounded-lg appearance-none cursor-pointer"
                             />
                           </div>
                         </div>
@@ -1725,7 +1795,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
               exit={{ opacity: 0 }}
               className="space-y-4"
             >
-              <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-850 p-5 rounded-2xl">
+              <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 p-5 rounded-2xl">
                 <h3 className="text-xs font-bold uppercase tracking-widest text-slate-900 dark:text-white border-b border-slate-100 dark:border-slate-800 pb-3 flex items-center gap-1.5">
                   <Calculator className="w-4.5 h-4.5 text-indigo-600" />
                   {isAr ? 'حاسبة استقطاب العملاء والمستهدف المالي' : 'Customer Acquisition Target Calculator'}
@@ -1740,30 +1810,30 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                   {/* Inputs */}
                   <div className="space-y-4 font-medium text-xs">
                     <div>
-                      <label className="text-[10px] uppercase tracking-wider text-slate-450 block mb-1.5">
+                      <label className="text-[10px] uppercase tracking-wider text-slate-400 block mb-1.5">
                         {isAr ? 'المستهدف الإجمالي الشهري (AED):' : 'Target Monthly Revenue (AED):'}
                       </label>
                       <input
                         type="number"
                         value={settings.monthlyTarget}
                         onChange={(e) => handleSaveSettings(Number(e.target.value), settings.averageContractValue)}
-                        className="w-full p-2.5 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl"
+                        className="w-full p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl"
                       />
                     </div>
 
                     <div>
-                      <label className="text-[10px] uppercase tracking-wider text-slate-450 block mb-1.5">
+                      <label className="text-[10px] uppercase tracking-wider text-slate-400 block mb-1.5">
                         {isAr ? 'متوسط قيمة العقد للفرع الواحد (AED/month):' : 'Average SLA Value (AED/month):'}
                       </label>
                       <input
                         type="number"
                         value={settings.averageContractValue}
                         onChange={(e) => handleSaveSettings(settings.monthlyTarget, Number(e.target.value))}
-                        className="w-full p-2.5 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl"
+                        className="w-full p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl"
                       />
                     </div>
 
-                    <div className="p-4 bg-slate-50 dark:bg-slate-850 rounded-xl space-y-1.5">
+                    <div className="p-4 bg-slate-50 dark:bg-slate-800 rounded-xl space-y-1.5">
                       <span className="text-[10px] text-slate-400 block uppercase font-bold">{isAr ? 'الواقع المالي الحالي' : 'Current Financial Reality'}</span>
                       <div className="flex justify-between">
                         <span>{isAr ? 'الإيراد المحقق من مبيعات won:' : 'Won Sales Monthly Revenue:'}</span>
@@ -1812,18 +1882,20 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -10 }}
             >
-              <SalesCallCopilot
-                leads={leads}
-                clients={clients}
-                currentUser={currentUser}
-                onUpdateLead={(updatedLead) => handleUpdateLead(updatedLead.id!, updatedLead, {
-                  action: 'AI Call Copilot Sync',
-                  actionAr: 'مزامنة مكالمة المساعد الذكي',
-                  details: `Stage: ${updatedLead.status}, Est: ${updatedLead.estimatedValue} AED`,
-                  skipActivityLog: true
-                })}
-                onAddActivity={handleAddActivity}
-              />
+              <Suspense fallback={<div className="min-h-[240px] flex items-center justify-center"><WingiLoader fullScreen={false} size="sm" /></div>}>
+                <SalesCallCopilot
+                  leads={leads}
+                  clients={clients}
+                  currentUser={currentUser}
+                  onUpdateLead={(updatedLead) => handleUpdateLead(updatedLead.id!, updatedLead, {
+                    action: 'AI Call Copilot Sync',
+                    actionAr: 'مزامنة مكالمة المساعد الذكي',
+                    details: `Stage: ${updatedLead.status}, Est: ${updatedLead.estimatedValue} AED`,
+                    skipActivityLog: true
+                  })}
+                  onAddActivity={handleAddActivity}
+                />
+              </Suspense>
             </motion.div>
           )}
         </AnimatePresence>
@@ -1854,7 +1926,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                     value={leadForm.companyName}
                     onChange={(e) => setLeadForm({...leadForm, companyName: e.target.value})}
                     placeholder="e.g. Al Ain Gourmet"
-                    className="w-full p-2 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl"
+                    className="w-full p-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl"
                   />
                 </div>
 
@@ -1866,7 +1938,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                     value={leadForm.contactPerson}
                     onChange={(e) => setLeadForm({...leadForm, contactPerson: e.target.value})}
                     placeholder="Ahmed"
-                    className="w-full p-2 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl"
+                    className="w-full p-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl"
                   />
                 </div>
 
@@ -1878,7 +1950,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                     value={leadForm.phone}
                     onChange={(e) => setLeadForm({...leadForm, phone: e.target.value})}
                     placeholder="05xxxxxxxx"
-                    className="w-full p-2 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl font-mono"
+                    className="w-full p-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl font-mono"
                   />
                 </div>
 
@@ -1887,7 +1959,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                   <select
                     value={leadForm.location}
                     onChange={(e) => setLeadForm({...leadForm, location: e.target.value})}
-                    className="w-full p-2 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl"
+                    className="w-full p-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl"
                   >
                     <option value="">-- {isAr ? 'اختر' : 'Select'} --</option>
                     <option value="Al Ain">Al Ain</option>
@@ -1904,7 +1976,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                     min="1"
                     value={leadForm.numBranches}
                     onChange={(e) => setLeadForm({...leadForm, numBranches: Number(e.target.value)})}
-                    className="w-full p-2 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl font-mono"
+                    className="w-full p-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl font-mono"
                   />
                 </div>
 
@@ -1915,7 +1987,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                     required
                     value={leadForm.estimatedValue}
                     onChange={(e) => setLeadForm({...leadForm, estimatedValue: Number(e.target.value)})}
-                    className="w-full p-2 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl font-mono"
+                    className="w-full p-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl font-mono"
                   />
                 </div>
 
@@ -1924,7 +1996,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                   <select
                     value={leadForm.source}
                     onChange={(e) => setLeadForm({...leadForm, source: e.target.value})}
-                    className="w-full p-2 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl"
+                    className="w-full p-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl"
                   >
                     <option value="Walk-in">Walk-in</option>
                     <option value="Google">Google</option>
@@ -1941,7 +2013,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                     value={leadForm.salesPerson}
                     onChange={(e) => setLeadForm({...leadForm, salesPerson: e.target.value})}
                     placeholder={actorName}
-                    className="w-full p-2 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl"
+                    className="w-full p-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl"
                   />
                   <span className="text-[9px] text-indigo-600 dark:text-indigo-400 font-bold mt-1 block">
                     {isAr ? `سيتم تسجيل هذه الفرصة باسم الموظف: ${actorName}` : `Lead registration will be logged under: ${actorName}`}
@@ -1955,7 +2027,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                     onChange={(e) => setLeadForm({...leadForm, notes: e.target.value})}
                     rows={3}
                     placeholder="GTC grease trap cleaning requirements etc."
-                    className="w-full p-2 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl"
+                    className="w-full p-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl"
                   />
                 </div>
               </div>
@@ -2006,7 +2078,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
 
             <div className="p-5 space-y-6">
               {/* Profile Block */}
-              <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4 bg-slate-50 dark:bg-slate-850 p-4 rounded-xl border border-slate-100 dark:border-slate-800">
+              <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4 bg-slate-50 dark:bg-slate-800 p-4 rounded-xl border border-slate-100 dark:border-slate-800">
                 <div>
                   <span className="text-[9px] bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded font-bold uppercase font-mono mb-1 inline-block">
                     {selectedLead.status}
@@ -2142,7 +2214,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
 
               {/* Timeline Activities for this lead */}
               <div className="space-y-3">
-                <h5 className="text-[10px] font-black uppercase tracking-widest text-slate-450 dark:text-slate-400 block border-b border-slate-100 dark:border-slate-800 pb-1.5 font-mono">
+                <h5 className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-400 block border-b border-slate-100 dark:border-slate-800 pb-1.5 font-mono">
                   {isAr ? 'سجل تواصل ومتابعات هذا العميل' : 'Touchpoints History Timeline'}
                 </h5>
                 <div className="space-y-2 max-h-[200px] overflow-y-auto pr-1">
@@ -2152,7 +2224,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                     </div>
                   ) : (
                     activities.filter(a => a.leadId === selectedLead.id).map((act) => (
-                      <div key={act.id} className="p-2.5 bg-slate-50 dark:bg-slate-850 rounded-lg border border-slate-100 dark:border-slate-800 text-xs flex justify-between items-start gap-3">
+                      <div key={act.id} className="p-2.5 bg-slate-50 dark:bg-slate-800 rounded-lg border border-slate-100 dark:border-slate-800 text-xs flex justify-between items-start gap-3">
                         <div className="space-y-1">
                           <div>
                             <span className="font-bold text-indigo-600 uppercase tracking-wider text-[9px] mr-1.5 bg-indigo-50 dark:bg-indigo-950/50 px-1.5 py-0.5 rounded">
@@ -2178,14 +2250,14 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
               {/* Employee Action Audit Trail */}
               {selectedLead.actionHistory && selectedLead.actionHistory.length > 0 && (
                 <div className="space-y-2.5">
-                  <h5 className="text-[10px] font-black uppercase tracking-widest text-slate-450 dark:text-slate-400 block border-b border-slate-100 dark:border-slate-800 pb-1.5 font-mono">
+                  <h5 className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-400 block border-b border-slate-100 dark:border-slate-800 pb-1.5 font-mono">
                     {isAr ? 'سجل الإجراءات والتعديلات التفصيلي (منفذ الإجراء)' : 'Employee Action & Stage Audit Trail'}
                   </h5>
                   <div className="space-y-1.5 max-h-[160px] overflow-y-auto pr-1">
                     {[...selectedLead.actionHistory].reverse().map((entry, idx) => (
                       <div
                         key={idx}
-                        className="p-2 bg-indigo-50/40 dark:bg-slate-850 rounded-lg border border-indigo-100/70 dark:border-slate-800 text-[11px] flex justify-between items-start gap-3"
+                        className="p-2 bg-indigo-50/40 dark:bg-slate-800 rounded-lg border border-indigo-100/70 dark:border-slate-800 text-[11px] flex justify-between items-start gap-3"
                       >
                         <div>
                           <span className="font-bold text-slate-800 dark:text-slate-200">
@@ -2281,7 +2353,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                 <select
                   value={activityForm.type}
                   onChange={(e) => setActivityForm({...activityForm, type: e.target.value as any})}
-                  className="w-full p-2 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl"
+                  className="w-full p-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl"
                 >
                   <option value="Call">Call</option>
                   <option value="Visit">Visit</option>
@@ -2298,7 +2370,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                   required
                   value={activityForm.date}
                   onChange={(e) => setActivityForm({...activityForm, date: e.target.value})}
-                  className="w-full p-2 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl font-mono"
+                  className="w-full p-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl font-mono"
                 />
               </div>
 
@@ -2310,7 +2382,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                   onChange={(e) => setActivityForm({...activityForm, notes: e.target.value})}
                   rows={3}
                   placeholder={isAr ? "اكتب تفاصيل المكالمة والاتفاق..." : "e.g. Sent pricing guidelines, owner is reviewing."}
-                  className="w-full p-2 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl"
+                  className="w-full p-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl"
                 />
               </div>
 
@@ -2367,7 +2439,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
             </div>
 
             <form onSubmit={handleGenerateQuotation} className="p-5 space-y-4 text-xs font-medium">
-              <div className="p-3 bg-slate-50 dark:bg-slate-850 rounded-xl text-[11px] text-slate-500">
+              <div className="p-3 bg-slate-50 dark:bg-slate-800 rounded-xl text-[11px] text-slate-500">
                 <strong>{isAr ? 'العميل:' : 'Client:'}</strong> {selectedLead.companyName} | 👤 {selectedLead.contactPerson}
               </div>
 
@@ -2380,7 +2452,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                     min="1"
                     value={quoteForm.branches}
                     onChange={(e) => setQuoteForm({...quoteForm, branches: Number(e.target.value)})}
-                    className="w-full p-2 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl font-mono"
+                    className="w-full p-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl font-mono"
                   />
                 </div>
 
@@ -2389,7 +2461,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                   <select
                     value={quoteForm.serviceFrequency}
                     onChange={(e) => setQuoteForm({...quoteForm, serviceFrequency: e.target.value})}
-                    className="w-full p-2 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl"
+                    className="w-full p-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl"
                   >
                     <option value="1">1 time/month</option>
                     <option value="2">2 times/month</option>
@@ -2407,7 +2479,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                     min="1"
                     value={quoteForm.price}
                     onChange={(e) => setQuoteForm({...quoteForm, price: Number(e.target.value)})}
-                    className="w-full p-2 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl font-mono"
+                    className="w-full p-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl font-mono"
                   />
                 </div>
 
@@ -2416,7 +2488,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                   <select
                     value={quoteForm.contractDuration}
                     onChange={(e) => setQuoteForm({...quoteForm, contractDuration: e.target.value})}
-                    className="w-full p-2 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl"
+                    className="w-full p-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl"
                   >
                     <option value="3 months">3 months</option>
                     <option value="6 months">6 months</option>
@@ -2432,7 +2504,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                     value={quoteForm.terms}
                     onChange={(e) => setQuoteForm({...quoteForm, terms: e.target.value})}
                     rows={4}
-                    className="w-full p-2 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl"
+                    className="w-full p-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl"
                   />
                 </div>
               </div>
@@ -2500,7 +2572,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                   value={lostReasonInput}
                   onChange={(e) => setLostReasonInput(e.target.value)}
                   placeholder={isAr ? 'اكتب سبب عدم إغلاق الصفقة...' : 'Enter reason for losing this opportunity...'}
-                  className="w-full p-2.5 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl"
+                  className="w-full p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl"
                 />
               </div>
               <div className="flex justify-end gap-2 pt-2">

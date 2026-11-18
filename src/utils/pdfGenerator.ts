@@ -1,6 +1,3 @@
-import html2canvas from 'html2canvas';
-import { jsPDF } from 'jspdf';
-
 let sharedCanvasCtx: CanvasRenderingContext2D | null = null;
 
 /**
@@ -460,6 +457,11 @@ export async function generateElementPdfBlob(
         };
       } catch (_) {}
     }
+
+    const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+      import('html2canvas'),
+      import('jspdf'),
+    ]);
 
     try {
       canvas = await html2canvas(element, canvasOptions);

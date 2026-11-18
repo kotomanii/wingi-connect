@@ -1,0 +1,88 @@
+export type WorkspaceId =
+  | 'contracts'
+  | 'route_schedule_ops'
+  | 'archive'
+  | 'accounting'
+  | 'whatsapp'
+  | 'messages'
+  | 'it_desk'
+  | 'profile_settings';
+
+export type LegacyOrCanonicalTab =
+  | 'contracts'
+  | 'client_cards'
+  | 'sales_desk'
+  | 'route_schedule_ops'
+  | 'schedules'
+  | 'trip'
+  | 'logistics'
+  | 'archive'
+  | 'photo_audit'
+  | 'accounting'
+  | 'income_split'
+  | 'owner_payment_schedule'
+  | 'expenses'
+  | 'whatsapp'
+  | 'templates'
+  | 'messages'
+  | 'team_chat'
+  | 'it_desk'
+  | 'profile_settings';
+
+export interface WorkspaceRouteTarget {
+  workspace: WorkspaceId;
+  subTab: string;
+}
+
+export const TAB_TO_WORKSPACE_MAP: Record<string, WorkspaceRouteTarget> = {
+  contracts: { workspace: 'contracts', subTab: 'contracts' },
+  client_cards: { workspace: 'contracts', subTab: 'cards' },
+  sales_desk: { workspace: 'contracts', subTab: 'sales' },
+
+  route_schedule_ops: { workspace: 'route_schedule_ops', subTab: 'requests' },
+  schedules: { workspace: 'route_schedule_ops', subTab: 'schedule' },
+  trip: { workspace: 'route_schedule_ops', subTab: 'routes' },
+  logistics: { workspace: 'route_schedule_ops', subTab: 'off-days' },
+
+  archive: { workspace: 'archive', subTab: 'archive' },
+  photo_audit: { workspace: 'archive', subTab: 'photo_audit' },
+
+  accounting: { workspace: 'accounting', subTab: 'accounting' },
+  income_split: { workspace: 'accounting', subTab: 'income_split' },
+  owner_payment_schedule: { workspace: 'accounting', subTab: 'owner_payment_schedule' },
+  expenses: { workspace: 'accounting', subTab: 'expenses' },
+
+  whatsapp: { workspace: 'whatsapp', subTab: 'whatsapp' },
+  templates: { workspace: 'whatsapp', subTab: 'templates' },
+
+  messages: { workspace: 'messages', subTab: 'messages' },
+  team_chat: { workspace: 'messages', subTab: 'messages' },
+
+  it_desk: { workspace: 'it_desk', subTab: 'it_desk' },
+  profile_settings: { workspace: 'profile_settings', subTab: 'profile_settings' },
+};
+
+export const WORKSPACE_MEMBER_TABS: Record<WorkspaceId, string[]> = {
+  contracts: ['contracts', 'client_cards', 'sales_desk'],
+  route_schedule_ops: ['route_schedule_ops', 'schedules', 'trip', 'logistics'],
+  archive: ['archive', 'photo_audit'],
+  accounting: ['accounting', 'income_split', 'owner_payment_schedule', 'expenses'],
+  whatsapp: ['whatsapp', 'templates'],
+  messages: ['messages', 'team_chat'],
+  it_desk: ['it_desk'],
+  profile_settings: ['profile_settings'],
+};
+
+export const ALL_MAPPED_TAB_IDS = Object.keys(TAB_TO_WORKSPACE_MAP);
+
+export function resolveWorkspaceTarget(tabId: string): WorkspaceRouteTarget {
+  return TAB_TO_WORKSPACE_MAP[tabId] || { workspace: 'contracts', subTab: 'contracts' };
+}
+
+export function isWorkspacePermitted(
+  workspaceId: WorkspaceId,
+  isTabAllowed: (tabId: string) => boolean
+): boolean {
+  const members = WORKSPACE_MEMBER_TABS[workspaceId] || [workspaceId];
+  return members.some((m) => isTabAllowed(m));
+}

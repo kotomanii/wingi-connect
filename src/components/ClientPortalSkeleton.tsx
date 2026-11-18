@@ -32,7 +32,7 @@ export const ClientPortalSkeleton: React.FC<ClientPortalSkeletonProps> = ({
             </div>
             <div className="space-y-1.5 flex-1">
               <div className="h-3.5 bg-slate-300 dark:bg-slate-800 rounded w-48 sm:w-64" />
-              <div className="h-2.5 bg-slate-250 dark:bg-slate-850 rounded w-32" />
+              <div className="h-2.5 bg-slate-300 dark:bg-slate-800 rounded w-32" />
             </div>
           </div>
           <div className="h-8 bg-slate-300 dark:bg-slate-800 rounded-xl w-full sm:w-28 shrink-0" />
@@ -50,7 +50,7 @@ export const ClientPortalSkeleton: React.FC<ClientPortalSkeletonProps> = ({
                 <div className="h-6 bg-slate-300 dark:bg-slate-800 rounded-lg w-48" />
                 <div className="h-5 bg-emerald-500/20 rounded-full w-20" />
               </div>
-              <div className="h-3.5 bg-slate-250 dark:bg-slate-800 rounded w-64" />
+              <div className="h-3.5 bg-slate-300 dark:bg-slate-800 rounded w-64" />
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -62,9 +62,9 @@ export const ClientPortalSkeleton: React.FC<ClientPortalSkeletonProps> = ({
         {/* Quick SLA Parameters Grid */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-2">
           {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="p-3 bg-slate-100/80 dark:bg-slate-950/60 border border-slate-200/60 dark:border-slate-850 rounded-2xl space-y-2">
+            <div key={i} className="p-3 bg-slate-100/80 dark:bg-slate-950/60 border border-slate-200/60 dark:border-slate-800 rounded-2xl space-y-2">
               <div className="h-3 bg-slate-300 dark:bg-slate-800 rounded w-20" />
-              <div className="h-5 bg-slate-300 dark:bg-slate-750 rounded w-28" />
+              <div className="h-5 bg-slate-300 dark:bg-slate-700 rounded w-28" />
             </div>
           ))}
         </div>
@@ -132,21 +132,21 @@ export const ClientPortalSkeleton: React.FC<ClientPortalSkeletonProps> = ({
                   <div className="w-8 h-8 bg-slate-200 dark:bg-slate-800 rounded-lg shrink-0" />
                   <div className="space-y-1">
                     <div className="h-4 bg-slate-300 dark:bg-slate-800 rounded w-32" />
-                    <div className="h-2.5 bg-slate-200 dark:bg-slate-850 rounded w-24" />
+                    <div className="h-2.5 bg-slate-200 dark:bg-slate-800 rounded w-24" />
                   </div>
                 </div>
                 <div className="w-6 h-6 bg-slate-200 dark:bg-slate-800 rounded-full" />
               </div>
 
               {/* Rows inside month */}
-              <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-850">
+              <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
                 {[1, 2].map((rowIndex) => (
                   <div key={rowIndex} className="p-3 bg-slate-50 dark:bg-slate-950/50 rounded-xl flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
                       <Calendar className="w-4 h-4 text-slate-400" />
                       <div className="space-y-1">
                         <div className="h-3.5 bg-slate-300 dark:bg-slate-800 rounded w-28" />
-                        <div className="h-2.5 bg-slate-200 dark:bg-slate-850 rounded w-20" />
+                        <div className="h-2.5 bg-slate-200 dark:bg-slate-800 rounded w-20" />
                       </div>
                     </div>
                     <div className="flex items-center gap-2">

@@ -202,7 +202,7 @@ export default function SearchableClientSelect({
                     onClick={() => handleSelect(client.id || '')}
                     className={`w-full text-left px-4 py-2.5 text-xs transition flex flex-col gap-0.5 cursor-pointer ${
                       isSelected
-                        ? 'bg-indigo-55/80 text-indigo-900 border-l-2 border-indigo-600 font-extrabold'
+                        ? 'bg-indigo-50/80 text-indigo-900 border-l-2 border-indigo-600 font-extrabold'
                         : 'text-slate-700 hover:bg-slate-50'
                     }`}
                   >
@@ -224,11 +224,11 @@ export default function SearchableClientSelect({
                           </span>
                         )}
                       </div>
-                      <span className="text-[9px] font-mono bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded border border-indigo-150 ml-2 shrink-0 font-bold">
+                      <span className="text-[9px] font-mono bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded border border-indigo-200 ml-2 shrink-0 font-bold">
                         {client.id}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between w-full text-[10px] text-slate-450 font-medium">
+                    <div className="flex items-center justify-between w-full text-[10px] text-slate-400 font-medium">
                       <span>{client.isFranchise && client.franchiseName ? `${isAr ? 'الفرع:' : 'Branch:'} ${client.branchName || (isAr ? 'الرئيسي' : 'Main')}` : (client.location || 'Al Ain Commercial')}</span>
                       {displayPrice && (
                         <span className="text-emerald-600 font-bold">د.إ {client.pricePerClean}/{isAr ? 'زيارة' : 'visit'}</span>

@@ -741,12 +741,12 @@ Please ensure our team has safe and unobstructed access to the grease trap unit.
         <div className="bg-slate-900 border border-slate-800 p-5 rounded-2xl shadow-sm flex items-center justify-between text-white">
           <div>
             <span className="text-[10px] text-indigo-300 font-bold uppercase tracking-widest block font-mono">SLA Delivery Rate</span>
-            <span className="text-xl font-extrabold text-white font-mono mt-1 block">
+            <span className="text-xl font-extrabold text-white font-mono tabular-nums mt-1 block">
               100.0%
             </span>
           </div>
           <div className="p-3 bg-indigo-500/10 text-indigo-400 rounded-xl">
-            <CheckCircle2 className="w-5 h-5 animate-pulse" />
+            <CheckCircle2 className="w-5 h-5" />
           </div>
         </div>
       </div>
@@ -762,7 +762,6 @@ Please ensure our team has safe and unobstructed access to the grease trap unit.
             <div className="flex justify-between items-start">
               <div>
                 <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
                   WhatsApp Message Composer
                 </h4>
                 <p className="text-[10px] text-slate-400 mt-0.5 leading-relaxed">
@@ -826,7 +825,7 @@ Please ensure our team has safe and unobstructed access to the grease trap unit.
               </div>
               {selectedClient?.additionalPhones && selectedClient.additionalPhones.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                  <span className="text-[8px] text-slate-450 uppercase font-bold mr-1">Switch numbers:</span>
+                  <span className="text-[8px] text-slate-400 uppercase font-bold mr-1">Switch numbers:</span>
                   {selectedClient.additionalPhones.map((ph, idx) => {
                     const addTitle = selectedClient.additionalPhoneTitles?.[idx] || `Phone #${idx + 1}`;
                     return (
@@ -867,7 +866,7 @@ Please ensure our team has safe and unobstructed access to the grease trap unit.
                   className={`py-2.5 px-3 rounded-xl border text-center font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1.5 ${
                     messageLanguage === 'en'
                       ? 'bg-indigo-600 border-indigo-600 text-white shadow-sm shadow-indigo-600/10'
-                      : 'bg-slate-50 border-slate-200 text-slate-600 hover:border-slate-350'
+                      : 'bg-slate-50 border-slate-200 text-slate-600 hover:border-slate-300'
                   }`}
                 >
                   <span>🇬🇧</span>
@@ -879,7 +878,7 @@ Please ensure our team has safe and unobstructed access to the grease trap unit.
                   className={`py-2.5 px-3 rounded-xl border text-center font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1.5 ${
                     messageLanguage === 'ar'
                       ? 'bg-indigo-600 border-indigo-600 text-white shadow-sm shadow-indigo-600/10'
-                      : 'bg-slate-50 border-slate-200 text-slate-600 hover:border-slate-350'
+                      : 'bg-slate-50 border-slate-200 text-slate-600 hover:border-slate-300'
                   }`}
                 >
                   <span>🇦🇪</span>
@@ -951,8 +950,8 @@ Please ensure our team has safe and unobstructed access to the grease trap unit.
           {feedback && (
             <div className={`p-4 rounded-2xl text-xs leading-relaxed flex flex-col gap-3 animate-fade-in my-3 ${
               feedback.type === 'success' 
-                ? 'bg-emerald-50 border border-emerald-150 text-emerald-800' 
-                : 'bg-rose-50 border border-rose-150 text-rose-800'
+                ? 'bg-emerald-50 border border-emerald-200 text-emerald-800' 
+                : 'bg-rose-50 border border-rose-200 text-rose-800'
             }`}>
               <div className="flex items-start gap-2.5">
                 {feedback.type === 'success' ? (
@@ -1003,7 +1002,7 @@ Please ensure our team has safe and unobstructed access to the grease trap unit.
                       <button
                         type="button"
                         onClick={() => handleCopyText(feedback.messageText || '')}
-                        className="w-full py-2 px-3 bg-slate-900 hover:bg-slate-850 text-white font-bold rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
+                        className="w-full py-2 px-3 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
                         title="Copy text contents so you can manually paste anywhere"
                       >
                         {copiedText ? (
@@ -1042,7 +1041,7 @@ Please ensure our team has safe and unobstructed access to the grease trap unit.
                 </>
               ) : (
                 <>
-                  <Zap className="w-4 h-4 text-amber-300 animate-pulse" />
+                  <Zap className="w-4 h-4 text-amber-300" />
                   <span>{messageLanguage === 'ar' ? '⚡ إرسال تلقائي فوري (بلمسة واحدة)' : '⚡ 1-Press Automated WhatsApp Send'}</span>
                 </>
               )}
@@ -1091,8 +1090,8 @@ Please ensure our team has safe and unobstructed access to the grease trap unit.
             </div>
 
             {/* Recipient recipient status */}
-            <div className="bg-slate-950 border border-slate-850 rounded-2xl p-3 flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-full bg-slate-800 border border-slate-750 flex items-center justify-center font-bold text-xs">
+            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3 flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center font-bold text-xs">
                 {selectedClient ? selectedClient.name[0] : '?'}
               </div>
               <div className="text-left font-mono">
@@ -1104,10 +1103,10 @@ Please ensure our team has safe and unobstructed access to the grease trap unit.
             {/* Populated Text Bubble */}
             <div 
               dir={messageLanguage === 'ar' ? 'rtl' : 'ltr'}
-              className={`bg-slate-950 border border-slate-850/80 rounded-2xl p-4 text-xs font-medium leading-relaxed text-slate-300 ${messageLanguage === 'ar' ? 'text-right' : 'text-left'} relative min-h-[160px] max-h-[300px] overflow-y-auto whitespace-pre-line font-sans shadow-inner scrollbar-none select-none`}
+              className={`bg-slate-950 border border-slate-800/80 rounded-2xl p-4 text-xs font-medium leading-relaxed text-slate-300 ${messageLanguage === 'ar' ? 'text-right' : 'text-left'} relative min-h-[160px] max-h-[300px] overflow-y-auto whitespace-pre-line font-sans shadow-inner scrollbar-none select-none`}
             >
-              <div className={`absolute top-2 ${messageLanguage === 'ar' ? 'left-2' : 'right-2'} flex items-center gap-1 bg-slate-900 border border-slate-800 px-1.5 py-0.5 rounded text-[8px] uppercase tracking-widest text-indigo-400 font-mono font-bold font-black`}>
-                <Sparkles className="w-2.5 h-2.5 animate-pulse text-indigo-400" />
+              <div className={`absolute top-2 ${messageLanguage === 'ar' ? 'left-2' : 'right-2'} flex items-center gap-1 bg-slate-900 border border-slate-800 px-1.5 py-0.5 rounded text-[8px] uppercase tracking-widest text-indigo-400 font-mono font-bold font-black whitespace-nowrap`}>
+                <Sparkles className="w-2.5 h-2.5 text-indigo-400" />
                 Live Populated
               </div>
               
@@ -1178,13 +1177,13 @@ Please ensure our team has safe and unobstructed access to the grease trap unit.
                       <div className="flex flex-col items-end gap-1 shrink-0">
                         <span className={`px-1.5 py-0.5 text-[8px] font-bold rounded uppercase tracking-wider border ${
                           log.status === 'sent' 
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-150' 
-                            : 'bg-indigo-50 text-indigo-700 border-indigo-150'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
+                            : 'bg-indigo-50 text-indigo-700 border-indigo-200'
                         }`}>
                           {log.status === 'sent' ? 'direct Link' : 'Simulated'}
                         </span>
                         {log.language && (
-                          <span className="px-1 py-0.2 text-[7.5px] font-bold rounded bg-slate-100 text-slate-650 border border-slate-200 uppercase tracking-tight">
+                          <span className="px-1 py-0.2 text-[7.5px] font-bold rounded bg-slate-100 text-slate-600 border border-slate-200 uppercase tracking-tight">
                             {log.language === 'ar' ? '🇦🇪 Arabic' : '🇬🇧 English'}
                           </span>
                         )}
@@ -1193,7 +1192,7 @@ Please ensure our team has safe and unobstructed access to the grease trap unit.
 
                     <p 
                       dir={log.language === 'ar' ? 'rtl' : 'ltr'}
-                      className={`text-[10px] text-slate-650 leading-relaxed font-semibold font-sans line-clamp-2 bg-white p-2 rounded-lg border border-slate-200/50 ${
+                      className={`text-[10px] text-slate-600 leading-relaxed font-semibold font-sans line-clamp-2 bg-white p-2 rounded-lg border border-slate-200/50 ${
                         log.language === 'ar' ? 'text-right' : 'text-left'
                       }`}
                     >

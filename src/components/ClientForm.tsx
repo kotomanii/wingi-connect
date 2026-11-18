@@ -829,8 +829,7 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-400">
                 {isAr ? 'عنوان موقع الخدمة' : 'Service Location Address'} <span className="text-rose-500">*</span>
               </label>
-              <span className="text-[10px] bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded-md font-bold flex items-center gap-1 border border-emerald-100">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+              <span className="text-[10px] bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded-md font-bold inline-flex items-center gap-1 border border-emerald-100 whitespace-nowrap">
                 {isAr ? 'الإكمال التلقائي لخرائط جوجل نشط' : 'Google Maps Autocomplete Active'}
               </span>
             </div>
@@ -854,20 +853,18 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
             {/* Coordinates status indicator */}
             <div className="mt-3">
               {latitude !== undefined && longitude !== undefined ? (
-                <div className="p-3 bg-emerald-50 border border-emerald-150 rounded-xl flex items-center justify-between">
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0"></span>
                     <span className="text-xs font-bold text-emerald-800 uppercase tracking-wide">
                       {isAr ? 'تم تحديد الموقع بنجاح' : 'Location Selected Successfully'}
                     </span>
                   </div>
-                  <div className="font-mono text-xs font-bold text-emerald-700 bg-white border border-emerald-200 px-2.5 py-1 rounded-lg">
+                  <div className="font-mono tabular-nums text-xs font-bold text-emerald-700 bg-white border border-emerald-200 px-2.5 py-1 rounded-lg whitespace-nowrap">
                     {latitude.toFixed(6)}, {longitude.toFixed(6)}
                   </div>
                 </div>
               ) : (
-                <div className="p-3.5 bg-rose-50 border border-rose-150 rounded-xl flex items-center gap-2.5 animate-pulse">
-                  <span className="w-2.5 h-2.5 rounded-full bg-rose-500 shrink-0"></span>
+                <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl flex items-center gap-2.5">
                   <span className="text-xs font-bold text-rose-800 uppercase tracking-wide">
                     {isAr ? 'إجباري: انقر على الخريطة أدناه لتحديد الإحداثيات والعنوان تلقائياً' : 'Mandatory: Click the map below to automatically set coordinates and address'}
                   </span>
@@ -1890,7 +1887,6 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
         {/* Actions */}
         <div className="flex justify-between items-center pt-4 border-t border-slate-100">
           <div className="text-[11px] text-slate-400 font-medium flex items-center gap-1">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block animate-pulse"></span>
             {isAr ? 'جميع الحقول تتحقق تلقائياً في الوقت الفعلي.' : 'All fields automatically validating real-time.'}
           </div>
           <div className="flex gap-3 items-center">

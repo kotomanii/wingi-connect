@@ -3,7 +3,7 @@ import { Client, ServiceLog, BillingRecord, UserProfile, ServiceType, CleaningFr
 import { db, doc, updateDoc, deleteDoc, addDoc, collection, getDocs, onSnapshot } from '../firebase';
 import { useLanguage } from '../utils/LanguageContext';
 import { generateSecurePortalUrl } from '../utils/portalAuth';
-import { WINGI_COMPANY_INFO } from '../utils/exportEngine';
+import { WINGI_COMPANY_INFO } from '../utils/companyInfo';
 import { formatInvoiceRef } from '../utils/invoiceUtils';
 import { getClientTrapCount, getTrapDisplayLabel, resolveMediaTrapInfo, getTrapShortBadge } from '../utils/trapUtils';
 import { 
@@ -979,7 +979,6 @@ export default function ClientProfileModal({
           <div className="text-left space-y-0.5">
             <div className="font-extrabold text-white text-xs truncate max-w-[180px]">{client.name}</div>
             <div className="text-[10px] text-indigo-300 font-mono flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
               {isAr ? 'ملف العميل 360° (مصغّر)' : '360° Client File (Minimized)'}
             </div>
           </div>
@@ -1060,7 +1059,7 @@ export default function ClientProfileModal({
                   )}
                   <span className="font-mono text-indigo-300">ID: {client.id}</span>
                   <span className="font-mono text-indigo-200 bg-indigo-900/60 border border-indigo-700/60 px-2 py-0.5 rounded font-bold">
-                    PIN: {client.passcode || '1111'}
+                    PIN: {client.passcode || (isAr ? 'غير محدد' : 'Not Set')}
                   </span>
                   {client.isFranchise && (
                     <span className="bg-purple-900/60 border border-purple-700/60 text-purple-200 px-2 py-0.5 rounded font-bold">
@@ -2775,7 +2774,7 @@ export default function ClientProfileModal({
                     maxLength={6}
                     value={editFormData.passcode || ''}
                     onChange={(e) => setEditFormData({ ...editFormData, passcode: e.target.value })}
-                    placeholder="8888"
+                    placeholder="••••"
                     className="w-full p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono"
                   />
                 </div>

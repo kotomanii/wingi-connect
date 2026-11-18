@@ -1624,8 +1624,8 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
       <div className="bg-white rounded-3xl p-6 md:p-8 border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center md:justify-between gap-6 relative overflow-hidden">
         <div className="absolute top-0 right-0 w-64 h-64 bg-indigo-500/5 rounded-full blur-3xl pointer-events-none"></div>
         <div className="space-y-2 relative z-10">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-100">
-            <ShoppingCart className="w-3.5 h-3.5 animate-pulse" />
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-100 whitespace-nowrap">
+            <ShoppingCart className="w-3.5 h-3.5" />
             {t('tabConsumables')}
           </div>
           <h2 className="text-2xl md:text-3xl font-black text-slate-900 tracking-tight leading-none">
@@ -1657,7 +1657,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
           {!showForm ? (
             <button
               onClick={() => setShowForm(true)}
-              className="inline-flex items-center justify-center gap-2 px-6 py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs uppercase tracking-widest rounded-2xl shadow-lg hover:shadow-indigo-650/20 active:scale-95 transition-all cursor-pointer"
+              className="inline-flex items-center justify-center gap-2 px-6 py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs uppercase tracking-widest rounded-2xl shadow-lg hover:shadow-indigo-600/20 active:scale-95 transition-all cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               {t('addExpenseBtn')}
@@ -1679,7 +1679,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
 
       {/* Success Alert Banner */}
       {submitSuccess && (
-        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-4 rounded-2xl flex items-center gap-3 animate-bounce">
+        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-4 rounded-2xl flex items-center gap-3 animate-fade-in">
           <Check className="w-5 h-5 text-emerald-600 bg-emerald-100 rounded-full p-0.5 shrink-0" />
           <span className="text-xs font-bold uppercase tracking-wider">{t('expenseSaved')}</span>
         </div>
@@ -1699,8 +1699,8 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
           >
             <Boxes className="w-4 h-4 text-indigo-600" />
             <span>{language === 'ar' ? 'مخزون المستلزمات والعهد' : 'Inventory & Job Stock'}</span>
-            <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
-              lowStockCount > 0 ? 'bg-amber-100 text-amber-800 animate-pulse' : 'bg-slate-200 text-slate-700'
+            <span className={`px-2 py-0.5 rounded-full text-[10px] font-black tabular-nums whitespace-nowrap ${
+              lowStockCount > 0 ? 'bg-amber-100 text-amber-800' : 'bg-slate-200 text-slate-700'
             }`}>
               {inventoryItems.length} {language === 'ar' ? 'عنصر' : 'items'}
             </span>
@@ -1744,7 +1744,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
       {showForm ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <div className="lg:col-span-7 bg-white rounded-3xl border border-slate-200 shadow-sm p-6 md:p-8 space-y-6">
-            <div className="border-b border-slate-150 pb-4">
+            <div className="border-b border-slate-200 pb-4">
               <h3 className="text-base font-extrabold text-slate-900 uppercase tracking-wider flex items-center gap-2">
                 <Briefcase className="w-4 h-4 text-indigo-600" />
                 {language === 'ar' ? 'تفاصيل المشتريات والمواد' : 'Purchase Details'}
@@ -1762,7 +1762,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
               {duplicateMatch && (
                 <div className="bg-amber-50 border border-amber-200 text-amber-900 p-4 rounded-2xl flex flex-col gap-2">
                   <div className="flex items-center gap-2.5">
-                    <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 animate-bounce" />
+                    <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
                     <span className="text-xs font-black uppercase tracking-widest text-amber-800">
                       {language === 'ar' ? 'تحذير: فاتورة مكررة بالفعل!' : 'Warning: Duplicate Invoice Detected!'}
                     </span>
@@ -1777,7 +1777,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
 
               {/* Product Name */}
               <div className="space-y-1.5">
-                <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">
                   {t('productNameLabel')} <span className="text-rose-500">*</span>
                 </label>
                 <input
@@ -1792,7 +1792,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
 
               {/* Category */}
               <div className="space-y-1.5">
-                <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">
                   {t('categoryLabel')} <span className="text-rose-500">*</span>
                 </label>
                 <select
@@ -1812,7 +1812,6 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
               <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/80 space-y-4">
                 <div className="flex items-center justify-between pb-2 border-b border-slate-200">
                   <div className="flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-indigo-600 animate-pulse" />
                     <span className="text-[11px] font-black uppercase tracking-wider text-slate-700 font-mono">
                       {language === 'ar' ? 'التفاصيل المالية والضريبية' : 'Financial & Tax Breakdown'}
                     </span>
@@ -1833,7 +1832,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                       </span>
                     </label>
                     <div className="relative">
-                      <span className={`absolute ${isRtl ? 'right-4' : 'left-4'} top-1/2 -translate-y-1/2 text-slate-450 font-bold text-xs`}>AED</span>
+                      <span className={`absolute ${isRtl ? 'right-4' : 'left-4'} top-1/2 -translate-y-1/2 text-slate-400 font-bold text-xs`}>AED</span>
                       <input
                         type="number"
                         step="0.01"
@@ -1892,7 +1891,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                     </span>
                   </label>
                   <div className="relative">
-                    <span className={`absolute ${isRtl ? 'right-4' : 'left-4'} top-1/2 -translate-y-1/2 text-slate-450 font-bold text-xs`}>AED</span>
+                    <span className={`absolute ${isRtl ? 'right-4' : 'left-4'} top-1/2 -translate-y-1/2 text-slate-400 font-bold text-xs`}>AED</span>
                     <input
                       type="number"
                       step="0.01"
@@ -1944,7 +1943,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                     </div>
                   </div>
                   <div className="relative">
-                    <span className={`absolute ${isRtl ? 'right-4' : 'left-4'} top-1/2 -translate-y-1/2 text-slate-450 font-bold text-xs`}>AED</span>
+                    <span className={`absolute ${isRtl ? 'right-4' : 'left-4'} top-1/2 -translate-y-1/2 text-slate-400 font-bold text-xs`}>AED</span>
                     <input
                       type="number"
                       step="0.01"
@@ -1998,7 +1997,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* Vendor */}
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">
                     {t('vendorLabel')}
                   </label>
                   <input
@@ -2012,7 +2011,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
 
                 {/* Vendor Tax Registration Number (TRN) */}
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono flex items-center justify-between">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono flex items-center justify-between">
                     <span>{language === 'ar' ? 'الرقم الضريبي للمورد (TRN)' : 'Vendor Tax Number (TRN)'}</span>
                     <span className="text-[8px] text-slate-400 font-bold uppercase">UAE 15-Digit</span>
                   </label>
@@ -2032,7 +2031,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
 
               {/* Purchase Date */}
               <div className="space-y-1.5">
-                <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">
                   {t('dateLabel')} <span className="text-rose-500">*</span>
                 </label>
                 <input
@@ -2046,7 +2045,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
 
               {/* Operational Notes */}
               <div className="space-y-1.5">
-                <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">
                   {t('notesLabel')}
                 </label>
                 <textarea
@@ -2089,7 +2088,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
           {/* Invoice Attachment Zone */}
           <div className="lg:col-span-5 space-y-6">
             <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 space-y-5">
-              <div className="border-b border-slate-150 pb-3 flex justify-between items-center">
+              <div className="border-b border-slate-200 pb-3 flex justify-between items-center">
                 <h3 className="text-xs font-black text-slate-900 uppercase tracking-widest">
                   {t('invoiceLabel')} <span className="text-rose-500">*</span>
                 </h3>
@@ -2120,7 +2119,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
 
               {/* AI auto-extraction loader */}
               {isAiAnalyzing && (
-                <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-4 flex items-center gap-3 animate-pulse">
+                <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-4 flex items-center gap-3">
                   <Loader2 className="w-5 h-5 text-indigo-600 animate-spin shrink-0" />
                   <div className="space-y-0.5">
                     <p className="text-[11px] font-black text-indigo-900 uppercase tracking-wide">
@@ -2138,9 +2137,9 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                 <div 
                   onDragOver={handleDragOver}
                   onDrop={handleDrop}
-                  className="border-2 border-dashed border-slate-250 hover:border-indigo-400 bg-slate-50 hover:bg-indigo-50/20 rounded-2xl p-8 text-center space-y-4 transition-all duration-200 group"
+                  className="border-2 border-dashed border-slate-300 hover:border-indigo-400 bg-slate-50 hover:bg-indigo-50/20 rounded-2xl p-8 text-center space-y-4 transition-all duration-200 group"
                 >
-                  <UploadCloud className="w-10 h-10 mx-auto text-slate-400 group-hover:text-indigo-500 animate-pulse" />
+                  <UploadCloud className="w-10 h-10 mx-auto text-slate-400 group-hover:text-indigo-500 transition-colors" />
                   <div className="space-y-1">
                     <p className="text-xs font-bold text-slate-800">{t('uploadFile')}</p>
                     <p className="text-[10px] text-slate-400 font-medium">PNG, JPEG, PDF up to 4.5MB</p>
@@ -2178,7 +2177,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                       className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-[10px] font-black uppercase tracking-widest rounded-xl transition cursor-pointer shadow-md active:scale-95"
                       title={language === 'ar' ? 'التقاط صورة عالية الدقة بكاميرا الهاتف (4K/HD)' : 'High-Res Native Camera App (12-48MP)'}
                     >
-                      <Sparkles className="w-3.5 h-3.5 text-amber-300 animate-pulse" />
+                      <Sparkles className="w-3.5 h-3.5 text-amber-300" />
                       {language === 'ar' ? 'كاميرا الهاتف فائقة الدقة (HD)' : 'Ultra-HD Phone Camera'}
                     </button>
 
@@ -2199,7 +2198,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                 <div className="relative bg-slate-950 rounded-2xl border border-slate-800 overflow-hidden flex flex-col shadow-2xl transition-all duration-300">
                   {cameraError && (
                     <div className="absolute inset-0 bg-slate-950/95 z-40 flex flex-col justify-center items-center p-4 text-center space-y-3 text-rose-400">
-                      <AlertTriangle className="w-8 h-8 text-rose-500 animate-bounce" />
+                      <AlertTriangle className="w-8 h-8 text-rose-500" />
                       <p className="text-xs font-semibold">{cameraError}</p>
                       <button
                         onClick={stopCamera}
@@ -2365,7 +2364,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                       <button
                         type="button"
                         onClick={switchCamera}
-                        className="w-10 h-10 bg-slate-900 hover:bg-slate-850 border border-slate-800 text-white rounded-full flex items-center justify-center transition active:scale-95 shadow-md"
+                        className="w-10 h-10 bg-slate-900 hover:bg-slate-800 border border-slate-800 text-white rounded-full flex items-center justify-center transition active:scale-95 shadow-md"
                         title={language === 'ar' ? 'تبديل الكاميرا' : 'Switch Lens'}
                       >
                         <RotateCw className="w-4 h-4 text-indigo-400" />
@@ -2430,7 +2429,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
 
                   <div className="flex items-center justify-between text-[11px] text-slate-500">
                     <span className="truncate max-w-[150px] font-medium" title={invoiceFileName}>{invoiceFileName}</span>
-                    <span className="font-mono text-[9px] uppercase font-bold tracking-wider px-2 py-0.5 bg-slate-200/60 rounded text-slate-650">
+                    <span className="font-mono text-[9px] uppercase font-bold tracking-wider px-2 py-0.5 bg-slate-200/60 rounded text-slate-600">
                       {invoiceFileType.split('/')[1] || 'FILE'}
                     </span>
                   </div>
@@ -2438,7 +2437,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
               )}
 
               {/* Environmental/Mandatory Notice */}
-              <div className="bg-slate-50 border border-slate-150 p-4 rounded-2xl text-[10px] font-medium leading-relaxed text-slate-450 space-y-2">
+              <div className="bg-slate-50 border border-slate-200 p-4 rounded-2xl text-[10px] font-medium leading-relaxed text-slate-400 space-y-2">
                 <p className="font-bold text-slate-600 uppercase tracking-wide">
                   {language === 'ar' ? 'ملاحظة هامة للاسترداد والتدقيق:' : 'Mandatory Auditor Covenant:'}
                 </p>
@@ -2593,7 +2592,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                         </span>
 
                         {isCritical ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-rose-100 text-rose-800 text-[10px] font-black uppercase tracking-wider rounded-lg border border-rose-200 animate-pulse">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-rose-100 text-rose-800 text-[10px] font-black uppercase tracking-wider rounded-lg border border-rose-200 whitespace-nowrap">
                             <AlertCircle className="w-3 h-3 text-rose-600" />
                             {language === 'ar' ? 'نفذ المخزون' : 'Out of Stock'}
                           </span>
@@ -2623,9 +2622,9 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                       </div>
 
                       {/* Quantity & Lifespan Highlight */}
-                      <div className="bg-slate-50 rounded-2xl p-4 border border-slate-150 space-y-3">
+                      <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200 space-y-3">
                         <div className="flex items-baseline justify-between">
-                          <span className="text-[10px] font-black uppercase tracking-wider text-slate-450 font-mono">
+                          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 font-mono">
                             {language === 'ar' ? 'الكمية المتاحة' : 'Current Quantity'}
                           </span>
                           <div className="text-right">
@@ -3011,7 +3010,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                       </div>
 
                       {/* Right: Financials + Action Suite (Edit, Delete, Download, Inspect) */}
-                      <div className="flex flex-col sm:flex-row lg:flex-col items-start lg:items-end justify-between gap-4 border-t lg:border-t-0 pt-4 lg:pt-0 border-slate-150">
+                      <div className="flex flex-col sm:flex-row lg:flex-col items-start lg:items-end justify-between gap-4 border-t lg:border-t-0 pt-4 lg:pt-0 border-slate-200">
                         {/* Financial Amounts Breakdown */}
                         <div className="text-left lg:text-right space-y-0.5">
                           <p className="text-[11px] text-slate-400 font-mono font-bold">
@@ -3148,7 +3147,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
               {/* Active Submissions */}
               <div className="p-5 bg-slate-50 rounded-2xl border border-slate-200 flex items-center justify-between">
                 <div className="space-y-1">
-                  <span className="block text-[10px] font-black uppercase tracking-wider text-slate-450 font-mono">
+                  <span className="block text-[10px] font-black uppercase tracking-wider text-slate-400 font-mono">
                     {language === 'ar' ? 'إجمالي سجلات الفواتير' : 'Invoices Registered'}
                   </span>
                   <p className="text-2xl font-black text-slate-900 font-mono leading-none">
@@ -3232,7 +3231,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
             </div>
           ) : sortedMonthKeys.length === 0 ? (
             <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center text-slate-400 flex flex-col items-center justify-center space-y-3">
-              <ShoppingCart className="w-10 h-10 text-slate-300 animate-pulse" />
+              <ShoppingCart className="w-10 h-10 text-slate-300" />
               <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
                 {t('noExpensesFound')}
               </p>
@@ -3264,7 +3263,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                         </h3>
                       </div>
                       <div className="flex items-center gap-3 text-xs">
-                        <span className="font-mono bg-slate-200/80 px-2.5 py-1 rounded text-slate-650 font-bold">
+                        <span className="font-mono bg-slate-200/80 px-2.5 py-1 rounded text-slate-600 font-bold">
                           {monthExpenses.length} {language === 'ar' ? 'إيصالات' : 'Invoices'}
                         </span>
                         <span className="font-mono bg-indigo-50 text-indigo-800 border border-indigo-100 px-3 py-1 rounded-xl font-black">
@@ -3296,7 +3295,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                               <h4 className="text-xs font-extrabold text-slate-900 tracking-tight leading-normal flex items-center gap-1.5 flex-wrap">
                                 {expense.productName}
                                 {(expense as any).isOfflinePending && (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[8.5px] font-black uppercase tracking-wider bg-amber-50 text-amber-700 border border-amber-250 animate-pulse">
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[8.5px] font-black uppercase tracking-wider bg-amber-50 text-amber-700 border border-amber-300 whitespace-nowrap">
                                     <AlertCircle className="w-2.5 h-2.5" />
                                     {language === 'ar' ? 'مزامنة معلقة' : 'Pending Sync'}
                                   </span>
@@ -3376,7 +3375,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                                   type: expense.invoiceFileType || 'image/jpeg',
                                   product: expense.productName
                                 })}
-                                className="p-2 bg-slate-100 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-200 text-slate-650 hover:text-indigo-700 rounded-xl transition cursor-pointer"
+                                className="p-2 bg-slate-100 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-200 text-slate-600 hover:text-indigo-700 rounded-xl transition cursor-pointer"
                                 title={t('viewInvoice')}
                               >
                                 <Eye className="w-4 h-4" />
@@ -3386,7 +3385,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                               {expense.invoiceFile && (
                                 <button
                                   onClick={(e) => requestDownloadExpense(expense, e)}
-                                  className="p-2 bg-slate-100 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-200 text-slate-650 hover:text-emerald-700 rounded-xl transition cursor-pointer"
+                                  className="p-2 bg-slate-100 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-200 text-slate-600 hover:text-emerald-700 rounded-xl transition cursor-pointer"
                                   title={language === 'ar' ? 'تنزيل الفاتورة (يتطلب رمز المرور)' : 'Download Invoice (Requires Passcode)'}
                                 >
                                   <Download className="w-4 h-4" />
@@ -3397,7 +3396,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                               {(currentUser.id === expense.submittedById || currentUser.role === 'owner' || currentUser.role === 'it' || currentUser.role === 'manager') && (
                                 <button
                                   onClick={(e) => startEditExpense(expense, e)}
-                                  className="p-2 bg-slate-100 hover:bg-amber-50 border border-slate-200 hover:border-amber-200 text-slate-650 hover:text-amber-700 rounded-xl transition cursor-pointer"
+                                  className="p-2 bg-slate-100 hover:bg-amber-50 border border-slate-200 hover:border-amber-200 text-slate-600 hover:text-amber-700 rounded-xl transition cursor-pointer"
                                   title={language === 'ar' ? 'تعديل الفاتورة (يتطلب رمز المرور)' : 'Edit Invoice (Requires Passcode)'}
                                 >
                                   <Edit3 className="w-4 h-4" />
@@ -3408,7 +3407,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                               {(currentUser.id === expense.submittedById || currentUser.role === 'owner' || currentUser.role === 'it' || currentUser.role === 'manager') && (
                                 <button
                                   onClick={(e) => requestDeleteExpense(expense, e)}
-                                  className="p-2 bg-slate-100 hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-slate-650 hover:text-rose-700 rounded-xl transition cursor-pointer"
+                                  className="p-2 bg-slate-100 hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-slate-600 hover:text-rose-700 rounded-xl transition cursor-pointer"
                                   title={language === 'ar' ? 'حذف السجل (يتطلب رمز المرور)' : 'Delete Record (Requires Passcode)'}
                                 >
                                   <Trash2 className="w-4 h-4" />
@@ -3442,7 +3441,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                 />
               ) : (
                 <div className="w-full h-full flex flex-col items-center justify-center text-center p-8 space-y-4 text-white">
-                  <div className="p-5 bg-rose-500/15 border border-rose-500/20 text-rose-400 rounded-3xl animate-pulse">
+                  <div className="p-5 bg-rose-500/15 border border-rose-500/20 text-rose-400 rounded-3xl">
                     <FileText className="w-12 h-12" />
                   </div>
                   <div className="space-y-1.5 max-w-sm">
@@ -3509,7 +3508,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                   <a 
                     href={activeInvoice.file} 
                     download={activeInvoice.name}
-                    className="w-full py-3 bg-indigo-600 hover:bg-indigo-550 text-white rounded-xl text-[10px] font-extrabold uppercase tracking-widest text-center transition flex items-center justify-center gap-1.5 shadow-md shadow-indigo-600/10 cursor-pointer"
+                    className="w-full py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-[10px] font-extrabold uppercase tracking-widest text-center transition flex items-center justify-center gap-1.5 shadow-md shadow-indigo-600/10 cursor-pointer"
                   >
                     <Download className="w-4 h-4" />
                     Download Invoice
@@ -3533,7 +3532,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
       {showAddInventoryModal && (
         <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 z-[100] animate-fade-in">
           <div className="bg-white rounded-3xl shadow-2xl max-w-lg w-full p-6 md:p-8 border border-slate-200 animate-scale-up space-y-6">
-            <div className="flex justify-between items-start border-b border-slate-150 pb-4">
+            <div className="flex justify-between items-start border-b border-slate-200 pb-4">
               <div>
                 <h3 className="text-base font-extrabold text-slate-900 uppercase tracking-wider flex items-center gap-2">
                   <PackagePlus className="w-5 h-5 text-indigo-600" />
@@ -3560,7 +3559,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
             <form onSubmit={handleSaveInventoryItem} className="space-y-4">
               {/* Item Name EN */}
               <div className="space-y-1.5">
-                <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">
                   {language === 'ar' ? 'اسم المستلزم (English)' : 'Item Name (English)'} <span className="text-rose-500">*</span>
                 </label>
                 <input
@@ -3575,7 +3574,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
 
               {/* Item Name AR */}
               <div className="space-y-1.5">
-                <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">
                   {language === 'ar' ? 'اسم المستلزم بالعربية' : 'Arabic Name (Optional)'}
                 </label>
                 <input
@@ -3591,7 +3590,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
               {/* Category & Unit */}
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">
                     {language === 'ar' ? 'الفئة' : 'Category'}
                   </label>
                   <select
@@ -3606,7 +3605,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">
                     {language === 'ar' ? 'وحدة القياس' : 'Unit'}
                   </label>
                   <input
@@ -3623,7 +3622,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
               {/* Quantity & Min Threshold */}
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">
                     {language === 'ar' ? 'الكمية الابتدائية' : 'Stock Quantity'}
                   </label>
                   <input
@@ -3637,7 +3636,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">
                     {language === 'ar' ? 'حد التنبيه الأدنى' : 'Low Stock Alert Level'}
                   </label>
                   <input
@@ -3672,7 +3671,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
 
               {/* Notes */}
               <div className="space-y-1.5">
-                <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">
                   {language === 'ar' ? 'ملاحظات وتفاصيل الاستخدام' : 'Notes / Description'}
                 </label>
                 <textarea
@@ -3684,7 +3683,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                 />
               </div>
 
-              <div className="pt-4 border-t border-slate-150 flex items-center justify-end gap-3">
+              <div className="pt-4 border-t border-slate-200 flex items-center justify-end gap-3">
                 <button
                   type="button"
                   onClick={() => {
@@ -3713,7 +3712,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
       {stockAdjustItem && (
         <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 z-[100] animate-fade-in">
           <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 border border-slate-200 animate-scale-up space-y-5">
-            <div className="flex justify-between items-start border-b border-slate-150 pb-3">
+            <div className="flex justify-between items-start border-b border-slate-200 pb-3">
               <div>
                 <span className="text-[10px] font-black uppercase tracking-widest text-indigo-600 font-mono">
                   {language === 'ar' ? 'تعديل رصيد المستلزم' : 'Stock Quantity Adjustment'}
@@ -3731,7 +3730,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
               </button>
             </div>
 
-            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-150 flex items-center justify-between">
+            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 flex items-center justify-between">
               <span className="text-xs text-slate-500 font-medium">
                 {language === 'ar' ? 'الرصيد الحالي:' : 'Current Stock:'}
               </span>
@@ -3771,7 +3770,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
 
             {/* Amount Input */}
             <div className="space-y-1.5">
-              <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+              <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">
                 {stockAdjustType === 'add'
                   ? (language === 'ar' ? 'الكمية المضافة' : 'Quantity to Add')
                   : (language === 'ar' ? 'الكمية المستهلكة' : 'Quantity Used')}
@@ -3800,7 +3799,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
               </span>
             </div>
 
-            <div className="pt-3 border-t border-slate-150 flex items-center justify-end gap-3">
+            <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-3">
               <button
                 type="button"
                 onClick={() => setStockAdjustItem(null)}
@@ -3829,7 +3828,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
         <div className="fixed inset-0 z-[9990] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md overflow-y-auto no-print">
           <div className="w-full max-w-2xl bg-white rounded-3xl border border-slate-200 shadow-2xl p-6 sm:p-8 space-y-6 my-8 text-left animate-fade-in" dir={isRtl ? 'rtl' : 'ltr'}>
             {/* Header */}
-            <div className="flex items-center justify-between border-b border-slate-150 pb-4">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-4">
               <div className="flex items-center gap-3">
                 <div className="p-3 bg-amber-500/10 text-amber-600 rounded-2xl border border-amber-500/20">
                   <Edit3 className="w-6 h-6" />
@@ -3869,7 +3868,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
             <form onSubmit={handleConfirmEditSubmit} className="space-y-4">
               {/* Product Name */}
               <div className="space-y-1.5">
-                <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">
                   {language === 'ar' ? 'اسم المستلزم أو المادة' : 'Product / Material Name'} <span className="text-rose-500">*</span>
                 </label>
                 <input
@@ -3885,7 +3884,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
               {/* Vendor & TRN */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">
                     {language === 'ar' ? 'اسم المورد / المتجر' : 'Vendor / Supplier'}
                   </label>
                   <input
@@ -3898,7 +3897,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">
                     {language === 'ar' ? 'الرقم الضريبي (TRN)' : 'Tax Number (TRN)'}
                   </label>
                   <input
@@ -3914,7 +3913,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
               {/* Category & Purchase Date */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">
                     {language === 'ar' ? 'فئة الصنف' : 'Category'} <span className="text-rose-500">*</span>
                   </label>
                   <select
@@ -3929,7 +3928,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">
                     {language === 'ar' ? 'تاريخ الشراء' : 'Purchase Date'} <span className="text-rose-500">*</span>
                   </label>
                   <input
@@ -3946,7 +3945,6 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
               <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/80 space-y-4">
                 <div className="flex items-center justify-between pb-2 border-b border-slate-200">
                   <div className="flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-indigo-600 animate-pulse" />
                     <span className="text-[11px] font-black uppercase tracking-wider text-slate-700 font-mono">
                       {language === 'ar' ? 'التفاصيل المالية والضريبية' : 'Financial & Tax Breakdown'}
                     </span>
@@ -4105,7 +4103,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
 
               {/* Notes */}
               <div className="space-y-1.5">
-                <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+                <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">
                   {language === 'ar' ? 'ملاحظات إضافية' : 'Notes / Remarks'}
                 </label>
                 <textarea
@@ -4118,8 +4116,8 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
               </div>
 
               {/* Invoice Attachment Preview & Replacement */}
-              <div className="space-y-2 pt-2 border-t border-slate-150">
-                <label className="text-[10px] font-black uppercase tracking-widest text-slate-450 font-mono">
+              <div className="space-y-2 pt-2 border-t border-slate-200">
+                <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">
                   {language === 'ar' ? 'مستند / صورة الفاتورة المرفقة' : 'Attached Invoice Document / Photo'}
                 </label>
                 
@@ -4234,7 +4232,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
               </div>
 
               {/* Actions Footer */}
-              <div className="pt-4 border-t border-slate-150 flex items-center justify-end gap-3">
+              <div className="pt-4 border-t border-slate-200 flex items-center justify-end gap-3">
                 <button
                   type="button"
                   onClick={() => setEditingExpense(null)}

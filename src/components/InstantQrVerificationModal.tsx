@@ -183,7 +183,7 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
               className={`px-3 py-1.5 rounded-xl transition cursor-pointer flex items-center gap-1.5 ${
                 activeTab === 'qr'
                   ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-850'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800'
               }`}
             >
               <QrCode className="w-3.5 h-3.5" />
@@ -195,7 +195,7 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
               className={`px-3 py-1.5 rounded-xl transition cursor-pointer flex items-center gap-1.5 ${
                 activeTab === 'preview'
                   ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-850'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800'
               }`}
             >
               <FileText className="w-3.5 h-3.5" />
@@ -239,7 +239,7 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
             <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
               
               {/* QR Code Container */}
-              <div className="md:col-span-6 flex flex-col items-center justify-center p-5 bg-gradient-to-b from-slate-50 to-slate-100 dark:from-slate-850 dark:to-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-inner relative group">
+              <div className="md:col-span-6 flex flex-col items-center justify-center p-5 bg-gradient-to-b from-slate-50 to-slate-100 dark:from-slate-800 dark:to-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-inner relative group">
                 {qrDataUrl ? (
                   <div className="p-3 bg-white rounded-2xl shadow-md border border-slate-200 flex items-center justify-center relative">
                     <img
@@ -274,7 +274,7 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
               <div className="md:col-span-6 space-y-4">
                 
                 {/* Client Profile Pill */}
-                <div className="bg-slate-50 dark:bg-slate-850/80 border border-slate-200 dark:border-slate-800 p-3.5 rounded-2xl space-y-2">
+                <div className="bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-800 p-3.5 rounded-2xl space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 font-mono">
                       {isRtl ? 'المنشأة المعتمدة' : 'Verified Facility'}
@@ -347,7 +347,7 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
                   <button
                     type="button"
                     onClick={handleDownloadQrPng}
-                    className="py-2 px-3 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-200 rounded-xl text-[10px] font-bold transition flex items-center justify-center gap-1.5 cursor-pointer border border-slate-200 dark:border-slate-700"
+                    className="py-2 px-3 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-[10px] font-bold transition flex items-center justify-center gap-1.5 cursor-pointer border border-slate-200 dark:border-slate-700"
                     title="Save QR image to print and stick on kitchen grease trap wall"
                   >
                     <Download className="w-3 h-3 text-slate-500" />
@@ -357,7 +357,7 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
                   <button
                     type="button"
                     onClick={handleCopyLink}
-                    className="py-2 px-3 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-200 rounded-xl text-[10px] font-bold transition flex items-center justify-center gap-1.5 cursor-pointer border border-slate-200 dark:border-slate-700"
+                    className="py-2 px-3 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-[10px] font-bold transition flex items-center justify-center gap-1.5 cursor-pointer border border-slate-200 dark:border-slate-700"
                   >
                     {copiedUrl ? (
                       <>
@@ -393,7 +393,7 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
             /* Tab 2: Certificate Preview Summary */
             <div className="space-y-4">
               {currentLog ? (
-                <div className="border border-slate-200 dark:border-slate-800 rounded-2xl p-5 bg-slate-50/50 dark:bg-slate-850/50 space-y-4 text-left">
+                <div className="border border-slate-200 dark:border-slate-800 rounded-2xl p-5 bg-slate-50/50 dark:bg-slate-800/50 space-y-4 text-left">
                   <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-3">
                     <div>
                       <span className="text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400 font-mono">
@@ -420,7 +420,7 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
                   </div>
 
                   {currentLog.comments && (
-                    <div className="bg-white dark:bg-slate-900 p-3 rounded-xl border border-slate-200 dark:border-slate-850 text-xs">
+                    <div className="bg-white dark:bg-slate-900 p-3 rounded-xl border border-slate-200 dark:border-slate-800 text-xs">
                       <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wide block mb-1">Technician Notes:</span>
                       <p className="text-slate-700 dark:text-slate-300 italic font-medium">"{currentLog.comments}"</p>
                     </div>

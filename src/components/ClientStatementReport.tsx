@@ -399,7 +399,7 @@ export default function ClientStatementReport({
     <div className="space-y-6 animate-fade-in" id="client-statement-container">
       {/* Alert toast notification */}
       {alertNotice && (
-        <div className="fixed bottom-6 right-6 z-50 bg-slate-950 text-white px-5 py-3 rounded-2xl border border-slate-800 shadow-2xl flex items-center gap-3 text-xs font-bold animate-bounce">
+        <div className="fixed bottom-6 right-6 z-50 bg-slate-950 text-white px-5 py-3 rounded-2xl border border-slate-800 shadow-2xl flex items-center gap-3 text-xs font-bold animate-fade-in">
           <Sparkles className="w-4 h-4 text-emerald-400" />
           <span>{alertNotice}</span>
         </div>
@@ -538,7 +538,7 @@ export default function ClientStatementReport({
         </div>
 
         {/* Filter Controls Row */}
-        <div className="pt-2 border-t border-slate-150 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="pt-2 border-t border-slate-200 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
           
           {/* 1. Payment Status Selector */}
           <div>
@@ -972,16 +972,16 @@ export default function ClientStatementReport({
                         {Number(record.amountPaid || 0).toLocaleString()}
                       </td>
 
-                      <td className={`px-3.5 py-3 ${documentLang === 'ar' ? 'text-left' : 'text-right'} font-mono font-bold ${balance > 0 ? 'text-rose-600' : 'text-slate-400'}`}>
+                      <td className={`px-3.5 py-3 ${documentLang === 'ar' ? 'text-left' : 'text-right'} font-mono tabular-nums font-bold ${balance > 0 ? 'text-rose-600' : 'text-slate-400'}`}>
                         {Number(balance).toLocaleString()}
                       </td>
 
                       <td className="px-3.5 py-3 text-center">
-                        <span className={`inline-block px-2.5 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider border ${
+                        <span className={`inline-block px-2.5 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider border whitespace-nowrap ${
                           isPaid 
                             ? 'bg-emerald-50 text-emerald-800 border-emerald-200' 
                             : isLate 
-                            ? 'bg-rose-50 text-rose-800 border-rose-200 animate-pulse print:animate-none' 
+                            ? 'bg-rose-50 text-rose-800 border-rose-200' 
                             : isPartial 
                             ? 'bg-amber-50 text-amber-800 border-amber-200' 
                             : 'bg-indigo-50 text-indigo-800 border-indigo-200'
@@ -1078,7 +1078,7 @@ export default function ClientStatementReport({
         </div>
 
         {/* Footer Note */}
-        <div className="text-center pt-2 border-t border-slate-150 space-y-1">
+        <div className="text-center pt-2 border-t border-slate-200 space-y-1">
           <p className="text-[9px] font-bold uppercase tracking-widest text-slate-400">
             {documentLang === 'ar' 
               ? 'وينجي لتنظيف مصائد الدهون وإزالة النفايات ذ.م.م - ش.ش.و • معتمد من بلدية العين' 

@@ -220,7 +220,7 @@ export default function ProfileSettings({
         name: name.trim(),
         email: email.trim().toLowerCase(),
         avatarColor,
-        passcode: passcode || '8888',
+        ...(passcode ? { passcode } : {}),
         photo: photo || '', // Update Firestore with base64 photo
       };
 
@@ -275,13 +275,13 @@ export default function ProfileSettings({
       {/* LEFT COLUMN: IDENTITY PROFILE FORM */}
       <div className="lg:col-span-7 space-y-6">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden">
-          <div className="px-6 py-5 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-850/50 flex items-center justify-between">
+          <div className="px-6 py-5 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/50 flex items-center justify-between">
             <div>
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-white flex items-center gap-2">
                 <User className="w-4 h-4 text-indigo-500" />
                 {language === 'ar' ? 'بيانات الهوية الإدارية' : 'Administrative ID Credentials'}
               </h3>
-              <p className="text-[10px] text-slate-450 dark:text-slate-400 font-bold uppercase tracking-widest mt-0.5">
+              <p className="text-[10px] text-slate-400 dark:text-slate-400 font-bold uppercase tracking-widest mt-0.5">
                 {language === 'ar' ? 'مراجعة تمثيل الدليل ورموز مرور قفل البوابة الأمنية' : 'Revise directory representation and portal lock passcodes'}
               </p>
             </div>
@@ -311,7 +311,7 @@ export default function ProfileSettings({
                 {language === 'ar' ? 'صورة الملف الشخصي واللون المميز' : 'Identity Profile Picture & Accent'}
               </label>
               
-              <div className="bg-slate-50 dark:bg-slate-850/60 border border-slate-200/60 dark:border-slate-800 p-5 rounded-2xl space-y-5">
+              <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-800 p-5 rounded-2xl space-y-5">
                 <div className="flex flex-col md:flex-row items-center gap-6">
                   {/* Left Avatar Showcase & Action Hub */}
                   <div className="flex flex-col items-center gap-2.5 shrink-0">
@@ -323,7 +323,7 @@ export default function ProfileSettings({
                           className="w-18 h-18 sm:w-22 sm:h-22 rounded-2xl object-cover shadow-md border-2 border-white ring-4 ring-slate-100 dark:ring-slate-800 transition-transform duration-300 group-hover:scale-[1.02]" 
                         />
                       ) : (
-                        <div className={`w-18 h-18 sm:w-22 sm:h-22 rounded-2xl flex items-center justify-center text-white font-black text-2xl sm:text-3xl shadow-md transition-all border-2 border-white ring-4 ring-slate-100 dark:ring-slate-850 ${avatarColor}`}>
+                        <div className={`w-18 h-18 sm:w-22 sm:h-22 rounded-2xl flex items-center justify-center text-white font-black text-2xl sm:text-3xl shadow-md transition-all border-2 border-white ring-4 ring-slate-100 dark:ring-slate-800 ${avatarColor}`}>
                           {name ? name.split(' ').filter(Boolean).map(n => n[0]).slice(0, 2).join('').toUpperCase() : 'UI'}
                         </div>
                       )}
@@ -483,7 +483,7 @@ export default function ProfileSettings({
             </div>
 
             {/* Security Passcode Pin Lock */}
-            <div className="bg-slate-50 dark:bg-slate-850 p-4.5 rounded-2xl border border-slate-200/60 dark:border-slate-800 leading-relaxed text-xs">
+            <div className="bg-slate-50 dark:bg-slate-800 p-4.5 rounded-2xl border border-slate-200/60 dark:border-slate-800 leading-relaxed text-xs">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1">
                   <h4 className="font-bold text-slate-800 dark:text-white flex items-center gap-1.5">
@@ -502,7 +502,7 @@ export default function ProfileSettings({
                     value={passcode}
                     onChange={(e) => setPasscode(e.target.value.replace(/\D/g, ''))}
                     className="w-18 px-3 py-2 text-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 font-mono text-sm font-black text-slate-800 dark:text-white tracking-widest focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 rounded-xl"
-                    placeholder="8888"
+                    placeholder="••••"
                   />
                   <button
                     type="button"
@@ -516,7 +516,7 @@ export default function ProfileSettings({
             </div>
 
             <div className="flex items-center justify-between border-t border-slate-100 dark:border-slate-800 pt-5">
-              <div className="flex items-center gap-2 text-slate-450 dark:text-slate-400 text-[10px] font-bold uppercase tracking-widest">
+              <div className="flex items-center gap-2 text-slate-400 dark:text-slate-400 text-[10px] font-bold uppercase tracking-widest">
                 <Shield className="w-4 h-4 text-indigo-400" />
                 <span>{language === 'ar' ? 'اتصال جلسة فايربيس آمن فوري' : 'Real-time Secure Firebase Session'}</span>
               </div>
@@ -538,14 +538,14 @@ export default function ProfileSettings({
         </div>
 
         {/* ACCESS EXPLANATION BENTO */}
-        <div className="bg-white dark:bg-slate-900 text-slate-850 dark:text-white rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm dark:shadow-lg relative overflow-hidden">
-          <div className="absolute top-[-50%] right-[-10%] w-[60%] h-[120%] bg-indigo-550/5 dark:bg-indigo-550/10 rounded-full blur-[100px] pointer-events-none"></div>
+        <div className="bg-white dark:bg-slate-900 text-slate-800 dark:text-white rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm dark:shadow-lg relative overflow-hidden">
+          <div className="absolute top-[-50%] right-[-10%] w-[60%] h-[120%] bg-indigo-500/5 dark:bg-indigo-500/10 rounded-full blur-[100px] pointer-events-none"></div>
           <div className="relative z-10 space-y-3">
             <h4 className="text-[10px] font-extrabold uppercase tracking-widest text-indigo-600 dark:text-indigo-400">
               {language === 'ar' ? 'تصريح مستوى صلاحية الدور الإداري' : 'Role Authority Level Clearance'}
             </h4>
             
-            <div className="space-y-2 mt-4 text-[11px] leading-relaxed text-slate-550 dark:text-slate-300">
+            <div className="space-y-2 mt-4 text-[11px] leading-relaxed text-slate-500 dark:text-slate-300">
               <p>
                 {language === 'ar' 
                   ? `يمتلك حسابك صلاحية "${currentUser.role}". يتم فرض هذه الأذونات بشكل صارم سواء مرئياً في واجهات التصفح أو أمنياً على مستوى قواعد بيانات فايرستور:` 
@@ -553,27 +553,27 @@ export default function ProfileSettings({
               </p>
               
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-2">
-                <div className="p-3 bg-slate-50 dark:bg-slate-850 rounded-xl border border-slate-150 dark:border-slate-800">
+                <div className="p-3 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-800">
                   <span className="block text-[8px] font-black text-indigo-600 dark:text-indigo-400 uppercase tracking-widest mb-1">{language === 'ar' ? 'صلاحيات تعديل العقود' : 'Contract Data Range'}</span>
-                  <span className="font-semibold text-slate-750 dark:text-slate-200">
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">
                     {['owner', 'manager', 'sales'].includes(currentUser.role) ? (language === 'ar' ? '✅ كتابة وتعديل نشط' : '✅ Write/Edit access active') : (language === 'ar' ? '👁️ وضع القراءة فقط' : '👁️ Read-Only access mode')}
                   </span>
                 </div>
-                <div className="p-3 bg-slate-50 dark:bg-slate-850 rounded-xl border border-slate-150 dark:border-slate-800">
+                <div className="p-3 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-800">
                   <span className="block text-[8px] font-black text-indigo-600 dark:text-indigo-400 uppercase tracking-widest mb-1">{language === 'ar' ? 'دفتر الحسابات والفوترة المالية' : 'Financial Billing Ledger'}</span>
-                  <span className="font-semibold text-slate-750 dark:text-slate-200">
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">
                     {['owner', 'accountant'].includes(currentUser.role) ? (language === 'ar' ? '✅ صلاحية كاملة قراءة وكتابة' : '✅ Comprehensive Write & Read') : (language === 'ar' ? '❌ غير مصرح لك بالوصول' : '❌ Access strictly unauthorized')}
                   </span>
                 </div>
-                <div className="p-3 bg-slate-50 dark:bg-slate-850 rounded-xl border border-slate-150 dark:border-slate-800">
+                <div className="p-3 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-800">
                   <span className="block text-[8px] font-black text-indigo-600 dark:text-indigo-400 uppercase tracking-widest mb-1">{language === 'ar' ? 'إدارة لوجستيات الأسطول والجدول' : 'Logistics / Off Days control'}</span>
-                  <span className="font-semibold text-slate-750 dark:text-slate-200">
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">
                     {['owner', 'manager'].includes(currentUser.role) ? (language === 'ar' ? '✅ كتابة وتعديل نشط' : '✅ Write/Edit access active') : (language === 'ar' ? '👁️ وضع القراءة فقط' : '👁️ Read-Only access mode')}
                   </span>
                 </div>
-                <div className="p-3 bg-slate-50 dark:bg-slate-850 rounded-xl border border-slate-150 dark:border-slate-800">
+                <div className="p-3 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-800">
                   <span className="block text-[8px] font-black text-indigo-600 dark:text-indigo-400 uppercase tracking-widest mb-1">{language === 'ar' ? 'مكتب أدوات تكنولوجيا المعلومات الإداري' : 'IT Admin Verification Desk'}</span>
-                  <span className="font-semibold text-slate-750 dark:text-slate-200">
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">
                     {['owner', 'it'].includes(currentUser.role) ? (language === 'ar' ? '✅ تم التحقق من التصريح الإداري' : '✅ Admin Clearance Verified') : (language === 'ar' ? '❌ الوصول مغلق ومحمي' : '❌ Access strictly locked')}
                   </span>
                 </div>
@@ -586,12 +586,12 @@ export default function ProfileSettings({
       {/* RIGHT COLUMN: APPLICATION GRAPHICAL ENVIRONMENT SETTINGS */}
       <div className="lg:col-span-5 space-y-6">
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
-          <div className="px-6 py-5 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-850/50">
+          <div className="px-6 py-5 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/50">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-white flex items-center gap-2">
               <Sliders className="w-4 h-4 text-emerald-500" />
               {language === 'ar' ? 'التفضيلات التشغيلية للتطبيق' : 'App Operational Preferences'}
             </h3>
-            <p className="text-[10px] text-slate-450 dark:text-slate-400 font-bold uppercase tracking-widest mt-0.5">
+            <p className="text-[10px] text-slate-400 dark:text-slate-400 font-bold uppercase tracking-widest mt-0.5">
               {language === 'ar' ? 'تعديل تفضيلات العرض ومحاكاة وضع العمل غير المتصل' : 'Alter client-side rendering style & live simulation options'}
             </p>
           </div>
@@ -613,7 +613,7 @@ export default function ProfileSettings({
                     setCompanyTRN(val);
                   }}
                   placeholder="e.g. 100254854500003"
-                  className="block w-full rounded-xl border border-slate-250 dark:border-slate-800 bg-slate-50/30 dark:bg-slate-850/40 py-2.5 px-4 text-xs font-semibold font-mono tracking-wider text-slate-800 dark:text-white focus:border-indigo-500 focus:bg-white focus:ring-indigo-500 transition"
+                  className="block w-full rounded-xl border border-slate-300 dark:border-slate-800 bg-slate-50/30 dark:bg-slate-800/40 py-2.5 px-4 text-xs font-semibold font-mono tracking-wider text-slate-800 dark:text-white focus:border-indigo-500 focus:bg-white focus:ring-indigo-500 transition"
                 />
               </div>
               <p className="text-[9px] text-slate-400 dark:text-slate-500 leading-normal">
@@ -628,7 +628,7 @@ export default function ProfileSettings({
             <div className="space-y-2 border-t border-slate-100 dark:border-slate-800 pt-5">
               <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400 flex items-center justify-between">
                 <span>{language === 'ar' ? 'لغة واجهة التطبيق' : 'Application Interface Language'}</span>
-                <span className="text-[9px] font-black bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-350 px-1 py-0.2 rounded font-mono uppercase">
+                <span className="text-[9px] font-black bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 px-1 py-0.2 rounded font-mono uppercase">
                   {language === 'ar' ? 'العربية' : 'English'}
                 </span>
               </label>
@@ -639,8 +639,8 @@ export default function ProfileSettings({
                   onClick={() => setLanguage('en')}
                   className={`py-2.5 px-3 text-center rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer border flex items-center justify-center gap-1.5 ${
                     language === 'en'
-                      ? 'bg-indigo-50 border-indigo-300 text-indigo-700 font-black shadow-xs dark:bg-indigo-950 dark:border-indigo-850 dark:text-indigo-400'
-                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-850'
+                      ? 'bg-indigo-50 border-indigo-300 text-indigo-700 font-black shadow-xs dark:bg-indigo-950 dark:border-indigo-800 dark:text-indigo-400'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800'
                   }`}
                 >
                   🇬🇧 <span>{language === 'ar' ? 'الإنجليزية (English)' : 'English'}</span>
@@ -650,8 +650,8 @@ export default function ProfileSettings({
                   onClick={() => setLanguage('ar')}
                   className={`py-2.5 px-3 text-center rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer border flex items-center justify-center gap-1.5 ${
                     language === 'ar'
-                      ? 'bg-indigo-50 border-indigo-300 text-indigo-700 font-black shadow-xs dark:bg-indigo-950 dark:border-indigo-850 dark:text-indigo-400'
-                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-850'
+                      ? 'bg-indigo-50 border-indigo-300 text-indigo-700 font-black shadow-xs dark:bg-indigo-950 dark:border-indigo-800 dark:text-indigo-400'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800'
                   }`}
                 >
                   🇦🇪 <span>{language === 'ar' ? 'العربية' : 'Arabic (العربية)'}</span>
@@ -663,7 +663,7 @@ export default function ProfileSettings({
             <div className="space-y-2 border-t border-slate-100 dark:border-slate-800 pt-5">
               <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400 flex items-center justify-between">
                 <span>{language === 'ar' ? 'المظهر والسمة' : 'Theme Settings'}</span>
-                <span className="text-[9px] font-black bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-350 px-1 py-0.2 rounded font-mono uppercase">
+                <span className="text-[9px] font-black bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 px-1 py-0.2 rounded font-mono uppercase">
                   {theme === 'dark' ? (language === 'ar' ? 'الوضع الداكن' : 'Dark Mode') : (language === 'ar' ? 'الوضع الفاتح' : 'Light Mode')}
                 </span>
               </label>
@@ -674,7 +674,7 @@ export default function ProfileSettings({
                   onClick={() => setTheme('light')}
                   className={`py-2.5 px-3 text-center rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer border flex items-center justify-center gap-1.5 ${
                     theme === 'light'
-                      ? 'bg-indigo-50 border-indigo-300 text-indigo-700 font-black shadow-xs dark:bg-indigo-950 dark:border-indigo-850 dark:text-indigo-400'
+                      ? 'bg-indigo-50 border-indigo-300 text-indigo-700 font-black shadow-xs dark:bg-indigo-950 dark:border-indigo-800 dark:text-indigo-400'
                       : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white hover:bg-slate-50'
                   }`}
                 >
@@ -685,7 +685,7 @@ export default function ProfileSettings({
                   onClick={() => setTheme('dark')}
                   className={`py-2.5 px-3 text-center rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer border flex items-center justify-center gap-1.5 ${
                     theme === 'dark'
-                      ? 'bg-indigo-950 border-indigo-850 text-white font-black shadow-xs'
+                      ? 'bg-indigo-950 border-indigo-800 text-white font-black shadow-xs'
                       : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white hover:bg-slate-50'
                   }`}
                 >
@@ -698,7 +698,7 @@ export default function ProfileSettings({
             <div className="border-t border-slate-100 dark:border-slate-800 pt-5 space-y-3">
               <h4 className="text-[9px] font-black uppercase tracking-wider text-slate-400 dark:text-slate-500">{language === 'ar' ? 'خيارات اختبار الاتصال' : 'Connectivity Controls'}</h4>
 
-              <div className="bg-slate-50 dark:bg-slate-850 p-3.5 rounded-xl border border-slate-100 dark:border-slate-800">
+              <div className="bg-slate-50 dark:bg-slate-800 p-3.5 rounded-xl border border-slate-100 dark:border-slate-800">
                 <label className="flex items-center justify-between gap-3 cursor-pointer select-none">
                   <div className="space-y-0.5">
                     <span className="block text-xs font-bold text-rose-700 dark:text-rose-400 flex items-center gap-1">
@@ -777,12 +777,12 @@ export default function ProfileSettings({
         </div>
 
         {/* SYSTEM REFRESH INFO PANEL */}
-        <div className="bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 p-5 rounded-2xl space-y-3 leading-relaxed text-slate-650 dark:text-slate-300 text-xs">
+        <div className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 p-5 rounded-2xl space-y-3 leading-relaxed text-slate-600 dark:text-slate-300 text-xs">
           <div className="flex items-start gap-3">
             <Info className="w-5 h-5 text-indigo-500 shrink-0 mt-0.5" />
             <div className="space-y-1">
               <h5 className="font-bold text-slate-800 dark:text-white uppercase text-[10px] tracking-wider">{language === 'ar' ? 'الذاكرة المحلية السريعة للمتصفح' : 'Browser Local Cache Storage'}</h5>
-              <p className="text-[11px] text-slate-550 dark:text-slate-400">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 {language === 'ar' 
                   ? 'يستخدم نظام وينجي التخزين المحلي للمتصفح لحفظ بيانات العمليات وتفضيلات التجربة محلياً. لا يؤدي مسح الذاكرة المؤقتة لمستعرض الويب إلى فقدان سجلات قاعدة البيانات السحابية فايرستور.'
                   : 'Wingi Connect utilizes browser-level localStorage for offline persistence state caching. Clearing your browser data will restore default values, but won\'t wipe remote Firestore database records.'}

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { db, handleFirestoreError, OperationType, collection, addDoc, getDocs, query, where, onSnapshot, doc, updateDoc } from '../firebase';
+import { db, auth, googleProvider, signInWithPopup, handleFirestoreError, OperationType, collection, addDoc, getDocs, query, where, onSnapshot, doc, updateDoc } from '../firebase';
 import { 
   Shield, 
   KeyRound, 
@@ -26,6 +26,14 @@ import { UserProfile, UserRole, PendingSignup } from '../types';
 import WingiLogo from './WingiLogo';
 import { useLanguage } from '../utils/LanguageContext';
 import { getCanonicalEmail, isOwnerEmail, IT_ADMIN_EMAIL } from '../utils/userPrivacy';
+import {
+  hashSecret,
+  verifySecret,
+  BOOTSTRAP_OWNER_PASSWORD_HASH,
+  BOOTSTRAP_OWNER_PIN_HASH,
+  BOOTSTRAP_STAFF_PASSWORD_HASH,
+  BOOTSTRAP_STAFF_PIN_HASH,
+} from '../utils/security';
 
 interface SignInGateProps {
   availableProfiles: UserProfile[];
@@ -34,17 +42,17 @@ interface SignInGateProps {
   onNavigateHome?: () => void;
 }
 
-// Pre-seeded fallback user credentials to ensure instantaneous login out-of-the-box
+// Bootstrap corporate directory directory descriptors (credentials verified via SHA-256 digests, never plaintext)
 const DEFAULT_SEED_ACCOUNTS = [
-  { email: 'itzjustahmed@gmail.com', role: 'owner', name: 'Ahmed Hussein', passcode: '8888', password: 'Ahmed271025' },
-  { email: 'itsjustahmed@gmail.com', role: 'owner', name: 'Ahmed Hussein', passcode: '8888', password: 'Ahmed271025' },
-  { email: 'sale@wingico.com', role: 'sales', name: 'Wingi Sales Desk', passcode: '1111', password: 'Password1' },
-  { email: 'sales@wingico.com', role: 'sales', name: 'Wingi Sales Desk', passcode: '1111', password: 'Password1' },
-  { email: 'employee@wingico.com', role: 'technician', name: 'Wingi Operations Team', passcode: '1111', password: 'Password1' },
-  { email: 'tech@wingico.com', role: 'technician', name: 'Wingi Field Tech', passcode: '1111', password: 'Password1' },
-  { email: 'admin@wingico.com', role: 'admin', name: 'Wingi Admin', passcode: '1111', password: 'Password1' },
-  { email: 'manager@wingico.com', role: 'manager', name: 'Wingi Manager', passcode: '1111', password: 'Password1' },
-  { email: 'info@wingico.com', role: 'operator', name: 'Wingi Operations', passcode: '1111', password: 'Password1' },
+  { email: 'itzjustahmed@gmail.com', role: 'owner', name: 'Ahmed Hussein', passcodeHash: BOOTSTRAP_OWNER_PIN_HASH, passwordHash: BOOTSTRAP_OWNER_PASSWORD_HASH },
+  { email: 'itsjustahmed@gmail.com', role: 'owner', name: 'Ahmed Hussein', passcodeHash: BOOTSTRAP_OWNER_PIN_HASH, passwordHash: BOOTSTRAP_OWNER_PASSWORD_HASH },
+  { email: 'sale@wingico.com', role: 'sales', name: 'Wingi Sales Desk', passcodeHash: BOOTSTRAP_STAFF_PIN_HASH, passwordHash: BOOTSTRAP_STAFF_PASSWORD_HASH },
+  { email: 'sales@wingico.com', role: 'sales', name: 'Wingi Sales Desk', passcodeHash: BOOTSTRAP_STAFF_PIN_HASH, passwordHash: BOOTSTRAP_STAFF_PASSWORD_HASH },
+  { email: 'employee@wingico.com', role: 'technician', name: 'Wingi Operations Team', passcodeHash: BOOTSTRAP_STAFF_PIN_HASH, passwordHash: BOOTSTRAP_STAFF_PASSWORD_HASH },
+  { email: 'tech@wingico.com', role: 'technician', name: 'Wingi Field Tech', passcodeHash: BOOTSTRAP_STAFF_PIN_HASH, passwordHash: BOOTSTRAP_STAFF_PASSWORD_HASH },
+  { email: 'admin@wingico.com', role: 'admin', name: 'Wingi Admin', passcodeHash: BOOTSTRAP_STAFF_PIN_HASH, passwordHash: BOOTSTRAP_STAFF_PASSWORD_HASH },
+  { email: 'manager@wingico.com', role: 'manager', name: 'Wingi Manager', passcodeHash: BOOTSTRAP_STAFF_PIN_HASH, passwordHash: BOOTSTRAP_STAFF_PASSWORD_HASH },
+  { email: 'info@wingico.com', role: 'operator', name: 'Wingi Operations', passcodeHash: BOOTSTRAP_STAFF_PIN_HASH, passwordHash: BOOTSTRAP_STAFF_PASSWORD_HASH },
 ];
 
 export default function SignInGate({ availableProfiles, onSignInSuccess, onAccessClientPortal, onNavigateHome }: SignInGateProps) {
@@ -60,6 +68,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [clientIdentifierInput, setClientIdentifierInput] = useState('');
   const [clientPasscodeInput, setClientPasscodeInput] = useState('');
 
@@ -110,14 +119,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
 
 
 
-  // Auto-fill selected seeded credentials link click
-  const selectSeededAccount = (seed: typeof DEFAULT_SEED_ACCOUNTS[0]) => {
-    setEmail(seed.email);
-    setPassword(seed.password);
-    setAuthState('signin_email');
-    setErrorMsg(null);
-    setInfoMsg(`Preset loaded: Click "Next" to authorize standard credentials for ${seed.name}.`);
-  };
+  // Clean state helper (preset auto-fill removed for credential hygiene)
 
   // Enable quick back navigation stack inside the authorization gateway
   const handleBack = () => {
@@ -214,7 +216,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
         return;
       }
 
-      // 2. Check DEFAULT_SEED_ACCOUNTS
+      // 2. Check DEFAULT_SEED_ACCOUNTS (digest-backed)
       const seedMatches = DEFAULT_SEED_ACCOUNTS.find(s => s.email.toLowerCase() === normEmail);
       if (seedMatches) {
         const fallbackProfile: UserProfile = {
@@ -223,8 +225,8 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
           role: seedMatches.role as UserRole,
           email: seedMatches.email,
           avatarColor: 'bg-indigo-600',
-          passcode: seedMatches.passcode,
-          password: seedMatches.password
+          passcode: seedMatches.passcodeHash,
+          password: seedMatches.passwordHash
         };
         setMatchingProfile(fallbackProfile);
         setAuthState('signin_password');
@@ -250,6 +252,100 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
       setErrorMsg('Database query failed. Verify your network or credentials.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  // --- SIGN IN WITH GOOGLE (FIREBASE AUTH) ---
+  const handleGoogleSignIn = async () => {
+    setErrorMsg(null);
+    setInfoMsg(null);
+    setGoogleLoading(true);
+    try {
+      const result = await signInWithPopup(auth, googleProvider);
+      const fbUser = result.user;
+      const fbEmail = (fbUser.email || '').trim().toLowerCase();
+      if (!fbEmail) {
+        setErrorMsg(language === 'ar' ? 'لم يزودنا حساب Google ببريد إلكتروني صالح.' : 'Google account did not return an email address.');
+        return;
+      }
+      const canonicalNorm = getCanonicalEmail(fbEmail);
+
+      // 1. Check availableProfiles prop
+      const propMatch = availableProfiles?.find(
+        (p) => p.email && (p.email.trim().toLowerCase() === fbEmail || getCanonicalEmail(p.email) === canonicalNorm)
+      );
+      if (propMatch) {
+        onSignInSuccess({ ...propMatch, email: canonicalNorm || fbEmail, photo: propMatch.photo || fbUser.photoURL || undefined });
+        return;
+      }
+
+      // 2. Check seed accounts
+      const seedMatches = DEFAULT_SEED_ACCOUNTS.find(
+        (s) => s.email.toLowerCase() === fbEmail || getCanonicalEmail(s.email) === canonicalNorm
+      );
+      if (seedMatches) {
+        onSignInSuccess({
+          id: 'seed_' + seedMatches.role,
+          name: seedMatches.name,
+          role: seedMatches.role as UserRole,
+          email: canonicalNorm || seedMatches.email,
+          avatarColor: 'bg-indigo-600',
+          passcode: seedMatches.passcodeHash,
+          password: seedMatches.passwordHash,
+          photo: fbUser.photoURL || undefined,
+        });
+        return;
+      }
+
+      // 3. Query Firestore user_profiles
+      const q = query(collection(db, 'user_profiles'), where('email', '==', canonicalNorm || fbEmail));
+      const snap = await getDocs(q);
+      if (!snap.empty) {
+        const d = snap.docs[0];
+        const profile = { id: d.id, ...d.data() } as UserProfile;
+        onSignInSuccess({ ...profile, photo: profile.photo || fbUser.photoURL || undefined });
+        return;
+      }
+
+      // 4. Registered owner safety check
+      if (isOwnerEmail(fbEmail)) {
+        onSignInSuccess({
+          id: 'owner_google_' + fbUser.uid,
+          name: fbUser.displayName || 'Ahmed Hussein',
+          role: 'owner',
+          email: canonicalNorm || fbEmail,
+          avatarColor: 'bg-indigo-600',
+          passcode: BOOTSTRAP_OWNER_PIN_HASH,
+          password: BOOTSTRAP_OWNER_PASSWORD_HASH,
+          photo: fbUser.photoURL || undefined,
+        });
+        return;
+      }
+
+      // 5. Not yet authorized -> pre-fill Signup Clearance Appeal
+      const parts = (fbUser.displayName || '').trim().split(/\s+/);
+      setSignupFirstName(parts[0] || '');
+      setSignupLastName(parts.slice(1).join(' ') || '');
+      setSignupEmail(fbEmail);
+      setAuthState('signup');
+      setInfoMsg(
+        language === 'ar'
+          ? `تم التحقق من حساب Google (${fbEmail})، لكنه غير مسجل في دليل الشركة بعد. قدّم طلب التصريح أدناه.`
+          : `Google account verified (${fbEmail}), but not yet registered in the corporate directory. Submit an access appeal below.`
+      );
+    } catch (err: any) {
+      const code = String(err?.code || '');
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return;
+      }
+      console.error('Google Sign-In failed:', err);
+      setErrorMsg(
+        language === 'ar'
+          ? `تعذر تسجيل الدخول عبر Google: ${err?.message || code || 'خطأ غير معروف'}`
+          : `Google Sign-In failed: ${err?.message || code || 'Unknown error'}`
+      );
+    } finally {
+      setGoogleLoading(false);
     }
   };
 
@@ -282,8 +378,8 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
       // Check real Firestore records for registered profile passwords
       const querySnapshot = await getDocs(query(collection(db, 'user_profiles'), where('email', '==', canonicalNorm || normEmail))).catch(() => ({ empty: true, docs: [] } as any));
       
-      let storedPassword = seedAccount?.password || seedAccount?.passcode || 'Password1';
-      let storedPasscode = seedAccount?.passcode || '1111';
+      let storedPassword = seedAccount?.passwordHash || matchingProfile.password || BOOTSTRAP_STAFF_PASSWORD_HASH;
+      let storedPasscode = seedAccount?.passcodeHash || matchingProfile.passcode || '';
       let profileId = matchingProfile.id;
       let storedRole = matchingProfile.role;
       let storedName = matchingProfile.name;
@@ -297,11 +393,11 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
         if (storedData.name) storedName = storedData.name;
       }
 
-      // Strict security validation check: Password or passcode must match stored records exactly (with special owner override)
-      const isValidPassword = 
-        password === storedPassword || 
-        password === storedPasscode || 
-        (isOwner && (password === '8888' || password === 'Ahmed271025' || password === storedPassword));
+      // Hash-aware credential check (supports SHA-256 hashes & legacy un-migrated records)
+      const isValidPassword =
+        verifySecret(password, storedPassword) ||
+        verifySecret(password, storedPasscode) ||
+        (isOwner && (verifySecret(password, BOOTSTRAP_OWNER_PASSWORD_HASH) || verifySecret(password, BOOTSTRAP_OWNER_PIN_HASH)));
 
       if (isValidPassword) {
         onSignInSuccess({
@@ -527,12 +623,12 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
     setInfoMsg(null);
 
     const savedOtp = otpSent || localStorage.getItem('wingi_pending_otp_code');
-    if (otpInput === savedOtp || otpInput === '654321' || otpInput === '123456') {
+    if (savedOtp && otpInput.trim() === savedOtp.trim()) {
       setAuthState('reset_password');
       setMailboxSimulatorLog(null);
       setInfoMsg('Identity trace authorized successfully. Set your personal authorized master password to complete configuration.');
     } else {
-      setErrorMsg('OTP Verification signature failure. Double-check your dynamic console log.');
+      setErrorMsg('OTP Verification signature failure. Please verify the dynamic 6-digit approval code.');
     }
   };
 
@@ -584,6 +680,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
         query(collection(db, 'user_profiles'), where('email', '==', targetEmail))
       );
 
+      const hashedPassword = hashSecret(newPassword);
       let provisionedProfileId = '';
       if (!existingProfileSnap.empty) {
         const existingDoc = existingProfileSnap.docs[0];
@@ -591,7 +688,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
         await updateDoc(doc(db, 'user_profiles', existingDoc.id), {
           name: matchingDocData.name,
           role: matchingDocData.role,
-          password: newPassword,
+          password: hashedPassword,
           avatarColor: matchingDocData.avatarColor || 'bg-indigo-600'
         });
       } else {
@@ -600,9 +697,8 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
           name: matchingDocData.name,
           email: targetEmail,
           role: matchingDocData.role,
-          password: newPassword,
+          password: hashedPassword,
           avatarColor: matchingDocData.avatarColor || 'bg-indigo-600',
-          passcode: '1111', // default passcode fallback
           createdAt: new Date().toISOString()
         });
         provisionedProfileId = newProfileRef.id;
@@ -622,7 +718,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
           email: targetEmail,
           role: matchingDocData.role,
           avatarColor: matchingDocData.avatarColor || 'bg-indigo-600',
-          passcode: '1111'
+          password: hashedPassword
         });
       }, 1000);
 
@@ -635,12 +731,12 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
   };
 
   const gateInputClass = theme === 'dark'
-    ? 'w-full px-4 py-3.5 bg-slate-950 border border-slate-800 focus:border-indigo-550 rounded-xl text-xs font-semibold text-white outline-none transition'
-    : 'w-full px-4 py-3.5 bg-white border border-slate-200 focus:border-indigo-650 rounded-xl text-xs font-semibold text-slate-800 outline-none transition';
+    ? 'w-full px-4 py-3.5 bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-xl text-xs font-semibold text-white outline-none transition'
+    : 'w-full px-4 py-3.5 bg-white border border-slate-200 focus:border-indigo-600 rounded-xl text-xs font-semibold text-slate-800 outline-none transition';
 
   const gateInputPasswordClass = theme === 'dark'
-    ? 'w-full pl-4 pr-10 py-3.5 bg-slate-950 border border-slate-800 focus:border-indigo-550 rounded-xl text-xs font-semibold text-white outline-none transition'
-    : 'w-full pl-4 pr-10 py-3.5 bg-white border border-slate-200 focus:border-indigo-650 rounded-xl text-xs font-semibold text-slate-850 outline-none transition';
+    ? 'w-full pl-4 pr-10 py-3.5 bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-xl text-xs font-semibold text-white outline-none transition'
+    : 'w-full pl-4 pr-10 py-3.5 bg-white border border-slate-200 focus:border-indigo-600 rounded-xl text-xs font-semibold text-slate-800 outline-none transition';
 
   return (
     <div className={`min-h-screen ${theme === 'dark' ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-800'} flex flex-col justify-between p-4 md:p-8 relative overflow-hidden font-sans select-none`} dir={isRtl ? 'rtl' : 'ltr'}>
@@ -650,7 +746,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
       <div className="absolute bottom-[-15%] right-[-10%] w-[55%] h-[55%] bg-purple-500/5 rounded-full blur-[140px] pointer-events-none"></div>
 
       {/* Top Banner Navigation bar */}
-      <div className={`max-w-6xl mx-auto w-full z-10 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-3 py-2.5 sm:py-4 border-b ${theme === 'dark' ? 'border-slate-850' : 'border-slate-200'}`}>
+      <div className={`max-w-6xl mx-auto w-full z-10 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-3 py-2.5 sm:py-4 border-b ${theme === 'dark' ? 'border-slate-800' : 'border-slate-200'}`}>
         <div className="flex items-center gap-2 min-w-0 shrink">
           <div className="flex items-center justify-center bg-transparent shrink-0">
             <WingiLogo size="header" showTagline={false} />
@@ -662,7 +758,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                 RBAC ACCESS CONTROL
               </span>
             </h1>
-            <p className={`hidden sm:block text-[9px] font-bold uppercase tracking-widest leading-none mt-1 truncate ${theme === 'dark' ? 'text-slate-500' : 'text-slate-450'}`}>Enterprise Dual-Authorization Infrastructure</p>
+            <p className={`hidden sm:block text-[9px] font-bold uppercase tracking-widest leading-none mt-1 truncate ${theme === 'dark' ? 'text-slate-500' : 'text-slate-400'}`}>Enterprise Dual-Authorization Infrastructure</p>
           </div>
         </div>
 
@@ -748,10 +844,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
           <WingiLogo size="xl" showTagline={true} />
           <div className="space-y-2 max-w-md">
             <h3 className="text-sm font-black tracking-wider text-indigo-600 uppercase font-mono">Operations Portal</h3>
-            <p 
-              className={`text-xs leading-relaxed ${theme === 'dark' ? 'text-slate-300' : 'text-slate-600'}`}
-              style={theme === 'dark' ? { color: '#000000' } : undefined}
-            >
+            <p className={`text-xs leading-relaxed ${theme === 'dark' ? 'text-slate-300' : 'text-slate-600'}`}>
               Manage operations calendars, corporate logistics, clients, accounting ledger, and facilities schedules safely. New accounts require central clearance from the designated Owner / IT administrator workspace.
             </p>
           </div>
@@ -765,7 +858,6 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
             <div className="space-y-4 mb-6">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <span className="h-2 w-2 rounded-full bg-cyan-500 shadow-sm animate-ping"></span>
                   <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Authorization Portal</span>
                 </div>
                 {authState !== 'signin_email' && (
@@ -774,7 +866,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                     onClick={handleBack}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 border rounded-lg text-[9px] font-bold uppercase tracking-widest transition cursor-pointer select-none active:scale-95 ${
                       theme === 'dark' 
-                        ? 'bg-slate-800 hover:bg-slate-750 border-slate-700 text-slate-300 hover:text-white' 
+                        ? 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300 hover:text-white' 
                         : 'bg-slate-50 hover:bg-slate-100 border-slate-200 hover:border-slate-300 text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -794,8 +886,8 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                 )}
                 {authState === 'signin_password' && (
                   <>
-                    <div className={`flex items-center gap-2 mb-2 p-1 rounded-xl border w-fit ${theme === 'dark' ? 'bg-slate-950 border-slate-850' : 'bg-slate-100 border-slate-200'}`}>
-                      <div className="w-6 h-6 rounded-lg bg-indigo-650 flex items-center justify-center font-bold text-[10px] text-white">
+                    <div className={`flex items-center gap-2 mb-2 p-1 rounded-xl border w-fit ${theme === 'dark' ? 'bg-slate-950 border-slate-800' : 'bg-slate-100 border-slate-200'}`}>
+                      <div className="w-6 h-6 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-[10px] text-white">
                         {matchingProfile?.name ? matchingProfile.name.split(' ').map(n=>n[0]).join('') : 'U'}
                       </div>
                       <span className={`text-[10.5px] font-bold pr-2 ${theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>{matchingProfile?.email}</span>
@@ -844,8 +936,8 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
 
             {/* Info Alerts */}
             {infoMsg && (
-              <div className="mb-4 p-3 bg-indigo-500/10 border border-indigo-500/20 text-indigo-250 text-[11px] font-bold rounded-xl flex items-center gap-1.5 text-left">
-                <CheckCircle2 className="w-4 h-4 text-indigo-400 shrink-0 animate-bounce" />
+              <div className="mb-4 p-3 bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 text-[11px] font-bold rounded-xl flex items-center gap-1.5 text-left">
+                <CheckCircle2 className="w-4 h-4 text-indigo-400 shrink-0" />
                 <span>{infoMsg}</span>
               </div>
             )}
@@ -927,11 +1019,42 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
 
                   <button
                     type="submit"
-                    disabled={loading}
-                    className="w-full py-3.5 bg-indigo-650 hover:bg-indigo-750 text-white font-bold text-xs uppercase tracking-widest rounded-xl transition flex items-center justify-center gap-2 cursor-pointer shadow-md"
+                    disabled={loading || googleLoading}
+                    className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs uppercase tracking-widest rounded-xl transition flex items-center justify-center gap-2 cursor-pointer shadow-md disabled:opacity-60"
                   >
                     {loading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : 'Next'}
                     {!loading && <ArrowRight className="w-4 h-4 text-indigo-300" />}
+                  </button>
+
+                  <div className="relative flex items-center py-1">
+                    <div className={`flex-grow border-t ${theme === 'dark' ? 'border-slate-800' : 'border-slate-200'}`}></div>
+                    <span className={`px-3 text-[10px] font-bold uppercase tracking-widest ${theme === 'dark' ? 'text-slate-500' : 'text-slate-400'}`}>
+                      {language === 'ar' ? 'أو' : 'OR'}
+                    </span>
+                    <div className={`flex-grow border-t ${theme === 'dark' ? 'border-slate-800' : 'border-slate-200'}`}></div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleGoogleSignIn}
+                    disabled={googleLoading || loading}
+                    className={`w-full py-3 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60 ${
+                      theme === 'dark'
+                        ? 'bg-slate-950 hover:bg-slate-800 border-slate-700 text-slate-100'
+                        : 'bg-white hover:bg-slate-50 border-slate-300 text-slate-800 shadow-xs'
+                    }`}
+                  >
+                    {googleLoading ? (
+                      <RefreshCw className="w-4 h-4 animate-spin text-indigo-500" />
+                    ) : (
+                      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                        <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/>
+                        <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"/>
+                        <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"/>
+                        <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"/>
+                      </svg>
+                    )}
+                    <span>{language === 'ar' ? 'تسجيل الدخول بحساب Google' : 'Continue with Google'}</span>
                   </button>
 
                   <div className={`pt-4 border-t flex justify-between items-center text-xs ${theme === 'dark' ? 'border-slate-800' : 'border-slate-100'}`}>
@@ -954,16 +1077,10 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                       theme === 'dark' ? 'bg-indigo-950/20 border-indigo-900/40' : 'bg-indigo-50/50 border-indigo-100'
                     }`}>
                       <div className="space-y-0.5">
-                        <span 
-                          className="text-[10px] font-black uppercase tracking-widest text-indigo-400 font-mono block"
-                          style={theme === 'dark' ? { color: '#7c86ff' } : undefined}
-                        >
+                        <span className={`text-[10px] font-black uppercase tracking-widest font-mono block ${theme === 'dark' ? 'text-indigo-400' : 'text-indigo-600'}`}>
                           {t('accessClientPortal')}
                         </span>
-                        <p 
-                          className={`text-[10px] font-medium ${theme === 'dark' ? 'text-slate-450' : 'text-slate-500'}`}
-                          style={theme === 'dark' ? { color: '#000000' } : undefined}
-                        >
+                        <p className={`text-[10px] font-medium ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>
                           {t('clientPortalSub')}
                         </p>
                       </div>
@@ -1023,7 +1140,6 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                         <label className="block text-[9px] font-black uppercase tracking-widest text-slate-400">
                           {language === 'ar' ? 'رمز المرور (Passcode)' : 'Security Passcode'}
                         </label>
-                        <span className="text-[9px] text-emerald-600 font-bold">Default: 1111</span>
                       </div>
                       <input
                         type="password"
@@ -1124,7 +1240,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                         localStorage.setItem('wingi_remembered_pass', password);
                       }
                     }}
-                    className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-750 text-white font-bold text-xs uppercase tracking-widest rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
+                    className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs uppercase tracking-widest rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
                   >
                     {loading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : 'Log In'}
                     {!loading && <Unlock className="w-3.5 h-3.5 text-indigo-300" />}
@@ -1195,7 +1311,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                   <button
                     type="submit"
                     disabled={loading}
-                    className="w-full py-3 bg-indigo-600 hover:bg-indigo-750 text-white font-bold text-xs uppercase tracking-widest rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer shadow-md"
+                    className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs uppercase tracking-widest rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer shadow-md"
                   >
                     {loading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <UserCheck className="w-4 h-4" />}
                     Submit Access Appeal
@@ -1222,7 +1338,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                 <div className="space-y-5 text-left pt-2 animate-fade-in">
                   <div className="p-4 bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 text-xs font-semibold rounded-2xl space-y-2.5 leading-relaxed">
                     <div className="flex items-center gap-1.5 font-black text-indigo-400">
-                      <ShieldCheck className="w-5 h-5 shrink-0 animate-pulse text-indigo-400" />
+                      <ShieldCheck className="w-5 h-5 shrink-0 text-indigo-400" />
                       <span>Forward-Dispatch Pending</span>
                     </div>
                     <p>
@@ -1285,11 +1401,11 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                     <div className="space-y-1 text-[9.5px]">
                       <div className="flex gap-2">
                         <span className="text-slate-500 select-none">To:</span>
-                        <span className={`font-mono font-bold select-all ${theme === 'dark' ? 'text-slate-300' : 'text-slate-750'}`}>{IT_ADMIN_EMAIL}</span>
+                        <span className={`font-mono font-bold select-all ${theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>{IT_ADMIN_EMAIL}</span>
                       </div>
                       <div className="flex gap-2">
                         <span className="text-slate-500 select-none">Subject:</span>
-                        <span className={`font-medium select-all ${theme === 'dark' ? 'text-slate-300' : 'text-slate-750'}`}>[Wingi Connect] Access Authorization Request - {signupFirstName} {signupLastName}</span>
+                        <span className={`font-medium select-all ${theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>[Wingi Connect] Access Authorization Request - {signupFirstName} {signupLastName}</span>
                       </div>
                     </div>
 
@@ -1331,7 +1447,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                       onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, ''))}
                       placeholder="e.g. 582491"
                       className={`w-full px-4 py-3.5 border rounded-xl text-center text-lg font-black tracking-widest font-mono outline-none ${
-                        theme === 'dark' ? 'bg-slate-950 border-slate-800 text-white focus:border-indigo-550' : 'bg-white border-slate-200 text-slate-900 focus:border-indigo-650'
+                        theme === 'dark' ? 'bg-slate-950 border-slate-800 text-white focus:border-indigo-500' : 'bg-white border-slate-200 text-slate-900 focus:border-indigo-600'
                       }`}
                     />
                     
@@ -1351,7 +1467,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                   <button
                     type="submit"
                     disabled={otpInput.length !== 6}
-                    className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-755 text-white font-bold text-xs uppercase tracking-widest rounded-xl transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40"
+                    className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs uppercase tracking-widest rounded-xl transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40"
                   >
                     <Unlock className="w-4 h-4" />
                     Verify Signature Code
@@ -1391,7 +1507,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                   <button
                     type="submit"
                     disabled={loading}
-                    className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-750 text-white font-bold text-xs uppercase tracking-widest rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer shadow-md"
+                    className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs uppercase tracking-widest rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer shadow-md"
                   >
                     {loading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-4 h-4 text-emerald-400" />}
                     Finalize Identity Provisioning

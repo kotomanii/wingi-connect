@@ -101,7 +101,7 @@ export default function AccessRequiredView({
         {/* Animated Lock Shield Graphic */}
         <div className="relative inline-flex items-center justify-center">
           <div className="w-24 h-24 rounded-3xl bg-gradient-to-tr from-rose-950/80 via-rose-900/40 to-amber-950/60 border-2 border-rose-500/40 shadow-2xl flex items-center justify-center relative">
-            <Lock className="w-11 h-11 text-rose-400 animate-pulse" />
+            <Lock className="w-11 h-11 text-rose-400" />
           </div>
           <div className="absolute -top-1.5 -right-1.5 p-2 bg-amber-400 text-slate-950 rounded-2xl shadow-lg font-black border border-amber-300">
             <Key className="w-4 h-4" />

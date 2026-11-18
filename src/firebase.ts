@@ -1,4 +1,11 @@
 import { initializeApp } from 'firebase/app';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signOut as firebaseSignOut,
+  onAuthStateChanged,
+} from 'firebase/auth';
 import { 
   getFirestore,
   initializeFirestore,
@@ -16,6 +23,12 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import { Client, OffDay, ServiceLog, BillingRecord, UserProfile } from './types';
+import {
+  classifyFirestoreError,
+  recordCollectionSyncSuccess,
+  recordFirestoreSyncError,
+  SyncDiagnosticDetail,
+} from './utils/firestoreSyncState';
 
 // Suppress transient connection retry warnings in console
 try {
@@ -23,6 +36,10 @@ try {
 } catch (_) {}
 
 const app = initializeApp(firebaseConfig);
+export const auth = getAuth(app);
+export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
+export { signInWithPopup, firebaseSignOut, onAuthStateChanged };
 
 let firestoreInstance: any;
 try {
@@ -65,70 +82,84 @@ interface FirestoreErrorInfo {
     userId: string | null;
     email: string | null;
     emailVerified: boolean | null;
+    isAnonymous: boolean | null;
+    tenantId: string | null;
+    providerInfo: Array<{
+      providerId: string | null;
+      email: string | null;
+    }>;
   }
 }
 
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
+  let cachedUserId: string | null = null;
+  let cachedEmail: string | null = null;
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      const raw = localStorage.getItem('wingi_current_user');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        cachedUserId = parsed?.id || null;
+        cachedEmail = parsed?.email || null;
+      }
+    } catch (_) {}
+  }
+
+  const fbUser = auth.currentUser;
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     operationType,
     path,
     authInfo: {
-      userId: null,
-      email: null,
-      emailVerified: null
+      userId: fbUser?.uid || cachedUserId,
+      email: fbUser?.email || cachedEmail,
+      emailVerified: fbUser?.emailVerified ?? null,
+      isAnonymous: fbUser?.isAnonymous ?? null,
+      tenantId: fbUser?.tenantId ?? null,
+      providerInfo:
+        fbUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
     }
   };
   const stringifiedError = JSON.stringify(errInfo);
   console.error('Firestore Error Payload:', stringifiedError);
-  
+
+  recordFirestoreSyncError(error, operationType, path || 'unknown');
+
   // If it's an offline/unavailable network error or quota error, log and return gracefully
   if (isFirestoreOfflineOrUnavailableError(error) || isGenuineFirestoreQuotaError(error)) {
     console.warn('Firestore offline/quota transition handled gracefully without throwing.');
     return;
   }
-  
+
   throw new Error(stringifiedError);
 }
 
+export async function testFirestoreConnection(): Promise<{
+  ok: boolean;
+  diagnostic?: SyncDiagnosticDetail;
+}> {
+  try {
+    await originalGetDocFromServer(originalDoc(db, 'test', 'connection'));
+    recordCollectionSyncSuccess('test/connection', 1, false);
+    return { ok: true };
+  } catch (error: any) {
+    const diagnostic = recordFirestoreSyncError(error, OperationType.GET, 'test/connection');
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+    return { ok: false, diagnostic };
+  }
+}
+
 export function isGenuineFirestoreQuotaError(err: any): boolean {
-  if (!err) return false;
-  const errCode = err?.code || '';
-  const errStr = String(err?.message || err).toLowerCase();
-
-  if (errCode === 'resource-exhausted') {
-    return true;
-  }
-
-  const isLocalStorageError = 
-    errStr.includes('setitem') || 
-    errStr.includes('storage') || 
-    errStr.includes('localstorage') || 
-    errStr.includes('quotaexceeded');
-
-  if (isLocalStorageError) {
-    return false;
-  }
-
-  return errStr.includes('quota') || errStr.includes('limit exceeded') || errStr.includes('resource_exhausted');
+  return classifyFirestoreError(err).category === 'quota';
 }
 
 export function isFirestoreOfflineOrUnavailableError(err: any): boolean {
-  if (!err) return false;
-  const errCode = err?.code || '';
-  const errStr = String(err?.message || err).toLowerCase();
-
-  if (errCode === 'unavailable' || errCode === 'failed-precondition' || errCode === 'unauthenticated') {
-    return true;
-  }
-
-  return errStr.includes('could not reach cloud firestore backend') ||
-         errStr.includes('offline') ||
-         errStr.includes('unavailable') ||
-         errStr.includes('network') ||
-         errStr.includes('connection failed') ||
-         errStr.includes('connection') ||
-         errStr.includes('failed to get document from server');
+  return classifyFirestoreError(err).category === 'network';
 }
 
 export function isFallbackActive(): boolean {
@@ -158,281 +189,12 @@ export function dispatchSafeEvent(eventName: string): void {
   }
 }
 
-// --- FALLBACK SEED DATA CREATION ---
-const getInitialClientsFallback = (): Client[] => [
-  {
-    id: 'client_1',
-    name: 'Main Street Bakers',
-    nameAr: 'مخبز شارع الرئيسي',
-    phone: '0712345678',
-    location: '123 Main St, London',
-    frequency: '2',
-    serviceType: 'GTC & MAINTENANCE',
-    duration: '12',
-    startDate: '2026-01-01',
-    endDate: '2027-01-01',
-    pricePerClean: 150,
-    status: 'active',
-    mostRecentVisit: '2026-06-30',
-    notes: 'Bakehouse floor and drainage clearance. Requires early morning visits.',
-    createdAt: new Date().toISOString(),
-    passcode: '1234'
-  },
-  {
-    id: 'client_2',
-    name: 'Al-Madina Hypermarket',
-    nameAr: 'أسواق المدينة هايبرماركت',
-    phone: '0723456789',
-    location: 'Airport Road, Riyadh',
-    frequency: '4',
-    serviceType: 'GTC & DRAINAIGE MAINTENANCE',
-    duration: '6',
-    startDate: '2026-03-15',
-    endDate: '2026-09-15',
-    pricePerClean: 450,
-    status: 'active',
-    mostRecentVisit: '2026-07-02',
-    notes: 'Drainage grease trap filtration units. Needs double technician team.',
-    createdAt: new Date().toISOString(),
-    passcode: '5678'
-  },
-  {
-    id: 'client_3',
-    name: 'Coastal Seafood Diner',
-    nameAr: 'مطعم المأكولات البحرية الساحلي',
-    phone: '0734567890',
-    location: 'Marina Wharf, Dubai',
-    frequency: '1',
-    serviceType: 'DRAINAIGE MAINTENANCE',
-    duration: '24',
-    startDate: '2025-05-01',
-    endDate: '2027-05-01',
-    pricePerClean: 220,
-    status: 'active',
-    mostRecentVisit: '2026-07-01',
-    notes: 'Kitchen wet waste pipeline clearance. Clean after 11 PM closing.',
-    createdAt: new Date().toISOString(),
-    passcode: '9012'
-  }
-];
-
-const getInitialOffDaysFallback = (): OffDay[] => [
-  {
-    id: 'off_1',
-    date: '2026-07-10',
-    reason: 'Eid Al-Adha General Holiday / Business Closure',
-    createdAt: new Date().toISOString()
-  },
-  {
-    id: 'off_2',
-    date: '2026-12-25',
-    reason: 'Christmas Day Annual National Holiday',
-    createdAt: new Date().toISOString()
-  }
-];
-
-const getInitialServiceLogsFallback = (): ServiceLog[] => [
-  {
-    id: 'log_hist_1',
-    clientId: 'client_1',
-    clientName: 'Main Street Bakers',
-    originalDate: '2026-04-15',
-    status: 'done',
-    timeIn: '06:00',
-    timeOut: '07:30',
-    comments: 'Routine Q2 grease trap maintenance and pipe sterilization.',
-    updatedAt: new Date().toISOString(),
-    clientSigneeName: 'Mark Fletcher',
-    clientSignature: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-    signedAt: '2026-04-15T07:30:00.000Z',
-    isSigned: true
-  },
-  {
-    id: 'log_hist_2',
-    clientId: 'client_1',
-    clientName: 'Main Street Bakers',
-    originalDate: '2026-05-15',
-    status: 'done',
-    timeIn: '06:15',
-    timeOut: '07:45',
-    comments: 'Monthly grease interceptor cleaning and effluent test passed.',
-    updatedAt: new Date().toISOString(),
-    clientSigneeName: 'Mark Fletcher',
-    clientSignature: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-    signedAt: '2026-05-15T07:45:00.000Z',
-    isSigned: true
-  },
-  {
-    id: 'log_1',
-    clientId: 'client_1',
-    clientName: 'Main Street Bakers',
-    originalDate: '2026-06-30',
-    status: 'done',
-    timeIn: '06:00',
-    timeOut: '07:45',
-    comments: 'Grease trap vacuumed and chemical sterilization complete. No residue detected.',
-    updatedAt: new Date().toISOString(),
-    clientSigneeName: 'Mark Fletcher',
-    clientSignature: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-    signedAt: '2026-06-30T07:45:00.000Z',
-    isSigned: true
-  },
-  {
-    id: 'log_hist_3',
-    clientId: 'client_1',
-    clientName: 'Main Street Bakers',
-    originalDate: '2026-07-28',
-    status: 'done',
-    timeIn: '06:30',
-    timeOut: '08:00',
-    comments: 'Summer sanitary flush and pipeline inspection. Fully compliant.',
-    updatedAt: new Date().toISOString(),
-    clientSigneeName: 'Mark Fletcher',
-    clientSignature: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-    signedAt: '2026-07-28T08:00:00.000Z',
-    isSigned: true
-  },
-  {
-    id: 'log_hist_4',
-    clientId: 'client_2',
-    clientName: 'Al-Madina Hypermarket',
-    originalDate: '2026-05-10',
-    status: 'done',
-    timeIn: '22:00',
-    timeOut: '23:30',
-    comments: 'Hypermarket main drainage stack hydro-jetting.',
-    updatedAt: new Date().toISOString(),
-    clientSigneeName: 'Saeed Al-Zahrani',
-    clientSignature: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-    signedAt: '2026-05-10T23:30:00.000Z',
-    isSigned: true
-  },
-  {
-    id: 'log_2',
-    clientId: 'client_2',
-    clientName: 'Al-Madina Hypermarket',
-    originalDate: '2026-07-02',
-    status: 'done',
-    timeIn: '22:15',
-    timeOut: '23:55',
-    comments: 'Quad drainage pipes flushed under high pressure. Verified clear flow.',
-    updatedAt: new Date().toISOString(),
-    clientSigneeName: 'Saeed Al-Zahrani',
-    clientSignature: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-    signedAt: '2026-07-02T23:55:00.000Z',
-    isSigned: true
-  },
-  {
-    id: 'log_hist_5',
-    clientId: 'client_3',
-    clientName: 'Coastal Seafood Diner',
-    originalDate: '2026-06-15',
-    status: 'done',
-    timeIn: '23:00',
-    timeOut: '00:30',
-    comments: 'Marina wharf grease interceptor maintenance and waste extraction.',
-    updatedAt: new Date().toISOString(),
-    clientSigneeName: 'Captain Rashid',
-    clientSignature: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-    signedAt: '2026-06-16T00:30:00.000Z',
-    isSigned: true
-  },
-  {
-    id: 'log_hist_aug_1',
-    clientId: 'client_1',
-    clientName: 'Main Street Bakers',
-    originalDate: '2026-08-05',
-    status: 'done',
-    timeIn: '06:00',
-    timeOut: '07:30',
-    comments: 'August 2026 scheduled maintenance and grease trap grease removal.',
-    updatedAt: new Date().toISOString(),
-    clientSigneeName: 'Mark Fletcher',
-    clientSignature: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-    signedAt: '2026-08-05T07:30:00.000Z',
-    isSigned: true
-  },
-  {
-    id: 'log_hist_aug_2',
-    clientId: 'client_2',
-    clientName: 'Al-Madina Hypermarket',
-    originalDate: '2026-08-10',
-    status: 'done',
-    timeIn: '22:00',
-    timeOut: '23:45',
-    comments: 'August 2026 hydro-jetting and line disinfection test.',
-    updatedAt: new Date().toISOString(),
-    clientSigneeName: 'Saeed Al-Zahrani',
-    clientSignature: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-    signedAt: '2026-08-10T23:45:00.000Z',
-    isSigned: true
-  }
-];
-
-const getInitialBillingRecordsFallback = (): BillingRecord[] => [
-  {
-    id: 'bill_1',
-    clientId: 'client_1',
-    clientName: 'Main Street Bakers',
-    amountDue: 300,
-    amountPaid: 300,
-    dueDate: '2026-07-05',
-    paidDate: '2026-07-03',
-    status: 'paid',
-    paymentType: 'postpaid',
-    billingPeriod: 'June 2026',
-    notes: 'Bank transfer receipt received. Fully settled.',
-    createdAt: new Date().toISOString()
-  },
-  {
-    id: 'bill_2',
-    clientId: 'client_2',
-    clientName: 'Al-Madina Hypermarket',
-    amountDue: 900,
-    amountPaid: 0,
-    dueDate: '2026-07-15',
-    status: 'unpaid',
-    paymentType: 'postpaid',
-    billingPeriod: 'June 2026',
-    notes: 'Invoice dispatched to accounting office.',
-    createdAt: new Date().toISOString()
-  }
-];
-
-const getInitialProfilesFallback = (): UserProfile[] => [
-  {
-    id: 'p1',
-    name: 'Ahmed Hussein',
-    role: 'owner',
-    email: 'itzjustahmed@gmail.com',
-    avatarColor: 'bg-indigo-600',
-    passcode: '8888'
-  },
-  {
-    id: 'p2',
-    name: 'Yasir Al-Mutairi',
-    role: 'manager',
-    email: 'yasir.m@wingiconnect.com',
-    avatarColor: 'bg-teal-600',
-    passcode: '2222'
-  },
-  {
-    id: 'p3',
-    name: 'Nadim El-Khoury',
-    role: 'accountant',
-    email: 'nadim.e@wingiconnect.com',
-    avatarColor: 'bg-amber-600',
-    passcode: '3333'
-  },
-  {
-    id: 'p4',
-    name: 'Tariq Al-Harbi',
-    role: 'technician',
-    email: 'tariq.h@wingiconnect.com',
-    avatarColor: 'bg-rose-600',
-    passcode: '4444'
-  }
-];
+// --- CLEAN EMPTY FALLBACKS (NO FAKE DEMO DATA OR HARDCODED CREDENTIALS) ---
+const getInitialClientsFallback = (): Client[] => [];
+const getInitialOffDaysFallback = (): OffDay[] => [];
+const getInitialServiceLogsFallback = (): ServiceLog[] => [];
+const getInitialBillingRecordsFallback = (): BillingRecord[] => [];
+const getInitialProfilesFallback = (): UserProfile[] => [];
 
 // --- LOCAL STORAGE DATA ENGINE ---
 function saveFallbackData(collectionName: string, data: any[]) {
@@ -719,10 +481,12 @@ export async function getDoc(docRef: any) {
   try {
     return await originalGetDoc(docRef);
   } catch (err: any) {
-    if (isGenuineFirestoreQuotaError(err)) {
+    const path = docRef.path || docRef._path?.segments?.join('/') || String(docRef);
+    const diag = recordFirestoreSyncError(err, OperationType.GET, path);
+    if (diag.category === 'quota') {
       localStorage.setItem('wingi_quota_exceeded', 'true');
       dispatchSafeEvent('wingi_quota_exceeded_event');
-    } else if (isFirestoreOfflineOrUnavailableError(err)) {
+    } else if (diag.category === 'network') {
       localStorage.setItem('wingi_offline_fallback', 'true');
       dispatchSafeEvent('wingi_offline_event');
     }
@@ -746,10 +510,12 @@ export async function getDocFromServer(docRef: any) {
   try {
     return await originalGetDocFromServer(docRef);
   } catch (err: any) {
-    if (isGenuineFirestoreQuotaError(err)) {
+    const path = docRef.path || docRef._path?.segments?.join('/') || String(docRef);
+    const diag = recordFirestoreSyncError(err, OperationType.GET, path);
+    if (diag.category === 'quota') {
       localStorage.setItem('wingi_quota_exceeded', 'true');
       dispatchSafeEvent('wingi_quota_exceeded_event');
-    } else if (isFirestoreOfflineOrUnavailableError(err)) {
+    } else if (diag.category === 'network') {
       localStorage.setItem('wingi_offline_fallback', 'true');
       dispatchSafeEvent('wingi_offline_event');
     }
@@ -776,10 +542,11 @@ export async function addDoc(collectionRef: any, data: any) {
   try {
     return await originalAddDoc(collectionRef, data);
   } catch (err: any) {
-    if (isGenuineFirestoreQuotaError(err)) {
+    const diag = recordFirestoreSyncError(err, OperationType.CREATE, path);
+    if (diag.category === 'quota') {
       localStorage.setItem('wingi_quota_exceeded', 'true');
       dispatchSafeEvent('wingi_quota_exceeded_event');
-    } else if (isFirestoreOfflineOrUnavailableError(err)) {
+    } else if (diag.category === 'network') {
       localStorage.setItem('wingi_offline_fallback', 'true');
       dispatchSafeEvent('wingi_offline_event');
     }
@@ -813,10 +580,11 @@ export async function updateDoc(docRef: any, data: any) {
   try {
     return await originalUpdateDoc(docRef, data);
   } catch (err: any) {
-    if (isGenuineFirestoreQuotaError(err)) {
+    const diag = recordFirestoreSyncError(err, OperationType.UPDATE, `${path}/${docId}`);
+    if (diag.category === 'quota') {
       localStorage.setItem('wingi_quota_exceeded', 'true');
       dispatchSafeEvent('wingi_quota_exceeded_event');
-    } else if (isFirestoreOfflineOrUnavailableError(err)) {
+    } else if (diag.category === 'network') {
       localStorage.setItem('wingi_offline_fallback', 'true');
       dispatchSafeEvent('wingi_offline_event');
     }
@@ -848,10 +616,11 @@ export async function deleteDoc(docRef: any) {
   try {
     return await originalDeleteDoc(docRef);
   } catch (err: any) {
-    if (isGenuineFirestoreQuotaError(err)) {
+    const diag = recordFirestoreSyncError(err, OperationType.DELETE, `${path}/${docId}`);
+    if (diag.category === 'quota') {
       localStorage.setItem('wingi_quota_exceeded', 'true');
       dispatchSafeEvent('wingi_quota_exceeded_event');
-    } else if (isFirestoreOfflineOrUnavailableError(err)) {
+    } else if (diag.category === 'network') {
       localStorage.setItem('wingi_offline_fallback', 'true');
       dispatchSafeEvent('wingi_offline_event');
     }
@@ -892,10 +661,11 @@ export async function setDoc(docRef: any, data: any, options?: any) {
   try {
     return await originalSetDoc(docRef, data, options);
   } catch (err: any) {
-    if (isGenuineFirestoreQuotaError(err)) {
+    const diag = recordFirestoreSyncError(err, OperationType.WRITE, `${path}/${docId}`);
+    if (diag.category === 'quota') {
       localStorage.setItem('wingi_quota_exceeded', 'true');
       dispatchSafeEvent('wingi_quota_exceeded_event');
-    } else if (isFirestoreOfflineOrUnavailableError(err)) {
+    } else if (diag.category === 'network') {
       localStorage.setItem('wingi_offline_fallback', 'true');
       dispatchSafeEvent('wingi_offline_event');
     }
@@ -983,12 +753,15 @@ export async function getDocs(queryRef: any) {
   }
 
   try {
-    return await originalGetDocs(queryRef);
+    const snap = await originalGetDocs(queryRef);
+    recordCollectionSyncSuccess(path, snap.size ?? snap.docs?.length ?? 0, Boolean(snap.metadata?.fromCache));
+    return snap;
   } catch (err: any) {
-    if (isGenuineFirestoreQuotaError(err)) {
+    const diag = recordFirestoreSyncError(err, OperationType.LIST, path);
+    if (diag.category === 'quota') {
       localStorage.setItem('wingi_quota_exceeded', 'true');
       dispatchSafeEvent('wingi_quota_exceeded_event');
-    } else if (isFirestoreOfflineOrUnavailableError(err)) {
+    } else if (diag.category === 'network') {
       localStorage.setItem('wingi_offline_fallback', 'true');
       dispatchSafeEvent('wingi_offline_event');
     }
@@ -1030,13 +803,16 @@ export function onSnapshot(ref: any, callback: any, errorCallback?: any) {
         localUnsubscribe();
         localUnsubscribe = null;
       }
-      
+
+      const fromCache = Boolean(snapshot?.metadata?.fromCache);
+
       // Check if snapshot is a QuerySnapshot or DocumentSnapshot
       if (snapshot && typeof snapshot.forEach === 'function') {
         const dataList: any[] = [];
         snapshot.forEach((docItem: any) => {
           dataList.push({ id: docItem.id, ...docItem.data() });
         });
+        recordCollectionSyncSuccess(path, dataList.length, fromCache);
         if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
           (window as any).requestIdleCallback(() => saveFallbackData(path, dataList), { timeout: 2000 });
         } else {
@@ -1045,6 +821,7 @@ export function onSnapshot(ref: any, callback: any, errorCallback?: any) {
       } else if (snapshot && (typeof snapshot.exists === 'function' || typeof snapshot.data === 'function')) {
         // Document Snapshot
         const docData = typeof snapshot.data === 'function' ? snapshot.data() : null;
+        recordCollectionSyncSuccess(path, docData ? 1 : 0, fromCache);
         const parts = path.split('/').filter(Boolean);
         if (parts.length >= 2) {
           const colName = parts.slice(0, -1).join('/');
@@ -1058,12 +835,13 @@ export function onSnapshot(ref: any, callback: any, errorCallback?: any) {
           }
         }
       }
-      
+
       callback(snapshot);
     },
     (error) => {
-      const isQuotaErr = isGenuineFirestoreQuotaError(error);
-      const isOfflineErr = isFirestoreOfflineOrUnavailableError(error);
+      const diag = recordFirestoreSyncError(error, OperationType.LIST, path);
+      const isQuotaErr = diag.category === 'quota';
+      const isOfflineErr = diag.category === 'network';
 
       if (isQuotaErr) {
         localStorage.setItem('wingi_quota_exceeded', 'true');

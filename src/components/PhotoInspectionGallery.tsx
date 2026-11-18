@@ -152,7 +152,7 @@ export default function PhotoInspectionGallery({
         {/* Left Info Header */}
         <div className="flex items-center gap-3 min-w-0 w-full sm:w-auto">
           <div className="w-10 h-10 rounded-xl bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center shrink-0 text-indigo-400">
-            <ShieldCheck className="w-5 h-5 animate-pulse" />
+            <ShieldCheck className="w-5 h-5" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">

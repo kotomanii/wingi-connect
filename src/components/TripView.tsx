@@ -435,19 +435,19 @@ export default function TripView({
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[10px] font-black uppercase tracking-widest rounded-full">
-                <Navigation className="w-3.5 h-3.5 animate-pulse" />
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[10px] font-black uppercase tracking-widest rounded-full whitespace-nowrap">
+                <Navigation className="w-3.5 h-3.5" />
                 <span>{isAr ? 'وحدة الملاحة الميدانية GPS' : 'GPS Field Route Navigator'}</span>
               </span>
-              <span className="text-[10px] font-mono text-slate-400 font-bold bg-slate-800 px-2.5 py-0.5 rounded-full border border-slate-700">
+              <span className="text-[10px] font-mono text-slate-400 font-bold bg-slate-800 px-2.5 py-0.5 rounded-full border border-slate-700 whitespace-nowrap tabular-nums">
                 {selectedDateStr}
               </span>
 
               {/* Offline Recording & Auto-Sync Status Badge */}
-              <div className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 border ${
+              <div className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 border whitespace-nowrap ${
                 isOnline 
                   ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20' 
-                  : 'bg-rose-500/20 text-rose-300 border-rose-500/40 animate-pulse'
+                  : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
               }`}>
                 {isOnline ? <Wifi className="w-3 h-3 text-emerald-400" /> : <WifiOff className="w-3 h-3 text-rose-400" />}
                 <span>{isOnline ? (isAr ? 'سحابي (Online)' : 'Online Cloud') : (isAr ? 'وضع أوفلاين (Offline Mode)' : 'Offline Mode')}</span>
@@ -481,7 +481,7 @@ export default function TripView({
             <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white flex items-center gap-2.5">
               <span>{isAr ? 'مسار الرحلة الميدانية والملاحة المتعددة' : 'Field Route & GPS Multi-Stop Navigator'}</span>
             </h1>
-            <p className="text-xs text-slate-350 max-w-2xl leading-relaxed">
+            <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
               {isAr
                 ? 'خطة تنقلات الفرق الميدانية وتتبع المحطات مع إمكانية إرسال المسار الميداني كاملاً إلى خرائط جوجل لتشغيل الملاحة الصوتية المباشرة (Multi-Stop Navigation).'
                 : 'Plan operational team field dispatches, optimize visit stop sequences, and launch Google Maps multi-stop turn-by-turn route navigation directly.'}
@@ -523,28 +523,28 @@ export default function TripView({
 
         {/* Key Operational Metrics */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6 pt-6 border-t border-slate-800/80 font-mono">
-          <div className="bg-slate-850/60 p-3 rounded-2xl border border-slate-750">
+          <div className="bg-slate-800/60 p-3 rounded-2xl border border-slate-700">
             <span className="block text-[9px] font-extrabold uppercase tracking-widest text-slate-400 font-sans">
               {isAr ? 'إجمالي المحطات' : 'Total Stops'}
             </span>
             <span className="text-lg font-black text-white">{stops.length}</span>
           </div>
 
-          <div className="bg-slate-850/60 p-3 rounded-2xl border border-slate-750">
+          <div className="bg-slate-800/60 p-3 rounded-2xl border border-slate-700">
             <span className="block text-[9px] font-extrabold uppercase tracking-widest text-emerald-400 font-sans">
               {isAr ? 'المكتملة' : 'Completed'}
             </span>
             <span className="text-lg font-black text-emerald-400">{completedCount}</span>
           </div>
 
-          <div className="bg-slate-850/60 p-3 rounded-2xl border border-slate-750">
+          <div className="bg-slate-800/60 p-3 rounded-2xl border border-slate-700">
             <span className="block text-[9px] font-extrabold uppercase tracking-widest text-amber-400 font-sans">
               {isAr ? 'المتبقية' : 'Pending'}
             </span>
             <span className="text-lg font-black text-amber-400">{pendingCount}</span>
           </div>
 
-          <div className="bg-slate-850/60 p-3 rounded-2xl border border-slate-750">
+          <div className="bg-slate-800/60 p-3 rounded-2xl border border-slate-700">
             <span className="block text-[9px] font-extrabold uppercase tracking-widest text-indigo-400 font-sans">
               {isAr ? 'مسافة الطريق المقدرة' : 'Est. Distance'}
             </span>

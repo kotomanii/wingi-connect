@@ -507,7 +507,7 @@ export default function BroadcastModal({
         <div className="px-5 py-4 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white flex items-center justify-between border-b border-indigo-900/40 shrink-0">
           <div className="flex items-center gap-3">
             <div className="p-2.5 rounded-2xl bg-gradient-to-br from-amber-500 to-rose-600 text-slate-950 shadow-lg shadow-rose-900/40">
-              <Radio className="w-5 h-5 text-white animate-pulse" />
+              <Radio className="w-5 h-5 text-white" />
             </div>
             <div>
               <div className="flex items-center gap-2">
@@ -663,7 +663,7 @@ export default function BroadcastModal({
                             {item.title}
                           </h4>
 
-                          <p className="text-xs text-slate-650 dark:text-slate-300 line-clamp-2 leading-relaxed">
+                          <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2 leading-relaxed">
                             {item.message}
                           </p>
 
@@ -968,9 +968,9 @@ export default function BroadcastModal({
                   <button
                     type="button"
                     onClick={() => setPriority('urgent')}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 border ${
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 border whitespace-nowrap ${
                       priority === 'urgent'
-                        ? 'bg-rose-600 text-white border-rose-600 shadow-sm font-black animate-pulse'
+                        ? 'bg-rose-600 text-white border-rose-600 shadow-sm font-black'
                         : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                     }`}
                   >
@@ -1096,7 +1096,7 @@ export default function BroadcastModal({
                 <div className="p-4 bg-gradient-to-r from-indigo-950 to-slate-900 text-white rounded-2xl border border-indigo-800/60 shadow-lg space-y-2 animate-fade-in">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <Radio className="w-4 h-4 text-amber-400 animate-pulse" />
+                      <Radio className="w-4 h-4 text-amber-400" />
                       <span className="text-[10px] font-black uppercase tracking-wider text-amber-300 font-mono">
                         {isAr ? 'معاينة البث المباشر كما سيظهر للمستلمين:' : 'Live Broadcast Preview (Recipient View):'}
                       </span>
@@ -1156,7 +1156,7 @@ export default function BroadcastModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-650 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 transition cursor-pointer"
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 transition cursor-pointer"
               >
                 {isAr ? 'إلغاء' : 'Cancel'}
               </button>
@@ -1173,7 +1173,7 @@ export default function BroadcastModal({
               >
                 {sendSuccess ? (
                   <>
-                    <CheckCircle2 className="w-4 h-4 text-emerald-200 animate-bounce" />
+                    <CheckCircle2 className="w-4 h-4 text-emerald-200" />
                     <span>{isAr ? 'تم البث بنجاح!' : 'Broadcast Transmitted!'}</span>
                   </>
                 ) : isSending ? (
@@ -1183,7 +1183,7 @@ export default function BroadcastModal({
                   </>
                 ) : (
                   <>
-                    <Radio className="w-4 h-4 text-amber-200 animate-pulse" />
+                    <Radio className="w-4 h-4 text-amber-200" />
                     <span>{isAr ? 'إرسال البث الآن' : 'Broadcast Now'}</span>
                   </>
                 )}

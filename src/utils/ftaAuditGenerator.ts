@@ -1,5 +1,5 @@
 import { BillingRecord, ConsumableExpense } from '../types';
-import { WINGI_COMPANY_INFO } from './exportEngine';
+import { WINGI_COMPANY_INFO } from './companyInfo';
 
 export interface FafAuditPeriod {
   startDate: string;

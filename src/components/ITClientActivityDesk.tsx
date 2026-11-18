@@ -366,9 +366,9 @@ export const ITClientActivityDesk: React.FC = () => {
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
                         <h5 className="text-sm font-black text-slate-900">{client.name}</h5>
-                        <span className={`px-2 py-0.5 rounded-md text-[9px] font-extrabold uppercase tracking-wider ${
+                        <span className={`px-2 py-0.5 rounded-md text-[9px] font-extrabold uppercase tracking-wider whitespace-nowrap ${
                           isOnline 
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 animate-pulse' 
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' 
                             : 'bg-slate-100 text-slate-500 border border-slate-200'
                         }`}>
                           {isOnline ? 'Online Now' : 'Offline'}

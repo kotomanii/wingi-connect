@@ -206,7 +206,7 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
     if (diffDays < 0) {
       return { label: isAr ? 'منتهي / يتطلب تجديد' : 'Overdue / Expired', color: 'text-rose-600 bg-rose-50 border-rose-100 font-semibold' };
     } else if (diffDays === 0) {
-      return { label: isAr ? 'ينتهي اليوم' : 'Ends Today', color: 'text-amber-600 bg-amber-50 border-amber-100 animate-pulse font-semibold' };
+      return { label: isAr ? 'ينتهي اليوم' : 'Ends Today', color: 'text-amber-600 bg-amber-50 border-amber-100 font-semibold whitespace-nowrap' };
     } else if (diffDays <= 14) {
       return { label: isAr ? `التجديد خلال ${diffDays} أيام` : `Renew in ${diffDays}d`, color: 'text-amber-600 bg-amber-50 border-amber-100 font-medium' };
     }
@@ -625,7 +625,7 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                   </div>
 
                   {/* Direct Secure Portal Access Link for Employees */}
-                  <div className="bg-indigo-50/70 border border-indigo-150 rounded-xl p-3 space-y-2 w-full">
+                  <div className="bg-indigo-50/70 border border-indigo-200 rounded-xl p-3 space-y-2 w-full">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-1.5 text-indigo-950 font-bold text-[10.5px] uppercase tracking-wider font-mono">
                         <LinkIcon className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
@@ -748,7 +748,7 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                   </div>
 
                   {/* Portal ID & Passcode Reference */}
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs bg-indigo-50/40 border border-indigo-150 rounded-xl px-3 py-1.5 w-full">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs bg-indigo-50/40 border border-indigo-200 rounded-xl px-3 py-1.5 w-full">
                     <span className="text-[9.5px] font-bold text-slate-400 uppercase tracking-widest font-mono shrink-0">Client ID:</span>
                     <span className="font-mono text-slate-900 font-extrabold bg-white px-2 py-0.5 border border-slate-200 rounded text-[11px] shrink-0">{client.id}</span>
                     <span className="text-slate-300 select-none hidden sm:inline">•</span>
@@ -911,7 +911,7 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                   {client.isFranchise && (
                     <div className="flex items-center gap-1.5 text-xs bg-cyan-50/70 border border-cyan-100 rounded-xl px-3 py-2 w-full">
                       <span className="text-[9.5px] font-black text-cyan-600 uppercase tracking-wider font-mono">Franchise:</span>
-                      <span className="font-bold text-cyan-850">{client.franchiseName}</span>
+                      <span className="font-bold text-cyan-800">{client.franchiseName}</span>
                       <span className="text-cyan-300">•</span>
                       <span className="text-[9.5px] font-black text-cyan-600 uppercase tracking-wider font-mono">Branch:</span>
                       <span className="font-bold text-slate-700">{client.branchName || 'Main'}</span>
@@ -1182,10 +1182,158 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
           })}
         </div>
       ) : (
-        /* 3. STRUCTURED LIST TABLE VIEW (High-density tabular layout) */
+        /* 3. STRUCTURED LIST TABLE VIEW (High-density tabular layout + Mobile card list) */
         <div id="clients-list-table-container" className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+          {/* Mobile Stacked Cards (<768px) */}
+          <div className="md:hidden divide-y divide-slate-100">
+            {sortedClients.map((client) => {
+              const health = client.endDate ? getContractHealth(client.endDate, client.status) : null;
+              const price = Number(client.pricePerClean) || 0;
+              const freqTimes = parseInt(String(client.frequency), 10) || 1;
+              const monthlyBase = Math.round(price * freqTimes * 100) / 100;
+              const tax = Math.round(monthlyBase * 0.05 * 100) / 100;
+              const totalPrice = Math.round((monthlyBase + tax) * 100) / 100;
+              const isContractActive = client.status === 'active' && (!client.endDate || new Date(client.endDate) >= new Date(new Date().setHours(0,0,0,0)));
+
+              return (
+                <div key={`mob-${client.id}`} className="p-4 space-y-3 hover:bg-slate-50/70 transition-colors">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-extrabold text-slate-900 text-sm leading-snug">{client.name}</div>
+                      {client.nameAr && (
+                        <div className="text-[11px] font-bold text-emerald-800 mt-0.5">{client.nameAr}</div>
+                      )}
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1.5 font-mono text-[10px]">
+                        <span className="bg-slate-100 text-slate-700 font-bold px-1.5 py-0.5 rounded border border-slate-200 whitespace-nowrap">
+                          ID: {client.id}
+                        </span>
+                        <span className="bg-indigo-50 text-indigo-700 font-bold px-1.5 py-0.5 rounded border border-indigo-100 whitespace-nowrap">
+                          PIN: {client.passcode || '1111'}
+                        </span>
+                        {(client.numberOfTraps || 1) > 1 && (
+                          <span className="bg-amber-50 text-amber-800 font-black px-1.5 py-0.5 rounded border border-amber-200 whitespace-nowrap">
+                            🛢️ {client.numberOfTraps} {isAr ? 'مصائد' : 'Traps'}
+                          </span>
+                        )}
+                        {client.isFranchise && (
+                          <span className="bg-cyan-50 text-cyan-800 font-bold px-1.5 py-0.5 rounded border border-cyan-200 inline-flex items-center gap-1">
+                            <Building className="w-3 h-3 shrink-0" />
+                            <span>{client.franchiseName} ({client.branchName || 'Main'})</span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <span className={`px-2 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border shrink-0 whitespace-nowrap ${
+                      isContractActive 
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300' 
+                        : client.status === 'expired' || (client.endDate && new Date(client.endDate) < new Date())
+                        ? 'bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-950 dark:text-rose-300'
+                        : 'bg-amber-50 text-amber-700 border-amber-300 dark:bg-amber-950 dark:text-amber-300'
+                    }`}>
+                      {isContractActive 
+                        ? (isAr ? 'نشط' : 'Active') 
+                        : client.status === 'expired' || (client.endDate && new Date(client.endDate) < new Date())
+                        ? (isAr ? 'منتهي' : 'Expired')
+                        : (client.status || 'Pending')}
+                    </span>
+                  </div>
+
+                  {health && (
+                    <div>
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[9.5px] font-bold border ${health.color}`}>
+                        <AlertCircle className="w-3 h-3 shrink-0" />
+                        {health.label}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2 bg-slate-50 rounded-xl p-2.5 border border-slate-100 text-[11px] tabular-nums">
+                    <div>
+                      <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 block">
+                        {isAr ? 'السعر / التكرار' : 'Clean / Freq'}
+                      </span>
+                      <span className="font-bold text-slate-800">
+                        {price.toLocaleString()} AED × {freqTimes}/mo
+                      </span>
+                    </div>
+                    <div className={isAr ? 'text-left' : 'text-right'}>
+                      <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 block">
+                        {isAr ? 'الإجمالي شامل الضريبة' : 'Total (incl. 5% VAT)'}
+                      </span>
+                      <span className="font-black text-emerald-700">
+                        {totalPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 block">
+                        {isAr ? 'البداية' : 'Start'}
+                      </span>
+                      <span className="font-mono font-semibold text-slate-700">{client.startDate || '—'}</span>
+                    </div>
+                    <div className={isAr ? 'text-left' : 'text-right'}>
+                      <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 block">
+                        {isAr ? 'النهاية' : 'End'}
+                      </span>
+                      <span className={`font-mono font-semibold ${client.endDate && new Date(client.endDate) < new Date() ? 'text-rose-600 font-bold' : 'text-slate-700'}`}>
+                        {client.endDate || 'Open-Ended'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div>
+                    <ClientBalanceBar
+                      client={client}
+                      serviceLogs={serviceLogs}
+                      billingRecords={billingRecords}
+                      variant="compact"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedProfileClient(client)}
+                      className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg transition text-xs font-extrabold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5" />
+                      <span>{isAr ? 'الملف' : 'Profile'}</span>
+                    </button>
+                    {canEditOrDelete ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onEdit(client)}
+                          className="px-3 py-1.5 text-slate-700 hover:text-indigo-600 hover:bg-slate-100 border border-slate-200 rounded-lg transition text-xs font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>{isAr ? 'تعديل' : 'Edit'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingId === client.id}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            if (client.id) handleDeleteConfirm(client.id, client.name);
+                          }}
+                          className="p-2 text-rose-600 hover:text-rose-700 bg-rose-50/60 hover:bg-rose-100 border border-rose-200/80 rounded-lg transition cursor-pointer disabled:opacity-50"
+                          title="Delete Client"
+                        >
+                          <Trash2 className="w-4 h-4 text-rose-600" />
+                        </button>
+                      </>
+                    ) : (
+                      <span className="text-[10px] font-bold text-slate-400 uppercase whitespace-nowrap">Read-only</span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Desktop Tabular View */}
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-left border-collapse tabular-nums">
               <thead>
                 <tr className="bg-slate-50/80 border-b border-slate-200 text-[10px] font-black uppercase tracking-wider text-slate-500 font-mono">
                   <th className="py-3 px-4">Client & ID</th>
@@ -1248,14 +1396,13 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                       {/* Contract Status (Active or Not) */}
                       <td className="py-3.5 px-4 whitespace-nowrap">
                         <div className="flex flex-col gap-1">
-                          <span className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border w-fit flex items-center gap-1 shadow-2xs ${
+                          <span className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border w-fit inline-flex items-center gap-1 shadow-2xs whitespace-nowrap ${
                             isContractActive 
                               ? 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300' 
                               : client.status === 'expired' || (client.endDate && new Date(client.endDate) < new Date())
                               ? 'bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-950 dark:text-rose-300'
                               : 'bg-amber-50 text-amber-700 border-amber-300 dark:bg-amber-950 dark:text-amber-300'
                           }`}>
-                            <span className={`w-1.5 h-1.5 rounded-full ${isContractActive ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
                             <span>
                               {isContractActive 
                                 ? (isAr ? 'عقد ساري (نشط)' : 'Contract Active') 
@@ -1340,7 +1487,7 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                           <button
                             type="button"
                             onClick={() => setSelectedProfileClient(client)}
-                            className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg transition text-xs font-extrabold flex items-center gap-1 cursor-pointer"
+                            className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg transition text-xs font-extrabold flex items-center gap-1 cursor-pointer whitespace-nowrap"
                             title={isAr ? 'فتح ملف العميل الشامل' : 'Open 360° Client Profile'}
                           >
                             <FolderOpen className="w-3 h-3" />
@@ -1352,7 +1499,7 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                               <button
                                 type="button"
                                 onClick={() => onEdit(client)}
-                                className="px-2.5 py-1 text-slate-600 hover:text-indigo-600 hover:bg-slate-100 border border-slate-200 rounded-lg transition text-xs font-bold flex items-center gap-1 cursor-pointer"
+                                className="px-2.5 py-1 text-slate-600 hover:text-indigo-600 hover:bg-slate-100 border border-slate-200 rounded-lg transition text-xs font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
                               >
                                 <Edit3 className="w-3 h-3" />
                                 Edit

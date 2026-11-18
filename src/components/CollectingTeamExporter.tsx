@@ -1103,7 +1103,7 @@ export default function CollectingTeamExporter({
                 </div>
 
                 {/* Selection Status & Metric Header */}
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-slate-50 p-3 rounded-xl border border-slate-150 text-xs">
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs">
                   <div className="flex items-center gap-3">
                     <label className="flex items-center gap-2 cursor-pointer select-none">
                       <input
@@ -1186,8 +1186,8 @@ export default function CollectingTeamExporter({
                           </div>
 
                           <div className="text-right">
-                            <span className={`px-2 py-0.5 rounded-md text-[8.5px] font-black uppercase tracking-wider border ${
-                              isLate ? 'bg-rose-50 text-rose-700 border-rose-200 animate-pulse' : 'bg-amber-50 text-amber-700 border-amber-200'
+                            <span className={`px-2 py-0.5 rounded-md text-[8.5px] font-black uppercase tracking-wider border whitespace-nowrap ${
+                              isLate ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-amber-50 text-amber-700 border-amber-200'
                             }`}>
                               {isLate ? (isAr ? 'متأخرة' : 'Overdue') : (isAr ? 'مستحقة' : 'Unpaid')}
                             </span>
@@ -1195,7 +1195,7 @@ export default function CollectingTeamExporter({
                         </div>
 
                         {/* Location / Phone / Service Details */}
-                        <div className="text-[11px] text-slate-600 space-y-1 bg-slate-50 p-2.5 rounded-xl border border-slate-150">
+                        <div className="text-[11px] text-slate-600 space-y-1 bg-slate-50 p-2.5 rounded-xl border border-slate-200">
                           {record.serviceName && (
                             <p className="flex items-center gap-1.5 text-violet-900 font-bold text-[10.5px]">
                               <span>🔧</span>
@@ -1239,7 +1239,7 @@ export default function CollectingTeamExporter({
                         </div>
 
                         {record.dispatchedToCollector && (
-                          <div className="text-[9.5px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-150 px-2 py-1 rounded-lg flex items-center justify-between">
+                          <div className="text-[9.5px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-1 rounded-lg flex items-center justify-between">
                             <span>🚚 Dispatched to: {record.dispatchedToCollector}</span>
                             <span className="text-[8.5px] text-indigo-500 font-normal">System: Unpaid</span>
                           </div>
@@ -1410,7 +1410,7 @@ export default function CollectingTeamExporter({
                             <th className="p-2.5 text-right text-slate-400">{documentLang === 'ar' ? 'الرصيد المتبقي' : 'Balance'}</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-slate-150">
+                        <tbody className="divide-y divide-slate-200">
                           <tr>
                             <td className="p-3 text-start">
                               <span className="font-bold block uppercase">
@@ -1775,7 +1775,7 @@ export default function CollectingTeamExporter({
                         <th className="p-3 text-center">Action</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-150">
+                    <tbody className="divide-y divide-slate-200">
                       {outstandingRecords.length === 0 ? (
                         <tr>
                           <td colSpan={6} className="text-center py-12 text-slate-400">
@@ -2298,7 +2298,7 @@ export default function CollectingTeamExporter({
               </div>
 
               {/* Billing Period Selection Filter */}
-              <div className="border border-indigo-150 bg-indigo-50/50 rounded-2xl p-4 space-y-3.5">
+              <div className="border border-indigo-200 bg-indigo-50/50 rounded-2xl p-4 space-y-3.5">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5">
                     <Calendar className="w-3.5 h-3.5 text-indigo-600" />
@@ -2401,7 +2401,7 @@ export default function CollectingTeamExporter({
                                 {isAr ? `أيام ${bracket.dayStart} - ${bracket.dayEnd}` : `Days ${bracket.dayStart}-${bracket.dayEnd}`}
                               </span>
                               <span className={`px-1.5 py-0.5 rounded-full font-bold ${
-                                isSelected ? 'bg-white/20 text-white' : 'bg-slate-150 text-slate-700'
+                                isSelected ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
                               }`}>
                                 {matchCount}
                               </span>
@@ -2424,7 +2424,7 @@ export default function CollectingTeamExporter({
                         {isAr ? 'سيتم إحالة كافة الفواتير المختارة حالياً في القائمة للمندوب' : 'All currently selected bills will be included in this collector batch'}
                       </span>
                     </div>
-                    <span className="font-mono font-black text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-lg border border-indigo-150">
+                    <span className="font-mono font-black text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-lg border border-indigo-200">
                       {selectedRecordsList.length} {isAr ? 'فاتورة' : 'bills'}
                     </span>
                   </div>

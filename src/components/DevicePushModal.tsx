@@ -243,7 +243,7 @@ export default function DevicePushModal({
                     ? 'bg-emerald-600 text-white shadow-xs' 
                     : 'bg-amber-500 text-white shadow-xs'
                 }`}>
-                  {isSubscribed ? <CheckCircle2 className="w-5 h-5" /> : <Bell className="w-5 h-5 animate-bounce" />}
+                  {isSubscribed ? <CheckCircle2 className="w-5 h-5" /> : <Bell className="w-5 h-5" />}
                 </div>
                 <div>
                   <div className="flex items-center gap-2">
@@ -309,7 +309,7 @@ export default function DevicePushModal({
                     type="button"
                     onClick={() => handleTestNotification(0)}
                     disabled={loading}
-                    className="px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-200 font-bold text-xs rounded-lg transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+                    className="px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs rounded-lg transition flex items-center gap-1.5 shadow-xs cursor-pointer"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
                     <span>{isAr ? 'إشعار فوري' : 'Instant Test'}</span>
@@ -355,7 +355,7 @@ export default function DevicePushModal({
                 return (
                   <div 
                     key={cat.id}
-                    className="p-3 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-850/50 flex items-start gap-3"
+                    className="p-3 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/50 flex items-start gap-3"
                   >
                     <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${cat.color}`}>
                       <IconComponent className="w-4 h-4" />

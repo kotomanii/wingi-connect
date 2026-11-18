@@ -1500,7 +1500,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
               {isAr ? 'في انتظار التحقق من الدفع' : 'Awaiting payment verification'}
             </span>
           </div>
-          <div className="p-3 bg-indigo-55 text-indigo-600 rounded-xl border border-indigo-100">
+          <div className="p-3 bg-indigo-50 text-indigo-600 rounded-xl border border-indigo-100">
             <Clock className="w-5 h-5" />
           </div>
         </div>
@@ -1512,7 +1512,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
               {isAr ? 'المتأخرات / الفواتير المستحقة' : 'Overdue / Late'}
             </span>
             <span className="text-xl font-bold font-mono text-rose-600"> د.إ {totalLate.toLocaleString()} </span>
-            <span className="block text-[9px] text-rose-550 font-bold uppercase tracking-wider">
+            <span className="block text-[9px] text-rose-500 font-bold uppercase tracking-wider">
               {billingRecords.filter(r => r.status === 'late').length} {isAr ? 'حسابات متأخرة' : 'late accounts'}
             </span>
           </div>
@@ -1659,7 +1659,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                       </div>
 
                       {/* Financial Summary Breakdown */}
-                      <div className="grid grid-cols-3 gap-2 bg-slate-50 p-3 rounded-xl border border-slate-150 text-center">
+                      <div className="grid grid-cols-3 gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200 text-center">
                         <div>
                           <span className="block text-[8px] font-bold text-slate-400 uppercase tracking-widest">Billed</span>
                           <span className="text-xs font-bold font-mono text-slate-800">د.إ {folder.totalBilled.toLocaleString()}</span>
@@ -1756,7 +1756,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
 
           {/* Monthly Executive Summary Header */}
           {monthlyFoldersMap[selectedMonthFolder] && (
-            <div className="bg-gradient-to-r from-slate-900 via-slate-850 to-indigo-950 text-white p-6 rounded-2xl shadow-lg border border-slate-800 grid grid-cols-2 md:grid-cols-5 gap-4">
+            <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-indigo-950 text-white p-6 rounded-2xl shadow-lg border border-slate-800 grid grid-cols-2 md:grid-cols-5 gap-4">
               <div>
                 <span className="block text-[9px] font-bold text-slate-400 uppercase tracking-widest">Folder Total Billed</span>
                 <span className="text-lg font-bold font-mono text-white mt-0.5 block">
@@ -1893,225 +1893,334 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
               </div>
             )}
 
-            {/* Folder Table */}
-            <div className="overflow-x-auto border border-slate-150 rounded-xl">
-              <table className={`w-full ${isAr ? 'text-right' : 'text-left'} border-collapse`}>
-                <thead>
-                  <tr className="bg-slate-50/75 border-b border-slate-200 text-slate-400 text-[9px] font-bold uppercase tracking-wider">
-                    <th className="px-4 py-3 w-10 text-center">
-                      <input
-                        type="checkbox"
-                        onChange={(e) => {
-                          const folderRecs = (monthlyFoldersMap[selectedMonthFolder]?.records || []);
-                          if (e.target.checked) {
-                            setSelectedRecordIds(folderRecs.map(r => r.id!).filter(Boolean));
-                          } else {
-                            setSelectedRecordIds([]);
-                          }
-                        }}
-                        className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                      />
-                    </th>
-                    <th onClick={() => handleToggleSort('clientName')} className="px-5 py-3 cursor-pointer hover:bg-slate-100 transition select-none group">
-                      <div className="flex items-center gap-1.5">
-                        <span>{isAr ? 'تفاصيل العميل' : 'Client details'}</span>
-                        {sortField === 'clientName' ? (
-                          sortOrder === 'asc' ? <ArrowUp className="w-3.5 h-3.5 text-indigo-600" /> : <ArrowDown className="w-3.5 h-3.5 text-indigo-600" />
-                        ) : (
-                          <ArrowUpDown className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
-                        )}
-                      </div>
-                    </th>
-                    <th onClick={() => handleToggleSort('amountDue')} className={`px-5 py-3 cursor-pointer hover:bg-slate-100 transition select-none group ${isAr ? 'text-left' : 'text-right'}`}>
-                      <div className={`flex items-center gap-1.5 ${isAr ? 'justify-start' : 'justify-end'}`}>
-                        <span>{isAr ? 'المبلغ المفوتر' : 'Invoiced sum'}</span>
-                        {sortField === 'amountDue' ? (
-                          sortOrder === 'asc' ? <ArrowUp className="w-3.5 h-3.5 text-indigo-600" /> : <ArrowDown className="w-3.5 h-3.5 text-indigo-600" />
-                        ) : (
-                          <ArrowUpDown className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
-                        )}
-                      </div>
-                    </th>
-                    <th className={`px-5 py-3 ${isAr ? 'text-left' : 'text-right'}`}>{isAr ? 'المبلغ المدفوع' : 'Paid sum'}</th>
-                    <th onClick={() => handleToggleSort('dueDate')} className="px-5 py-3 cursor-pointer hover:bg-slate-100 transition select-none group">
-                      <div className="flex items-center gap-1.5">
-                        <span>{isAr ? 'مواعيد الاستحقاق' : 'Billing deadlines'}</span>
-                        {sortField === 'dueDate' ? (
-                          sortOrder === 'asc' ? (
-                            <ArrowUp className="w-3.5 h-3.5 text-indigo-600 font-bold" />
-                          ) : (
-                            <ArrowDown className="w-3.5 h-3.5 text-indigo-600 font-bold" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
-                        )}
-                        <span className="text-[8px] px-1.5 py-0.5 bg-indigo-50 text-indigo-600 font-semibold rounded border border-indigo-200/50">
-                          {sortField === 'dueDate' ? (sortOrder === 'asc' ? (isAr ? 'الأقرب' : 'Earliest') : (isAr ? 'الأحدث' : 'Latest')) : (isAr ? 'استحقاق' : 'Due')}
-                        </span>
-                      </div>
-                    </th>
-                    <th onClick={() => handleToggleSort('status')} className="px-5 py-3 text-center cursor-pointer hover:bg-slate-100 transition select-none group">
-                      <div className="flex items-center justify-center gap-1.5">
-                        <span>{isAr ? 'حالة الدفع' : 'Payment status'}</span>
-                        {sortField === 'status' ? (
-                          sortOrder === 'asc' ? <ArrowUp className="w-3.5 h-3.5 text-indigo-600" /> : <ArrowDown className="w-3.5 h-3.5 text-indigo-600" />
-                        ) : (
-                          <ArrowUpDown className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
-                        )}
-                      </div>
-                    </th>
-                    <th className="px-5 py-3 text-center">{isAr ? 'إجراءات السجل' : 'Actions'}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-150 text-xs">
-                  {(() => {
-                    const recs = (monthlyFoldersMap[selectedMonthFolder]?.records || [])
-                      .filter(r => {
-                        const client = clients.find(c => c.id === r.clientId);
-                        const term = selectedFolderSearch.toLowerCase();
-                        const matchSearch = r.clientName.toLowerCase().includes(term) || (client?.nameAr && client.nameAr.toLowerCase().includes(term));
-                        const matchStatus = selectedFolderStatus === 'all' || r.status === selectedFolderStatus;
-                        return matchSearch && matchStatus;
-                      })
-                      .sort((a, b) => compareInvoices(a, b, sortField, sortOrder));
+            {/* Folder Table + Mobile Cards */}
+            {(() => {
+              const folderRecs = (monthlyFoldersMap[selectedMonthFolder]?.records || [])
+                .filter(r => {
+                  const client = clients.find(c => c.id === r.clientId);
+                  const term = selectedFolderSearch.toLowerCase();
+                  const matchSearch = r.clientName.toLowerCase().includes(term) || (client?.nameAr && client.nameAr.toLowerCase().includes(term));
+                  const matchStatus = selectedFolderStatus === 'all' || r.status === selectedFolderStatus;
+                  return matchSearch && matchStatus;
+                })
+                .sort((a, b) => compareInvoices(a, b, sortField, sortOrder));
 
-                    if (recs.length === 0) {
-                      return (
-                        <tr>
-                          <td colSpan={7} className="text-center py-12 text-slate-400">
-                            <Folder className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                            <p className="text-[10px] font-bold uppercase tracking-widest">No invoices found in this month folder</p>
-                          </td>
-                        </tr>
-                      );
-                    }
+              return (
+                <>
+                  {/* Mobile Stacked Cards (<768px) */}
+                  <div className="md:hidden border border-slate-200 rounded-xl divide-y divide-slate-200 overflow-hidden">
+                    {folderRecs.length === 0 ? (
+                      <div className="text-center py-10 text-slate-400">
+                        <Folder className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+                        <p className="text-[10px] font-bold uppercase tracking-widest">No invoices found in this month folder</p>
+                      </div>
+                    ) : (
+                      folderRecs.map((record) => {
+                        const todayStr = new Date().toISOString().split('T')[0];
+                        const isLate = record.status === 'unpaid' && record.dueDate < todayStr;
+                        const currentStatus = isLate ? 'late' : record.status;
+                        const matchedClient = clients.find(c => c.id === record.clientId);
+                        const isSelected = selectedRecordIds.includes(record.id || '');
 
-                    return recs.map((record) => {
-                      const todayStr = new Date().toISOString().split('T')[0];
-                      const isLate = record.status === 'unpaid' && record.dueDate < todayStr;
-                      const currentStatus = isLate ? 'late' : record.status;
-                      const matchedClient = clients.find(c => c.id === record.clientId);
-                      const isSelected = selectedRecordIds.includes(record.id || '');
-
-                      return (
-                        <tr key={record.id} className={`hover:bg-slate-50/50 transition ${isSelected ? 'bg-indigo-50/40' : ''}`}>
-                          <td className="px-4 py-4 text-center">
-                            <input
-                              type="checkbox"
-                              checked={isSelected}
-                              onChange={(e) => {
-                                if (e.target.checked) {
-                                  setSelectedRecordIds(prev => [...prev, record.id!]);
-                                } else {
-                                  setSelectedRecordIds(prev => prev.filter(id => id !== record.id));
-                                }
-                              }}
-                              className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                            />
-                          </td>
-                          <td className="px-5 py-4">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="font-bold text-slate-800 uppercase tracking-wide">
-                                {isAr && matchedClient?.nameAr ? matchedClient.nameAr : record.clientName}
+                        return (
+                          <div key={`mob-folder-${record.id}`} className={`p-3.5 space-y-2.5 ${isSelected ? 'bg-indigo-50/40' : 'bg-white'}`}>
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-start gap-2.5 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={isSelected}
+                                  onChange={(e) => {
+                                    if (e.target.checked) {
+                                      setSelectedRecordIds(prev => [...prev, record.id!]);
+                                    } else {
+                                      setSelectedRecordIds(prev => prev.filter(id => id !== record.id));
+                                    }
+                                  }}
+                                  className="mt-1 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 shrink-0"
+                                />
+                                <div className="min-w-0">
+                                  <div className="font-bold text-slate-800 uppercase tracking-wide text-xs truncate">
+                                    {isAr && matchedClient?.nameAr ? matchedClient.nameAr : record.clientName}
+                                  </div>
+                                  {matchedClient?.location && (
+                                    <span className="text-[10px] text-slate-500 block truncate">📍 {matchedClient.location}</span>
+                                  )}
+                                  {matchedClient && (
+                                    <span className="inline-flex items-center gap-1 text-[9px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200/70 px-1.5 py-0.5 rounded mt-1">
+                                      🗓️ {formatPaymentPeriodDisplay(matchedClient, isAr ? 'ar' : 'en').label}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              <span className={`inline-block px-2 py-0.5 font-extrabold uppercase tracking-wider text-[8px] rounded border whitespace-nowrap shrink-0 ${
+                                currentStatus === 'paid' ? 'bg-green-50 text-green-700 border-green-200' :
+                                currentStatus === 'late' ? 'bg-rose-50 text-rose-700 border-rose-300' :
+                                'bg-indigo-50 text-indigo-700 border-indigo-200'
+                              }`}>
+                                {currentStatus}
                               </span>
                             </div>
-                            {matchedClient?.location && (
-                              <span className="text-[9px] text-slate-500 block">📍 {matchedClient.location}</span>
-                            )}
-                            {matchedClient && (
-                              <span className="inline-flex items-center gap-1 text-[9px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200/70 px-1.5 py-0.5 rounded mt-0.5" title="فترة استحقاق السداد الشهري">
-                                <span>🗓️ {formatPaymentPeriodDisplay(matchedClient, isAr ? 'ar' : 'en').label}</span>
-                              </span>
-                            )}
-                          </td>
-                          <td className={`px-5 py-4 ${isAr ? 'text-left' : 'text-right'} font-mono`}>
-                            <span className="font-bold text-slate-800 block text-xs">
-                              د.إ {Number(record.amountDue).toLocaleString()}
-                            </span>
-                            <span className="text-[9px] text-slate-400 block font-sans font-medium mt-0.5">
-                              {isAr ? 'الأصل:' : 'Base:'} {(Math.round((record.amountDue / 1.05) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} + {isAr ? 'ضريبة:' : 'VAT:'} {(Math.round((record.amountDue - (record.amountDue / 1.05)) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                            </span>
-                          </td>
-                          <td className={`px-5 py-4 ${isAr ? 'text-left' : 'text-right'} font-bold font-mono text-emerald-600`}>
-                            {record.amountPaid > 0 ? `د.إ ${Number(record.amountPaid).toLocaleString()}` : '—'}
-                          </td>
-                          <td className="px-5 py-4 space-y-1 font-mono text-[10px]">
-                            <div><span className="text-slate-400">Due:</span> <span className="font-semibold text-slate-700">{record.dueDate}</span></div>
-                            {record.paidDate && <div><span className="text-emerald-500">Paid:</span> <span className="font-semibold text-emerald-600">{record.paidDate}</span></div>}
-                          </td>
-                          <td className="px-5 py-4 text-center">
-                            <span className={`inline-block px-2 py-0.5 font-extrabold uppercase tracking-wider text-[8px] rounded border ${
-                              currentStatus === 'paid' ? 'bg-green-50 text-green-700 border-green-200' :
-                              currentStatus === 'late' ? 'bg-rose-50 text-rose-700 border-rose-300 animate-pulse' :
-                              'bg-indigo-50 text-indigo-700 border-indigo-200'
-                            }`}>
-                              {currentStatus}
-                            </span>
-                          </td>
-                          <td className="px-5 py-4">
-                            <div className="flex items-center justify-center gap-1.5">
-                              {/* Edit Invoice Button */}
-                              <button
-                                type="button"
-                                onClick={() => handleOpenEditModal(record)}
-                                className="p-1.5 text-slate-500 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition cursor-pointer"
-                                title="Edit Invoice Details"
-                              >
+
+                            <div className="grid grid-cols-2 gap-2 bg-slate-50 rounded-xl p-2.5 text-[11px] tabular-nums">
+                              <div>
+                                <span className="text-[9px] font-bold uppercase text-slate-400 block">{isAr ? 'المبلغ المفوتر' : 'Invoiced'}</span>
+                                <span className="font-mono font-bold text-slate-800 block">د.إ {Number(record.amountDue).toLocaleString()}</span>
+                                <span className="text-[9px] text-slate-400 block">
+                                  {isAr ? 'الأصل:' : 'Base:'} {(Math.round((record.amountDue / 1.05) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} + {isAr ? 'ضريبة:' : 'VAT:'} {(Math.round((record.amountDue - (record.amountDue / 1.05)) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                </span>
+                              </div>
+                              <div className={isAr ? 'text-left' : 'text-right'}>
+                                <span className="text-[9px] font-bold uppercase text-slate-400 block">{isAr ? 'المدفوع / الاستحقاق' : 'Paid / Deadlines'}</span>
+                                <span className="font-mono font-bold text-emerald-600 block">
+                                  {record.amountPaid > 0 ? `د.إ ${Number(record.amountPaid).toLocaleString()}` : '—'}
+                                </span>
+                                <span className="text-[10px] font-mono text-slate-600 block">Due: {record.dueDate}</span>
+                                {record.paidDate && <span className="text-[10px] font-mono text-emerald-600 block">Paid: {record.paidDate}</span>}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-end gap-1.5 flex-wrap pt-0.5">
+                              <button type="button" onClick={() => handleOpenEditModal(record)} className="p-1.5 text-slate-500 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition cursor-pointer" title="Edit Invoice Details">
                                 <Edit3 className="w-4 h-4" />
                               </button>
-
-                              {/* Print Invoice Button */}
-                              <button
-                                type="button"
-                                onClick={() => handleOpenInvoice(record)}
-                                className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition cursor-pointer"
-                                title="Print / View Invoice"
-                              >
+                              <button type="button" onClick={() => handleOpenInvoice(record)} className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition cursor-pointer" title="Print / View Invoice">
                                 <FileText className="w-4 h-4" />
                               </button>
-
-                              {/* View Invoice Audit History Button */}
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setHistoryModalRecord(record);
-                                  setShowInvoiceHistoryModal(true);
-                                }}
+                                onClick={() => { setHistoryModalRecord(record); setShowInvoiceHistoryModal(true); }}
                                 className="p-1.5 text-slate-500 hover:text-purple-600 hover:bg-purple-50 rounded-lg transition cursor-pointer"
                                 title={isAr ? 'عرض سجل وتاريخ الفاتورة' : 'View Invoice Audit History'}
                               >
                                 <History className="w-4 h-4 text-purple-600" />
                               </button>
-
-                              {/* Record Payment Button */}
                               {currentStatus !== 'paid' && (
                                 <button
                                   type="button"
                                   onClick={() => handleOpenPayment(record)}
-                                  className="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[9px] font-bold uppercase tracking-wider transition cursor-pointer"
+                                  className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-bold uppercase tracking-wider transition cursor-pointer whitespace-nowrap"
                                 >
                                   Pay
                                 </button>
                               )}
-
-                              {/* Delete Button */}
-                              <button
-                                type="button"
-                                onClick={() => record.id && handleDeleteRecord(record.id)}
-                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
-                                title="Delete Invoice"
-                              >
+                              <button type="button" onClick={() => record.id && handleDeleteRecord(record.id)} className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer" title="Delete Invoice">
                                 <Trash2 className="w-4 h-4" />
                               </button>
                             </div>
-                          </td>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {/* Desktop Folder Table */}
+                  <div className="hidden md:block overflow-x-auto border border-slate-200 rounded-xl">
+                    <table className={`w-full ${isAr ? 'text-right' : 'text-left'} border-collapse tabular-nums`}>
+                      <thead>
+                        <tr className="bg-slate-50/75 border-b border-slate-200 text-slate-400 text-[9px] font-bold uppercase tracking-wider">
+                          <th className="px-4 py-3 w-10 text-center">
+                            <input
+                              type="checkbox"
+                              onChange={(e) => {
+                                const allRecs = (monthlyFoldersMap[selectedMonthFolder]?.records || []);
+                                if (e.target.checked) {
+                                  setSelectedRecordIds(allRecs.map(r => r.id!).filter(Boolean));
+                                } else {
+                                  setSelectedRecordIds([]);
+                                }
+                              }}
+                              className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                            />
+                          </th>
+                          <th onClick={() => handleToggleSort('clientName')} className="px-5 py-3 cursor-pointer hover:bg-slate-100 transition select-none group">
+                            <div className="flex items-center gap-1.5">
+                              <span>{isAr ? 'تفاصيل العميل' : 'Client details'}</span>
+                              {sortField === 'clientName' ? (
+                                sortOrder === 'asc' ? <ArrowUp className="w-3.5 h-3.5 text-indigo-600" /> : <ArrowDown className="w-3.5 h-3.5 text-indigo-600" />
+                              ) : (
+                                <ArrowUpDown className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
+                              )}
+                            </div>
+                          </th>
+                          <th onClick={() => handleToggleSort('amountDue')} className={`px-5 py-3 cursor-pointer hover:bg-slate-100 transition select-none group ${isAr ? 'text-left' : 'text-right'}`}>
+                            <div className={`flex items-center gap-1.5 ${isAr ? 'justify-start' : 'justify-end'}`}>
+                              <span>{isAr ? 'المبلغ المفوتر' : 'Invoiced sum'}</span>
+                              {sortField === 'amountDue' ? (
+                                sortOrder === 'asc' ? <ArrowUp className="w-3.5 h-3.5 text-indigo-600" /> : <ArrowDown className="w-3.5 h-3.5 text-indigo-600" />
+                              ) : (
+                                <ArrowUpDown className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
+                              )}
+                            </div>
+                          </th>
+                          <th className={`px-5 py-3 ${isAr ? 'text-left' : 'text-right'}`}>{isAr ? 'المبلغ المدفوع' : 'Paid sum'}</th>
+                          <th onClick={() => handleToggleSort('dueDate')} className="px-5 py-3 cursor-pointer hover:bg-slate-100 transition select-none group">
+                            <div className="flex items-center gap-1.5">
+                              <span>{isAr ? 'مواعيد الاستحقاق' : 'Billing deadlines'}</span>
+                              {sortField === 'dueDate' ? (
+                                sortOrder === 'asc' ? (
+                                  <ArrowUp className="w-3.5 h-3.5 text-indigo-600 font-bold" />
+                                ) : (
+                                  <ArrowDown className="w-3.5 h-3.5 text-indigo-600 font-bold" />
+                                )
+                              ) : (
+                                <ArrowUpDown className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
+                              )}
+                              <span className="text-[8px] px-1.5 py-0.5 bg-indigo-50 text-indigo-600 font-semibold rounded border border-indigo-200/50">
+                                {sortField === 'dueDate' ? (sortOrder === 'asc' ? (isAr ? 'الأقرب' : 'Earliest') : (isAr ? 'الأحدث' : 'Latest')) : (isAr ? 'استحقاق' : 'Due')}
+                              </span>
+                            </div>
+                          </th>
+                          <th onClick={() => handleToggleSort('status')} className="px-5 py-3 text-center cursor-pointer hover:bg-slate-100 transition select-none group">
+                            <div className="flex items-center justify-center gap-1.5">
+                              <span>{isAr ? 'حالة الدفع' : 'Payment status'}</span>
+                              {sortField === 'status' ? (
+                                sortOrder === 'asc' ? <ArrowUp className="w-3.5 h-3.5 text-indigo-600" /> : <ArrowDown className="w-3.5 h-3.5 text-indigo-600" />
+                              ) : (
+                                <ArrowUpDown className="w-3 h-3 text-slate-300 opacity-0 group-hover:opacity-100 transition" />
+                              )}
+                            </div>
+                          </th>
+                          <th className="px-5 py-3 text-center">{isAr ? 'إجراءات السجل' : 'Actions'}</th>
                         </tr>
-                      );
-                    });
-                  })()}
-                </tbody>
-              </table>
-            </div>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 text-xs">
+                        {folderRecs.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} className="text-center py-12 text-slate-400">
+                              <Folder className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+                              <p className="text-[10px] font-bold uppercase tracking-widest">No invoices found in this month folder</p>
+                            </td>
+                          </tr>
+                        ) : (
+                          folderRecs.map((record) => {
+                            const todayStr = new Date().toISOString().split('T')[0];
+                            const isLate = record.status === 'unpaid' && record.dueDate < todayStr;
+                            const currentStatus = isLate ? 'late' : record.status;
+                            const matchedClient = clients.find(c => c.id === record.clientId);
+                            const isSelected = selectedRecordIds.includes(record.id || '');
+
+                            return (
+                              <tr key={record.id} className={`hover:bg-slate-50/50 transition ${isSelected ? 'bg-indigo-50/40' : ''}`}>
+                                <td className="px-4 py-4 text-center">
+                                  <input
+                                    type="checkbox"
+                                    checked={isSelected}
+                                    onChange={(e) => {
+                                      if (e.target.checked) {
+                                        setSelectedRecordIds(prev => [...prev, record.id!]);
+                                      } else {
+                                        setSelectedRecordIds(prev => prev.filter(id => id !== record.id));
+                                      }
+                                    }}
+                                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                                  />
+                                </td>
+                                <td className="px-5 py-4">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="font-bold text-slate-800 uppercase tracking-wide">
+                                      {isAr && matchedClient?.nameAr ? matchedClient.nameAr : record.clientName}
+                                    </span>
+                                  </div>
+                                  {matchedClient?.location && (
+                                    <span className="text-[9px] text-slate-500 block">📍 {matchedClient.location}</span>
+                                  )}
+                                  {matchedClient && (
+                                    <span className="inline-flex items-center gap-1 text-[9px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200/70 px-1.5 py-0.5 rounded mt-0.5" title="فترة استحقاق السداد الشهري">
+                                      <span>🗓️ {formatPaymentPeriodDisplay(matchedClient, isAr ? 'ar' : 'en').label}</span>
+                                    </span>
+                                  )}
+                                </td>
+                                <td className={`px-5 py-4 ${isAr ? 'text-left' : 'text-right'} font-mono`}>
+                                  <span className="font-bold text-slate-800 block text-xs">
+                                    د.إ {Number(record.amountDue).toLocaleString()}
+                                  </span>
+                                  <span className="text-[9px] text-slate-400 block font-sans font-medium mt-0.5">
+                                    {isAr ? 'الأصل:' : 'Base:'} {(Math.round((record.amountDue / 1.05) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} + {isAr ? 'ضريبة:' : 'VAT:'} {(Math.round((record.amountDue - (record.amountDue / 1.05)) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                  </span>
+                                </td>
+                                <td className={`px-5 py-4 ${isAr ? 'text-left' : 'text-right'} font-bold font-mono text-emerald-600`}>
+                                  {record.amountPaid > 0 ? `د.إ ${Number(record.amountPaid).toLocaleString()}` : '—'}
+                                </td>
+                                <td className="px-5 py-4 space-y-1 font-mono text-[10px]">
+                                  <div><span className="text-slate-400">Due:</span> <span className="font-semibold text-slate-700">{record.dueDate}</span></div>
+                                  {record.paidDate && <div><span className="text-emerald-500">Paid:</span> <span className="font-semibold text-emerald-600">{record.paidDate}</span></div>}
+                                </td>
+                                <td className="px-5 py-4 text-center">
+                                  <span className={`inline-block px-2 py-0.5 font-extrabold uppercase tracking-wider text-[8px] rounded border whitespace-nowrap ${
+                                    currentStatus === 'paid' ? 'bg-green-50 text-green-700 border-green-200' :
+                                    currentStatus === 'late' ? 'bg-rose-50 text-rose-700 border-rose-300' :
+                                    'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                  }`}>
+                                    {currentStatus}
+                                  </span>
+                                </td>
+                                <td className="px-5 py-4">
+                                  <div className="flex items-center justify-center gap-1.5">
+                                    {/* Edit Invoice Button */}
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenEditModal(record)}
+                                      className="p-1.5 text-slate-500 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition cursor-pointer"
+                                      title="Edit Invoice Details"
+                                    >
+                                      <Edit3 className="w-4 h-4" />
+                                    </button>
+
+                                    {/* Print Invoice Button */}
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenInvoice(record)}
+                                      className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition cursor-pointer"
+                                      title="Print / View Invoice"
+                                    >
+                                      <FileText className="w-4 h-4" />
+                                    </button>
+
+                                    {/* View Invoice Audit History Button */}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setHistoryModalRecord(record);
+                                        setShowInvoiceHistoryModal(true);
+                                      }}
+                                      className="p-1.5 text-slate-500 hover:text-purple-600 hover:bg-purple-50 rounded-lg transition cursor-pointer"
+                                      title={isAr ? 'عرض سجل وتاريخ الفاتورة' : 'View Invoice Audit History'}
+                                    >
+                                      <History className="w-4 h-4 text-purple-600" />
+                                    </button>
+
+                                    {/* Record Payment Button */}
+                                    {currentStatus !== 'paid' && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenPayment(record)}
+                                        className="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[9px] font-bold uppercase tracking-wider transition cursor-pointer whitespace-nowrap"
+                                      >
+                                        Pay
+                                      </button>
+                                    )}
+
+                                    {/* Delete Button */}
+                                    <button
+                                      type="button"
+                                      onClick={() => record.id && handleDeleteRecord(record.id)}
+                                      className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                                      title="Delete Invoice"
+                                    >
+                                      <Trash2 className="w-4 h-4" />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </div>
       )}
@@ -2425,8 +2534,130 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
 
                 return (
                   <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left text-xs text-slate-600">
+                    {/* Mobile Stacked Cards (<768px) */}
+                    <div className="md:hidden divide-y divide-slate-100">
+                      {filtered.map(record => {
+                        const isPaid = record.status === 'paid';
+                        const isLate = record.status === 'late';
+                        const invRef = formatInvoiceRef(record);
+                        const netBase = record.amountDue - (record.vatAmount || 0);
+
+                        return (
+                          <div key={`mob-hist-${record.id || invRef}`} className="p-4 space-y-2.5">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-mono font-extrabold text-slate-900 bg-slate-100 px-2 py-0.5 rounded text-[11px] border border-slate-200 whitespace-nowrap">
+                                    {invRef}
+                                  </span>
+                                  {record.isUnregisteredClient ? (
+                                    <span className="inline-flex items-center gap-1 text-[9px] font-bold text-amber-700 bg-amber-50 border border-amber-200/70 px-1.5 py-0.5 rounded whitespace-nowrap">
+                                      <Sparkles className="w-2.5 h-2.5 text-amber-500" />
+                                      <span>{isAr ? 'فوري' : 'Ad-hoc'}</span>
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 text-[9px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200/70 px-1.5 py-0.5 rounded whitespace-nowrap">
+                                      <span>{isAr ? 'عقد' : 'Contract'}</span>
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="font-bold text-slate-900 text-xs mt-1 truncate">{record.clientName}</div>
+                                {record.clientPhone && (
+                                  <span className="text-[10px] text-slate-500 block font-mono">📞 {record.clientPhone}</span>
+                                )}
+                              </div>
+                              <span className={`inline-block px-2.5 py-1 rounded-full text-[9px] font-black uppercase tracking-wider whitespace-nowrap shrink-0 ${
+                                isPaid ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                : isLate ? 'bg-rose-100 text-rose-800 border border-rose-300'
+                                : 'bg-indigo-100 text-indigo-800 border border-indigo-300'
+                              }`}>
+                                {isPaid ? (isAr ? 'مدفوعة' : 'Paid') : isLate ? (isAr ? 'متأخرة' : 'Late') : (isAr ? 'غير مدفوعة' : 'Unpaid')}
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2 bg-slate-50 rounded-xl p-2.5 text-[11px] tabular-nums">
+                              <div>
+                                <span className="text-[9px] uppercase font-bold text-slate-400 block">{isAr ? 'الفترة / الاستحقاق' : 'Period & Due'}</span>
+                                <span className="font-mono font-bold text-slate-700 block">{record.billingPeriod || 'N/A'}</span>
+                                <span className="font-mono text-[10px] text-slate-500">Due: {record.dueDate}</span>
+                              </div>
+                              <div className={isAr ? 'text-left' : 'text-right'}>
+                                <span className="text-[9px] uppercase font-bold text-slate-400 block">{isAr ? 'الإجمالي / المدفوع' : 'Total & Paid'}</span>
+                                <span className="font-mono font-black text-slate-900 block">
+                                  د.إ {Number(record.amountDue).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                </span>
+                                <span className="text-[9px] font-mono text-slate-500 block">
+                                  Net {netBase.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · {record.paysVat === false ? '0%' : `VAT ${(record.vatAmount || 0).toFixed(2)}`}
+                                </span>
+                                {Number(record.amountPaid) > 0 && (
+                                  <span className="text-[10px] font-mono text-emerald-600 font-bold block">Paid: د.إ {Number(record.amountPaid).toLocaleString()}</span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-end gap-1.5 pt-0.5">
+                              <button
+                                type="button"
+                                onClick={() => { setHistoryModalRecord(record); setShowInvoiceHistoryModal(true); }}
+                                className="p-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 rounded-lg transition cursor-pointer border border-purple-200"
+                                title={isAr ? 'عرض سجل وتاريخ وتفاصيل الفاتورة الشامل' : 'View Full Invoice Audit Timeline'}
+                              >
+                                <History className="w-4 h-4 text-purple-700" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActivePrintRecord(record);
+                                  setInvoiceViewMode('client');
+                                  setShowInvoicePrintModal(true);
+                                  logInvoicePrinted(record, 'client_invoice', 'User / Accountant').catch(console.warn);
+                                }}
+                                className="p-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg transition cursor-pointer border border-indigo-200"
+                                title={isAr ? 'طباعة / تصدير فاتورة الحساب' : 'Print / View Official Invoice'}
+                              >
+                                <FileText className="w-4 h-4 text-indigo-700" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActivePrintRecord(record);
+                                  setInvoiceViewMode('collection_receipt');
+                                  setShowInvoicePrintModal(true);
+                                  logInvoicePrinted(record, 'collection_receipt', 'User / Accountant').catch(console.warn);
+                                }}
+                                className="p-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg transition cursor-pointer border border-emerald-200"
+                                title={isAr ? 'طباعة سند قبض مدفوع بالكامل' : 'Print Official Settled Paid Voucher'}
+                              >
+                                <Receipt className="w-4 h-4 text-emerald-700" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const refCode = record.id ? record.id.substring(0, 8).toUpperCase() : 'TEMP';
+                                  setShareModalConfig({
+                                    isOpen: true,
+                                    title: `${invoiceLang === 'ar' ? 'فاتورة حساب' : 'Official Invoice'} #${refCode}`,
+                                    documentType: 'invoice',
+                                    clientName: record.clientName,
+                                    refCode: refCode,
+                                    shareUrl: `${window.location.origin}/invoice/${record.id || ''}`
+                                  });
+                                  logInvoiceShared(record, 'direct_link', 'User / Accountant').catch(console.warn);
+                                }}
+                                className="p-1.5 bg-teal-50 hover:bg-teal-100 text-teal-700 rounded-lg transition cursor-pointer border border-teal-200"
+                                title={isAr ? 'مشاركة مستند الفاتورة' : 'Share Invoice'}
+                              >
+                                <Share2 className="w-4 h-4 text-teal-700" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Desktop Table */}
+                    <div className="hidden md:block overflow-x-auto">
+                      <table className="w-full text-left text-xs text-slate-600 tabular-nums">
                         <thead className="bg-slate-50/80 border-b border-slate-200 text-slate-700 uppercase font-black tracking-wider text-[10px]">
                           <tr>
                             <th className="px-5 py-3.5">{isAr ? 'رقم الفاتورة والتاريخ' : 'Invoice Ref & Date'}</th>
@@ -2435,7 +2666,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                             <th className={`px-5 py-3.5 ${isAr ? 'text-left' : 'text-right'}`}>{isAr ? 'المبلغ الأساسي' : 'Net (Excl. VAT)'}</th>
                             <th className={`px-5 py-3.5 ${isAr ? 'text-left' : 'text-right'}`}>{isAr ? 'الضريبة' : 'VAT (5%)'}</th>
                             <th className={`px-5 py-3.5 ${isAr ? 'text-left' : 'text-right'}`}>{isAr ? 'الإجمالي والمدفوع' : 'Total & Paid'}</th>
-                            <th className="px-5 py-3.5 text-center">{isAr ? 'الحالة' : 'Status'}</th>
+                            <th className="px-5 py-3.5 text-center">{isAr ? 'حالة الدفع' : 'Status'}</th>
                             <th className="px-5 py-3.5 text-center">{isAr ? 'العمليات والتدقيق' : 'Actions & Audit'}</th>
                           </tr>
                         </thead>
@@ -2522,11 +2753,11 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                                 </td>
 
                                 <td className="px-5 py-4 text-center">
-                                  <span className={`inline-block px-2.5 py-1 rounded-full text-[9px] font-black uppercase tracking-wider ${
+                                  <span className={`inline-block px-2.5 py-1 rounded-full text-[9px] font-black uppercase tracking-wider whitespace-nowrap ${
                                     isPaid
                                       ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
                                       : isLate
-                                      ? 'bg-rose-100 text-rose-800 border border-rose-300 animate-pulse'
+                                      ? 'bg-rose-100 text-rose-800 border border-rose-300'
                                       : 'bg-indigo-100 text-indigo-800 border border-indigo-300'
                                   }`}>
                                     {isPaid ? (isAr ? 'مدفوعة' : 'Paid') : isLate ? (isAr ? 'متأخرة' : 'Late') : (isAr ? 'غير مدفوعة' : 'Unpaid')}
@@ -2971,7 +3202,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                   {agedReceivablesData.items.filter(i => i.days90Plus > 0).length} {isAr ? 'حساب في مرحلة الإشعار القانوني' : 'accounts in critical risk'}
                 </span>
               </div>
-              <div className="p-3 bg-rose-100 text-rose-600 rounded-xl border border-rose-200 animate-pulse">
+              <div className="p-3 bg-rose-100 text-rose-600 rounded-xl border border-rose-200">
                 <AlertTriangle className="w-5 h-5" />
               </div>
             </div>
@@ -3044,9 +3275,102 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
               </div>
             </div>
 
-            {/* Table */}
-            <div className="overflow-x-auto border border-slate-150 rounded-xl">
-              <table className={`w-full ${isAr ? 'text-right' : 'text-left'} border-collapse`}>
+            {/* Mobile Aged Receivables Cards (<768px) */}
+            <div className="md:hidden border border-slate-200 rounded-xl divide-y divide-slate-200 overflow-hidden">
+              {filteredBillingAgedItems.length === 0 ? (
+                <div className="py-10 text-center text-slate-400">
+                  <CheckCircle2 className="w-8 h-8 text-emerald-400 mx-auto mb-2" />
+                  <p className="text-[10px] font-bold uppercase tracking-widest">
+                    {isAr ? 'لا توجد ديون متأخرة مطابقة للفلاتر المحددة' : 'No overdue receivables matching filters'}
+                  </p>
+                </div>
+              ) : (
+                filteredBillingAgedItems.map((item) => {
+                  const whatsappUrl = generateWhatsAppDebtDemandNotice(item, 'both');
+                  const riskBadges = {
+                    current: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+                    '31-60': 'bg-amber-50 text-amber-700 border-amber-200',
+                    '61-90': 'bg-orange-50 text-orange-700 border-orange-200',
+                    '90+': 'bg-rose-50 text-rose-700 border-rose-300 font-black whitespace-nowrap'
+                  };
+
+                  return (
+                    <div key={`mob-aged-${item.client.id}`} className="p-4 space-y-3 bg-white">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900 text-sm truncate">
+                            {isAr && item.client.nameAr ? item.client.nameAr : item.client.name}
+                          </div>
+                          {item.client.nameAr && !isAr && (
+                            <div className="text-[10px] text-emerald-700 font-semibold">{item.client.nameAr}</div>
+                          )}
+                          <div className="text-[10px] text-slate-400 font-mono mt-0.5 truncate">
+                            📞 {item.client.phone} • ID: {item.client.clientUniqueCode || item.client.id}
+                          </div>
+                        </div>
+                        <span className={`inline-block px-2 py-0.5 font-extrabold uppercase tracking-wider text-[8px] rounded border whitespace-nowrap shrink-0 ${riskBadges[item.riskTier]}`}>
+                          {item.riskTier === 'current' ? '<30 Days' : `${item.riskTier} Days`}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between bg-rose-50/60 border border-rose-100 rounded-xl px-3 py-2 tabular-nums">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-rose-700">{isAr ? 'إجمالي المتأخرات' : 'Total Due'}</span>
+                        <span className="font-mono font-black text-rose-700 text-sm">د.إ {item.totalOutstanding.toLocaleString()}</span>
+                      </div>
+
+                      <div className="grid grid-cols-4 gap-1.5 text-center text-[10px] tabular-nums font-mono">
+                        <div className="bg-slate-50 rounded-lg p-1.5 border border-slate-100">
+                          <span className="text-[8px] text-slate-400 block font-sans">&lt;30d</span>
+                          <span className="font-bold text-slate-700">{item.current > 0 ? item.current.toLocaleString() : '—'}</span>
+                        </div>
+                        <div className="bg-amber-50/50 rounded-lg p-1.5 border border-amber-100">
+                          <span className="text-[8px] text-amber-600 block font-sans">31-60d</span>
+                          <span className="font-bold text-amber-700">{item.days31to60 > 0 ? item.days31to60.toLocaleString() : '—'}</span>
+                        </div>
+                        <div className="bg-orange-50/50 rounded-lg p-1.5 border border-orange-100">
+                          <span className="text-[8px] text-orange-600 block font-sans">61-90d</span>
+                          <span className="font-bold text-orange-700">{item.days61to90 > 0 ? item.days61to90.toLocaleString() : '—'}</span>
+                        </div>
+                        <div className="bg-rose-50/60 rounded-lg p-1.5 border border-rose-100">
+                          <span className="text-[8px] text-rose-600 block font-sans">90+d</span>
+                          <span className="font-black text-rose-700">{item.days90Plus > 0 ? item.days90Plus.toLocaleString() : '—'}</span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-end gap-2">
+                        <a
+                          href={whatsappUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-black shadow-xs transition cursor-pointer whitespace-nowrap"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          <span>{isAr ? 'إشعار واتساب' : 'WhatsApp Notice'}</span>
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const matchingRec = billingRecords.find(r => r.clientId === item.client.id && r.status !== 'paid');
+                            if (matchingRec) {
+                              handleOpenPayment(matchingRec);
+                            } else {
+                              triggerAlert(isAr ? 'يرجى اختيار الفاتورة المستحقة من الدفتر لتسجيل الدفع' : 'Please select invoice from ledger to record payment', 'info');
+                            }
+                          }}
+                          className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[10px] font-bold uppercase transition cursor-pointer whitespace-nowrap"
+                        >
+                          {isAr ? 'تسجيل سداد' : 'Pay'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto border border-slate-200 rounded-xl">
+              <table className={`w-full ${isAr ? 'text-right' : 'text-left'} border-collapse tabular-nums`}>
                 <thead>
                   <tr className="bg-slate-50/75 border-b border-slate-200 text-slate-400 text-[9px] font-bold uppercase tracking-wider">
                     <th className="px-5 py-3">{isAr ? 'العميل وبيانات الاتصال' : 'Client Profile'}</th>
@@ -3061,7 +3385,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                     <th className="px-5 py-3 text-center">{isAr ? 'إجراء التحصيل' : 'Collection Action'}</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-150 text-xs">
+                <tbody className="divide-y divide-slate-200 text-xs">
                   {filteredBillingAgedItems.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="py-12 text-center text-slate-400">
@@ -3078,7 +3402,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                         current: 'bg-emerald-50 text-emerald-700 border-emerald-200',
                         '31-60': 'bg-amber-50 text-amber-700 border-amber-200',
                         '61-90': 'bg-orange-50 text-orange-700 border-orange-200',
-                        '90+': 'bg-rose-50 text-rose-700 border-rose-300 font-black animate-pulse'
+                        '90+': 'bg-rose-50 text-rose-700 border-rose-300 font-black whitespace-nowrap'
                       };
 
                       return (
@@ -3097,28 +3421,28 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                             </div>
                           </td>
 
-                          <td className={`px-5 py-4 ${isAr ? 'text-left' : 'text-right'} font-mono font-black text-rose-700 text-sm`}>
+                          <td className={`px-5 py-4 ${isAr ? 'text-left' : 'text-right'} font-mono font-black text-rose-700 text-sm whitespace-nowrap`}>
                             د.إ {item.totalOutstanding.toLocaleString()}
                           </td>
 
-                          <td className={`px-5 py-4 ${isAr ? 'text-left' : 'text-right'} font-mono text-slate-700`}>
+                          <td className={`px-5 py-4 ${isAr ? 'text-left' : 'text-right'} font-mono text-slate-700 whitespace-nowrap`}>
                             {item.current > 0 ? `د.إ ${item.current.toLocaleString()}` : '—'}
                           </td>
 
-                          <td className={`px-5 py-4 ${isAr ? 'text-left' : 'text-right'} font-mono font-bold text-amber-700`}>
+                          <td className={`px-5 py-4 ${isAr ? 'text-left' : 'text-right'} font-mono font-bold text-amber-700 whitespace-nowrap`}>
                             {item.days31to60 > 0 ? `د.إ ${item.days31to60.toLocaleString()}` : '—'}
                           </td>
 
-                          <td className={`px-5 py-4 ${isAr ? 'text-left' : 'text-right'} font-mono font-bold text-orange-700`}>
+                          <td className={`px-5 py-4 ${isAr ? 'text-left' : 'text-right'} font-mono font-bold text-orange-700 whitespace-nowrap`}>
                             {item.days61to90 > 0 ? `د.إ ${item.days61to90.toLocaleString()}` : '—'}
                           </td>
 
-                          <td className={`px-5 py-4 ${isAr ? 'text-left' : 'text-right'} font-mono font-black text-rose-700`}>
+                          <td className={`px-5 py-4 ${isAr ? 'text-left' : 'text-right'} font-mono font-black text-rose-700 whitespace-nowrap`}>
                             {item.days90Plus > 0 ? `د.إ ${item.days90Plus.toLocaleString()}` : '—'}
                           </td>
 
                           <td className="px-5 py-4 text-center">
-                            <span className={`inline-block px-2.5 py-0.5 font-extrabold uppercase tracking-wider text-[8px] rounded border ${riskBadges[item.riskTier]}`}>
+                            <span className={`inline-block px-2.5 py-0.5 font-extrabold uppercase tracking-wider text-[8px] rounded border whitespace-nowrap ${riskBadges[item.riskTier]}`}>
                               {item.riskTier === 'current' ? '<30 Days' : `${item.riskTier} Days`}
                             </span>
                           </td>
@@ -3129,7 +3453,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                                 href={whatsappUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-black shadow-xs transition cursor-pointer"
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-black shadow-xs transition cursor-pointer whitespace-nowrap"
                                 title="Send official legal collection notice via WhatsApp with TRN and bank details"
                               >
                                 <MessageCircle className="w-3.5 h-3.5" />
@@ -3146,7 +3470,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                                     triggerAlert(isAr ? 'يرجى اختيار الفاتورة المستحقة من الدفتر لتسجيل الدفع' : 'Please select invoice from ledger to record payment', 'info');
                                   }
                                 }}
-                                className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[9px] font-bold uppercase transition cursor-pointer"
+                                className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[9px] font-bold uppercase transition cursor-pointer whitespace-nowrap"
                                 title="Record payment for this client"
                               >
                                 {isAr ? 'تسجيل سداد' : 'Pay'}
@@ -3236,7 +3560,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                 <button
                   onClick={() => setStatusFilter('unpaid')}
                   className={`px-3 py-1.5 rounded-lg text-[9px] font-bold uppercase tracking-widest cursor-pointer ${
-                    statusFilter === 'unpaid' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-500 hover:text-indigo-650'
+                    statusFilter === 'unpaid' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-500 hover:text-indigo-600'
                   }`}
                 >
                   {isAr ? 'غير مدفوعة' : 'Unpaid'}
@@ -3367,9 +3691,144 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
 
           </div>
 
-          {/* Ledger Table */}
-          <div className="overflow-x-auto border border-slate-150 rounded-xl">
-            <table className={`w-full ${isAr ? 'text-right' : 'text-left'} border-collapse`}>
+          {/* Mobile Active Ledger Cards (<768px) */}
+          <div className="md:hidden border border-slate-200 rounded-xl divide-y divide-slate-200 overflow-hidden">
+            {filteredRecords.length === 0 ? (
+              <div className="text-center py-12 text-slate-400">
+                <FileText className="w-9 h-9 text-slate-300 mx-auto mb-2" />
+                <p className="text-[10px] font-bold uppercase tracking-widest">
+                  {isAr ? 'لم يتم العثور على معاملة محاسبية' : 'No accounting transactions found'}
+                </p>
+                <p className="text-[11px] mt-0.5 text-slate-400 px-4">
+                  {isAr ? 'أضف فواتير عملاء مخصصة أو قم ببدء الإنشاء التلقائي للعقود النشطة.' : 'Add custom client invoices or trigger Auto-Generation for active contracts.'}
+                </p>
+              </div>
+            ) : (
+              filteredRecords.map((record) => {
+                const todayStr = new Date().toISOString().split('T')[0];
+                const isLate = record.status === 'unpaid' && record.dueDate < todayStr;
+                const currentStatus = isLate ? 'late' : record.status;
+                const matchedClient = clients.find(c => c.id === record.clientId);
+
+                return (
+                  <div key={`mob-led-${record.id}`} className="p-4 space-y-2.5 bg-white">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-bold text-slate-800 uppercase tracking-wide text-xs">
+                            {isAr && matchedClient?.nameAr ? matchedClient.nameAr : record.clientName}
+                          </span>
+                          {record.isUnregisteredClient && (
+                            <span className="inline-flex items-center gap-1 text-[8px] font-black uppercase text-violet-800 bg-violet-100 border border-violet-200 px-1.5 py-0.5 rounded whitespace-nowrap">
+                              <span>✨</span>
+                              <span>{isAr ? 'فوري' : 'Ad-hoc'}</span>
+                            </span>
+                          )}
+                        </div>
+                        {record.serviceName && (
+                          <span className="text-[10px] font-bold text-violet-900 block mt-0.5 truncate">🔧 {record.serviceName}</span>
+                        )}
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[9px] font-mono text-slate-500">
+                          <span className="font-bold">#{formatInvoiceRef(record)}</span>
+                          <span>•</span>
+                          <span className="inline-flex items-center gap-1 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 font-semibold text-slate-700">
+                            <Folder className="w-2.5 h-2.5 text-amber-500" />
+                            {record.billingPeriod || 'N/A'}
+                          </span>
+                        </div>
+                      </div>
+                      <span className={`inline-block px-2.5 py-0.5 font-extrabold uppercase tracking-wider text-[8px] rounded border whitespace-nowrap shrink-0 ${
+                        currentStatus === 'paid' ? 'bg-green-50 text-green-700 border-green-200' :
+                        currentStatus === 'late' ? 'bg-rose-50 text-rose-700 border-rose-300' :
+                        'bg-indigo-50 text-indigo-700 border-indigo-200'
+                      }`}>
+                        {currentStatus === 'paid' ? (isAr ? 'مدفوعة' : 'Paid') : currentStatus === 'late' ? (isAr ? 'متأخرة' : 'Late') : (isAr ? 'غير مدفوعة' : "Didn't Pay")}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 bg-slate-50 rounded-xl p-2.5 text-[11px] tabular-nums">
+                      <div>
+                        <span className="text-[9px] uppercase font-bold text-slate-400 block">{isAr ? 'المبلغ المفوتر' : 'Invoiced'}</span>
+                        <span className="font-mono font-bold text-slate-800 block">د.إ {Number(record.amountDue).toLocaleString()}</span>
+                        <span className="text-[9px] text-slate-500 block">
+                          {record.showCompanyTrn === false || record.isTaxIncluded === false
+                            ? (isAr ? 'بدون ضريبة' : 'Non-VAT')
+                            : `Base ${(Math.round((record.amountDue / 1.05) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} + VAT`}
+                        </span>
+                      </div>
+                      <div className={isAr ? 'text-left' : 'text-right'}>
+                        <span className="text-[9px] uppercase font-bold text-slate-400 block">{isAr ? 'المدفوع / الاستحقاق' : 'Paid / Deadlines'}</span>
+                        <span className="font-mono font-bold text-emerald-600 block">
+                          {record.amountPaid > 0 ? `د.إ ${Number(record.amountPaid).toLocaleString()}` : '—'}
+                        </span>
+                        <span className={`font-mono text-[10px] block ${currentStatus === 'late' ? 'text-rose-600 font-bold' : 'text-slate-600'}`}>
+                          Due: {record.dueDate}
+                        </span>
+                        {record.paidDate && <span className="font-mono text-[10px] text-emerald-600 block">Paid: {record.paidDate}</span>}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-1.5 flex-wrap pt-0.5">
+                      <button type="button" onClick={() => handleOpenEditModal(record)} className="p-1.5 text-slate-500 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition cursor-pointer" title="Edit Invoice Details">
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+                      <button type="button" onClick={() => handleOpenInvoice(record)} className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition cursor-pointer" title="Print / Export Statement Invoice">
+                        <FileText className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setHistoryModalRecord(record); setShowInvoiceHistoryModal(true); }}
+                        className="p-1.5 text-slate-500 hover:text-purple-600 hover:bg-purple-50 rounded-lg transition cursor-pointer"
+                        title={isAr ? 'عرض سجل وتاريخ الفاتورة' : 'View Invoice Audit History'}
+                      >
+                        <History className="w-4 h-4 text-purple-600" />
+                      </button>
+                      {currentStatus !== 'paid' && onSendWhatsApp && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const client = clients.find(c => c.id === record.clientId);
+                            if (client) onSendWhatsApp(client, 'payment_reminder');
+                          }}
+                          className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg border border-emerald-100 transition cursor-pointer"
+                          title="Send WhatsApp Payment Reminder Update"
+                        >
+                          <MessageSquare className="w-4 h-4 text-emerald-500" />
+                        </button>
+                      )}
+                      {currentStatus !== 'paid' && (
+                        <button
+                          onClick={() => handleOpenPayment(record)}
+                          className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
+                        >
+                          <CreditCard className="w-3.5 h-3.5" />
+                          Pay
+                        </button>
+                      )}
+                      {deleteRecordId === record.id ? (
+                        <div className="flex items-center gap-1.5">
+                          <button onClick={() => record.id && handleDeleteRecord(record.id)} className="px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[10px] font-bold uppercase cursor-pointer whitespace-nowrap">
+                            Confirm
+                          </button>
+                          <button onClick={() => setDeleteRecordId(null)} className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-500 rounded-lg text-[10px] font-bold uppercase cursor-pointer whitespace-nowrap">
+                            No
+                          </button>
+                        </div>
+                      ) : (
+                        <button onClick={() => record.id && setDeleteRecordId(record.id)} className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer" title="Remove Statement Invoice">
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Desktop Ledger Table */}
+          <div className="hidden md:block overflow-x-auto border border-slate-200 rounded-xl">
+            <table className={`w-full ${isAr ? 'text-right' : 'text-left'} border-collapse tabular-nums`}>
               <thead>
                 <tr className="bg-slate-50/75 border-b border-slate-200 text-slate-400 text-[9px] font-bold uppercase tracking-wider">
                   <th 
@@ -3438,7 +3897,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                   <th className="px-5 py-3 text-center">{isAr ? 'إجراءات السجل' : 'Ledger actions'}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-150 text-xs">
+              <tbody className="divide-y divide-slate-200 text-xs">
                 {filteredRecords.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="text-center py-16 text-slate-400">
@@ -3511,7 +3970,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                           )}
                         </td>
                         <td className="px-5 py-4 text-slate-600 font-medium">
-                          <span className="inline-flex items-center gap-1 text-slate-700 font-semibold bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200">
+                          <span className="inline-flex items-center gap-1 text-slate-700 font-semibold bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200 whitespace-nowrap">
                             <Folder className="w-3 h-3 text-amber-500" />
                             {record.billingPeriod || 'N/A'}
                           </span>
@@ -3534,7 +3993,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                             <span className="text-[9px] text-slate-400 uppercase font-sans font-bold">
                               {isAr ? 'تاريخ الاستحقاق:' : 'Due:'}
                             </span>
-                            <span className={`font-semibold ${currentStatus === 'late' ? 'text-rose-600 font-bold' : 'text-slate-650'}`}>
+                            <span className={`font-semibold ${currentStatus === 'late' ? 'text-rose-600 font-bold' : 'text-slate-600'}`}>
                               {record.dueDate}
                             </span>
                           </div>
@@ -3548,9 +4007,9 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                           )}
                         </td>
                         <td className="px-5 py-4 text-center">
-                          <span className={`inline-block px-2.5 py-0.5 font-extrabold uppercase tracking-wider text-[8px] rounded border ${
+                          <span className={`inline-block px-2.5 py-0.5 font-extrabold uppercase tracking-wider text-[8px] rounded border whitespace-nowrap ${
                             currentStatus === 'paid' ? 'bg-green-50 text-green-700 border-green-200' :
-                            currentStatus === 'late' ? 'bg-rose-50 text-rose-700 border-rose-300 animate-pulse' :
+                            currentStatus === 'late' ? 'bg-rose-50 text-rose-700 border-rose-300' :
                             'bg-indigo-50 text-indigo-700 border-indigo-200'
                           }`}>
                             {currentStatus === 'paid' 
@@ -3603,7 +4062,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                                     onSendWhatsApp(client, 'payment_reminder');
                                   }
                                 }}
-                                className="p-1.5 text-emerald-650 hover:bg-emerald-50 rounded-lg border border-emerald-100 hover:border-emerald-250 transition cursor-pointer flex items-center justify-center"
+                                className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg border border-emerald-100 hover:border-emerald-300 transition cursor-pointer flex items-center justify-center"
                                 title="Send WhatsApp Payment Reminder Update"
                               >
                                 <MessageSquare className="w-4 h-4 text-emerald-500" />
@@ -3613,7 +4072,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                             {currentStatus !== 'paid' && (
                               <button
                                 onClick={() => handleOpenPayment(record)}
-                                className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[9px] font-bold uppercase tracking-wider flex items-center gap-1 transition cursor-pointer"
+                                className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[9px] font-bold uppercase tracking-wider flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
                                 title="Record full or partial Payment receipt"
                               >
                                 <CreditCard className="w-3.5 h-3.5" />
@@ -3624,13 +4083,13 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                               <div className="flex items-center gap-1.5 animate-fade-in">
                                 <button
                                   onClick={() => record.id && handleDeleteRecord(record.id)}
-                                  className="px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[9px] font-bold uppercase tracking-wider cursor-pointer"
+                                  className="px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[9px] font-bold uppercase tracking-wider cursor-pointer whitespace-nowrap"
                                 >
                                   Confirm
                                 </button>
                                 <button
                                   onClick={() => setDeleteRecordId(null)}
-                                  className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-500 rounded-lg text-[9px] font-bold uppercase tracking-wider cursor-pointer"
+                                  className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-500 rounded-lg text-[9px] font-bold uppercase tracking-wider cursor-pointer whitespace-nowrap"
                                 >
                                   No
                                 </button>
@@ -3638,7 +4097,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                             ) : (
                               <button
                                 onClick={() => record.id && setDeleteRecordId(record.id)}
-                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-55 rounded-lg transition cursor-pointer"
+                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
                                 title="Remove Statement Invoice"
                               >
                                 <Trash2 className="w-4 h-4" />
@@ -3835,7 +4294,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                 <span className="block text-[9px] font-bold text-slate-400 uppercase tracking-widest">Selected Client</span>
                 <span className="text-sm font-bold text-slate-800 block uppercase tracking-wide mt-0.5">{activeRecord.clientName}</span>
                 <span className="text-[10px] text-slate-500 font-medium block mt-1">
-                  Billing cycle: {activeRecord.billingPeriod} • Total Due: <span className="font-bold text-slate-705 font-mono">د.إ {activeRecord.amountDue}</span>
+                  Billing cycle: {activeRecord.billingPeriod} • Total Due: <span className="font-bold text-slate-700 font-mono">د.إ {activeRecord.amountDue}</span>
                 </span>
               </div>
 
@@ -4163,8 +4622,35 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                   Complete Invoices Ledger Breakdown ({monthlyFoldersMap[monthlyReportFolder].records.length} items)
                 </h3>
 
-                <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                  <table className="w-full text-left border-collapse text-xs">
+                {/* Mobile Stacked Breakdown Rows (<768px) */}
+                <div className="md:hidden border border-slate-200 rounded-xl divide-y divide-slate-200 overflow-hidden tabular-nums">
+                  {monthlyFoldersMap[monthlyReportFolder].records.map((rec, idx) => (
+                    <div key={`mob-rep-${rec.id || idx}`} className="p-3 space-y-1.5 bg-white">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-slate-800 text-xs truncate">
+                          <span className="font-mono text-slate-400 mr-1.5">#{idx + 1}</span>
+                          {rec.clientName}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded text-[8px] font-extrabold uppercase whitespace-nowrap shrink-0 ${
+                          rec.status === 'paid' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                        }`}>
+                          {rec.status}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] font-mono">
+                        <span className="text-slate-500">Due: {rec.dueDate}</span>
+                        <div className="flex items-center gap-3">
+                          <span className="font-bold text-slate-800">د.إ {rec.amountDue.toLocaleString()}</span>
+                          <span className="font-bold text-emerald-600">Paid: د.إ {rec.amountPaid.toLocaleString()}</span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Desktop Report Table */}
+                <div className="hidden md:block overflow-x-auto border border-slate-200 rounded-xl">
+                  <table className="w-full text-left border-collapse text-xs tabular-nums">
                     <thead>
                       <tr className="bg-slate-100 border-b border-slate-200 text-[9px] font-bold text-slate-500 uppercase tracking-wider">
                         <th className="px-4 py-2.5">#</th>
@@ -4175,7 +4661,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                         <th className="px-4 py-2.5 text-center">Status</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-150">
+                    <tbody className="divide-y divide-slate-200">
                       {monthlyFoldersMap[monthlyReportFolder].records.map((rec, idx) => (
                         <tr key={rec.id || idx} className="hover:bg-slate-50">
                           <td className="px-4 py-3 font-mono text-slate-400 text-[10px]">{idx + 1}</td>
@@ -4184,7 +4670,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                           <td className="px-4 py-3 text-right font-mono font-bold text-emerald-600">د.إ {rec.amountPaid.toLocaleString()}</td>
                           <td className="px-4 py-3 font-mono text-[10px] text-slate-500">{rec.dueDate}</td>
                           <td className="px-4 py-3 text-center">
-                            <span className={`px-2 py-0.5 rounded text-[8px] font-extrabold uppercase ${
+                            <span className={`px-2 py-0.5 rounded text-[8px] font-extrabold uppercase whitespace-nowrap ${
                               rec.status === 'paid' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
                             }`}>
                               {rec.status}
@@ -4242,7 +4728,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
               <span className="text-xs font-bold uppercase tracking-wider">{showConfirmModal.title}</span>
               <button
                 onClick={() => setShowConfirmModal(null)}
-                className="text-slate-450 hover:text-white transition cursor-pointer font-bold text-lg"
+                className="text-slate-400 hover:text-white transition cursor-pointer font-bold text-lg"
               >
                 &times;
               </button>
@@ -4363,7 +4849,6 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
             <div className="bg-slate-100 border-b border-slate-200 px-6 py-3 flex flex-col md:flex-row md:items-center justify-between gap-4 no-print shrink-0">
               <div className="flex flex-col sm:flex-row sm:items-center gap-4">
                 <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-indigo-600 animate-pulse"></span>
                   <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">Invoice Layout:</span>
                 </div>
                 <div className="flex bg-slate-200/80 p-1 rounded-xl">
@@ -4418,7 +4903,6 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
 
               <div className="flex flex-col sm:flex-row sm:items-center gap-4">
                 <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-indigo-600 animate-pulse"></span>
                   <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">Language:</span>
                 </div>
                 <div className="flex bg-slate-200/80 p-1 rounded-xl">
@@ -4565,7 +5049,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h4 className="text-[10px] font-black uppercase tracking-widest text-slate-700 flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-indigo-500 animate-pulse" />
+                      <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
                       Visual Layout Position Adjuster
                     </h4>
                     <p className="text-[9px] text-slate-500 mt-0.5">
@@ -4595,9 +5079,9 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                   <div className="space-y-1.5 bg-white p-2.5 rounded-xl border border-slate-200 shadow-xs">
                     <span className="block text-[8.5px] font-black text-slate-500 uppercase tracking-wider">1. Logo / Header</span>
                     <div className="space-y-1">
-                      <label className="flex justify-between text-[8px] text-slate-450"><span>Horizontal (X): {templateLogoX}%</span></label>
+                      <label className="flex justify-between text-[8px] text-slate-400"><span>Horizontal (X): {templateLogoX}%</span></label>
                       <input type="range" min="0" max="100" value={templateLogoX} onChange={(e) => { setTemplateLogoX(Number(e.target.value)); saveCoordinates('logo', Number(e.target.value), templateLogoY); }} className="w-full h-1 bg-slate-100 rounded-lg appearance-none cursor-pointer accent-indigo-600" />
-                      <label className="flex justify-between text-[8px] text-slate-450"><span>Vertical (Y): {templateLogoY}%</span></label>
+                      <label className="flex justify-between text-[8px] text-slate-400"><span>Vertical (Y): {templateLogoY}%</span></label>
                       <input type="range" min="0" max="100" value={templateLogoY} onChange={(e) => { setTemplateLogoY(Number(e.target.value)); saveCoordinates('logo', templateLogoX, Number(e.target.value)); }} className="w-full h-1 bg-slate-100 rounded-lg appearance-none cursor-pointer accent-indigo-600" />
                     </div>
                   </div>
@@ -4606,9 +5090,9 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                   <div className="space-y-1.5 bg-white p-2.5 rounded-xl border border-slate-200 shadow-xs">
                     <span className="block text-[8.5px] font-black text-slate-500 uppercase tracking-wider">2. Invoice Ref</span>
                     <div className="space-y-1">
-                      <label className="flex justify-between text-[8px] text-slate-450"><span>Horizontal (X): {templateRefX}%</span></label>
+                      <label className="flex justify-between text-[8px] text-slate-400"><span>Horizontal (X): {templateRefX}%</span></label>
                       <input type="range" min="0" max="100" value={templateRefX} onChange={(e) => { setTemplateRefX(Number(e.target.value)); saveCoordinates('ref', Number(e.target.value), templateRefY); }} className="w-full h-1 bg-slate-100 rounded-lg appearance-none cursor-pointer accent-indigo-600" />
-                      <label className="flex justify-between text-[8px] text-slate-450"><span>Vertical (Y): {templateRefY}%</span></label>
+                      <label className="flex justify-between text-[8px] text-slate-400"><span>Vertical (Y): {templateRefY}%</span></label>
                       <input type="range" min="0" max="100" value={templateRefY} onChange={(e) => { setTemplateRefY(Number(e.target.value)); saveCoordinates('ref', templateRefX, Number(e.target.value)); }} className="w-full h-1 bg-slate-100 rounded-lg appearance-none cursor-pointer accent-indigo-600" />
                     </div>
                   </div>
@@ -4617,9 +5101,9 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                   <div className="space-y-1.5 bg-white p-2.5 rounded-xl border border-slate-200 shadow-xs">
                     <span className="block text-[8.5px] font-black text-slate-500 uppercase tracking-wider">3. Client Block</span>
                     <div className="space-y-1">
-                      <label className="flex justify-between text-[8px] text-slate-450"><span>Horizontal (X): {templateClientX}%</span></label>
+                      <label className="flex justify-between text-[8px] text-slate-400"><span>Horizontal (X): {templateClientX}%</span></label>
                       <input type="range" min="0" max="100" value={templateClientX} onChange={(e) => { setTemplateClientX(Number(e.target.value)); saveCoordinates('client', Number(e.target.value), templateClientY); }} className="w-full h-1 bg-slate-100 rounded-lg appearance-none cursor-pointer accent-indigo-600" />
-                      <label className="flex justify-between text-[8px] text-slate-450"><span>Vertical (Y): {templateClientY}%</span></label>
+                      <label className="flex justify-between text-[8px] text-slate-400"><span>Vertical (Y): {templateClientY}%</span></label>
                       <input type="range" min="0" max="100" value={templateClientY} onChange={(e) => { setTemplateClientY(Number(e.target.value)); saveCoordinates('client', templateClientX, Number(e.target.value)); }} className="w-full h-1 bg-slate-100 rounded-lg appearance-none cursor-pointer accent-indigo-600" />
                     </div>
                   </div>
@@ -4628,9 +5112,9 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                   <div className="space-y-1.5 bg-white p-2.5 rounded-xl border border-slate-200 shadow-xs">
                     <span className="block text-[8.5px] font-black text-slate-500 uppercase tracking-wider">4. Date & Period</span>
                     <div className="space-y-1">
-                      <label className="flex justify-between text-[8px] text-slate-450"><span>Horizontal (X): {templateDateX}%</span></label>
+                      <label className="flex justify-between text-[8px] text-slate-400"><span>Horizontal (X): {templateDateX}%</span></label>
                       <input type="range" min="0" max="100" value={templateDateX} onChange={(e) => { setTemplateDateX(Number(e.target.value)); saveCoordinates('date', Number(e.target.value), templateDateY); }} className="w-full h-1 bg-slate-100 rounded-lg appearance-none cursor-pointer accent-indigo-600" />
-                      <label className="flex justify-between text-[8px] text-slate-450"><span>Vertical (Y): {templateDateY}%</span></label>
+                      <label className="flex justify-between text-[8px] text-slate-400"><span>Vertical (Y): {templateDateY}%</span></label>
                       <input type="range" min="0" max="100" value={templateDateY} onChange={(e) => { setTemplateDateY(Number(e.target.value)); saveCoordinates('date', templateDateX, Number(e.target.value)); }} className="w-full h-1 bg-slate-100 rounded-lg appearance-none cursor-pointer accent-indigo-600" />
                     </div>
                   </div>
@@ -4639,9 +5123,9 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                   <div className="space-y-1.5 bg-white p-2.5 rounded-xl border border-slate-200 shadow-xs">
                     <span className="block text-[8.5px] font-black text-slate-500 uppercase tracking-wider">5. Service Desc</span>
                     <div className="space-y-1">
-                      <label className="flex justify-between text-[8px] text-slate-450"><span>Horizontal (X): {templateDescX}%</span></label>
+                      <label className="flex justify-between text-[8px] text-slate-400"><span>Horizontal (X): {templateDescX}%</span></label>
                       <input type="range" min="0" max="100" value={templateDescX} onChange={(e) => { setTemplateDescX(Number(e.target.value)); saveCoordinates('desc', Number(e.target.value), templateDescY); }} className="w-full h-1 bg-slate-100 rounded-lg appearance-none cursor-pointer accent-indigo-600" />
-                      <label className="flex justify-between text-[8px] text-slate-450"><span>Vertical (Y): {templateDescY}%</span></label>
+                      <label className="flex justify-between text-[8px] text-slate-400"><span>Vertical (Y): {templateDescY}%</span></label>
                       <input type="range" min="0" max="100" value={templateDescY} onChange={(e) => { setTemplateDescY(Number(e.target.value)); saveCoordinates('desc', templateDescX, Number(e.target.value)); }} className="w-full h-1 bg-slate-100 rounded-lg appearance-none cursor-pointer accent-indigo-600" />
                     </div>
                   </div>
@@ -4650,9 +5134,9 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                   <div className="space-y-1.5 bg-white p-2.5 rounded-xl border border-slate-200 shadow-xs">
                     <span className="block text-[8.5px] font-black text-slate-500 uppercase tracking-wider">6. Amount Due</span>
                     <div className="space-y-1">
-                      <label className="flex justify-between text-[8px] text-slate-450"><span>Horizontal (X): {templateAmountX}%</span></label>
+                      <label className="flex justify-between text-[8px] text-slate-400"><span>Horizontal (X): {templateAmountX}%</span></label>
                       <input type="range" min="0" max="100" value={templateAmountX} onChange={(e) => { setTemplateAmountX(Number(e.target.value)); saveCoordinates('amount', Number(e.target.value), templateAmountY); }} className="w-full h-1 bg-slate-100 rounded-lg appearance-none cursor-pointer accent-indigo-600" />
-                      <label className="flex justify-between text-[8px] text-slate-450"><span>Vertical (Y): {templateAmountY}%</span></label>
+                      <label className="flex justify-between text-[8px] text-slate-400"><span>Vertical (Y): {templateAmountY}%</span></label>
                       <input type="range" min="0" max="100" value={templateAmountY} onChange={(e) => { setTemplateAmountY(Number(e.target.value)); saveCoordinates('amount', templateAmountX, Number(e.target.value)); }} className="w-full h-1 bg-slate-100 rounded-lg appearance-none cursor-pointer accent-indigo-600" />
                     </div>
                   </div>
@@ -4723,11 +5207,11 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                   </div>
                 </div>
                 <div className={invoiceLang === 'ar' ? 'text-right sm:text-left' : 'text-left sm:text-right'}>
-                  <span className={`inline-flex items-center gap-1.5 px-3 py-1 text-[9px] font-extrabold uppercase tracking-widest rounded-full select-none border ${
+                  <span className={`inline-flex items-center gap-1.5 px-3 py-1 text-[9px] font-extrabold uppercase tracking-widest rounded-full select-none border whitespace-nowrap ${
                     invoiceViewMode === 'collection_receipt' || activePrintRecord.status === 'paid' 
                       ? 'bg-emerald-50 border-emerald-200 text-emerald-800' 
                       : activePrintRecord.status === 'late' 
-                        ? 'bg-rose-50 border-rose-200 text-rose-800 animate-pulse' 
+                        ? 'bg-rose-50 border-rose-200 text-rose-800' 
                         : 'bg-indigo-50 border-indigo-200 text-indigo-800'
                   }`}>
                     {(invoiceViewMode === 'collection_receipt' || activePrintRecord.status === 'paid') && <Check className="w-3.5 h-3.5 stroke-[3px]" />}
@@ -4799,7 +5283,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
               </div>
 
               {/* Information Grid */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 border-b border-slate-150 pb-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 border-b border-slate-200 pb-6">
                 {/* Client Information */}
                 <div className="space-y-2">
                   <h4 className="text-[9px] font-bold uppercase tracking-widest text-indigo-600 border-b border-indigo-100 pb-1">
@@ -5031,7 +5515,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
 
               {/* Special Notes Remarks */}
               {activePrintRecord.notes && (
-                <div className="space-y-1.5 bg-slate-50/50 border border-slate-150 p-4 rounded-xl">
+                <div className="space-y-1.5 bg-slate-50/50 border border-slate-200 p-4 rounded-xl">
                   <h4 className="text-[9px] font-bold uppercase tracking-widest text-indigo-600">
                     {invoiceLang === 'ar' ? 'ملاحظات وتوجيهات الإدارة المالية والحسابات' : 'Accounts Notes & Invoice Remarks'}
                   </h4>
@@ -5192,7 +5676,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                   <span>•</span>
                   <span>📞 +971 54 305 6752</span>
                 </div>
-                <p className="text-[8px] font-medium text-slate-450 mt-0.5">
+                <p className="text-[8px] font-medium text-slate-400 mt-0.5">
                   {invoiceLang === 'ar' 
                     ? 'تم إنشاء الفاتورة من دفاتر الحسابات الرسمية المعتمدة. خاضعة للوائح واللوائح البيئية لمياه الصرف الصحي التجاري في العين، الإمارات العربية المتحدة.' 
                     : 'Generated on official ledger. Subject to commercial wastewater guidelines in Al Ain, UAE.'}
@@ -5264,7 +5748,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                     <p className="text-[10px] uppercase font-bold text-indigo-600 tracking-wider font-mono leading-none mb-1">Billed To (Client):</p>
                     <p className="text-xs font-black text-slate-900 uppercase tracking-wide truncate">{activePrintRecord.clientName}</p>
                     <p className="text-[10px] text-slate-500 font-medium leading-none">ClientID: {activePrintRecord.clientId}</p>
-                    <p className="text-[9px] text-slate-450 font-semibold uppercase font-mono tracking-widest leading-none pt-1 border-t border-slate-100 mt-1">Al Ain Municipality Active SLA</p>
+                    <p className="text-[9px] text-slate-400 font-semibold uppercase font-mono tracking-widest leading-none pt-1 border-t border-slate-100 mt-1">Al Ain Municipality Active SLA</p>
                   </div>
                   
                   {/* Invoice Metadata (Date, Period) */}
@@ -5461,7 +5945,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
       {showSignDialog && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-[90] animate-fade-in no-print">
           <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-150 dark:border-slate-800">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 flex items-center justify-center">
                   <PenTool className="w-4 h-4" />
@@ -5671,7 +6155,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                     <label className="block text-[10px] font-black text-indigo-950 uppercase tracking-wider">
                       {isAr ? '⏱️ فترة الفوترة المحددة (أيام الشهر):' : '⏱️ Billing Period Interval (Days of Month):'}
                     </label>
-                    <span className="text-[9px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-150">
+                    <span className="text-[9px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-200">
                       {matchedClients.length} {isAr ? 'عميل نشط بالفترة' : 'Active Subscriptions'}
                     </span>
                   </div>
@@ -5695,7 +6179,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                           {isAr ? 'الأيام ١ - ٣١' : 'Days 1-31'}
                         </span>
                         <span className={`px-1.5 py-0.5 rounded-full font-bold ${
-                          autoGenBracket === 'all' ? 'bg-white/20 text-white' : 'bg-slate-150 text-slate-700'
+                          autoGenBracket === 'all' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
                         }`}>
                           {activeClients.length}
                         </span>
@@ -5730,7 +6214,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                               {isAr ? `أيام ${bracket.dayStart}-${bracket.dayEnd}` : `Days ${bracket.dayStart}-${bracket.dayEnd}`}
                             </span>
                             <span className={`px-1.5 py-0.5 rounded-full font-bold ${
-                              isSelected ? 'bg-white/20 text-white' : 'bg-slate-150 text-slate-700'
+                              isSelected ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
                             }`}>
                               {countInBracket}
                             </span>
@@ -5743,7 +6227,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
 
                 {/* 3. Live Metrics Summary Banner */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-slate-50 p-3.5 rounded-2xl border border-slate-200 text-center">
-                  <div className="bg-white p-2 rounded-xl border border-slate-150 shadow-2xs">
+                  <div className="bg-white p-2 rounded-xl border border-slate-200 shadow-2xs">
                     <span className="block text-[8.5px] font-bold text-slate-400 uppercase">
                       {isAr ? 'العملاء بالفترة' : 'Matched In Interval'}
                     </span>
@@ -5752,7 +6236,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                     </span>
                   </div>
 
-                  <div className="bg-white p-2 rounded-xl border border-slate-150 shadow-2xs">
+                  <div className="bg-white p-2 rounded-xl border border-slate-200 shadow-2xs">
                     <span className="block text-[8.5px] font-bold text-emerald-600 uppercase">
                       {isAr ? 'مفوترة مسبقاً' : 'Already Invoiced'}
                     </span>
@@ -5761,7 +6245,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                     </span>
                   </div>
 
-                  <div className="bg-white p-2 rounded-xl border border-slate-150 shadow-2xs">
+                  <div className="bg-white p-2 rounded-xl border border-slate-200 shadow-2xs">
                     <span className="block text-[8.5px] font-bold text-amber-600 uppercase">
                       {isAr ? 'مستثناة (مقدم)' : 'Prepaid (Skipped)'}
                     </span>
@@ -5815,7 +6299,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                         return (
                           <div
                             key={c.id}
-                            className="flex items-center justify-between p-2 bg-white rounded-lg border border-slate-150 text-xs"
+                            className="flex items-center justify-between p-2 bg-white rounded-lg border border-slate-200 text-xs"
                           >
                             <div>
                               <span className="font-bold text-slate-900 block truncate max-w-[240px]">

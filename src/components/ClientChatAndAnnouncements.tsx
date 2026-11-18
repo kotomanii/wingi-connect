@@ -326,8 +326,7 @@ export default function ClientChatAndAnnouncements({
               <h3 className="font-extrabold text-sm sm:text-base text-white truncate">
                 {language === 'ar' ? (client.nameAr || client.name) : client.name}
               </h3>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-mono font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 whitespace-nowrap">
                 {isAr ? 'مباشر' : 'Live Sync'}
               </span>
             </div>
@@ -342,7 +341,7 @@ export default function ClientChatAndAnnouncements({
           <button
             type="button"
             onClick={() => setSoundEnabled(!soundEnabled)}
-            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-300 hover:text-white transition cursor-pointer"
+            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition cursor-pointer"
             title={soundEnabled ? (isAr ? 'كتم الصوت' : 'Mute sound') : (isAr ? 'تفعيل الصوت' : 'Enable sound')}
           >
             {soundEnabled ? <Volume2 className="w-4 h-4 text-emerald-400" /> : <VolumeX className="w-4 h-4 text-slate-400" />}
@@ -391,7 +390,7 @@ export default function ClientChatAndAnnouncements({
           <Radio className="w-4 h-4" />
           <span>{isAr ? 'التعاميم والإعلانات الرسمية' : 'Official Announcements'}</span>
           {unreadAnnouncementsCount > 0 && (
-            <span className="px-1.5 py-0.5 rounded-full text-[9px] font-mono font-black bg-rose-500 text-white animate-pulse">
+            <span className="px-1.5 py-0.5 rounded-full text-[9px] font-mono tabular-nums font-black bg-rose-500 text-white whitespace-nowrap">
               {unreadAnnouncementsCount}
             </span>
           )}
@@ -462,7 +461,7 @@ export default function ClientChatAndAnnouncements({
                       className={`max-w-[85%] sm:max-w-[75%] rounded-2xl p-3 sm:p-3.5 shadow-xs text-xs sm:text-sm font-medium leading-relaxed ${
                         isClient
                           ? 'bg-indigo-600 text-white rounded-br-xs'
-                          : 'bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-750 rounded-bl-xs'
+                          : 'bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-bl-xs'
                       }`}
                     >
                       {/* Priority Tag if any */}
@@ -637,14 +636,14 @@ export default function ClientChatAndAnnouncements({
                       ? 'bg-rose-50/60 dark:bg-rose-950/20 border-rose-200 dark:border-rose-900/50'
                       : !isRead
                       ? 'bg-white dark:bg-slate-800 border-indigo-300 dark:border-indigo-800 shadow-indigo-100 dark:shadow-none'
-                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-750'
+                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-2">
-                      <span className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase font-mono ${
+                      <span className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase font-mono whitespace-nowrap ${
                         isUrgent
-                          ? 'bg-rose-600 text-white animate-pulse'
+                          ? 'bg-rose-600 text-white'
                           : 'bg-indigo-600 text-white'
                       }`}>
                         {isUrgent ? '🚨 URGENT NOTICE' : '📢 ANNOUNCEMENT'}

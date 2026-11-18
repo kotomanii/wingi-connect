@@ -1,6 +1,13 @@
 import { db, collection, addDoc, onSnapshot, getDocs, getDoc, doc, query, where, handleFirestoreError, OperationType } from '../firebase';
 import { UserProfile } from '../types';
 import { isOwnerEmail } from './userPrivacy';
+import {
+  verifySecret,
+  BOOTSTRAP_OWNER_PASSWORD_HASH,
+  BOOTSTRAP_OWNER_PIN_HASH,
+  BOOTSTRAP_STAFF_PASSWORD_HASH,
+  BOOTSTRAP_STAFF_PIN_HASH,
+} from './security';
 
 export type SecurityActionType =
   | 'INVOICE_EDIT'
@@ -87,27 +94,27 @@ export function saveLocalAuditRecord(record: PasscodeActionAudit) {
   }
 }
 
-const SEED_PASSWORDS_BY_EMAIL: Record<string, string> = {
-  'itzjustahmed@gmail.com': 'Ahmed271025',
-  'itsjustahmed@gmail.com': 'Ahmed271025',
-  'sale@wingico.com': 'Password1',
-  'sales@wingico.com': 'Password1',
-  'employee@wingico.com': 'Password1',
-  'tech@wingico.com': 'Password1',
-  'admin@wingico.com': 'Password1',
-  'manager@wingico.com': 'Password1',
-  'info@wingico.com': 'Password1',
-  'it@wingico.com': 'Password1'
+const BOOTSTRAP_HASHES_BY_EMAIL: Record<string, { passwordHash: string; pinHash: string }> = {
+  'itzjustahmed@gmail.com': { passwordHash: BOOTSTRAP_OWNER_PASSWORD_HASH, pinHash: BOOTSTRAP_OWNER_PIN_HASH },
+  'itsjustahmed@gmail.com': { passwordHash: BOOTSTRAP_OWNER_PASSWORD_HASH, pinHash: BOOTSTRAP_OWNER_PIN_HASH },
+  'sale@wingico.com': { passwordHash: BOOTSTRAP_STAFF_PASSWORD_HASH, pinHash: BOOTSTRAP_STAFF_PIN_HASH },
+  'sales@wingico.com': { passwordHash: BOOTSTRAP_STAFF_PASSWORD_HASH, pinHash: BOOTSTRAP_STAFF_PIN_HASH },
+  'employee@wingico.com': { passwordHash: BOOTSTRAP_STAFF_PASSWORD_HASH, pinHash: BOOTSTRAP_STAFF_PIN_HASH },
+  'tech@wingico.com': { passwordHash: BOOTSTRAP_STAFF_PASSWORD_HASH, pinHash: BOOTSTRAP_STAFF_PIN_HASH },
+  'admin@wingico.com': { passwordHash: BOOTSTRAP_STAFF_PASSWORD_HASH, pinHash: BOOTSTRAP_STAFF_PIN_HASH },
+  'manager@wingico.com': { passwordHash: BOOTSTRAP_STAFF_PASSWORD_HASH, pinHash: BOOTSTRAP_STAFF_PIN_HASH },
+  'info@wingico.com': { passwordHash: BOOTSTRAP_STAFF_PASSWORD_HASH, pinHash: BOOTSTRAP_STAFF_PIN_HASH },
+  'it@wingico.com': { passwordHash: BOOTSTRAP_STAFF_PASSWORD_HASH, pinHash: BOOTSTRAP_STAFF_PIN_HASH }
 };
 
 /**
- * Strictly verifies the acting user's own account password.
- * Checks Firestore user_profiles first so password changes take effect immediately,
- * then in-memory currentUser.password, then email-matched seed password.
+ * Strictly verifies the acting user's own account password (or PIN when acting in admin approval mode).
+ * Supports both SHA-256 hashed credentials and legacy un-migrated Firestore strings.
  */
 export async function verifyUserAccountPassword(
   enteredPassword: string,
-  user?: Partial<UserProfile> | null
+  user?: Partial<UserProfile> | null,
+  options?: { allowPin?: boolean }
 ): Promise<{ valid: boolean; reason?: string }> {
   const cleanPass = (enteredPassword || '').trim();
   if (!cleanPass) {
@@ -154,31 +161,33 @@ export async function verifyUserAccountPassword(
     console.warn('Live password check fallback to session profile:', err);
   }
 
-  const expectedPasswords = new Set<string>();
-  if (firestorePassword) {
-    expectedPasswords.add(firestorePassword);
-  }
+  const candidateSecrets: string[] = [];
+  if (firestorePassword) candidateSecrets.push(firestorePassword);
   if (effectiveUser.password && String(effectiveUser.password).trim()) {
-    expectedPasswords.add(String(effectiveUser.password).trim());
+    candidateSecrets.push(String(effectiveUser.password).trim());
   }
-  // If user is a seed account (or owner) and has no custom Firestore password overriding it
+
+  // If user is a bootstrap account (or owner) and has no custom Firestore password overriding it
   if (!firestorePassword) {
-    if (emailNorm && SEED_PASSWORDS_BY_EMAIL[emailNorm]) {
-      expectedPasswords.add(SEED_PASSWORDS_BY_EMAIL[emailNorm]);
+    const bootstrapEntry = emailNorm ? BOOTSTRAP_HASHES_BY_EMAIL[emailNorm] : undefined;
+    if (bootstrapEntry) {
+      candidateSecrets.push(bootstrapEntry.passwordHash);
     } else if (isOwnerEmail(emailNorm) || (effectiveUser.role || '').toLowerCase() === 'owner') {
-      expectedPasswords.add('Ahmed271025');
+      candidateSecrets.push(BOOTSTRAP_OWNER_PASSWORD_HASH);
     }
   }
 
-  // Only allow PIN fallback if the user profile has zero password configured anywhere
-  if (expectedPasswords.size === 0) {
-    if (firestorePasscode) expectedPasswords.add(firestorePasscode);
+  if (options?.allowPin || candidateSecrets.length === 0) {
+    if (firestorePasscode) candidateSecrets.push(firestorePasscode);
     if (effectiveUser.passcode && String(effectiveUser.passcode).trim()) {
-      expectedPasswords.add(String(effectiveUser.passcode).trim());
+      candidateSecrets.push(String(effectiveUser.passcode).trim());
+    }
+    if (!firestorePasscode && emailNorm && BOOTSTRAP_HASHES_BY_EMAIL[emailNorm]) {
+      candidateSecrets.push(BOOTSTRAP_HASHES_BY_EMAIL[emailNorm].pinHash);
     }
   }
 
-  if (expectedPasswords.has(cleanPass)) {
+  if (candidateSecrets.some((secret) => verifySecret(cleanPass, secret))) {
     return { valid: true };
   }
 
