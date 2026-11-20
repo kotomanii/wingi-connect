@@ -20,6 +20,7 @@ export default defineConfig(() => {
           'push-sw.js',
         ],
         manifest: {
+          id: '/',
           name: 'Wingi Connect',
           short_name: 'Wingi',
           description:

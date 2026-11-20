@@ -73,3 +73,43 @@ self.addEventListener('notificationclick', (event) => {
     })
   );
 });
+
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(
+    (async () => {
+      try {
+        let applicationServerKey =
+          event.oldSubscription &&
+          event.oldSubscription.options &&
+          event.oldSubscription.options.applicationServerKey;
+
+        if (!applicationServerKey) {
+          const res = await fetch('/api/vapid-public-key');
+          if (res.ok) {
+            const { publicKey } = await res.json();
+            if (publicKey) {
+              const padding = '='.repeat((4 - (publicKey.length % 4)) % 4);
+              const base64 = (publicKey + padding).replace(/-/g, '+').replace(/_/g, '/');
+              const rawData = atob(base64);
+              const outputArray = new Uint8Array(rawData.length);
+              for (let i = 0; i < rawData.length; ++i) {
+                outputArray[i] = rawData.charCodeAt(i);
+              }
+              applicationServerKey = outputArray;
+            }
+          }
+        }
+
+        if (applicationServerKey) {
+          await self.registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey
+          });
+        }
+      } catch (err) {
+        console.warn('[Push SW] pushsubscriptionchange renewal failed:', err);
+      }
+    })()
+  );
+});
+

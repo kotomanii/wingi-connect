@@ -237,17 +237,21 @@ export default function TripView({
     }
     return DEFAULT_DEPOT;
   });
-  const [isLocatingDepot, setIsLocatingDepot] = useState(false);
   const [showOriginPicker, setShowOriginPicker] = useState(false);
-  const [gpsFallbackReason, setGpsFallbackReason] = useState<'iframe_blocked' | 'denied' | 'unavailable' | null>(null);
-  const [useLiveMapsOrigin, setUseLiveMapsOrigin] = useState(false);
+  const [useLiveMapsOrigin, setUseLiveMapsOrigin] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('wingi_depot_origin_mode') !== 'custom';
+    } catch {
+      return true;
+    }
+  });
   const [customOriginInput, setCustomOriginInput] = useState('');
 
   const updateStartingPoint = (next: { lat: number; lng: number; name: string }) => {
     setDepotCoords(next);
     setUseLiveMapsOrigin(false);
-    setGpsFallbackReason(null);
     try {
+      localStorage.setItem('wingi_depot_origin_mode', 'custom');
       localStorage.setItem(
         'wingi_depot_coords',
         JSON.stringify({ name: next.name, latitude: next.lat, longitude: next.lng })
@@ -255,6 +259,20 @@ export default function TripView({
     } catch {
       // ignore
     }
+  };
+
+  const handleSelectLiveGpsOrigin = () => {
+    setUseLiveMapsOrigin(true);
+    setShowOriginPicker(false);
+    try {
+      localStorage.setItem('wingi_depot_origin_mode', 'live');
+    } catch {
+      // ignore
+    }
+    showAppToast(
+      isAr ? 'سيستخدم خرائط جوجل موقع جهازك المباشر كنقطة البداية.' : 'Google Maps will use your live device GPS on launch.',
+      'success'
+    );
   };
 
   // Scheduled stops list & leg index
@@ -503,86 +521,6 @@ export default function TripView({
     setActiveLegIndex(0);
   }, [selectedDateStr, clients, combinedLogs, offDays, hasCustomLayout]);
 
-  // Acquire Browser Geolocation for Starting Point
-  const handleAcquireLocation = () => {
-    if (!navigator.geolocation) {
-      setShowOriginPicker(true);
-      setGpsFallbackReason('unavailable');
-      showAppToast(isAr ? 'عذراً، متصفحك لا يدعم تحديد الموقع GPS — اختر نقطة البداية أدناه.' : 'Geolocation is not supported by your browser. Choose a starting point below.', 'warning');
-      return;
-    }
-    setIsLocatingDepot(true);
-    setGpsFallbackReason(null);
-
-    const onSuccess = (pos: GeolocationPosition) => {
-      setIsLocatingDepot(false);
-      setShowOriginPicker(false);
-      updateStartingPoint({
-        name: isAr ? 'موقعي الحالي (GPS)' : 'My Current Location (GPS)',
-        lat: pos.coords.latitude,
-        lng: pos.coords.longitude,
-      });
-      showAppToast(isAr ? 'تم تحديد موقعك الحالي بنجاح' : 'Current GPS location acquired.', 'success');
-    };
-
-    const isEmbeddedIframe = (() => {
-      try {
-        return window.self !== window.top;
-      } catch {
-        return true;
-      }
-    })();
-
-    const handleFinalFailure = (err: GeolocationPositionError) => {
-      setIsLocatingDepot(false);
-      const reasonText = err?.message || `Code ${err?.code ?? 'unknown'}`;
-      console.warn('GPS location unavailable, falling back to manual/depot origin:', reasonText);
-      const isPolicyBlocked = /permissions policy/i.test(reasonText) || (isEmbeddedIframe && err?.code === 1);
-
-      setShowOriginPicker(true);
-      if (isPolicyBlocked) {
-        setGpsFallbackReason('iframe_blocked');
-        showAppToast(
-          isAr
-            ? 'نافذة المعاينة تحظر إذن GPS — افتح التطبيق في نافذة جديدة أو اختر منطقة البداية أدناه.'
-            : 'Preview window blocks browser GPS — open in a new tab or pick your starting area below.',
-          'info'
-        );
-      } else if (err?.code === 1) {
-        setGpsFallbackReason('denied');
-        showAppToast(
-          isAr
-            ? 'تم رفض إذن الموقع — يمكنك اختيار منطقة البداية يدوياً أو استخدام موقع الهاتف في خرائط جوجل.'
-            : 'Location permission denied. Pick a starting area below or let Google Maps use live location.',
-          'info'
-        );
-      } else {
-        setGpsFallbackReason('unavailable');
-        showAppToast(
-          isAr
-            ? 'تعذر التقاط إشارة GPS على هذا الجهاز — اختر منطقة البداية أدناه.'
-            : 'Device GPS unavailable right now. Pick a starting area below or let Google Maps use live location.',
-          'info'
-        );
-      }
-    };
-
-    navigator.geolocation.getCurrentPosition(
-      onSuccess,
-      (err) => {
-        if (err && err.code !== 1) {
-          navigator.geolocation.getCurrentPosition(
-            onSuccess,
-            handleFinalFailure,
-            { enableHighAccuracy: false, timeout: 6000, maximumAge: 120000 }
-          );
-        } else {
-          handleFinalFailure(err);
-        }
-      },
-      { enableHighAccuracy: true, timeout: 4500, maximumAge: 60000 }
-    );
-  };
 
   const handleApplyCustomOrigin = () => {
     const raw = customOriginInput.trim();
@@ -737,16 +675,20 @@ export default function TripView({
       day: 'numeric',
     });
 
+    const startLabel = useLiveMapsOrigin
+      ? (isAr ? 'الموقع المباشر للجهاز (GPS)' : 'Live Device GPS')
+      : depotCoords.name;
+
     let text = isAr
       ? `🚛 *جدول رحلة العمليات والمسار الميداني - شركة وينجي* 📍\n\n` +
         `📅 *التاريخ:* ${dateFormatted}\n` +
-        `📍 *نقطة الانطلاق:* ${depotCoords.name}\n` +
+        `📍 *نقطة الانطلاق:* ${startLabel}\n` +
         `🏁 *عدد المحطات المجدولة:* ${stops.length} عملاء\n\n` +
         `----------------------------------------\n` +
         `📋 *تسلسل المحطات الميدانية:*\n`
       : `🚛 *Field Route & Multi-Stop Dispatch - Wingi Solutions* 📍\n\n` +
         `📅 *Date:* ${dateFormatted}\n` +
-        `📍 *Start Depot:* ${depotCoords.name}\n` +
+        `📍 *Start Point:* ${startLabel}\n` +
         `🏁 *Total Stops:* ${stops.length} Clients\n\n` +
         `----------------------------------------\n` +
         `📋 *Scheduled Sequence:*\n`;
@@ -1081,139 +1023,76 @@ export default function TripView({
           </div>
         </div>
 
-        {/* Depot Start Point Information */}
+        {/* Starting Point Bar */}
         <div className="p-3.5 bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 rounded-xl text-xs space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <div className={`w-8 h-8 rounded-lg flex items-center justify-center font-bold shrink-0 ${useLiveMapsOrigin ? 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-400' : 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-400'}`}>
-                <Building2 className="w-4 h-4" />
+                {useLiveMapsOrigin ? <Navigation className="w-4 h-4" /> : <Building2 className="w-4 h-4" />}
               </div>
               <div>
                 <span className="block text-[9px] font-black uppercase tracking-wider text-slate-400">
-                  {isAr ? 'نقطة انطلاق الرحلة (المستودع):' : 'Starting Depot / Origin:'}
+                  {isAr ? 'نقطة انطلاق الرحلة:' : 'Starting Point:'}
                 </span>
                 <p className="font-extrabold text-slate-800 dark:text-slate-200">
                   {useLiveMapsOrigin
-                    ? (isAr ? 'الموقع الحالي التلقائي داخل خرائط جوجل' : "Phone's Live GPS (Auto in Google Maps)")
+                    ? (isAr ? 'موقع الجهاز المباشر (GPS التلقائي في خرائط جوجل)' : 'Live Device GPS (Google Maps Auto)')
                     : depotCoords.name}
                 </p>
                 <span className="text-[10px] font-mono text-slate-400">
                   {useLiveMapsOrigin
-                    ? (isAr ? 'تستخدم خرائط جوجل موقعك المباشر عند البدء' : 'Google Maps detects your live GPS on launch')
+                    ? (isAr ? 'يبدأ التوجيه تلقائياً من موقعك الفعلي عند فتح خرائط جوجل' : 'Google Maps starts from your current GPS location automatically')
                     : `${depotCoords.lat.toFixed(4)}, ${depotCoords.lng.toFixed(4)}`}
                 </span>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleAcquireLocation}
-                disabled={isLocatingDepot}
-                className="px-3 py-1.5 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-lg text-[10px] font-bold uppercase tracking-wider transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-              >
-                <Compass className={`w-3.5 h-3.5 text-emerald-600 ${isLocatingDepot ? 'animate-spin' : ''}`} />
-                <span>{isLocatingDepot ? (isAr ? 'جاري تحديد الموقع...' : 'Locating...') : (isAr ? 'استخدام موقعي الميداني' : 'Use My GPS Location')}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowOriginPicker((v) => !v)}
-                className="px-3 py-1.5 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 rounded-lg text-[10px] font-bold uppercase tracking-wider transition flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <MapPin className="w-3.5 h-3.5" />
-                <span>{isAr ? 'تغيير نقطة البداية' : 'Pick Area'}</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setShowOriginPicker((v) => !v)}
+              className="px-3.5 py-2 bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center justify-center gap-1.5 shrink-0 cursor-pointer shadow-2xs"
+            >
+              <MapPin className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+              <span>{showOriginPicker ? (isAr ? 'إغلاق' : 'Close') : (isAr ? 'اختيار نقطة بداية أخرى' : 'Choose Starting Point')}</span>
+            </button>
           </div>
 
           {showOriginPicker && (
             <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800 space-y-3 animate-fade-in">
-              {gpsFallbackReason && (
-                <div className="p-2.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-amber-900 dark:text-amber-200">
-                  <div>
-                    {gpsFallbackReason === 'iframe_blocked' ? (
-                      <span>
-                        {isAr
-                          ? 'نافذة المعاينة المدمجة تمنع المتصفح من قراءة GPS تلقائياً. يمكنك فتح التطبيق في تبويب مستقل أو اختيار نقطة الانطلاق أدناه:'
-                          : 'This embedded preview blocks browser GPS permissions. Open the app in a new tab for live browser GPS, or pick a starting option below:'}
-                      </span>
-                    ) : gpsFallbackReason === 'denied' ? (
-                      <span>
-                        {isAr
-                          ? 'تم رفض إذن الموقع في المتصفح. اسمح بالموقع من إعدادات المتصفح أو اختر منطقة البداية أدناه:'
-                          : 'Browser location permission was denied. Allow location in browser settings or pick a starting option below:'}
-                      </span>
-                    ) : (
-                      <span>
-                        {isAr
-                          ? 'تعذر الحصول على إشارة GPS من هذا الجهاز حالياً. اختر منطقتك أو استخدم خيار الموقع التلقائي في خرائط جوجل:'
-                          : 'Browser GPS could not get a fix right now. Select your area or let Google Maps use your live location:'}
-                      </span>
-                    )}
-                  </div>
-                  {gpsFallbackReason === 'iframe_blocked' && typeof window !== 'undefined' && (
-                    <a
-                      href={window.location.href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-[10px] font-black uppercase tracking-wider shrink-0 inline-flex items-center gap-1"
-                    >
-                      <ExternalLink className="w-3 h-3" />
-                      <span>{isAr ? 'فتح في نافذة جديدة' : 'Open New Tab'}</span>
-                    </a>
-                  )}
-                </div>
-              )}
-
-              {/* Option 1: Let Google Maps use phone's real GPS when Trip starts */}
-              <div className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800">
-                <div className="text-[11px]">
-                  <span className="font-extrabold text-slate-800 dark:text-slate-100 block">
-                    {isAr ? 'بدء الملاحة من موقع الهاتف الفعلي في خرائط جوجل' : 'Let Google Maps use my live device GPS on launch'}
-                  </span>
-                  <span className="text-[10px] text-slate-500">
-                    {isAr ? 'لا يتطلب إذن GPS في المتصفح — يفتح المسار من موقعك الحقيقي فوراً' : 'Works even when browser GPS is blocked; Google Maps starts from Current Location'}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !useLiveMapsOrigin;
-                    setUseLiveMapsOrigin(next);
-                    if (next) {
-                      showAppToast(
-                        isAr ? 'سيتم استخدام موقعك الفعلي عند فتح خرائط جوجل.' : 'Google Maps will now use your live device location as origin.',
-                        'success'
-                      );
-                    }
-                  }}
-                  className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition cursor-pointer shrink-0 ${
-                    useLiveMapsOrigin
-                      ? 'bg-indigo-600 text-white shadow-xs'
-                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-indigo-50 border border-slate-200 dark:border-slate-700'
-                  }`}
-                >
-                  {useLiveMapsOrigin ? (isAr ? '✓ مفعّل' : '✓ Enabled') : (isAr ? 'تفعيل' : 'Enable')}
-                </button>
-              </div>
-
-              {/* Option 2: Quick Al Ain Area Presets */}
+              {/* Quick Presets (Live GPS + Al Ain Areas) */}
               <div className="space-y-1.5">
                 <span className="block text-[9px] font-black uppercase tracking-wider text-slate-400">
-                  {isAr ? 'أو اختر منطقة البداية (العين):' : 'Or select starting area (Al Ain):'}
+                  {isAr ? 'اختر نقطة البداية:' : 'Select starting point:'}
                 </span>
                 <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleSelectLiveGpsOrigin}
+                    className={`px-2.5 py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer flex items-center gap-1 transition ${
+                      useLiveMapsOrigin
+                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                        : 'bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 text-indigo-800 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                    }`}
+                  >
+                    <Navigation className="w-3 h-3" />
+                    <span>{isAr ? 'موقع الجهاز المباشر (GPS افتراضي)' : 'Live Device GPS (Default)'}</span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => {
                       updateStartingPoint(DEFAULT_DEPOT);
                       setShowOriginPicker(false);
                     }}
-                    className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[10px] font-bold cursor-pointer"
+                    className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold cursor-pointer transition ${
+                      !useLiveMapsOrigin && depotCoords.name === DEFAULT_DEPOT.name
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                    }`}
                   >
                     {isAr ? 'المستودع الرئيسي (الصناعية)' : 'HQ Depot (Sanaiya)'}
                   </button>
+
                   {[
                     { key: 'al jimi', label: isAr ? 'الجيمي' : 'Al Jimi' },
                     { key: 'al khabisi', label: isAr ? 'الخبيصي' : 'Al Khabisi' },
@@ -1229,15 +1108,21 @@ export default function TripView({
                   ].map((area) => {
                     const c = AREA_COORDINATES[area.key];
                     if (!c) return null;
+                    const areaTitle = `${area.label} (Al Ain)`;
+                    const isSelected = !useLiveMapsOrigin && depotCoords.name === areaTitle;
                     return (
                       <button
                         key={area.key}
                         type="button"
                         onClick={() => {
-                          updateStartingPoint({ name: `${area.label} (Al Ain)`, lat: c.lat, lng: c.lng });
+                          updateStartingPoint({ name: areaTitle, lat: c.lat, lng: c.lng });
                           setShowOriginPicker(false);
                         }}
-                        className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 hover:bg-indigo-50 dark:hover:bg-indigo-950 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-[10px] font-bold cursor-pointer"
+                        className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold cursor-pointer transition ${
+                          isSelected
+                            ? 'bg-slate-900 dark:bg-emerald-600 text-white border-slate-900'
+                            : 'bg-white dark:bg-slate-900 hover:bg-indigo-50 dark:hover:bg-indigo-950 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                        }`}
                       >
                         {area.label}
                       </button>
@@ -1246,7 +1131,7 @@ export default function TripView({
                 </div>
               </div>
 
-              {/* Option 3: Paste Google Maps Link or lat,lng */}
+              {/* Paste Google Maps Link or lat,lng */}
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   type="text"

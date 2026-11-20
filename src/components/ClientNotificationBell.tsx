@@ -7,6 +7,7 @@ interface ClientNotificationBellProps {
   client: Client;
   language: 'en' | 'ar';
   onNavigateTab: (tab: any) => void;
+  onOpenDevicePushModal?: () => void;
   serviceLogs?: ServiceLog[];
   billingRecords?: BillingRecord[];
 }
@@ -27,6 +28,7 @@ export default function ClientNotificationBell({
   client,
   language,
   onNavigateTab,
+  onOpenDevicePushModal,
   serviceLogs,
   billingRecords,
 }: ClientNotificationBellProps) {
@@ -373,6 +375,28 @@ export default function ClientNotificationBell({
                 </button>
               )}
             </div>
+
+            {/* Device Background Push Notifications Setup Banner */}
+            {onOpenDevicePushModal && (
+              <div className="bg-indigo-600 dark:bg-indigo-700 px-3.5 py-2 text-white flex items-center justify-between gap-2 border-b border-indigo-700 shadow-inner">
+                <div className="flex items-center gap-2 truncate">
+                  <Bell className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                  <span className="text-[10.5px] font-bold truncate">
+                    {language === 'ar' ? 'إشعارات الجهاز عند إغلاق المتصفح' : 'Device alerts when browser is closed'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsOpen(false);
+                    onOpenDevicePushModal();
+                  }}
+                  className="px-2.5 py-1 bg-white text-indigo-700 hover:bg-indigo-50 rounded-lg text-[9px] font-black uppercase tracking-wider shrink-0 transition shadow-xs cursor-pointer active:scale-95"
+                >
+                  {language === 'ar' ? 'تفعيل / فحص' : 'Enable / Test'}
+                </button>
+              </div>
+            )}
 
             {/* List of Notifications */}
             <div className="max-h-[55vh] sm:max-h-84 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">

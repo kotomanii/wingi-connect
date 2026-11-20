@@ -1,6 +1,15 @@
 import { db, doc, setDoc } from '../firebase';
 import { UserRole } from '../types';
 
+export function buildApiUrl(apiPath: string): string {
+  const rawBase =
+    (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_API_BASE_URL) ||
+    '';
+  const cleanBase = String(rawBase).trim().replace(/\/+$/, '');
+  const cleanPath = apiPath.startsWith('/') ? apiPath : `/${apiPath}`;
+  return cleanBase ? `${cleanBase}${cleanPath}` : cleanPath;
+}
+
 export interface PushSubscriptionOptions {
   role?: UserRole | 'client' | 'employee' | 'dispatcher' | string;
   userId?: string;
@@ -59,23 +68,41 @@ export function getPushCompatibilityDetails(): {
   isIOS: boolean;
   isStandalone: boolean;
   needsPwaInstall: boolean;
+  isInIframe: boolean;
+  canSubscribeInBrowserTab: boolean;
 } {
   if (typeof window === 'undefined') {
-    return { isSupported: false, isIOS: false, isStandalone: false, needsPwaInstall: false };
+    return {
+      isSupported: false,
+      isIOS: false,
+      isStandalone: false,
+      needsPwaInstall: false,
+      isInIframe: false,
+      canSubscribeInBrowserTab: false,
+    };
   }
 
   const isSupported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
   const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !(window as any).MSStream;
   const isStandalone = window.matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone === true;
-  
-  // iOS 16.4+ supports Web Push ONLY if added to Home Screen (standalone)
+  let isInIframe = false;
+  try {
+    isInIframe = window.self !== window.top;
+  } catch {
+    isInIframe = true;
+  }
+
+  // iOS 16.4+ supports Web Push ONLY if added to Home Screen (standalone); Android & Desktop work directly in browser tabs
   const needsPwaInstall = isIOS && !isStandalone;
+  const canSubscribeInBrowserTab = isSupported && !needsPwaInstall && !isInIframe;
 
   return {
     isSupported,
     isIOS,
     isStandalone,
-    needsPwaInstall
+    needsPwaInstall,
+    isInIframe,
+    canSubscribeInBrowserTab,
   };
 }
 
@@ -120,6 +147,19 @@ export async function checkDevicePushSubscription(): Promise<PushSubscription | 
   }
 }
 
+// Silently sync push subscription if browser permission is ALREADY granted (safe on page load without user gesture)
+export async function syncExistingPushSubscription(options: PushSubscriptionOptions = {}): Promise<{
+  success: boolean;
+  synced: boolean;
+}> {
+  const compat = getPushCompatibilityDetails();
+  if (!compat.canSubscribeInBrowserTab || getNotificationPermission() !== 'granted') {
+    return { success: false, synced: false };
+  }
+  const res = await subscribeDeviceToPush(options);
+  return { success: res.success, synced: res.success };
+}
+
 // Subscribe current device to Push Notifications & store in Firestore
 export async function subscribeDeviceToPush(options: PushSubscriptionOptions = {}): Promise<{
   success: boolean;
@@ -129,11 +169,19 @@ export async function subscribeDeviceToPush(options: PushSubscriptionOptions = {
 }> {
   const compat = getPushCompatibilityDetails();
 
+  if (compat.isInIframe) {
+    return {
+      success: false,
+      permission: getNotificationPermission(),
+      error: 'Notifications cannot be registered inside an embedded frame. Please open Wingi Connect directly in its own browser tab (e.g. wingico.com).'
+    };
+  }
+
   if (compat.needsPwaInstall) {
     return {
       success: false,
       permission: 'default',
-      error: 'On iPhone/iPad (iOS), Apple requires adding the app to your Home Screen first: Tap Share (⎋) -> "Add to Home Screen", then open from your home screen to enable background notifications.'
+      error: 'On iPhone/iPad, Apple iOS blocks website push notifications inside browser tabs unless added via Share -> "Add to Home Screen". Live in-app alerts and WhatsApp updates still work without installing.'
     };
   }
 
@@ -142,14 +190,15 @@ export async function subscribeDeviceToPush(options: PushSubscriptionOptions = {
   }
 
   try {
-    // 1. Always request native device & browser notification permissions directly
-    // This triggers the device/browser system prompt asking the user to allow notifications
-    let permission: NotificationPermission = 'default';
-    try {
-      permission = await Notification.requestPermission();
-    } catch (permErr) {
-      console.warn('[Push] Notification.requestPermission error:', permErr);
-      permission = Notification.permission;
+    // 1. Check current permission or prompt user (Android & Desktop work directly in browser tab without Home Screen)
+    let permission: NotificationPermission = Notification.permission;
+    if (permission !== 'granted') {
+      try {
+        permission = await Notification.requestPermission();
+      } catch (permErr) {
+        console.warn('[Push] Notification.requestPermission error:', permErr);
+        permission = Notification.permission;
+      }
     }
 
     if (permission !== 'granted') {
@@ -157,8 +206,8 @@ export async function subscribeDeviceToPush(options: PushSubscriptionOptions = {
         success: false, 
         permission, 
         error: permission === 'denied' 
-          ? 'Notification permission was denied. Please allow notifications in your browser or device settings.' 
-          : 'Permission request was closed. Please select "Allow" when prompted to enable alerts.' 
+          ? 'Notification permission was blocked. Tap the lock/settings icon in your browser address bar and allow Notifications.' 
+          : 'Permission prompt was dismissed. Tap Allow when prompted to receive device notifications.' 
       };
     }
 
@@ -171,14 +220,14 @@ export async function subscribeDeviceToPush(options: PushSubscriptionOptions = {
       }
     }
 
-    // 3. Register Service Worker & Wait for ready
+    // 2. Register Service Worker & Wait for ready
     const registration = await getServiceWorkerRegistration();
     if (!registration) {
       return { success: false, permission, error: 'Service Worker failed to activate.' };
     }
 
     // 3. Fetch VAPID Public Key from server
-    const keyRes = await fetch('/api/vapid-public-key');
+    const keyRes = await fetch(buildApiUrl('/api/vapid-public-key'));
     if (!keyRes.ok) {
       throw new Error(`Failed to fetch VAPID key: ${keyRes.statusText}`);
     }
@@ -300,7 +349,7 @@ export async function sendSystemPushNotification(payload: SendPushPayload): Prom
   error?: string;
 }> {
   try {
-    const res = await fetch('/api/send-push', {
+    const res = await fetch(buildApiUrl('/api/send-push'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json'
@@ -502,7 +551,7 @@ export async function runVapidPushHandshakeDiagnostic(options: PushSubscriptionO
 
     // Step 4: Fetch VAPID Public Key from server
     addLog('Fetching VAPID Public Key from backend (/api/vapid-public-key)...');
-    const keyRes = await fetch('/api/vapid-public-key');
+    const keyRes = await fetch(buildApiUrl('/api/vapid-public-key'));
     if (!keyRes.ok) {
       throw new Error(`Failed to fetch VAPID key: HTTP ${keyRes.status} ${keyRes.statusText}`);
     }

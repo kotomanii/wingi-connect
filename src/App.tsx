@@ -37,7 +37,14 @@ import { OPERATIONS_HUB_MODULES, getRoleDefaultPermission } from './utils/tabPer
 import EmployeeAwaitingAccessView from './components/EmployeeAwaitingAccessView';
 import AppTourModal, { isDeviceTourRemembered } from './components/AppTourModal';
 import { syncQueuedData, getQueuedConsumables, getQueuedServiceLogs } from './utils/OfflineSync';
-import { isPushSupported, subscribeDeviceToPush } from './utils/pushNotifications';
+import {
+  isPushSupported,
+  subscribeDeviceToPush,
+  syncExistingPushSubscription,
+  getPushCompatibilityDetails,
+  checkDevicePushSubscription,
+  getNotificationPermission
+} from './utils/pushNotifications';
 import PasswordDeleteConfirmModal from './components/PasswordDeleteConfirmModal';
 import { AppToastDetail } from './utils/appToast';
 import {
@@ -484,6 +491,15 @@ export default function App() {
   }, [isOpsNavOpen]);
   const [isServiceRequestModalOpen, setIsServiceRequestModalOpen] = useState<boolean>(false);
   const [isDevicePushModalOpen, setIsDevicePushModalOpen] = useState<boolean>(false);
+  const [isStaffPushSubscribed, setIsStaffPushSubscribed] = useState<boolean>(false);
+  const [isEnablingStaffPush, setIsEnablingStaffPush] = useState<boolean>(false);
+  const [dismissedStaffPushBanner, setDismissedStaffPushBanner] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('wingi_staff_push_banner_dismissed') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [isTourModalOpen, setIsTourModalOpen] = useState<boolean>(() => {
     return !isDeviceTourRemembered('employee');
   });
@@ -607,17 +623,27 @@ export default function App() {
     return () => window.removeEventListener('navigate-home', handleHomeNav);
   }, []);
 
-  // Auto-subscribe staff device for background push notifications upon authentication
+  // Silently sync staff device for background push notifications if browser permission is already granted
   useEffect(() => {
     if (isAuthenticated && currentUser && currentUser.id && isPushSupported()) {
-      subscribeDeviceToPush({
+      syncExistingPushSubscription({
         role: currentUser.role || 'technician',
         userId: currentUser.id,
         userName: currentUser.name,
         userEmail: currentUser.email
-      }).catch(err => console.warn('[Staff App Push] Auto-subscription error:', err));
+      })
+        .then((res) => {
+          if (res.synced) {
+            setIsStaffPushSubscribed(true);
+          } else {
+            checkDevicePushSubscription()
+              .then((sub) => setIsStaffPushSubscribed(!!sub))
+              .catch(() => {});
+          }
+        })
+        .catch(err => console.warn('[Staff App Push] Silent sync error:', err));
     }
-  }, [isAuthenticated, currentUser?.id, currentUser?.name, currentUser?.role]);
+  }, [isAuthenticated, currentUser?.id, currentUser?.name, currentUser?.role, currentUser?.email]);
 
   // Listen for dynamic URL changes to switch to Client Portal automatically if portal/client link opened
   useEffect(() => {
@@ -2235,8 +2261,14 @@ export default function App() {
               type="button"
               onClick={async () => {
                 try {
-                  if (typeof window !== 'undefined' && 'Notification' in window && typeof Notification !== 'undefined' && typeof Notification.requestPermission === 'function') {
-                    await Notification.requestPermission();
+                  const res = await subscribeDeviceToPush({
+                    role: currentUser?.role || 'technician',
+                    userId: currentUser?.id || currentUser?.email,
+                    userName: currentUser?.name,
+                    userEmail: currentUser?.email
+                  });
+                  if (res.success) {
+                    setIsStaffPushSubscribed(true);
                   }
                 } catch (e) {
                   console.log('Notification request ignored or sandboxed:', e);
@@ -2716,6 +2748,68 @@ export default function App() {
       {/* Main Employee Workspace Layout */}
       <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 py-6 space-y-6 flex flex-col items-center">
         <div className="w-full space-y-6">
+        {/* 1-Tap Browser Notification Opt-In Banner (No Home Screen Install Required on Android/Desktop) */}
+        {!isStaffPushSubscribed &&
+          !dismissedStaffPushBanner &&
+          getNotificationPermission() !== 'denied' &&
+          getPushCompatibilityDetails().canSubscribeInBrowserTab && (
+            <div className="no-print bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-start sm:items-center gap-3">
+                <div className="p-2 rounded-xl bg-indigo-600 text-white shrink-0">
+                  <Bell className="w-4 h-4" />
+                </div>
+                <div className="space-y-0.5 text-start">
+                  <p className="text-xs font-extrabold text-slate-900 dark:text-white">
+                    {language === 'ar'
+                      ? 'فعّل إشعارات المتصفح الفورية (بدون تثبيت التطبيق)'
+                      : 'Enable Instant Browser Alerts (No App Install Needed)'}
+                  </p>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                    {language === 'ar'
+                      ? 'استلم تنبيهات طلبات العملاء، الرسائل، والحوادث على جهازك حتى عند إغلاق المتصفح.'
+                      : 'Receive client requests, messages, and incident alerts on your device even when the browser is closed.'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                <button
+                  type="button"
+                  disabled={isEnablingStaffPush}
+                  onClick={async () => {
+                    setIsEnablingStaffPush(true);
+                    const res = await subscribeDeviceToPush({
+                      role: currentUser?.role || 'technician',
+                      userId: currentUser?.id || currentUser?.email,
+                      userName: currentUser?.name,
+                      userEmail: currentUser?.email
+                    });
+                    setIsEnablingStaffPush(false);
+                    if (res.success) {
+                      setIsStaffPushSubscribed(true);
+                    } else {
+                      setIsDevicePushModalOpen(true);
+                    }
+                  }}
+                  className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition cursor-pointer shadow-xs"
+                >
+                  {isEnablingStaffPush
+                    ? (language === 'ar' ? 'جاري التفعيل...' : 'Enabling...')
+                    : (language === 'ar' ? 'تفعيل الإشعارات' : 'Enable Alerts')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDismissedStaffPushBanner(true);
+                    try { sessionStorage.setItem('wingi_staff_push_banner_dismissed', 'true'); } catch {}
+                  }}
+                  className="px-2.5 py-2 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 text-xs font-semibold cursor-pointer"
+                >
+                  {language === 'ar' ? 'لاحقاً' : 'Later'}
+                </button>
+              </div>
+            </div>
+          )}
+
         {/* Streamlined 7-Workspace Operations Navigation Bar */}
         <div ref={opsTabsBarRef} data-tour="emp-nav-tabs" className="flex flex-col gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 sm:p-3.5 shadow-xs no-print scroll-mt-6">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -3575,7 +3669,10 @@ export default function App() {
       {/* Device Push Notifications Modal */}
       <DevicePushModal
         isOpen={isDevicePushModalOpen}
-        onClose={() => setIsDevicePushModalOpen(false)}
+        onClose={() => {
+          setIsDevicePushModalOpen(false);
+          checkDevicePushSubscription().then((sub) => setIsStaffPushSubscribed(!!sub)).catch(() => {});
+        }}
         language={language}
         userRole={currentUser.role}
         userName={currentUser.name}

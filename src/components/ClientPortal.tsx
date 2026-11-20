@@ -90,7 +90,8 @@ import {
   Edit3,
   LogOut,
   QrCode,
-  Share2
+  Share2,
+  Bell
 } from 'lucide-react';
 import WingiLogo from './WingiLogo';
 import FloatingScrollButton from './FloatingScrollButton';
@@ -105,7 +106,14 @@ import { recordClientActivity, updateClientPresenceSession, recordClientLogoutSe
 import { generatePortalToken, getPortalAccessKey, generateSecurePortalUrl, verifyClientAccessCandidate, verifyClientCredentials, matchClientIdentifier, matchClientPasscode, hashClientAuth } from '../utils/portalAuth';
 import AppTourModal, { isDeviceTourRemembered } from './AppTourModal';
 import ClientChatAndAnnouncements, { ClientFloatingChatBubble } from './ClientChatAndAnnouncements';
-import { isPushSupported, subscribeDeviceToPush } from '../utils/pushNotifications';
+import DevicePushModal from './DevicePushModal';
+import {
+  isPushSupported,
+  subscribeDeviceToPush,
+  syncExistingPushSubscription,
+  getPushCompatibilityDetails,
+  checkDevicePushSubscription
+} from '../utils/pushNotifications';
 
 // Safe date-only local parsing helper to prevent negative offset timezone shift bugs
 const parseLocalDate = (dateStr: string | null | undefined): Date => {
@@ -267,16 +275,31 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
   const [copyMagicLinkSuccess, setCopyMagicLinkSuccess] = useState<boolean>(false);
   const [isClientTourOpen, setIsClientTourOpen] = useState<boolean>(false);
   const [isClientTourForceReplay, setIsClientTourForceReplay] = useState<boolean>(false);
+  const [isClientPushModalOpen, setIsClientPushModalOpen] = useState<boolean>(false);
+  const [dismissedPushBanner, setDismissedPushBanner] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('wingi_client_push_banner_dismissed') === 'true';
+    } catch {
+      return false;
+    }
+  });
 
-  // Auto-enroll client device for background push notifications upon portal session
+  // Silently sync existing client push subscription if permission is already granted
   useEffect(() => {
     if (activeClient && activeClient.id && isPushSupported()) {
-      subscribeDeviceToPush({
+      syncExistingPushSubscription({
         role: 'client',
         clientId: activeClient.id,
         clientName: activeClient.name,
         userId: activeClient.id
-      }).catch(err => console.warn('[Client Portal Push] Auto-subscribe error:', err));
+      })
+        .then((res) => {
+          if (res.synced) {
+            setIsSubscribed(true);
+            setPushPermission('granted');
+          }
+        })
+        .catch(err => console.warn('[Client Portal Push] Silent sync error:', err));
     }
   }, [activeClient?.id, activeClient?.name]);
 
@@ -1098,33 +1121,21 @@ const contractChunkCache = new Map<string, string>();
   const [showAllBranchesBills, setShowAllBranchesBills] = useState(false);
 
   useEffect(() => {
-    if (typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window) {
-      setPushSupported(true);
-      if (typeof Notification !== 'undefined') {
-        try {
-          setPushPermission(Notification.permission);
-        } catch (e) {
-          console.warn('Notification permission read prevented:', e);
-        }
+    const supported = isPushSupported();
+    setPushSupported(supported);
+    if (typeof Notification !== 'undefined') {
+      try {
+        setPushPermission(Notification.permission);
+      } catch (e) {
+        console.warn('Notification permission read prevented:', e);
       }
-      
-      navigator.serviceWorker.ready.then(async (registration) => {
-        const sub = await registration.pushManager.getSubscription();
-        setIsSubscribed(!!sub);
-      }).catch(err => console.log('SW registration or push manager query failed:', err));
+    }
+    if (supported) {
+      checkDevicePushSubscription()
+        .then((sub) => setIsSubscribed(!!sub))
+        .catch(() => {});
     }
   }, [activeClient]);
-
-  const urlBase64ToUint8Array = (base64String: string) => {
-    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-    const base64 = (base64String + padding).replace(/\-/g, '+').replace(/_/g, '/');
-    const rawData = window.atob(base64);
-    const outputArray = new Uint8Array(rawData.length);
-    for (let i = 0; i < rawData.length; ++i) {
-      outputArray[i] = rawData.charCodeAt(i);
-    }
-    return outputArray;
-  };
 
   const handleSubscribePush = async () => {
     if (!activeClient || !activeClient.id) return;
@@ -1132,141 +1143,29 @@ const contractChunkCache = new Map<string, string>();
     setPushFeedback(null);
 
     try {
-      let permission = 'default';
-      try {
-        permission = await Notification.requestPermission();
-        setPushPermission(permission as 'default' | 'granted' | 'denied');
-      } catch (permissionErr) {
-        console.warn('Notification permission request was blocked/ignored by environment:', permissionErr);
-      }
-
-      if (permission !== 'granted') {
-        // Fallback to simulated subscription if permission is not granted or if blocked in sandbox
-        console.log('Push permission not granted/blocked in sandbox, establishing simulated notification channel...');
-        const mockEndpoint = `https://fcm.googleapis.com/fcm/send/simulated_${activeClient.id}_${Math.random().toString(36).substring(2, 10)}`;
-        const subId = btoa(mockEndpoint).replace(/[^a-zA-Z0-9]/g, "").substring(0, 50);
-        
-        const mockSubscription = {
-          endpoint: mockEndpoint,
-          keys: {
-            p256dh: "MOCK_KEY_p256dh_" + Math.random().toString(36).substring(2, 15),
-            auth: "MOCK_AUTH_" + Math.random().toString(36).substring(2, 15)
-          }
-        };
-
-        try {
-          await setDoc(doc(db, 'push_subscriptions', `${activeClient.id}_${subId}`), {
-            clientId: activeClient.id,
-            clientName: activeClient.name,
-            subscription: mockSubscription,
-            isSimulated: true,
-            createdAt: new Date().toISOString()
-          });
-        } catch (firestoreErr) {
-          handleFirestoreError(firestoreErr, OperationType.WRITE, `push_subscriptions/${activeClient.id}_${subId}`);
-        }
-
-        setIsSubscribed(true);
-        setPushFeedback({
-          type: 'success',
-          message: 'Notification permission restricted by sandbox/browser. Established a high-fidelity Simulated Background Delivery channel instead!'
-        });
-        return;
-      }
-
-      // Standard real Web-Push flow
-      let publicKey = '';
-      try {
-        const response = await fetch('/api/vapid-public-key');
-        const data = await response.json();
-        publicKey = data.publicKey;
-      } catch (fetchErr) {
-        console.warn('VAPID public key fetch failed, falling back to simulated push:', fetchErr);
-      }
-
-      if (!publicKey) {
-        // Fallback to simulated if API route is not available
-        const mockEndpoint = `https://fcm.googleapis.com/fcm/send/simulated_${activeClient.id}_${Math.random().toString(36).substring(2, 10)}`;
-        const subId = btoa(mockEndpoint).replace(/[^a-zA-Z0-9]/g, "").substring(0, 50);
-        const mockSubscription = {
-          endpoint: mockEndpoint,
-          keys: {
-            p256dh: "MOCK_KEY_p256dh_" + Math.random().toString(36).substring(2, 15),
-            auth: "MOCK_AUTH_" + Math.random().toString(36).substring(2, 15)
-          }
-        };
-        try {
-          await setDoc(doc(db, 'push_subscriptions', `${activeClient.id}_${subId}`), {
-            clientId: activeClient.id,
-            clientName: activeClient.name,
-            subscription: mockSubscription,
-            isSimulated: true,
-            createdAt: new Date().toISOString()
-          });
-        } catch (firestoreErr) {
-          handleFirestoreError(firestoreErr, OperationType.WRITE, `push_subscriptions/${activeClient.id}_${subId}`);
-        }
-        setIsSubscribed(true);
-        setPushFeedback({
-          type: 'success',
-          message: 'VAPID public key not configured on host. Activated a Simulated Background Delivery channel!'
-        });
-        return;
-      }
-
-      const registration = await navigator.serviceWorker.register('/sw.js');
-      await navigator.serviceWorker.ready;
-
-      const subscription = await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(publicKey)
+      const result = await subscribeDeviceToPush({
+        role: 'client',
+        clientId: activeClient.id,
+        clientName: activeClient.name,
+        userId: activeClient.id
       });
-
-      const endpoint = subscription.endpoint;
-      const subId = btoa(endpoint).replace(/[^a-zA-Z0-9]/g, "").substring(0, 50);
-      
-      try {
-        await setDoc(doc(db, 'push_subscriptions', `${activeClient.id}_${subId}`), {
-          clientId: activeClient.id,
-          clientName: activeClient.name,
-          subscription: JSON.parse(JSON.stringify(subscription)),
-          createdAt: new Date().toISOString()
-        });
-      } catch (firestoreErr) {
-        handleFirestoreError(firestoreErr, OperationType.WRITE, `push_subscriptions/${activeClient.id}_${subId}`);
-      }
-
-      setIsSubscribed(true);
-      setPushFeedback({ type: 'success', message: 'Background notifications configured successfully for this device!' });
-    } catch (err: any) {
-      console.warn('Real Web-Push subscription failed, using simulated fallback:', err);
-      // Fallback to simulated registration rather than crashing/throwing
-      const mockEndpoint = `https://fcm.googleapis.com/fcm/send/simulated_${activeClient.id}_${Math.random().toString(36).substring(2, 10)}`;
-      const subId = btoa(mockEndpoint).replace(/[^a-zA-Z0-9]/g, "").substring(0, 50);
-      const mockSubscription = {
-        endpoint: mockEndpoint,
-        keys: {
-          p256dh: "MOCK_KEY_p256dh_" + Math.random().toString(36).substring(2, 15),
-          auth: "MOCK_AUTH_" + Math.random().toString(36).substring(2, 15)
-        }
-      };
-      try {
-        await setDoc(doc(db, 'push_subscriptions', `${activeClient.id}_${subId}`), {
-          clientId: activeClient.id,
-          clientName: activeClient.name,
-          subscription: mockSubscription,
-          isSimulated: true,
-          createdAt: new Date().toISOString()
-        });
+      setPushPermission((result.permission === 'unsupported' ? 'default' : result.permission) as 'default' | 'granted' | 'denied');
+      if (result.success) {
         setIsSubscribed(true);
         setPushFeedback({
           type: 'success',
-          message: 'Browser environment restricted standard Web-Push permissions. Activated a Simulated Background Delivery channel!'
+          message: language === 'ar'
+            ? 'تم تفعيل إشعارات المتصفح بنجاح! ستصلك التنبيهات على هذا الجهاز حتى عند إغلاق المتصفح.'
+            : 'Browser notifications activated! You will receive alerts on this device even when the browser is closed.'
         });
-      } catch (firestoreErr) {
-        console.error('Simulated fallback write also failed:', firestoreErr);
-        setPushFeedback({ type: 'error', message: err.message || 'Verification failed.' });
+      } else {
+        setPushFeedback({
+          type: 'error',
+          message: result.error || 'Could not enable push notifications on this device.'
+        });
       }
+    } catch (err: any) {
+      setPushFeedback({ type: 'error', message: err?.message || 'Verification failed.' });
     } finally {
       setIsSubscribing(false);
     }
@@ -3740,6 +3639,7 @@ const contractChunkCache = new Map<string, string>();
                     client={activeClient}
                     language={language}
                     onNavigateTab={(tab) => setActiveTab(tab as any)}
+                    onOpenDevicePushModal={() => setIsClientPushModalOpen(true)}
                     serviceLogs={clientLogs}
                     billingRecords={clientBills}
                   />
@@ -3756,6 +3656,51 @@ const contractChunkCache = new Map<string, string>();
                 </button>
               </div>
             </div>
+
+            {/* 1-Tap Browser Notification Opt-In Banner (No App Install Needed on Android/Desktop) */}
+            {!isSubscribed && !dismissedPushBanner && pushSupported && pushPermission !== 'denied' && getPushCompatibilityDetails().canSubscribeInBrowserTab && (
+              <div className="bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+                <div className="flex items-start sm:items-center gap-3 text-start">
+                  <div className="p-2 rounded-xl bg-indigo-600 text-white shrink-0">
+                    <Bell className="w-4 h-4" />
+                  </div>
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-extrabold text-slate-900 dark:text-white">
+                      {language === 'ar'
+                        ? 'فعّل إشعارات الجهاز الآن (بدون تثبيت التطبيق)'
+                        : 'Enable Real-Time Device Alerts (No App Install Needed)'}
+                    </p>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                      {language === 'ar'
+                        ? 'استلم تنبيهات وصول الفريق، الفواتير، وشهادات النظافة حتى عند إغلاق المتصفح.'
+                        : 'Get instant lockscreen alerts for team dispatch, certificates, and invoices even when the browser is closed.'}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                  <button
+                    type="button"
+                    disabled={isSubscribing}
+                    onClick={handleSubscribePush}
+                    className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition cursor-pointer shadow-xs"
+                  >
+                    {isSubscribing
+                      ? (language === 'ar' ? 'جاري التفعيل...' : 'Enabling...')
+                      : (language === 'ar' ? 'تفعيل الإشعارات' : 'Enable Alerts')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDismissedPushBanner(true);
+                      try { sessionStorage.setItem('wingi_client_push_banner_dismissed', 'true'); } catch {}
+                    }}
+                    className="px-2.5 py-2 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 text-xs font-semibold cursor-pointer"
+                  >
+                    {language === 'ar' ? 'لاحقاً' : 'Later'}
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Live Management Broadcast Announcement Banner for Clients */}
             {activeBroadcasts
@@ -8245,6 +8190,20 @@ const contractChunkCache = new Map<string, string>();
           elementId={docShareConfig.documentType === 'contract' ? 'printable-sla-contract-sheet' : 'certificate-print-area'}
         />
       )}
+      {/* Client Device Push Notifications Modal */}
+      <DevicePushModal
+        isOpen={isClientPushModalOpen}
+        onClose={() => {
+          setIsClientPushModalOpen(false);
+          checkDevicePushSubscription().then((sub) => setIsSubscribed(!!sub)).catch(() => {});
+        }}
+        language={language}
+        userRole="client"
+        clientId={activeClient?.id}
+        clientName={activeClient?.name}
+        userId={activeClient?.id}
+      />
+
       {/* Floating Page Up / Down Navigation Arrow */}
       <FloatingScrollButton
         disabled={

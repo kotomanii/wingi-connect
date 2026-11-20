@@ -45,13 +45,19 @@ function getClientDb(): any {
   return dbClientInstance;
 }
 
-// Persist / load VAPID keys for Web Push stability
+// Persist / load VAPID keys for Web Push stability (Env vars take priority for GitHub-synced / containerized hosts)
 let vapidKeys: { publicKey: string, privateKey: string };
 const keysPath = path.join(process.cwd(), "vapid-keys.json");
 
-if (fs.existsSync(keysPath)) {
+if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
+  vapidKeys = {
+    publicKey: process.env.VAPID_PUBLIC_KEY.trim(),
+    privateKey: process.env.VAPID_PRIVATE_KEY.trim(),
+  };
+  console.log("[Web Push] Loaded VAPID keys from environment variables.");
+} else if (fs.existsSync(keysPath)) {
   vapidKeys = JSON.parse(fs.readFileSync(keysPath, "utf-8"));
-  console.log("[Web Push] Loaded existing VAPID keys.");
+  console.log("[Web Push] Loaded existing VAPID keys from vapid-keys.json.");
 } else {
   vapidKeys = webpush.generateVAPIDKeys();
   fs.writeFileSync(keysPath, JSON.stringify(vapidKeys, null, 2));
@@ -59,7 +65,7 @@ if (fs.existsSync(keysPath)) {
 }
 
 webpush.setVapidDetails(
-  "mailto:itzjustahmed@gmail.com",
+  process.env.VAPID_SUBJECT || "mailto:itzjustahmed@gmail.com",
   vapidKeys.publicKey,
   vapidKeys.privateKey
 );
@@ -107,6 +113,34 @@ async function startServer() {
 
   // Enable JSON request body parsing with high limit for images
   app.use(express.json({ limit: '20mb' }));
+
+  // CORS support for wingico.com, subdomains, Cloud Run previews, and local dev
+  const extraAllowedOrigins = (process.env.ALLOWED_ORIGIN || '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+
+  app.use('/api', (req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin) {
+      const isAllowed =
+        extraAllowedOrigins.includes(origin) ||
+        /^https?:\/\/([a-z0-9-]+\.)*wingico\.com(:\d+)?$/i.test(origin) ||
+        /^https:\/\/[a-z0-9-]+\.run\.app$/i.test(origin) ||
+        /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+
+      if (isAllowed) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      }
+    }
+    if (req.method === 'OPTIONS') {
+      return res.status(204).end();
+    }
+    next();
+  });
 
   // Initialize Gemini Client
   let ai: GoogleGenAI | null = null;
@@ -218,6 +252,52 @@ Extracted Generic Terms:
   app.get("/api/vapid-public-key", handleVapidKey);
   app.get("/api/push/vapid-public-key", handleVapidKey);
 
+  // Short-lived deduplication cache to avoid double-pushing the same event tag
+  const recentPushTags = new Map<string, number>();
+
+  // Optional WhatsApp Cloud API fallback for targeted clients when no Web Push device is reachable
+  async function trySendWhatsAppFallbackForClient(clientId: string, title: string, body: string) {
+    const token = process.env.WHATSAPP_ACCESS_TOKEN;
+    const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+    if (!token || !phoneId || !clientId) return;
+
+    try {
+      const dbClient = getClientDb();
+      const clientSnap = await getClientDocs(getClientQuery(getClientCollection(dbClient, "clients"), getClientWhere("id", "==", clientId)));
+      let phone = '';
+      if (!clientSnap.empty) {
+        phone = clientSnap.docs[0].data()?.phone || '';
+      } else {
+        const directDoc = await getClientDocs(getClientCollection(dbClient, "clients"));
+        const match = directDoc.docs.find((d: any) => d.id === clientId || d.data()?.id === clientId);
+        phone = match?.data()?.phone || '';
+      }
+      if (!phone) return;
+
+      let cleanPhone = String(phone).replace(/\s+/g, '').replace(/\+/g, '');
+      if (cleanPhone.startsWith('05')) cleanPhone = '971' + cleanPhone.substring(1);
+      else if (cleanPhone.length === 9 && cleanPhone.startsWith('5')) cleanPhone = '971' + cleanPhone;
+      if (cleanPhone.length < 9) return;
+
+      await fetch(`https://graph.facebook.com/v20.0/${phoneId}/messages`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          messaging_product: "whatsapp",
+          recipient_type: "individual",
+          to: cleanPhone,
+          type: "text",
+          text: { preview_url: true, body: `${title}\n${body}\nhttps://wingico.com` }
+        })
+      });
+    } catch (waErr) {
+      console.warn('[WhatsApp Fallback] Failed:', waErr);
+    }
+  }
+
   // Helper: Core Web Push Dispatcher with Audience Targeting
   async function broadcastPushNotification(options: {
     title: string;
@@ -231,6 +311,7 @@ Extracted Generic Terms:
     role?: string;
     url?: string;
     tag?: string;
+    allowWhatsAppFallback?: boolean;
   }) {
     const {
       title,
@@ -243,8 +324,21 @@ Extracted Generic Terms:
       clientId,
       role,
       url = '/',
-      tag
+      tag,
+      allowWhatsAppFallback = false
     } = options;
+
+    if (tag) {
+      const now = Date.now();
+      for (const [k, ts] of recentPushTags.entries()) {
+        if (now - ts > 30000) recentPushTags.delete(k);
+      }
+      const prev = recentPushTags.get(tag);
+      if (prev && now - prev < 15000) {
+        return { sentCount: 0, failCount: 0, total: 0, deduplicated: true };
+      }
+      recentPushTags.set(tag, now);
+    }
     
     try {
       const dbClient = getClientDb();
@@ -252,6 +346,9 @@ Extracted Generic Terms:
       const snapshot = await getClientDocs(colRef);
       if (snapshot.empty) {
         console.log(`[Web Push] No push subscriptions found in database.`);
+        if (allowWhatsAppFallback && clientId) {
+          trySendWhatsAppFallbackForClient(clientId, title, body);
+        }
         return { sentCount: 0, failCount: 0, total: 0 };
       }
 
@@ -263,6 +360,14 @@ Extracted Generic Terms:
         const subscription = data.subscription;
         
         if (!subscription || !subscription.endpoint) {
+          return;
+        }
+
+        // Ignore & prune simulated placeholder subscriptions created by older clients
+        if (data.isSimulated || String(subscription.endpoint).includes('simulated_')) {
+          try {
+            await getClientDeleteDoc(getClientDoc(dbClient, "push_subscriptions", docSnap.id));
+          } catch (_) {}
           return;
         }
 
@@ -403,6 +508,9 @@ Extracted Generic Terms:
       });
 
       await Promise.all(promises);
+      if (sentCount === 0 && allowWhatsAppFallback && clientId) {
+        trySendWhatsAppFallbackForClient(clientId, title, body);
+      }
       if (failCount > 0) {
         const skipped = Math.max(0, snapshot.size - sentCount - failCount);
         console.warn(`[Web Push] broadcastPushNotification summary: sent=${sentCount}, skipped(filtered by audience/sender)=${skipped}, failed/pruned=${failCount}, totalRegistered=${snapshot.size}`);
@@ -1864,7 +1972,20 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
+    app.use(
+      express.static(distPath, {
+        setHeaders: (res, filePath) => {
+          if (
+            filePath.endsWith('sw.js') ||
+            filePath.endsWith('push-sw.js') ||
+            filePath.endsWith('registerSW.js') ||
+            filePath.endsWith('manifest.webmanifest')
+          ) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          }
+        },
+      })
+    );
     app.get('*all', (req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
@@ -1938,10 +2059,11 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
         snapshot.docChanges().forEach((change: any) => {
           if (change.type === "added") {
             const rep = change.doc.data();
-            console.log(`[Push Sync] New incident report detected: ${rep.title}`);
+            const issueTitle = rep.issueCategory || rep.title || 'Damage/Incident Report';
+            console.log(`[Push Sync] New incident report detected: ${issueTitle}`);
             broadcastPushNotification({
               title: `⚠️ Incident Alert: ${rep.clientName || 'Facility Incident'}`,
-              body: `${rep.title || 'Damage/Incident Report'} - ${rep.description || 'Action required immediately.'}`,
+              body: `${issueTitle} - ${rep.description || 'Action required immediately.'}`,
               category: 'incident',
               audience: 'employees',
               url: '/?tab=incidents',
@@ -1951,31 +2073,101 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
         });
       }, (err: any) => console.warn('[Push Sync] client_reports listener error:', err?.message));
 
-      // 3. Service Requests Watcher (service_requests)
+      // 3. Service Requests Watcher (service_requests: new requests -> employees; status changes -> client)
       const reqColl = getClientCollection(dbClient, "service_requests");
       let isReqInitial = true;
+      const lastRequestStatuses = new Map<string, string>();
       getClientOnSnapshot(reqColl, (snapshot: any) => {
         if (isReqInitial) {
           isReqInitial = false;
+          snapshot.docs.forEach((d: any) => lastRequestStatuses.set(d.id, d.data()?.status || ''));
           return;
         }
         snapshot.docChanges().forEach((change: any) => {
+          const req = change.doc.data();
           if (change.type === "added") {
-            const req = change.doc.data();
+            lastRequestStatuses.set(change.doc.id, req.status || '');
             console.log(`[Push Sync] New service request detected: ${req.clientName}`);
             broadcastPushNotification({
               title: `🚨 Service Alert: ${req.clientName || 'Client Request'}`,
               body: `${req.serviceType || 'Grease Trap Cleaning'} - ${req.notes || 'New service request logged.'}`,
               category: 'alert',
               audience: 'employees',
-              url: '/?tab=operations',
+              url: '/?tab=route_schedule_ops',
               tag: `req-${change.doc.id}`
             }).catch(e => console.error('[Push Sync] Service request push error:', e));
+          } else if (change.type === "modified" && req.clientId) {
+            const prevStatus = lastRequestStatuses.get(change.doc.id);
+            const nextStatus = req.status || '';
+            if (prevStatus === nextStatus) return;
+            lastRequestStatuses.set(change.doc.id, nextStatus);
+
+            if (nextStatus === 'en-route' || nextStatus === 'in-progress') {
+              broadcastPushNotification({
+                title: `🚛 Technical Team On The Way`,
+                body: `Our specialised team for ${req.serviceType || 'Grease Trap Cleaning'} is heading to ${req.clientName || 'your facility'}.`,
+                category: 'alert',
+                audience: 'client',
+                clientId: req.clientId,
+                url: '/portal',
+                tag: `req-status-${change.doc.id}-${nextStatus}`,
+                allowWhatsAppFallback: true
+              }).catch(e => console.error('[Push Sync] Client en-route push error:', e));
+            } else if (nextStatus === 'scheduled' || nextStatus === 'booked') {
+              broadcastPushNotification({
+                title: `📅 Service Visit Scheduled`,
+                body: `Your ${req.serviceType || 'maintenance'} request is confirmed${req.preferredDate ? ` for ${req.preferredDate}` : ''}.`,
+                category: 'alert',
+                audience: 'client',
+                clientId: req.clientId,
+                url: '/portal',
+                tag: `req-status-${change.doc.id}-${nextStatus}`,
+                allowWhatsAppFallback: true
+              }).catch(e => console.error('[Push Sync] Client scheduled push error:', e));
+            } else if (nextStatus === 'completed') {
+              broadcastPushNotification({
+                title: `✅ Service Request Completed`,
+                body: `${req.serviceType || 'Grease Trap Service'} at ${req.clientName || 'your facility'} is now marked completed.`,
+                category: 'alert',
+                audience: 'client',
+                clientId: req.clientId,
+                url: '/portal',
+                tag: `req-status-${change.doc.id}-${nextStatus}`,
+                allowWhatsAppFallback: true
+              }).catch(e => console.error('[Push Sync] Client completed push error:', e));
+            }
           }
         });
       }, (err: any) => console.warn('[Push Sync] service_requests listener error:', err?.message));
 
-      // 4. Broadcasts Watcher (broadcasts)
+      // 4. Completed Service Logs Watcher (service_logs -> notify client when service & certificate are ready)
+      const logsColl = getClientCollection(dbClient, "service_logs");
+      let isLogsInitial = true;
+      getClientOnSnapshot(logsColl, (snapshot: any) => {
+        if (isLogsInitial) {
+          isLogsInitial = false;
+          return;
+        }
+        snapshot.docChanges().forEach((change: any) => {
+          if (change.type === "added") {
+            const logData = change.doc.data();
+            if (logData.status === 'done' && logData.clientId && !logData.isSynthesized) {
+              broadcastPushNotification({
+                title: `📜 Cleaning Completed & Certificate Ready`,
+                body: `Service visit for ${logData.clientName || 'your facility'} (${logData.originalDate || 'Today'}) is complete. Open Wingi Portal to view photos & download your certificate.`,
+                category: 'alert',
+                audience: 'client',
+                clientId: logData.clientId,
+                url: '/portal',
+                tag: `log-done-${change.doc.id}`,
+                allowWhatsAppFallback: true
+              }).catch(e => console.error('[Push Sync] Client service log push error:', e));
+            }
+          }
+        });
+      }, (err: any) => console.warn('[Push Sync] service_logs listener error:', err?.message));
+
+      // 5. Broadcasts Watcher (broadcasts)
       const broadColl = getClientCollection(dbClient, "broadcasts");
       let isBroadInitial = true;
       getClientOnSnapshot(broadColl, (snapshot: any) => {
@@ -1987,11 +2179,16 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
           if (change.type === "added") {
             const broad = change.doc.data();
             console.log(`[Push Sync] New broadcast detected: ${broad.title}`);
+            const broadAudience =
+              broad.audienceType === 'all_employees' ? 'employees' :
+              broad.audienceType === 'all_clients' ? 'clients' :
+              'all';
             broadcastPushNotification({
               title: `📢 Announcement: ${broad.title || 'Corporate Broadcast'}`,
               body: broad.message || broad.content || 'Important operations announcement.',
               category: 'broadcast',
-              audience: 'all',
+              audience: broadAudience,
+              targetUserIds: Array.isArray(broad.recipientIds) && broad.recipientIds.length > 0 ? broad.recipientIds : undefined,
               url: '/',
               tag: `broad-${change.doc.id}`
             }).catch(e => console.error('[Push Sync] Broadcast push error:', e));
@@ -1999,7 +2196,7 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
         });
       }, (err: any) => console.warn('[Push Sync] broadcasts listener error:', err?.message));
 
-      // 5. Billing Records Watcher (billing_records)
+      // 6. Billing Records Watcher (billing_records)
       const billColl = getClientCollection(dbClient, "billing_records");
       let isBillInitial = true;
       getClientOnSnapshot(billColl, (snapshot: any) => {
@@ -2010,15 +2207,17 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
         snapshot.docChanges().forEach((change: any) => {
           if (change.type === "added") {
             const bill = change.doc.data();
-            console.log(`[Push Sync] New billing record detected: ${bill.clientName}`);
+            const billedAmount = bill.amountDue ?? bill.totalAmount ?? bill.amount ?? 0;
+            console.log(`[Push Sync] New billing record detected: ${bill.clientName} (${billedAmount} AED)`);
             broadcastPushNotification({
               title: `🧾 New Billing Invoice: ${bill.clientName || 'Client'}`,
-              body: `Total Amount: ${bill.totalAmount || bill.amount || 0} AED (Tax Included). Due on ${bill.dueDate || bill.period || 'schedule'}.`,
+              body: `Total Amount: ${billedAmount} AED. Due on ${bill.dueDate || bill.billingPeriod || 'schedule'}.`,
               category: 'billing',
               audience: 'client',
               clientId: bill.clientId,
               url: '/portal',
-              tag: `bill-${change.doc.id}`
+              tag: `bill-${change.doc.id}`,
+              allowWhatsAppFallback: true
             }).catch(e => console.error('[Push Sync] Billing push error:', e));
           }
         });

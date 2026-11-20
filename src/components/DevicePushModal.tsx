@@ -19,6 +19,7 @@ import {
 import { 
   isPushSupported, 
   getNotificationPermission, 
+  getPushCompatibilityDetails,
   checkDevicePushSubscription, 
   subscribeDeviceToPush, 
   testDeviceBackgroundPush 
@@ -48,6 +49,7 @@ export default function DevicePushModal({
   const isAr = language === 'ar';
 
   const [supported, setSupported] = useState(false);
+  const [compat, setCompat] = useState(() => getPushCompatibilityDetails());
   const [permission, setPermission] = useState<string>('default');
   const [isSubscribed, setIsSubscribed] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -58,6 +60,8 @@ export default function DevicePushModal({
     if (!isOpen) return;
 
     const checkStatus = async () => {
+      const details = getPushCompatibilityDetails();
+      setCompat(details);
       const isSupp = isPushSupported();
       setSupported(isSupp);
       const perm = getNotificationPermission();
@@ -273,15 +277,25 @@ export default function DevicePushModal({
 
             {/* Action Buttons inside Status */}
             <div className="mt-4 pt-3 border-t border-slate-200/60 dark:border-slate-700/60 flex flex-wrap gap-2">
-              {!isSubscribed ? (
+              {compat.isInIframe ? (
+                <a
+                  href={typeof window !== 'undefined' ? window.location.href : '/'}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full sm:w-auto px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-lg transition flex items-center justify-center gap-2 shadow-sm"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'فتح الصفحة مباشرة لتفعيل الإشعارات' : 'Open Direct Page to Enable Alerts'}</span>
+                </a>
+              ) : !isSubscribed ? (
                 <button
                   type="button"
                   onClick={handleSubscribe}
                   disabled={loading}
-                  className="w-full sm:w-auto px-4 py-2 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white font-bold text-xs rounded-lg transition flex items-center justify-center gap-2 shadow-sm"
+                  className="w-full sm:w-auto px-4 py-2 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white font-bold text-xs rounded-lg transition flex items-center justify-center gap-2 shadow-sm cursor-pointer"
                 >
                   {loading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
-                  <span>{isAr ? 'تفعيل تنبيهات الجهاز الآن' : 'Enable Device Push Alerts'}</span>
+                  <span>{isAr ? 'تفعيل الإشعارات في المتصفح (بدون تثبيت تطبيق)' : 'Enable Browser Notifications (No App Install Needed)'}</span>
                 </button>
               ) : (
                 <div className="flex flex-wrap items-center gap-2 w-full">
@@ -377,15 +391,20 @@ export default function DevicePushModal({
             </div>
           </div>
 
-          {/* Quick Tip / iOS Safari installation note */}
-          <div className="p-3 bg-slate-100 dark:bg-slate-800 rounded-xl text-[11px] text-slate-600 dark:text-slate-400 space-y-1">
+          {/* Browser Compatibility & iOS Platform Note */}
+          <div className="p-3 bg-slate-100 dark:bg-slate-800 rounded-xl text-[11px] text-slate-600 dark:text-slate-400 space-y-1.5">
             <p className="font-semibold text-slate-800 dark:text-slate-200">
-              💡 {isAr ? 'ملاحظة مهمة لهواتف آيفون و آيباد (iOS):' : 'Important Note for Apple iOS / Safari Users:'}
+              {isAr ? 'كيف تعمل الإشعارات بدون تثبيت التطبيق:' : 'How Notifications Work Without Installing:'}
             </p>
             <p>
-              {isAr 
-                ? 'على نظام iOS 16.4+، لاستقبال التنبيهات والتطبيق مغلق، اضغط زر المشاركة (Share) في متصفح سفاري ثم اختر "إضافة إلى الشاشة الرئيسية" (Add to Home Screen).'
-                : 'On iOS 16.4+, to receive push notifications when closed, tap Share in Safari and select "Add to Home Screen".'}
+              {isAr
+                ? 'على هواتف أندرويد وأجهزة الكمبيوتر (ويندوز/ماك)، تصل الإشعارات فور السماح بها مباشرة من المتصفح أو موقع wingico.com حتى بعد إغلاق المتصفح — دون الحاجة لإضافة التطبيق للشاشة الرئيسية.'
+                : 'On Android and Desktop (Windows/Mac), notifications work directly from the browser or wingico.com even when the browser is closed — no Home Screen install needed.'}
+            </p>
+            <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+              {isAr
+                ? 'ملاحظة لمستخدمي آيفون/آيباد: نظام أبل iOS يمنع إشعارات شاشة القفل من تبويب المتصفح فقط، لكن يمكنك استلام التنبيهات عبر واتساب أو عند فتح البوابة — أو اختيار "إضافة إلى الشاشة الرئيسية" في سفاري لإشعارات شاشة القفل.'
+                : 'Apple iPhone/iPad note: iOS blocks web lockscreen push inside Safari tabs unless added via Share -> Add to Home Screen; WhatsApp and live portal alerts still deliver without installing.'}
             </p>
           </div>
         </div>
