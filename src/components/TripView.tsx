@@ -29,7 +29,6 @@ import {
   Search,
   ChevronRight,
   ShieldCheck,
-  Map,
   Trash2,
   Plus,
   Wifi,
@@ -39,8 +38,18 @@ import { downloadElementAsPdf, sendWhatsAppWithPdf } from '../utils/pdfGenerator
 import { Client, ServiceLog, OffDay, UserProfile } from '../types';
 import WingiLogo from './WingiLogo';
 import { getClientTrapCount, resolveMediaTrapInfo, getTrapShortBadge } from '../utils/trapUtils';
-import { useOfflineSync } from '../utils/OfflineSync';
+import { useOfflineSync, getQueuedServiceLogs, QueuedServiceLog } from '../utils/OfflineSync';
 import { showAppToast } from '../utils/appToast';
+import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
+import {
+  getClientCoordinates,
+  hasExactClientCoordinates,
+  calculateDistanceKm,
+  getLocalDateStr,
+  getAllArrivalTimes,
+  setStopArrivalTime,
+} from '../utils/locationUtils';
+import ServiceLogModal, { ServiceLogModalTarget } from './ServiceLogModal';
 
 interface TripViewProps {
   clients: Client[];
@@ -60,9 +69,43 @@ interface ScheduledStop {
   log?: ServiceLog;
   latitude: number;
   longitude: number;
+  hasExactCoords: boolean;
   locationName: string;
   isOffDay?: boolean;
   offDayReason?: string;
+}
+
+interface TripLayoutConfig {
+  orderIds: string[];
+  addedIds: string[];
+  removedIds: string[];
+}
+
+const TRIP_LAYOUT_KEY_PREFIX = 'wingi_trip_layout_v1_';
+
+function loadTripLayout(dateStr: string): TripLayoutConfig {
+  try {
+    const raw = localStorage.getItem(`${TRIP_LAYOUT_KEY_PREFIX}${dateStr}`);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        orderIds: Array.isArray(parsed.orderIds) ? parsed.orderIds : [],
+        addedIds: Array.isArray(parsed.addedIds) ? parsed.addedIds : [],
+        removedIds: Array.isArray(parsed.removedIds) ? parsed.removedIds : [],
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { orderIds: [], addedIds: [], removedIds: [] };
+}
+
+function saveTripLayout(dateStr: string, layout: TripLayoutConfig): void {
+  try {
+    localStorage.setItem(`${TRIP_LAYOUT_KEY_PREFIX}${dateStr}`, JSON.stringify(layout));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 // Default Al Ain HQ Depot Coordinates
@@ -72,25 +115,20 @@ const DEFAULT_DEPOT = {
   lng: 55.7601,
 };
 
-// Helper: Haversine distance in KM
-function calculateDistanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 6371; // Earth radius in km
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLon = ((lon2 - lon1) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return R * c;
-}
-
 // Helper: parse local YYYY-MM-DD
 function parseLocalDateStr(dateStr: string): Date {
   const [year, month, day] = dateStr.split('-').map(Number);
   return new Date(year, month - 1, day);
+}
+
+// Split stops into Google Maps compliant legs (max 10 stops per leg: 9 waypoints + 1 destination)
+function splitRouteLegs(allStops: ScheduledStop[], maxPerLeg = 10): ScheduledStop[][] {
+  if (allStops.length === 0) return [];
+  const legs: ScheduledStop[][] = [];
+  for (let i = 0; i < allStops.length; i += maxPerLeg) {
+    legs.push(allStops.slice(i, i + maxPerLeg));
+  }
+  return legs;
 }
 
 export default function TripView({
@@ -111,25 +149,89 @@ export default function TripView({
     lastSyncNotice
   } = useOfflineSync();
 
-  // Selected date for field route (defaults to today)
+  // Merge offline queued service logs with cloud serviceLogs so completed/rescheduled visits update immediately
+  const [offlineQueueLogs, setOfflineQueueLogs] = useState<QueuedServiceLog[]>(() => getQueuedServiceLogs());
+  useEffect(() => {
+    const syncQueueState = () => {
+      const fresh = getQueuedServiceLogs();
+      setOfflineQueueLogs((prev) =>
+        prev.length === fresh.length && JSON.stringify(prev) === JSON.stringify(fresh) ? prev : fresh
+      );
+    };
+    const interval = setInterval(syncQueueState, 8000);
+    window.addEventListener('wingi_queue_updated', syncQueueState);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('wingi_queue_updated', syncQueueState);
+    };
+  }, []);
+
+  const combinedLogs = React.useMemo<ServiceLog[]>(() => {
+    const queuedAsLogs: ServiceLog[] = offlineQueueLogs.map((item) => ({
+      id: item.id || `offline_temp_log_${Date.now()}`,
+      clientId: item.logPayload.clientId,
+      clientName: item.logPayload.clientName,
+      originalDate: item.logPayload.originalDate,
+      status: item.logPayload.status as any,
+      comments: item.logPayload.comments,
+      updatedAt: item.logPayload.updatedAt,
+      timeIn: item.logPayload.timeIn,
+      timeOut: item.logPayload.timeOut,
+      beforeMedia: item.logPayload.beforeMedia,
+      afterMedia: item.logPayload.afterMedia,
+      beforeMediaMeta: item.logPayload.beforeMediaMeta,
+      afterMediaMeta: item.logPayload.afterMediaMeta,
+      beforePicture: item.logPayload.beforePicture,
+      afterPicture: item.logPayload.afterPicture,
+      clientSigneeName: item.logPayload.clientSigneeName,
+      clientSignature: item.logPayload.clientSignature,
+      signedAt: item.logPayload.signedAt,
+      rescheduledDate: item.logPayload.rescheduledDate,
+    }));
+    const overridden = new Set(queuedAsLogs.map((l) => `${l.clientId}_${l.originalDate}`));
+    return [...queuedAsLogs, ...serviceLogs.filter((l) => !overridden.has(`${l.clientId}_${l.originalDate}`))];
+  }, [serviceLogs, offlineQueueLogs]);
+
+  // Selected date for field route (defaults to local today, remembers last dispatched date if switched from Service Request)
   const [selectedDateStr, setSelectedDateStr] = useState<string>(() => {
-    const today = new Date();
-    const yyyy = today.getFullYear();
-    const mm = String(today.getMonth() + 1).padStart(2, '0');
-    const dd = String(today.getDate()).padStart(2, '0');
-    return `${yyyy}-${mm}-${dd}`;
+    try {
+      const pendingNavDate = sessionStorage.getItem('wingi_trip_target_date');
+      if (pendingNavDate) {
+        sessionStorage.removeItem('wingi_trip_target_date');
+        return pendingNavDate;
+      }
+    } catch {
+      // ignore
+    }
+    return getLocalDateStr();
   });
+
+  useEffect(() => {
+    const handleSelectDateEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent).detail;
+      if (detail?.dateStr) {
+        setSelectedDateStr(detail.dateStr);
+      }
+    };
+    window.addEventListener('wingi-trip-select-date', handleSelectDateEvent);
+    return () => window.removeEventListener('wingi-trip-select-date', handleSelectDateEvent);
+  }, []);
 
   // Current depot / starting GPS location
   const [depotCoords, setDepotCoords] = useState<{ lat: number; lng: number; name: string }>(DEFAULT_DEPOT);
   const [isLocatingDepot, setIsLocatingDepot] = useState(false);
 
-  // Scheduled stops list
+  // Scheduled stops list & leg index
   const [stops, setStops] = useState<ScheduledStop[]>([]);
+  const [activeLegIndex, setActiveLegIndex] = useState(0);
+  const [hasCustomLayout, setHasCustomLayout] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
+  // Technician arrival timestamps & active log modal target
+  const [arrivalTimes, setArrivalTimes] = useState<Record<string, string>>(() => getAllArrivalTimes());
+  const [activeLogTarget, setActiveLogTarget] = useState<ServiceLogModalTarget | null>(null);
+
   // UI States
-  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [isCopiedRouteLink, setIsCopiedRouteLink] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const [selectedStopForCert, setSelectedStopForCert] = useState<ScheduledStop | null>(null);
@@ -138,97 +240,185 @@ export default function TripView({
   const [showAddStopModal, setShowAddStopModal] = useState(false);
   const [addStopSearch, setAddStopSearch] = useState('');
 
+  const handleMarkArrived = (stop: ScheduledStop) => {
+    const hhmm = setStopArrivalTime(selectedDateStr, stop.clientId);
+    setArrivalTimes(getAllArrivalTimes());
+    showAppToast(
+      isAr ? `تم تسجيل الوصول للعميل ${stop.client.name} الساعة ${hhmm}` : `Marked arrived at ${stop.client.name} (${hhmm})`,
+      'success'
+    );
+  };
+
+  const openLogModalForStop = (stop: ScheduledStop) => {
+    const arrivalKey = `${selectedDateStr}_${stop.clientId}`;
+    setActiveLogTarget({
+      id: `${stop.clientId}-${stop.originalDateStr}`,
+      originalDateStr: stop.originalDateStr,
+      currentDateStr: stop.currentDateStr,
+      date: parseLocalDateStr(stop.currentDateStr),
+      client: stop.client,
+      isOffDay: !!stop.isOffDay,
+      offDayReason: stop.offDayReason,
+      status: stop.status,
+      log: stop.log,
+      defaultTimeIn: arrivalTimes[arrivalKey],
+    });
+  };
+
   const handleDeleteStop = (index: number) => {
+    const removedStop = stops[index];
     const updated = stops.filter((_, i) => i !== index).map((s, i) => ({ ...s, sequence: i + 1 }));
     setStops(updated);
+
+    if (removedStop) {
+      const layout = loadTripLayout(selectedDateStr);
+      layout.addedIds = layout.addedIds.filter((id) => id !== removedStop.clientId);
+      if (!layout.removedIds.includes(removedStop.clientId)) {
+        layout.removedIds.push(removedStop.clientId);
+      }
+      layout.orderIds = updated.map((s) => s.clientId);
+      saveTripLayout(selectedDateStr, layout);
+      setHasCustomLayout(true);
+    }
   };
 
   const handleAddClientAsStop = (client: Client) => {
-    const lat = client.latitude !== undefined && !isNaN(Number(client.latitude)) ? Number(client.latitude) : depotCoords.lat + 0.01;
-    const lng = client.longitude !== undefined && !isNaN(Number(client.longitude)) ? Number(client.longitude) : depotCoords.lng + 0.01;
+    const coords = getClientCoordinates(client);
+    const exact = hasExactClientCoordinates(client);
+    const existingLog = combinedLogs.find(
+      (l) => l.clientId === client.id && (l.rescheduledDate === selectedDateStr || l.originalDate === selectedDateStr)
+    );
     const newStop: ScheduledStop = {
       sequence: stops.length + 1,
       clientId: client.id || '',
       client,
-      originalDateStr: selectedDateStr,
+      originalDateStr: existingLog?.originalDate || selectedDateStr,
       currentDateStr: selectedDateStr,
-      status: 'pending',
-      latitude: lat,
-      longitude: lng,
+      status: existingLog ? existingLog.status : 'pending',
+      log: existingLog,
+      latitude: coords.lat,
+      longitude: coords.lng,
+      hasExactCoords: exact,
       locationName: client.location || (isAr ? 'العين - التجارية' : 'Al Ain Commercial'),
       isOffDay: false,
     };
-    setStops([...stops, newStop]);
+    const updated = [...stops, newStop];
+    setStops(updated);
+
+    if (client.id) {
+      const layout = loadTripLayout(selectedDateStr);
+      layout.removedIds = layout.removedIds.filter((id) => id !== client.id);
+      if (!layout.addedIds.includes(client.id)) {
+        layout.addedIds.push(client.id);
+      }
+      layout.orderIds = updated.map((s) => s.clientId);
+      saveTripLayout(selectedDateStr, layout);
+      setHasCustomLayout(true);
+    }
+
     setShowAddStopModal(false);
   };
 
-  // Load / Compute stops for selected date
+  const handleResetRouteLayout = () => {
+    try {
+      localStorage.removeItem(`${TRIP_LAYOUT_KEY_PREFIX}${selectedDateStr}`);
+    } catch {
+      // ignore
+    }
+    setHasCustomLayout(false);
+    // Re-trigger base computation via state refresh
+    setSelectedDateStr((prev) => prev);
+    showAppToast(isAr ? 'تمت استعادة ترتيب الرحلة الافتراضي' : 'Route order reset to default schedule.', 'info');
+  };
+
+  // Load / Compute stops for selected date, preserving saved route customization
   useEffect(() => {
     if (!selectedDateStr || !clients.length) return;
 
+    const layout = loadTripLayout(selectedDateStr);
+    const hasCustom = layout.orderIds.length > 0 || layout.addedIds.length > 0 || layout.removedIds.length > 0;
+    setHasCustomLayout(hasCustom);
+
     const activeClients = clients.filter((c) => c.status === 'active');
     const computedStops: ScheduledStop[] = [];
+    const includedClientIds = new Set<string>();
 
     activeClients.forEach((client) => {
+      if (!client.id) return;
+      if (layout.removedIds.includes(client.id)) return;
+
       const effectiveStartDate = client.startDate || client.mostRecentVisit;
-      if (!effectiveStartDate) return;
-
-      const start = client.mostRecentVisit ? parseLocalDateStr(client.mostRecentVisit) : parseLocalDateStr(effectiveStartDate);
-      const end = client.endDate ? parseLocalDateStr(client.endDate) : new Date(2027, 11, 31);
-      const targetDate = parseLocalDateStr(selectedDateStr);
-
-      if (targetDate < start || targetDate > end) return;
-
-      // Check frequency loop alignment
-      const freqNum = parseInt(client.frequency, 10);
-      const daysInterval = !isNaN(freqNum) ? Math.max(1, Math.round(30 / freqNum)) : 7;
-
       let isScheduledToday = false;
-      let curr = new Date(start);
-      let iteration = 0;
 
-      while (curr <= targetDate && iteration < 100) {
-        const currStr = `${curr.getFullYear()}-${String(curr.getMonth() + 1).padStart(2, '0')}-${String(curr.getDate()).padStart(2, '0')}`;
-        if (currStr === selectedDateStr) {
-          isScheduledToday = true;
-          break;
+      if (effectiveStartDate) {
+        const start = client.mostRecentVisit ? parseLocalDateStr(client.mostRecentVisit) : parseLocalDateStr(effectiveStartDate);
+        const end = client.endDate ? parseLocalDateStr(client.endDate) : new Date(2027, 11, 31);
+        const targetDate = parseLocalDateStr(selectedDateStr);
+
+        if (targetDate >= start && targetDate <= end) {
+          const freqNum = parseInt(client.frequency, 10);
+          const daysInterval = !isNaN(freqNum) ? Math.max(1, Math.round(30 / freqNum)) : 7;
+
+          let curr = new Date(start);
+          let iteration = 0;
+
+          while (curr <= targetDate && iteration < 100) {
+            const currStr = getLocalDateStr(curr);
+            if (currStr === selectedDateStr) {
+              isScheduledToday = true;
+              break;
+            }
+            curr.setDate(curr.getDate() + daysInterval);
+            iteration++;
+          }
         }
-        curr.setDate(curr.getDate() + daysInterval);
-        iteration++;
       }
 
-      // Also check if there is an explicit service log for this date (even if rescheduled)
-      const existingLog = serviceLogs.find(
-        (l) => l.clientId === client.id && (l.originalDate === selectedDateStr || l.rescheduledDate === selectedDateStr)
+      // Check for log on selectedDateStr (rescheduled TO this date OR originalDate === selectedDateStr)
+      const rescheduledInLog = combinedLogs.find(
+        (l) => l.clientId === client.id && l.status === 'rescheduled' && l.rescheduledDate === selectedDateStr
       );
+      const originalLog = combinedLogs.find(
+        (l) => l.clientId === client.id && l.originalDate === selectedDateStr
+      );
+      const existingLog = rescheduledInLog || originalLog;
 
-      if (isScheduledToday || existingLog) {
+      // Exclude cancelled visits or visits rescheduled AWAY from selectedDateStr
+      if (existingLog?.status === 'cancelled') return;
+      if (
+        existingLog?.status === 'rescheduled' &&
+        existingLog.rescheduledDate &&
+        existingLog.rescheduledDate !== selectedDateStr
+      ) {
+        return;
+      }
+
+      const wasAddedManually = layout.addedIds.includes(client.id);
+
+      if (isScheduledToday || existingLog || wasAddedManually) {
         const offDayMatch = offDays.find((d) => d.date === selectedDateStr);
-        let finalStatus: 'pending' | 'done' | 'cancelled' | 'rescheduled' = 'pending';
+        const finalStatus: 'pending' | 'done' | 'cancelled' | 'rescheduled' = existingLog ? existingLog.status : 'pending';
 
-        if (existingLog) {
-          finalStatus = existingLog.status;
+        // Off-Day Synchronization: skip auto-generated pending stops on off days unless manually added or explicitly logged
+        if (offDayMatch && !existingLog && !wasAddedManually) {
+          return;
         }
 
-        // Off-Day Synchronization: If selected date is an off-day, pending visits are not worked on this day
-        if (offDayMatch && (!existingLog || finalStatus === 'pending')) {
-          return; // Skip pending stops on off days
-        }
+        const coords = getClientCoordinates(client);
+        const exact = hasExactClientCoordinates(client);
 
-        // Default or assigned client coordinates
-        const lat = client.latitude !== undefined && !isNaN(Number(client.latitude)) ? Number(client.latitude) : 24.1705;
-        const lng = client.longitude !== undefined && !isNaN(Number(client.longitude)) ? Number(client.longitude) : 55.7601;
-
+        includedClientIds.add(client.id);
         computedStops.push({
           sequence: computedStops.length + 1,
-          clientId: client.id || '',
+          clientId: client.id,
           client,
-          originalDateStr: selectedDateStr,
-          currentDateStr: existingLog?.rescheduledDate || selectedDateStr,
+          originalDateStr: existingLog?.originalDate || selectedDateStr,
+          currentDateStr: selectedDateStr,
           status: finalStatus,
           log: existingLog,
-          latitude: lat,
-          longitude: lng,
+          latitude: coords.lat,
+          longitude: coords.lng,
+          hasExactCoords: exact,
           locationName: client.location || (isAr ? 'العين - التجارية' : 'Al Ain Commercial'),
           isOffDay: !!offDayMatch,
           offDayReason: offDayMatch?.reason,
@@ -236,10 +426,46 @@ export default function TripView({
       }
     });
 
-    // Re-index sequences
+    // Also include manually added inactive/other clients from layout.addedIds
+    layout.addedIds.forEach((cid) => {
+      if (includedClientIds.has(cid)) return;
+      const client = clients.find((c) => c.id === cid);
+      if (!client || !client.id) return;
+      const existingLog = combinedLogs.find(
+        (l) => l.clientId === client.id && (l.rescheduledDate === selectedDateStr || l.originalDate === selectedDateStr)
+      );
+      const coords = getClientCoordinates(client);
+      computedStops.push({
+        sequence: computedStops.length + 1,
+        clientId: client.id,
+        client,
+        originalDateStr: existingLog?.originalDate || selectedDateStr,
+        currentDateStr: selectedDateStr,
+        status: existingLog ? existingLog.status : 'pending',
+        log: existingLog,
+        latitude: coords.lat,
+        longitude: coords.lng,
+        hasExactCoords: hasExactClientCoordinates(client),
+        locationName: client.location || (isAr ? 'العين - التجارية' : 'Al Ain Commercial'),
+        isOffDay: false,
+      });
+    });
+
+    // Apply persisted orderIds if present
+    if (layout.orderIds.length > 0) {
+      const orderMap = new Map<string, number>();
+      layout.orderIds.forEach((id, i) => orderMap.set(id, i));
+      computedStops.sort((a, b) => {
+        const idxA = orderMap.has(a.clientId) ? (orderMap.get(a.clientId) as number) : 9999;
+        const idxB = orderMap.has(b.clientId) ? (orderMap.get(b.clientId) as number) : 9999;
+        return idxA - idxB;
+      });
+    }
+
     const reindexed = computedStops.map((stop, idx) => ({ ...stop, sequence: idx + 1 }));
     setStops(reindexed);
-  }, [selectedDateStr, clients, serviceLogs, offDays]);
+    setActiveLegIndex(0);
+  }, [selectedDateStr, clients, combinedLogs, offDays, hasCustomLayout]);
 
   // Acquire Browser Geolocation for Starting Point
   const handleAcquireLocation = () => {
@@ -248,25 +474,56 @@ export default function TripView({
       return;
     }
     setIsLocatingDepot(true);
+
+    const onSuccess = (pos: GeolocationPosition) => {
+      setIsLocatingDepot(false);
+      setDepotCoords({
+        name: isAr ? 'موقعي الحالي (GPS)' : 'My Current Location (GPS)',
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude,
+      });
+      showAppToast(isAr ? 'تم تحديد موقعك الحالي بنجاح' : 'Current GPS location acquired.', 'success');
+    };
+
+    const handleFinalFailure = (err: GeolocationPositionError) => {
+      setIsLocatingDepot(false);
+      const reasonText = err?.message || `Code ${err?.code ?? 'unknown'}`;
+      console.warn('GPS location unavailable, falling back to HQ depot:', reasonText);
+      if (err?.code === 1) {
+        showAppToast(
+          isAr
+            ? 'تم رفض إذن الموقع. يرجى تفعيل الموقع أو استخدام المستودع الرئيسي.'
+            : 'Location permission denied. Using default HQ depot.',
+          'info'
+        );
+      } else {
+        showAppToast(
+          isAr
+            ? 'تعذر الحصول على موقعك الحالي. سيتم استخدام المستودع الرئيسي.'
+            : 'Unable to fetch GPS location right now. Using default HQ depot.',
+          'info'
+        );
+      }
+    };
+
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setIsLocatingDepot(false);
-        setDepotCoords({
-          name: isAr ? 'موقعي الحالي (GPS)' : 'My Current Location (GPS)',
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-        });
-      },
+      onSuccess,
       (err) => {
-        setIsLocatingDepot(false);
-        console.error('Error fetching GPS:', err);
-        showAppToast(isAr ? 'تعذر الحصول على موقعك الحالي. سيتم استخدام المستودع الرئيسي' : 'Unable to fetch location. Using default HQ depot.', 'info');
+        if (err && err.code !== 1) {
+          navigator.geolocation.getCurrentPosition(
+            onSuccess,
+            handleFinalFailure,
+            { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+          );
+        } else {
+          handleFinalFailure(err);
+        }
       },
-      { enableHighAccuracy: true, timeout: 10000 }
+      { enableHighAccuracy: true, timeout: 5000, maximumAge: 30000 }
     );
   };
 
-  // Reorder stops (move up / down)
+  // Reorder stops (move up / down) & persist order
   const handleMoveStop = (index: number, direction: 'up' | 'down') => {
     if ((direction === 'up' && index === 0) || (direction === 'down' && index === stops.length - 1)) return;
     const targetIndex = direction === 'up' ? index - 1 : index + 1;
@@ -275,12 +532,16 @@ export default function TripView({
     newStops[index] = newStops[targetIndex];
     newStops[targetIndex] = temp;
 
-    // Update sequence numbers
     const updated = newStops.map((s, i) => ({ ...s, sequence: i + 1 }));
     setStops(updated);
+
+    const layout = loadTripLayout(selectedDateStr);
+    layout.orderIds = updated.map((s) => s.clientId);
+    saveTripLayout(selectedDateStr, layout);
+    setHasCustomLayout(true);
   };
 
-  // Optimize route order (Nearest Neighbor algorithm from Depot)
+  // Optimize route order (Nearest Neighbor algorithm from Depot) & persist order
   const handleOptimizeRoute = () => {
     if (stops.length <= 1) return;
 
@@ -310,20 +571,33 @@ export default function TripView({
 
     const reindexed = sorted.map((s, i) => ({ ...s, sequence: i + 1 }));
     setStops(reindexed);
+
+    const layout = loadTripLayout(selectedDateStr);
+    layout.orderIds = reindexed.map((s) => s.clientId);
+    saveTripLayout(selectedDateStr, layout);
+    setHasCustomLayout(true);
+    showAppToast(isAr ? 'تم ترتيب المحطات حسب الأقرب وحفظ الترتيب.' : 'Stops reordered nearest-first from depot.', 'success');
   };
 
-  // Construct Google Maps Multi-Stop Navigation URL
-  const generateGoogleMapsMultiStopUrl = (): string => {
-    if (!stops.length) {
+  const routeLegs = React.useMemo(() => splitRouteLegs(stops, 10), [stops]);
+  const safeLegIndex = Math.min(activeLegIndex, Math.max(0, routeLegs.length - 1));
+
+  // Construct Google Maps Multi-Stop Navigation URL for a specific leg (max 10 stops per leg)
+  const generateGoogleMapsMultiStopUrl = (legIdx: number = safeLegIndex): string => {
+    if (!stops.length || !routeLegs[legIdx]?.length) {
       return `https://www.google.com/maps/dir/?api=1&origin=${depotCoords.lat},${depotCoords.lng}`;
     }
 
-    const origin = `${depotCoords.lat},${depotCoords.lng}`;
-    const destinationStop = stops[stops.length - 1];
+    const legStops = routeLegs[legIdx];
+    const originStop = legIdx > 0 ? routeLegs[legIdx - 1][routeLegs[legIdx - 1].length - 1] : null;
+    const origin = originStop
+      ? `${originStop.latitude},${originStop.longitude}`
+      : `${depotCoords.lat},${depotCoords.lng}`;
+
+    const destinationStop = legStops[legStops.length - 1];
     const destination = `${destinationStop.latitude},${destinationStop.longitude}`;
 
-    // Intermediate waypoints (stops 0 to length - 2)
-    const waypointsStops = stops.slice(0, stops.length - 1);
+    const waypointsStops = legStops.slice(0, legStops.length - 1);
     const waypoints = waypointsStops.map((s) => `${s.latitude},${s.longitude}`).join('|');
 
     if (waypointsStops.length > 0) {
@@ -333,9 +607,9 @@ export default function TripView({
     return `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(destination)}&travelmode=driving`;
   };
 
-  // Launch Google Maps Trip
-  const handleStartTrip = () => {
-    const url = generateGoogleMapsMultiStopUrl();
+  // Launch Google Maps Trip for active leg
+  const handleStartTrip = (legIdx: number = safeLegIndex) => {
+    const url = generateGoogleMapsMultiStopUrl(legIdx);
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 
@@ -488,36 +762,78 @@ export default function TripView({
             </p>
           </div>
 
-          {/* Start Trip Hero Action Button */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
-            <button
-              onClick={handleStartTrip}
-              disabled={!stops.length}
-              className="px-6 py-4 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-slate-950 font-black text-xs sm:text-sm uppercase tracking-wider rounded-2xl shadow-xl hover:shadow-2xl hover:scale-[1.02] active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-2.5 border border-emerald-300 disabled:opacity-50 disabled:pointer-events-none group"
-            >
-              <Navigation className="w-5 h-5 fill-slate-950 stroke-slate-950 group-hover:rotate-12 transition-transform" />
-              <div className="text-left font-sans">
-                <span className="block font-black text-xs sm:text-sm leading-none text-slate-950">
-                  {isAr ? 'بدء الرحلة عبر خرائط جوجل' : 'START TRIP ON GOOGLE MAPS'}
-                </span>
-                <span className="block text-[9px] font-bold text-slate-900/80 uppercase tracking-widest mt-1">
-                  {isAr ? `توجيه مباشر لـ ${stops.length} محطات` : `Multi-Stop Navigation (${stops.length} Stops)`}
-                </span>
-              </div>
-              <ExternalLink className="w-4 h-4 text-slate-950 ml-1" />
-            </button>
+          {/* Start Trip Hero Action Button + Multi-Leg Split Support */}
+          <div className="flex flex-col items-stretch sm:items-end gap-2 shrink-0">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+              <button
+                type="button"
+                onClick={() => handleStartTrip(safeLegIndex)}
+                disabled={!stops.length}
+                className="px-6 py-4 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-slate-950 font-black text-xs sm:text-sm uppercase tracking-wider rounded-2xl shadow-xl hover:shadow-2xl hover:scale-[1.02] active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-2.5 border border-emerald-300 disabled:opacity-50 disabled:pointer-events-none group"
+              >
+                <Navigation className="w-5 h-5 fill-slate-950 stroke-slate-950 group-hover:rotate-12 transition-transform" />
+                <div className="text-left font-sans">
+                  <span className="block font-black text-xs sm:text-sm leading-none text-slate-950">
+                    {routeLegs.length > 1
+                      ? isAr
+                        ? `بدء المرحلة ${safeLegIndex + 1} عبر الخرائط`
+                        : `START LEG ${safeLegIndex + 1} ON GOOGLE MAPS`
+                      : isAr
+                      ? 'بدء الرحلة عبر خرائط جوجل'
+                      : 'START TRIP ON GOOGLE MAPS'}
+                  </span>
+                  <span className="block text-[9px] font-bold text-slate-900/80 uppercase tracking-widest mt-1">
+                    {routeLegs.length > 1
+                      ? isAr
+                        ? `المحطات ${safeLegIndex * 10 + 1} إلى ${safeLegIndex * 10 + (routeLegs[safeLegIndex]?.length || 0)}`
+                        : `Stops ${safeLegIndex * 10 + 1}–${safeLegIndex * 10 + (routeLegs[safeLegIndex]?.length || 0)} of ${stops.length}`
+                      : isAr
+                      ? `توجيه مباشر لـ ${stops.length} محطات`
+                      : `Multi-Stop Navigation (${stops.length} Stops)`}
+                  </span>
+                </div>
+                <ExternalLink className="w-4 h-4 text-slate-950 ml-1" />
+              </button>
 
-            <button
-              onClick={() => setShowShareModal(true)}
-              disabled={!stops.length}
-              className="px-4 py-4 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-2xl transition border border-slate-700 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-              title={isAr ? 'مشاركة المسار عبر الواتساب' : 'Share Route via WhatsApp'}
-            >
-              <Share2 className="w-4.5 h-4.5 text-emerald-400" />
-              <span className="hidden sm:inline text-[11px] font-black uppercase tracking-wider">
-                {isAr ? 'مشاركة المسار' : 'Share Route'}
-              </span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setShowShareModal(true)}
+                disabled={!stops.length}
+                className="px-4 py-4 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-2xl transition border border-slate-700 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                title={isAr ? 'مشاركة المسار عبر الواتساب' : 'Share Route via WhatsApp'}
+              >
+                <Share2 className="w-4.5 h-4.5 text-emerald-400" />
+                <span className="hidden sm:inline text-[11px] font-black uppercase tracking-wider">
+                  {isAr ? 'مشاركة المسار' : 'Share Route'}
+                </span>
+              </button>
+            </div>
+
+            {routeLegs.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1.5 bg-slate-800/80 p-1.5 rounded-xl border border-slate-700">
+                <span className="text-[10px] font-bold text-slate-300 px-1.5">
+                  {isAr ? 'تقسيم 10 محطات:' : 'Google Maps Legs (10 max):'}
+                </span>
+                {routeLegs.map((leg, lIdx) => {
+                  const startSeq = lIdx * 10 + 1;
+                  const endSeq = lIdx * 10 + leg.length;
+                  return (
+                    <button
+                      key={lIdx}
+                      type="button"
+                      onClick={() => setActiveLegIndex(lIdx)}
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold transition cursor-pointer ${
+                        safeLegIndex === lIdx
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'bg-slate-900 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      Leg {lIdx + 1} ({startSeq}–{endSeq})
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
 
@@ -570,43 +886,45 @@ export default function TripView({
               className="px-3.5 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono"
             />
 
-            <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs">
-              <button
-                onClick={() => {
-                  const today = new Date();
-                  const yyyy = today.getFullYear();
-                  const mm = String(today.getMonth() + 1).padStart(2, '0');
-                  const dd = String(today.getDate()).padStart(2, '0');
-                  setSelectedDateStr(`${yyyy}-${mm}-${dd}`);
-                }}
-                className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase transition cursor-pointer ${
-                  selectedDateStr === new Date().toISOString().substring(0, 10)
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {isAr ? 'اليوم' : 'Today'}
-              </button>
+            {(() => {
+              const localTodayStr = getLocalDateStr();
+              const tmr = new Date();
+              tmr.setDate(tmr.getDate() + 1);
+              const localTomorrowStr = getLocalDateStr(tmr);
+              return (
+                <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDateStr(localTodayStr)}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase transition cursor-pointer ${
+                      selectedDateStr === localTodayStr
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {isAr ? 'اليوم' : 'Today'}
+                  </button>
 
-              <button
-                onClick={() => {
-                  const tomorrow = new Date();
-                  tomorrow.setDate(tomorrow.getDate() + 1);
-                  const yyyy = tomorrow.getFullYear();
-                  const mm = String(tomorrow.getMonth() + 1).padStart(2, '0');
-                  const dd = String(tomorrow.getDate()).padStart(2, '0');
-                  setSelectedDateStr(`${yyyy}-${mm}-${dd}`);
-                }}
-                className="px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition cursor-pointer"
-              >
-                {isAr ? 'غداً' : 'Tomorrow'}
-              </button>
-            </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDateStr(localTomorrowStr)}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase transition cursor-pointer ${
+                      selectedDateStr === localTomorrowStr
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {isAr ? 'غداً' : 'Tomorrow'}
+                  </button>
+                </div>
+              );
+            })()}
           </div>
 
           {/* Optimization & Reorder Actions */}
           <div className="flex flex-wrap items-center gap-2">
             <button
+              type="button"
               onClick={() => setShowAddStopModal(true)}
               className="px-3.5 py-2 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer"
             >
@@ -615,6 +933,7 @@ export default function TripView({
             </button>
 
             <button
+              type="button"
               onClick={handleOptimizeRoute}
               disabled={stops.length <= 1}
               className="px-3.5 py-2 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
@@ -623,7 +942,20 @@ export default function TripView({
               <span>{isAr ? 'تحسين المسار (الأقرب أولاً)' : 'Optimize Route (Nearest First)'}</span>
             </button>
 
+            {hasCustomLayout && (
+              <button
+                type="button"
+                onClick={handleResetRouteLayout}
+                className="px-3 py-2 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer"
+                title={isAr ? 'استعادة الجدول التلقائي لهذا اليوم' : 'Reset custom order & removed stops'}
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{isAr ? 'إعادة الترتيب' : 'Reset Order'}</span>
+              </button>
+            )}
+
             <button
+              type="button"
               onClick={handleCopyRouteLink}
               disabled={!stops.length}
               className="px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
@@ -701,6 +1033,8 @@ export default function TripView({
             const clientName = isAr && stop.client.nameAr ? stop.client.nameAr : stop.client.name;
             const secondName = stop.client.nameAr && !isAr ? stop.client.nameAr : stop.client.name;
             const singleStopNavUrl = `https://www.google.com/maps/dir/?api=1&destination=${stop.latitude},${stop.longitude}`;
+            const arrivedAt = arrivalTimes[`${selectedDateStr}_${stop.clientId}`];
+            const isPending = stop.status === 'pending' || stop.status === 'rescheduled';
 
             return (
               <div
@@ -733,6 +1067,7 @@ export default function TripView({
                       {/* Reorder Up/Down & Delete */}
                       <div className="flex flex-col items-center gap-0.5">
                         <button
+                          type="button"
                           onClick={() => handleMoveStop(idx, 'up')}
                           disabled={idx === 0}
                           className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-white disabled:opacity-20 cursor-pointer"
@@ -741,6 +1076,7 @@ export default function TripView({
                           <ArrowUp className="w-3.5 h-3.5" />
                         </button>
                         <button
+                          type="button"
                           onClick={() => handleMoveStop(idx, 'down')}
                           disabled={idx === stops.length - 1}
                           className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-white disabled:opacity-20 cursor-pointer"
@@ -749,6 +1085,7 @@ export default function TripView({
                           <ArrowDown className="w-3.5 h-3.5" />
                         </button>
                         <button
+                          type="button"
                           onClick={() => handleDeleteStop(idx)}
                           className="p-1 text-rose-400 hover:text-rose-600 dark:hover:text-rose-300 transition cursor-pointer mt-1"
                           title={isAr ? 'حذف المحطة' : 'Delete Stop'}
@@ -793,17 +1130,20 @@ export default function TripView({
                           <span>
                             {stop.latitude.toFixed(4)}, {stop.longitude.toFixed(4)}
                           </span>
+                          {!stop.hasExactCoords && (
+                            <span className="text-[9px] text-amber-600 dark:text-amber-400 font-sans font-semibold ml-1">
+                              ({isAr ? 'منطقة تقريبية' : 'Approx Area'})
+                            </span>
+                          )}
                         </span>
 
                         <span className="flex items-center gap-1 font-mono text-[11px] text-emerald-600 dark:text-emerald-400 font-bold">
-                          <span>
-                            {stop.client.phone}
-                          </span>
+                          <span>{stop.client.phone}</span>
                         </span>
                       </div>
 
-                      {/* Status pill & Off Day notice */}
-                      <div className="flex items-center gap-2 pt-1">
+                      {/* Status badge, Arrival chip & Off Day notice */}
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
                         <span
                           className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-widest ${
                             stop.status === 'done'
@@ -829,6 +1169,17 @@ export default function TripView({
                           </span>
                         </span>
 
+                        {(arrivedAt || (stop.log?.timeIn && stop.log.timeIn !== '00:00')) && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                            <Clock className="w-3 h-3" />
+                            <span>
+                              {stop.status === 'done' && stop.log?.timeIn
+                                ? `${stop.log.timeIn} – ${stop.log.timeOut || ''}`
+                                : `${isAr ? 'وصل:' : 'Arrived'} ${arrivedAt || stop.log?.timeIn}`}
+                            </span>
+                          </span>
+                        )}
+
                         {stop.isOffDay && (
                           <span className="text-[9px] font-bold text-amber-700 bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 px-2 py-0.5 rounded-full">
                             ⚠️ {isAr ? 'عطلة رسمية:' : 'Company Off-Day:'} {stop.offDayReason}
@@ -838,7 +1189,7 @@ export default function TripView({
                     </div>
                   </div>
 
-                  {/* Right: Quick Action Buttons */}
+                  {/* Right: Direct Field Actions & Visit Completion */}
                   <div className="flex flex-wrap items-center gap-2 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-100 dark:border-slate-800">
                     {/* Direct Call */}
                     <a
@@ -862,7 +1213,7 @@ export default function TripView({
                       className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs font-bold transition flex items-center gap-1.5"
                     >
                       <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>WhatsApp</span>
+                      <span className="hidden sm:inline">WhatsApp</span>
                     </a>
 
                     {/* Single Stop Navigation */}
@@ -870,19 +1221,56 @@ export default function TripView({
                       href={singleStopNavUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black uppercase tracking-wider transition shadow-sm flex items-center gap-1.5"
+                      className="px-3 py-2 bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition shadow-sm flex items-center gap-1.5"
                     >
-                      <Navigation className="w-3.5 h-3.5" />
-                      <span>{isAr ? 'توجيه المحطة' : 'Navigate'}</span>
+                      <Navigation className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>{isAr ? 'خرائط' : 'Navigate'}</span>
                     </a>
+
+                    {/* Arrived Check-in */}
+                    {isPending && (
+                      <button
+                        type="button"
+                        onClick={() => handleMarkArrived(stop)}
+                        className="px-3 py-2 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                        title={isAr ? 'تسجيل وقت الوصول الآن' : 'Record current time as arrival'}
+                      >
+                        <Clock className="w-3.5 h-3.5" />
+                        <span>{arrivedAt ? arrivedAt : isAr ? 'وصلت' : 'Arrived'}</span>
+                      </button>
+                    )}
+
+                    {/* Primary Action: Complete & Log Visit directly in Trip Mode */}
+                    <button
+                      type="button"
+                      onClick={() => openLogModalForStop(stop)}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition shadow-sm flex items-center gap-1.5 cursor-pointer ${
+                        stop.status === 'done'
+                          ? 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700'
+                          : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>
+                        {stop.status === 'done'
+                          ? isAr
+                            ? 'تعديل السجل'
+                            : 'Edit Log'
+                          : isAr
+                          ? 'توثيق الزيارة'
+                          : 'Log Visit'}
+                      </span>
+                    </button>
 
                     {/* View Certificate / Job Card Button */}
                     <button
+                      type="button"
                       onClick={() => setSelectedStopForCert(stop)}
-                      className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-black uppercase tracking-wider transition shadow-sm flex items-center gap-1.5 cursor-pointer"
+                      className="px-3 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition shadow-sm flex items-center gap-1.5 cursor-pointer"
+                      title={isAr ? 'بطاقة العمل والشهادة' : 'Job Card & Cert'}
                     >
                       <FileText className="w-3.5 h-3.5" />
-                      <span>{isAr ? 'بطاقة العمل والشهادة' : 'Job Card & Cert'}</span>
+                      <span className="hidden xl:inline">{isAr ? 'الشهادة' : 'Cert'}</span>
                     </button>
                   </div>
                 </div>
@@ -1085,7 +1473,7 @@ export default function TripView({
                       <span className="block text-[8px] font-bold uppercase text-slate-400 font-sans">
                         {certLang === 'ar' ? 'تاريخ الخدمة' : 'Service Date'}
                       </span>
-                      <span>{selectedStopForCert.originalDateStr}</span>
+                      <span>{formatDateTimeDDMMYYYY(selectedStopForCert.originalDateStr, selectedStopForCert.log?.timeIn)}</span>
                     </div>
                     <div>
                       <span className="block text-[8px] font-bold uppercase text-slate-400 font-sans">
@@ -1195,9 +1583,10 @@ export default function TripView({
                   if (!selectedStopForCert) return;
                   const clientName = selectedStopForCert.client.name;
                   const certId = selectedStopForCert.clientId.substring(0, 8).toUpperCase();
+                  const formattedCertDt = formatDateTimeDDMMYYYY(selectedStopForCert.originalDateStr, selectedStopForCert.log?.timeIn);
                   const msg = isAr
-                    ? `🛡️ *شهادة معتمدة لتنظيف مصيدة الدهون - وينجي* 🚚\n\nعزيزي *${clientName}*،\n\nإليكم الشهادة الرقمية المعتمدة لخدمة صيانة وتفرغ مصيدة الدهون بتاريخ *${selectedStopForCert.originalDateStr}*.\n\n✨ *رمز العميل:* \`${selectedStopForCert.clientId}\`\n🌐 *البوابة الإلكترونية:* ${window.location.origin}\n\nشكرًا لتعاونكم مع وينجي! 🧼`
-                    : `🛡️ *Official Service Certificate - Wingi* 🚚\n\nHello *${clientName}*,\n\nHere is your official digital certificate for grease trap service completed on *${selectedStopForCert.originalDateStr}*.\n\n✨ *Client Ref:* \`${selectedStopForCert.clientId}\`\n🌐 *Portal:* ${window.location.origin}\n\nThank you for choosing Wingi Solutions! 🧼`;
+                    ? `🛡️ *شهادة معتمدة لتنظيف مصيدة الدهون - وينجي* 🚚\n\nعزيزي *${clientName}*،\n\nإليكم الشهادة الرقمية المعتمدة لخدمة صيانة وتفرغ مصيدة الدهون بتاريخ *${formattedCertDt}*.\n\n✨ *رمز العميل:* \`${selectedStopForCert.clientId}\`\n🌐 *البوابة الإلكترونية:* ${window.location.origin}\n\nشكرًا لتعاونكم مع وينجي! 🧼`
+                    : `🛡️ *Official Service Certificate - Wingi* 🚚\n\nHello *${clientName}*,\n\nHere is your official digital certificate for grease trap service completed on *${formattedCertDt}*.\n\n✨ *Client Ref:* \`${selectedStopForCert.clientId}\`\n🌐 *Portal:* ${window.location.origin}\n\nThank you for choosing Wingi Solutions! 🧼`;
 
                   await sendWhatsAppWithPdf({
                     phone: selectedStopForCert.client.phone || '',
@@ -1313,6 +1702,44 @@ export default function TripView({
           </div>
         </div>
       )}
+      {/* Reusable 3-Step Field Visit Logger Modal (Complete & Save & Next Stop workflow) */}
+      <ServiceLogModal
+        isOpen={Boolean(activeLogTarget)}
+        onClose={() => setActiveLogTarget(null)}
+        target={activeLogTarget}
+        clients={clients}
+        userRole={currentUser?.role}
+        currentUser={currentUser}
+        language={language}
+        hasNextStop={Boolean(
+          activeLogTarget &&
+            stops.some(
+              (s) =>
+                s.clientId !== activeLogTarget.client.id &&
+                (s.status === 'pending' || s.status === 'rescheduled')
+            )
+        )}
+        onOpenJobCard={(target) => {
+          const matchedStop = stops.find((s) => s.clientId === target.client.id);
+          if (matchedStop) {
+            setActiveLogTarget(null);
+            setSelectedStopForCert(matchedStop);
+          }
+        }}
+        onSaveSuccess={({ clientId, openNextStop }) => {
+          setOfflineQueueLogs(getQueuedServiceLogs());
+          if (openNextStop) {
+            const remainingPending = stops.filter(
+              (s) => s.clientId !== clientId && (s.status === 'pending' || s.status === 'rescheduled')
+            );
+            if (remainingPending.length > 0) {
+              setTimeout(() => {
+                openLogModalForStop(remainingPending[0]);
+              }, 120);
+            }
+          }
+        }}
+      />
     </div>
   );
 }

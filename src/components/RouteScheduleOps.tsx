@@ -1,10 +1,11 @@
 import React, { useState, useEffect, Suspense } from 'react';
-import { db, collection, doc, updateDoc, onSnapshot } from '../firebase';
+import { db, collection, doc, addDoc, updateDoc, onSnapshot } from '../firebase';
 import { Client, OffDay, ServiceLog, ServiceRequest, ServiceRequestStatus, UserProfile } from '../types';
-import { Route, Calendar as CalendarIcon, Wrench, Layers, Plus, CheckCircle2, CheckCircle, MapPin, Phone, User, MessageSquare, AlertCircle, Sparkles, Filter, RefreshCw, CalendarOff, Download } from 'lucide-react';
+import { Route, Calendar as CalendarIcon, Wrench, Plus, CheckCircle2, CheckCircle, MapPin, Phone, User, MessageSquare, Sparkles, CalendarOff, Download } from 'lucide-react';
 import { showAppToast } from '../utils/appToast';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import WingiLoader from './WingiLoader';
+import { getLocalDateStr } from '../utils/locationUtils';
 
 const CalendarView = lazyWithRetry(() => import('./CalendarView'));
 const TripView = lazyWithRetry(() => import('./TripView'));
@@ -88,6 +89,7 @@ export default function RouteScheduleOps({
   const [reqFilter, setReqFilter] = useState<'all' | 'pending' | 'scheduled' | 'completed' | 'cancelled'>('all');
   const [updatingReqId, setUpdatingReqId] = useState<string | null>(null);
   const [adminNotesInput, setAdminNotesInput] = useState<{ [id: string]: string }>({});
+  const [scheduleDateInput, setScheduleDateInput] = useState<Record<string, string>>({});
 
   useEffect(() => {
     try {
@@ -123,6 +125,67 @@ export default function RouteScheduleOps({
     } finally {
       setUpdatingReqId(null);
     }
+  };
+
+  const handleApproveAndSchedule = async (req: ServiceRequest) => {
+    const reqId = req.id || '';
+    if (!reqId) return;
+    const chosenDate = scheduleDateInput[reqId] || req.preferredDate || getLocalDateStr();
+    const note = adminNotesInput[reqId] || '';
+    const nowIso = new Date().toISOString();
+
+    try {
+      setUpdatingReqId(reqId);
+      // 1. Update service request status & assigned date
+      await updateDoc(doc(db, 'service_requests', reqId), {
+        status: 'scheduled',
+        preferredDate: chosenDate,
+        updatedAt: nowIso,
+        ...(note ? { adminNotes: note } : {})
+      });
+
+      // 2. Dispatch real visit record into service_logs so Monthly Schedule & GPS Trip show it immediately
+      await addDoc(collection(db, 'service_logs'), {
+        clientId: req.clientId,
+        clientName: req.clientName,
+        originalDate: chosenDate,
+        status: 'rescheduled',
+        rescheduledDate: chosenDate,
+        comments: note
+          ? `[Service Request ${reqId}] ${note}`
+          : `[Service Request ${reqId}] ${req.serviceType}${req.notes ? ` — ${req.notes}` : ''}`,
+        updatedAt: nowIso,
+      });
+
+      try {
+        sessionStorage.setItem('wingi_trip_target_date', chosenDate);
+      } catch {
+        // ignore storage restrictions
+      }
+
+      showAppToast(
+        language === 'ar'
+          ? `تمت جدولة الطلب للعميل ${req.clientName} بتاريخ ${chosenDate}`
+          : `Dispatched ${req.clientName} onto schedule & GPS Trip for ${chosenDate}`,
+        'success'
+      );
+    } catch (err) {
+      console.error('Error dispatching service request:', err);
+      showAppToast('Failed to schedule service request.', 'error');
+    } finally {
+      setUpdatingReqId(null);
+    }
+  };
+
+  const handleViewOnTrip = (dateStr?: string) => {
+    const targetDate = dateStr || getLocalDateStr();
+    try {
+      sessionStorage.setItem('wingi_trip_target_date', targetDate);
+    } catch {
+      // ignore
+    }
+    window.dispatchEvent(new CustomEvent('wingi-trip-select-date', { detail: { dateStr: targetDate } }));
+    handleSelectSubTab('routes');
   };
 
   const pendingRequests = serviceRequests.filter((r) => r.status === 'pending');
@@ -408,27 +471,46 @@ export default function RouteScheduleOps({
 
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
                           {req.status === 'pending' && (
-                            <button
-                              type="button"
-                              disabled={isUpdating}
-                              onClick={() => handleUpdateRequestStatus(req.id || '', 'scheduled')}
-                              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-xs"
-                            >
-                              <CheckCircle2 className="w-4 h-4 text-amber-300" />
-                              <span>Approve & Schedule</span>
-                            </button>
+                            <>
+                              <input
+                                type="date"
+                                value={scheduleDateInput[req.id || ''] || req.preferredDate || getLocalDateStr()}
+                                onChange={(e) => setScheduleDateInput(prev => ({ ...prev, [req.id || '']: e.target.value }))}
+                                className="px-2.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                                title={language === 'ar' ? 'تاريخ الجدولة' : 'Dispatch Date'}
+                              />
+                              <button
+                                type="button"
+                                disabled={isUpdating}
+                                onClick={() => handleApproveAndSchedule(req)}
+                                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-xs disabled:opacity-50"
+                              >
+                                <CheckCircle2 className="w-4 h-4 text-amber-300" />
+                                <span>{language === 'ar' ? 'اعتماد وجدولة' : 'Approve & Schedule'}</span>
+                              </button>
+                            </>
                           )}
 
                           {req.status === 'scheduled' && (
-                            <button
-                              type="button"
-                              disabled={isUpdating}
-                              onClick={() => handleUpdateRequestStatus(req.id || '', 'completed')}
-                              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-xs"
-                            >
-                              <CheckCircle className="w-4 h-4" />
-                              <span>Mark Completed</span>
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleViewOnTrip(req.preferredDate)}
+                                className="px-3.5 py-2 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5"
+                              >
+                                <Route className="w-3.5 h-3.5" />
+                                <span>{language === 'ar' ? 'عرض في الرحلة' : 'View on Trip'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isUpdating}
+                                onClick={() => handleUpdateRequestStatus(req.id || '', 'completed')}
+                                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-xs disabled:opacity-50"
+                              >
+                                <CheckCircle className="w-4 h-4" />
+                                <span>{language === 'ar' ? 'تم التنفيذ' : 'Mark Completed'}</span>
+                              </button>
+                            </>
                           )}
 
                           {req.status !== 'cancelled' && (
@@ -466,31 +548,33 @@ export default function RouteScheduleOps({
       {/* TAB CONTENT: 2. MONTHLY SCHEDULE PLANNER */}
       {activeSubTab === 'schedule' && allowedSubTabs.schedule && (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-            <div className="lg:col-span-8 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 p-4 rounded-2xl flex items-center justify-between text-xs text-indigo-900 dark:text-indigo-200">
-              <div className="flex items-center gap-2.5">
-                <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                <span>
-                  <strong>Monthly Schedule Editor:</strong> Arrange, reschedule, or override visit logs across active contracts. Company off-days automatically skip pending visits.
-                </span>
+          {normalizedRole !== 'technician' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+              <div className="lg:col-span-8 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 p-4 rounded-2xl flex items-center justify-between text-xs text-indigo-900 dark:text-indigo-200">
+                <div className="flex items-center gap-2.5">
+                  <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <span>
+                    <strong>Monthly Schedule Editor:</strong> Arrange, reschedule, or override visit logs across active contracts. Company off-days automatically skip pending visits.
+                  </span>
+                </div>
               </div>
-            </div>
 
-            <div className="lg:col-span-4 grid grid-cols-2 gap-3">
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl px-4 py-3 flex flex-col justify-center">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Est. Monthly Visits</span>
-                <span className="text-lg font-black font-mono tabular-nums text-indigo-600 dark:text-indigo-400">
-                  {clients.filter(c => c.status === 'active').reduce((sum, c) => sum + (parseInt(c.frequency, 10) || 0), 0)} / mo
-                </span>
-              </div>
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl px-4 py-3 flex flex-col justify-center">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Active Sites</span>
-                <span className="text-lg font-black font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
-                  {clients.filter(c => c.status === 'active').length}
-                </span>
+              <div className="lg:col-span-4 grid grid-cols-2 gap-3">
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl px-4 py-3 flex flex-col justify-center">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Est. Monthly Visits</span>
+                  <span className="text-lg font-black font-mono tabular-nums text-indigo-600 dark:text-indigo-400">
+                    {clients.filter(c => c.status === 'active').reduce((sum, c) => sum + (parseInt(c.frequency, 10) || 0), 0)} / mo
+                  </span>
+                </div>
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl px-4 py-3 flex flex-col justify-center">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Active Sites</span>
+                  <span className="text-lg font-black font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                    {clients.filter(c => c.status === 'active').length}
+                  </span>
+                </div>
               </div>
             </div>
-          </div>
+          )}
           
           <Suspense fallback={<div className="min-h-[260px] flex items-center justify-center"><WingiLoader fullScreen={false} size="sm" /></div>}>
             <CalendarView
@@ -507,14 +591,16 @@ export default function RouteScheduleOps({
       {/* TAB CONTENT: 3. ROUTE ARRANGER & GPS */}
       {activeSubTab === 'routes' && allowedSubTabs.routes && (
         <div className="space-y-4">
-          <div className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 p-4 rounded-2xl flex items-center justify-between text-xs text-emerald-900 dark:text-emerald-200">
-            <div className="flex items-center gap-2">
-              <Route className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-              <span>
-                <strong>GPS Route Arranger & Optimizer:</strong> Re-order daily site visits, optimize transit distances, and navigate teams using real-time Google Maps.
-              </span>
+          {normalizedRole !== 'technician' && (
+            <div className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 p-4 rounded-2xl flex items-center justify-between text-xs text-emerald-900 dark:text-emerald-200">
+              <div className="flex items-center gap-2">
+                <Route className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>
+                  <strong>GPS Route Arranger & Optimizer:</strong> Re-order daily site visits, optimize transit distances, and navigate teams using real-time Google Maps.
+                </span>
+              </div>
             </div>
-          </div>
+          )}
 
           <Suspense fallback={<div className="min-h-[260px] flex items-center justify-center"><WingiLoader fullScreen={false} size="sm" /></div>}>
             <TripView

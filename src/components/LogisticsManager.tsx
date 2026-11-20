@@ -1,11 +1,14 @@
-import React, { useState, useEffect } from 'react';
-import { db, collection, addDoc, deleteDoc, doc, updateDoc, onSnapshot } from '../firebase';
-import { Client, OffDay, ServiceLog, ServiceRequest, ServiceRequestStatus, UserProfile } from '../types';
-import { Calendar, Trash2, Edit2, Plus, Clock, FileText, Image as ImageIcon, CalendarOff, CheckCircle, XCircle, RefreshCw, MessageSquare, MapPin, Navigation, Search, Info, Sparkles, Route, Shuffle, Check, Truck, ChevronRight, Compass, Wrench, User, Phone, Send, AlertCircle, CheckCircle2 } from 'lucide-react';
+import React, { useState } from 'react';
+import { db, collection, addDoc, deleteDoc, doc, updateDoc } from '../firebase';
+import { Client, OffDay, ServiceLog, UserProfile } from '../types';
+import { Calendar, Trash2, Edit2, Plus, Clock, FileText, Image as ImageIcon, CalendarOff, CheckCircle, XCircle, RefreshCw, MessageSquare, MapPin, Navigation, Search, Info, Sparkles, Route, Shuffle, Truck, Compass } from 'lucide-react';
 import { APIProvider, Map, Marker, InfoWindow, useMap, useMapsLibrary } from '@vis.gl/react-google-maps';
 import MapRecenterControl from './MapRecenterControl';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 import { showAppToast } from '../utils/appToast';
+import { getClientCoordinates, calculateDistanceKm } from '../utils/locationUtils';
+
+export { getClientCoordinates };
 
 interface PolylineProps {
   path: google.maps.LatLngLiteral[];
@@ -58,47 +61,7 @@ function CustomPolyline({ path, strokeColor = '#4f46e5', strokeOpacity = 0.8, st
   return null;
 }
 
-// Key mappings for major Al Ain commercial areas to exact coordinates
-const AREA_COORDINATES: Record<string, { lat: number; lng: number }> = {
-  'al jimi': { lat: 24.2467, lng: 55.7369 },
-  'jimi': { lat: 24.2467, lng: 55.7369 },
-  'al maqam': { lat: 24.2255, lng: 55.6578 },
-  'maqam': { lat: 24.2255, lng: 55.6578 },
-  'al khabisi': { lat: 24.2325, lng: 55.7270 },
-  'khabisi': { lat: 24.2325, lng: 55.7270 },
-  'al mutaredh': { lat: 24.2183, lng: 55.7431 },
-  'mutaredh': { lat: 24.2183, lng: 55.7431 },
-  'zakher': { lat: 24.1350, lng: 55.7111 },
-  'al muwaiji': { lat: 24.2148, lng: 55.7140 },
-  'muwaiji': { lat: 24.2148, lng: 55.7140 },
-  'al foah': { lat: 24.3412, lng: 55.7895 },
-  'foah': { lat: 24.3412, lng: 55.7895 },
-  'sanaiya': { lat: 24.1705, lng: 55.7601 },
-  'industrial area': { lat: 24.1681, lng: 55.7472 },
-  'hili': { lat: 24.2753, lng: 55.7781 },
-  'towayya': { lat: 24.2628, lng: 55.7136 },
-  'al towayya': { lat: 24.2628, lng: 55.7136 },
-  'falaj hazzaa': { lat: 24.1884, lng: 55.7161 },
-  'falaj': { lat: 24.1884, lng: 55.7161 },
-  'mezyad': { lat: 24.0322, lng: 55.8398 }
-};
-
-export function getClientCoordinates(client: Client) {
-  if (client.latitude !== undefined && client.longitude !== undefined) {
-    return { lat: client.latitude, lng: client.longitude };
-  }
-  const locLower = (client.location || '').toLowerCase().trim();
-  for (const [key, coords] of Object.entries(AREA_COORDINATES)) {
-    if (locLower.includes(key)) {
-      return coords;
-    }
-  }
-  // Deterministic fallback based on ID hash to scatter them beautifully near Al Ain Central
-  const hash = client.id ? client.id.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0) : 0;
-  const scatterLat = 24.1950 + ((hash % 100) - 50) * 0.0008;
-  const scatterLng = 55.7550 + ((hash % 80) - 40) * 0.0008;
-  return { lat: scatterLat, lng: scatterLng };
-}
+// Shared locationUtils provides getClientCoordinates & calculateDistanceKm
 
 const API_KEY =
   process.env.GOOGLE_MAPS_PLATFORM_KEY ||
@@ -128,54 +91,10 @@ export default function LogisticsManager({ offDays, serviceLogs, clients, userRo
   const [newOffDate, setNewOffDate] = useState('');
   const [newReason, setNewReason] = useState('');
   const [isSubmittingOff, setIsSubmittingOff] = useState(false);
-  const [activeSubTab, setActiveSubTab] = useState<'requests' | 'off-days' | 'logs' | 'locator' | 'routing'>('requests');
+  const [activeSubTab, setActiveSubTab] = useState<'off-days' | 'logs' | 'locator' | 'routing'>('off-days');
   const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
   const [editingOffDay, setEditingOffDay] = useState<OffDay | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
-
-  // Client Service Requests state (Employee Portal)
-  const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
-  const [reqFilter, setReqFilter] = useState<'all' | 'pending' | 'scheduled' | 'completed' | 'cancelled'>('all');
-  const [updatingReqId, setUpdatingReqId] = useState<string | null>(null);
-  const [adminNoteInput, setAdminNoteInput] = useState<{ [id: string]: string }>({});
-
-  // Real-time listener for client service requests
-  useEffect(() => {
-    try {
-      const unsub = onSnapshot(collection(db, 'service_requests'), (snapshot) => {
-        const list: ServiceRequest[] = [];
-        snapshot.forEach((docSnap) => {
-          list.push({ id: docSnap.id, ...docSnap.data() } as ServiceRequest);
-        });
-        list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-        setServiceRequests(list);
-      }, (err) => {
-        console.warn('Firestore service_requests listener error:', err);
-      });
-      return () => unsub();
-    } catch (e) {
-      console.error('Error listening to service_requests in LogisticsManager:', e);
-    }
-  }, []);
-
-  const handleUpdateRequestStatus = async (reqId: string, newStatus: ServiceRequestStatus) => {
-    try {
-      setUpdatingReqId(reqId);
-      const note = adminNoteInput[reqId] || '';
-      const reqRef = doc(db, 'service_requests', reqId);
-      await updateDoc(reqRef, {
-        status: newStatus,
-        updatedAt: new Date().toISOString(),
-        ...(note ? { adminNotes: note } : {})
-      });
-    } catch (err) {
-      console.error('Error updating service request status:', err);
-    } finally {
-      setUpdatingReqId(null);
-    }
-  };
-
-  const pendingReqCount = serviceRequests.filter((r) => r.status === 'pending').length;
 
   // Map locator state
   const [mapSearch, setMapSearch] = useState('');
@@ -461,35 +380,13 @@ export default function LogisticsManager({ offDays, serviceLogs, clients, userRo
   return (
     <div id="logistics-manager-container" className="space-y-6">
       {/* Tab Switcher */}
-      <div className="flex flex-wrap border-b border-slate-200 gap-y-1">
-        <button
-          id="employee-portal-client-requests-tab"
-          onClick={() => setActiveSubTab('requests')}
-          className={`px-5 py-3 text-xs font-bold uppercase tracking-wider transition-all duration-150 border-b-2 cursor-pointer flex items-center gap-2 ${
-            activeSubTab === 'requests'
-              ? 'border-indigo-600 text-indigo-600 font-bold bg-indigo-50/50'
-              : 'border-transparent text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          <Wrench className="w-4 h-4 text-amber-500" />
-          <span>Client Service Requests</span>
-          {pendingReqCount > 0 ? (
-            <span className="bg-amber-500 text-white text-[9px] px-2 py-0.5 rounded-full font-mono tabular-nums font-black whitespace-nowrap">
-              {pendingReqCount} NEW
-            </span>
-          ) : (
-            <span className="bg-slate-100 text-slate-600 text-[9px] px-2 py-0.5 rounded-full font-mono font-bold">
-              {serviceRequests.length}
-            </span>
-          )}
-        </button>
-
+      <div className="flex flex-wrap border-b border-slate-200 dark:border-slate-800 gap-y-1">
         <button
           onClick={() => setActiveSubTab('off-days')}
           className={`px-5 py-3 text-xs font-bold uppercase tracking-wider transition-all duration-150 border-b-2 cursor-pointer flex items-center gap-2 ${
             activeSubTab === 'off-days'
-              ? 'border-indigo-600 text-indigo-600 font-bold'
-              : 'border-transparent text-slate-400 hover:text-slate-600'
+              ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 font-bold'
+              : 'border-transparent text-slate-400 hover:text-slate-600 dark:hover:text-slate-200'
           }`}
         >
           <CalendarOff className="w-4 h-4" />
@@ -499,8 +396,8 @@ export default function LogisticsManager({ offDays, serviceLogs, clients, userRo
           onClick={() => setActiveSubTab('logs')}
           className={`px-5 py-3 text-xs font-bold uppercase tracking-wider transition-all duration-150 border-b-2 cursor-pointer flex items-center gap-2 ${
             activeSubTab === 'logs'
-              ? 'border-indigo-600 text-indigo-600 font-bold'
-              : 'border-transparent text-slate-400 hover:text-slate-600'
+              ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 font-bold'
+              : 'border-transparent text-slate-400 hover:text-slate-600 dark:hover:text-slate-200'
           }`}
         >
           <Clock className="w-4 h-4" />
@@ -514,8 +411,8 @@ export default function LogisticsManager({ offDays, serviceLogs, clients, userRo
           }}
           className={`px-5 py-3 text-xs font-bold uppercase tracking-wider transition-all duration-150 border-b-2 cursor-pointer flex items-center gap-2 ${
             activeSubTab === 'locator'
-              ? 'border-indigo-600 text-indigo-600 font-bold'
-              : 'border-transparent text-slate-400 hover:text-slate-600'
+              ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 font-bold'
+              : 'border-transparent text-slate-400 hover:text-slate-600 dark:hover:text-slate-200'
           }`}
         >
           <MapPin className="w-4 h-4" />
@@ -531,282 +428,24 @@ export default function LogisticsManager({ offDays, serviceLogs, clients, userRo
           }}
           className={`px-5 py-3 text-xs font-bold uppercase tracking-wider transition-all duration-150 border-b-2 cursor-pointer flex items-center gap-2 ${
             activeSubTab === 'routing'
-              ? 'border-indigo-600 text-indigo-600 font-bold'
-              : 'border-transparent text-slate-400 hover:text-slate-600'
+              ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 font-bold'
+              : 'border-transparent text-slate-400 hover:text-slate-600 dark:hover:text-slate-200'
           }`}
         >
-          <Route className="w-4 h-4 text-indigo-600" />
+          <Route className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
           Fuel & Routing Optimizer
-          <span className="text-[8px] bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded font-mono font-bold uppercase border border-indigo-100">
+          <span className="text-[8px] bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 px-1.5 py-0.5 rounded font-mono font-bold uppercase border border-indigo-100 dark:border-indigo-800">
             API Optimized
           </span>
         </button>
       </div>
 
-      {/* CLIENT SERVICE REQUESTS VIEW (EMPLOYEE PORTAL) */}
-      {activeSubTab === 'requests' && (
-        <div className="space-y-6 text-slate-800">
-          
-          {/* Header Banner */}
-          <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 p-6 rounded-3xl text-white flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-md">
-            <div className="space-y-1 text-left">
-              <div className="flex items-center gap-2">
-                <div className="p-2 bg-amber-500 text-slate-950 rounded-xl font-bold">
-                  <Wrench className="w-5 h-5" />
-                </div>
-                <h3 className="text-lg font-black uppercase tracking-tight font-sans">
-                  Client Service Dispatch Requests
-                </h3>
-              </div>
-              <p className="text-xs text-slate-300 font-medium max-w-xl">
-                Review, approve, and assign client-submitted service requests directly to daily dispatch schedules or field team operations.
-              </p>
-            </div>
-
-            <div className="flex items-center gap-3 shrink-0">
-              <div className="bg-white/10 backdrop-blur-md px-4 py-2 rounded-2xl border border-white/10 text-center">
-                <span className="text-[9px] uppercase tracking-wider text-slate-300 font-mono font-bold block">Pending Dispatch</span>
-                <span className="text-lg font-black text-amber-400 font-mono">{pendingReqCount}</span>
-              </div>
-              <div className="bg-white/10 backdrop-blur-md px-4 py-2 rounded-2xl border border-white/10 text-center">
-                <span className="text-[9px] uppercase tracking-wider text-slate-300 font-mono font-bold block">Total Requests</span>
-                <span className="text-lg font-black text-white font-mono">{serviceRequests.length}</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Filter Pills */}
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-slate-200 shadow-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              {[
-                { id: 'all', label: 'All Requests', count: serviceRequests.length },
-                { id: 'pending', label: 'Pending Review', count: serviceRequests.filter(r => r.status === 'pending').length, alert: true },
-                { id: 'scheduled', label: 'Scheduled', count: serviceRequests.filter(r => r.status === 'scheduled').length },
-                { id: 'completed', label: 'Completed', count: serviceRequests.filter(r => r.status === 'completed').length },
-                { id: 'cancelled', label: 'Cancelled', count: serviceRequests.filter(r => r.status === 'cancelled').length },
-              ].map((f) => (
-                <button
-                  key={f.id}
-                  onClick={() => setReqFilter(f.id as any)}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition cursor-pointer flex items-center gap-1.5 ${
-                    reqFilter === f.id
-                      ? 'bg-indigo-600 text-white shadow-xs'
-                      : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200'
-                  }`}
-                >
-                  <span>{f.label}</span>
-                  <span className={`text-[9px] px-1.5 py-0.2 rounded-full font-mono ${
-                    reqFilter === f.id ? 'bg-indigo-700 text-white' : 'bg-slate-200 text-slate-700'
-                  }`}>
-                    {f.count}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Requests List */}
-          <div className="space-y-4">
-            {serviceRequests.filter(r => reqFilter === 'all' || r.status === reqFilter).length === 0 ? (
-              <div className="bg-white border border-slate-200 p-12 rounded-3xl text-center space-y-3">
-                <Wrench className="w-12 h-12 text-slate-300 mx-auto" />
-                <p className="text-xs font-extrabold text-slate-500">
-                  No service requests found matching filter "{reqFilter}".
-                </p>
-              </div>
-            ) : (
-              serviceRequests
-                .filter(r => reqFilter === 'all' || r.status === reqFilter)
-                .map((req) => {
-                  const isUpdating = updatingReqId === req.id;
-                  
-                  return (
-                    <div
-                      key={req.id}
-                      className={`bg-white border rounded-3xl p-6 space-y-4 transition shadow-xs text-left ${
-                        req.status === 'pending'
-                          ? 'border-amber-300 bg-amber-50/10'
-                          : req.status === 'scheduled'
-                          ? 'border-indigo-200 bg-indigo-50/10'
-                          : req.status === 'completed'
-                          ? 'border-emerald-200 bg-emerald-50/10'
-                          : 'border-slate-200'
-                      }`}
-                    >
-                      {/* Top Bar */}
-                      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
-                        <div className="flex items-center gap-3">
-                          <span className="text-xs font-mono font-black bg-slate-900 text-white px-2.5 py-1 rounded-lg">
-                            {req.id}
-                          </span>
-                          <div>
-                            <h4 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
-                              <span>{req.clientName}</span>
-                              {req.branchName && (
-                                <span className="text-xs font-normal text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md">
-                                  Branch: {req.branchName}
-                                </span>
-                              )}
-                            </h4>
-                            <span className="text-[10.5px] text-slate-500 flex items-center gap-1 font-medium mt-0.5">
-                              <MapPin className="w-3 h-3 text-slate-400" />
-                              <span>{req.location || 'Al Ain Site'}</span>
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                          {/* Priority Badge */}
-                          <span className={`text-[10px] font-black uppercase tracking-wider px-3 py-1 rounded-full border whitespace-nowrap ${
-                            req.priority === 'emergency'
-                              ? 'bg-rose-100 text-rose-800 border-rose-300'
-                              : req.priority === 'urgent'
-                              ? 'bg-amber-100 text-amber-800 border-amber-300'
-                              : 'bg-slate-100 text-slate-700 border-slate-200'
-                          }`}>
-                            {req.priority === 'emergency' ? '🚨 EMERGENCY' : req.priority === 'urgent' ? '⚡ URGENT' : '📅 REGULAR'}
-                          </span>
-
-                          {/* Status Badge */}
-                          <span className={`text-[10px] font-black uppercase tracking-wider px-3 py-1 rounded-full border ${
-                            req.status === 'completed'
-                              ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                              : req.status === 'scheduled' || req.status === 'in-progress'
-                              ? 'bg-indigo-100 text-indigo-800 border-indigo-300'
-                              : req.status === 'cancelled'
-                              ? 'bg-slate-100 text-slate-600 border-slate-300'
-                              : 'bg-amber-100 text-amber-800 border-amber-300'
-                          }`}>
-                            {req.status}
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Request Details Grid */}
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-200/80 text-xs">
-                        <div className="space-y-1">
-                          <span className="text-[9px] font-mono uppercase tracking-wider text-slate-400 font-bold block">Service Category</span>
-                          <span className="font-extrabold text-slate-900 block">{req.serviceType}</span>
-                        </div>
-
-                        <div className="space-y-1">
-                          <span className="text-[9px] font-mono uppercase tracking-wider text-slate-400 font-bold block">Requested Date & Time</span>
-                          <span className="font-bold text-slate-800 flex items-center gap-1">
-                            <Calendar className="w-3.5 h-3.5 text-indigo-600" />
-                            <span>{req.preferredDate}</span>
-                            {req.preferredTimeSlot && <span className="font-mono text-slate-500">({req.preferredTimeSlot})</span>}
-                          </span>
-                        </div>
-
-                        <div className="space-y-1">
-                          <span className="text-[9px] font-mono uppercase tracking-wider text-slate-400 font-bold block">Site Contact Person</span>
-                          <span className="font-bold text-slate-800 flex items-center gap-1">
-                            <User className="w-3.5 h-3.5 text-slate-500" />
-                            <span>{req.contactPerson || 'Site Manager'}</span>
-                            {req.contactPhone && (
-                              <a
-                                href={`tel:${req.contactPhone}`}
-                                className="ml-1 text-indigo-600 hover:underline flex items-center gap-0.5 font-mono"
-                              >
-                                <Phone className="w-3 h-3" />
-                                <span>{req.contactPhone}</span>
-                              </a>
-                            )}
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Notes */}
-                      {req.notes && (
-                        <div className="text-xs bg-amber-50/60 border border-amber-200/60 p-3 rounded-xl font-medium text-amber-900">
-                          <span className="font-bold uppercase tracking-wider text-[9px] block text-amber-700 font-mono">Client Notes:</span>
-                          <p className="mt-0.5">"{req.notes}"</p>
-                        </div>
-                      )}
-
-                      {req.adminNotes && (
-                        <div className="text-xs bg-indigo-50/60 border border-indigo-200/60 p-3 rounded-xl font-medium text-indigo-950">
-                          <span className="font-bold uppercase tracking-wider text-[9px] block text-indigo-700 font-mono">Operations Notes:</span>
-                          <p className="mt-0.5">{req.adminNotes}</p>
-                        </div>
-                      )}
-
-                      {/* Admin Response Actions */}
-                      <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex-1 min-w-[240px]">
-                          <input
-                            type="text"
-                            placeholder="Add operations note / assignment details..."
-                            value={adminNoteInput[req.id || ''] || ''}
-                            onChange={(e) => setAdminNoteInput({ ...adminNoteInput, [req.id || '']: e.target.value })}
-                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:border-indigo-500"
-                          />
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          {req.status === 'pending' && (
-                            <button
-                              type="button"
-                              disabled={isUpdating}
-                              onClick={() => handleUpdateRequestStatus(req.id || '', 'scheduled')}
-                              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-xs"
-                            >
-                              <CheckCircle2 className="w-4 h-4 text-amber-300" />
-                              <span>Approve & Schedule</span>
-                            </button>
-                          )}
-
-                          {req.status === 'scheduled' && (
-                            <button
-                              type="button"
-                              disabled={isUpdating}
-                              onClick={() => handleUpdateRequestStatus(req.id || '', 'completed')}
-                              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-xs"
-                            >
-                              <CheckCircle className="w-4 h-4" />
-                              <span>Mark Completed</span>
-                            </button>
-                          )}
-
-                          {req.status !== 'cancelled' && (
-                            <button
-                              type="button"
-                              disabled={isUpdating}
-                              onClick={() => handleUpdateRequestStatus(req.id || '', 'cancelled')}
-                              className="px-3 py-2 bg-slate-100 hover:bg-rose-50 hover:text-rose-700 text-slate-600 rounded-xl text-xs font-bold transition cursor-pointer border border-slate-200"
-                            >
-                              Cancel Request
-                            </button>
-                          )}
-
-                          {/* WhatsApp Client Notification */}
-                          <a
-                            href={`https://wa.me/${(req.contactPhone || '').replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
-                              `Hello ${req.clientName}, regarding your service request (${req.id}) for ${req.serviceType} on ${req.preferredDate}: Status is currently updated to [${req.status.toUpperCase()}]. Thank you for choosing Wingi Connect!`
-                            )}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-xl text-xs font-bold transition cursor-pointer border border-emerald-200 flex items-center gap-1.5"
-                          >
-                            <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
-                            <span>WhatsApp Client</span>
-                          </a>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })
-            )}
-          </div>
-        </div>
-      )}
-
       {activeSubTab === 'off-days' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Calendar Block form */}
-          <div className="bg-white border border-slate-200 p-6 rounded-2xl shadow-sm space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-2xl shadow-sm space-y-4">
             <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-100">
                 {editingOffDay ? 'Edit Off-Day / Holiday' : 'Register Off-Day / Holiday'}
               </h4>
               <p className="text-[10px] text-slate-400 mt-0.5 leading-relaxed">
@@ -879,8 +518,8 @@ export default function LogisticsManager({ offDays, serviceLogs, clients, userRo
           </div>
 
           {/* Off-days listing */}
-          <div className="lg:col-span-2 bg-white border border-slate-200 p-6 rounded-2xl shadow-sm space-y-4">
-            <h4 className="text-xs font-bold uppercase tracking-widest text-[#2563eb]">Registered Non-Service Dates</h4>
+          <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-2xl shadow-sm space-y-4">
+            <h4 className="text-xs font-bold uppercase tracking-widest text-[#2563eb] dark:text-indigo-400">Registered Non-Service Dates</h4>
 
             {offDays.length === 0 ? (
               <div className="text-center py-12 text-slate-400 border border-dashed border-slate-200 rounded-xl">
@@ -949,10 +588,10 @@ export default function LogisticsManager({ offDays, serviceLogs, clients, userRo
       )}
 
       {activeSubTab === 'logs' && (
-        <div className="bg-white border border-slate-200 p-6 rounded-2xl shadow-sm space-y-4">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-2xl shadow-sm space-y-4">
           <div className="flex justify-between items-center">
             <div>
-              <h4 className="text-xs font-bold uppercase tracking-widest text-[#2563eb]">Operations Log ledger</h4>
+              <h4 className="text-xs font-bold uppercase tracking-widest text-[#2563eb] dark:text-indigo-400">Operations Log ledger</h4>
               <p className="text-[10px] text-slate-400 mt-0.5">Proof of service, timing snapshots, client remarks, and history ledger.</p>
             </div>
             <span className="px-2.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200 uppercase tracking-wider">
@@ -1198,8 +837,8 @@ export default function LogisticsManager({ offDays, serviceLogs, clients, userRo
                           setSelectedMapClient(client);
                           setMapCenter(coords);
                           setMapZoom(14);
-                          // Calculate mock driving route details
-                          const distanceKm = (Math.abs(coords.lat - 24.1705) * 111 + Math.abs(coords.lng - 55.7601) * 101).toFixed(1);
+                          // Calculate accurate Haversine driving distance estimate from HQ Depot
+                          const distanceKm = calculateDistanceKm(24.1705, 55.7601, coords.lat, coords.lng).toFixed(1);
                           const minutes = Math.round(parseFloat(distanceKm) * 1.5 + 5);
                           setRouteInfo({
                             distance: `${distanceKm} km`,
@@ -1334,7 +973,7 @@ export default function LogisticsManager({ offDays, serviceLogs, clients, userRo
                           onClick={() => {
                             setSelectedMapClient(client);
                             setMapZoom(14);
-                            const distanceKm = (Math.abs(coords.lat - 24.1705) * 111 + Math.abs(coords.lng - 55.7601) * 101).toFixed(1);
+                            const distanceKm = calculateDistanceKm(24.1705, 55.7601, coords.lat, coords.lng).toFixed(1);
                             const minutes = Math.round(parseFloat(distanceKm) * 1.5 + 5);
                             setRouteInfo({
                               distance: `${distanceKm} km`,
@@ -1410,7 +1049,7 @@ export default function LogisticsManager({ offDays, serviceLogs, clients, userRo
                               onClick={() => {
                                 setSelectedMapClient(client);
                                 setMapCenter(coords);
-                                const distanceKm = (Math.abs(coords.lat - 24.1705) * 111 + Math.abs(coords.lng - 55.7601) * 101).toFixed(1);
+                                const distanceKm = calculateDistanceKm(24.1705, 55.7601, coords.lat, coords.lng).toFixed(1);
                                 const minutes = Math.round(parseFloat(distanceKm) * 1.5 + 5);
                                 setRouteInfo({
                                   distance: `${distanceKm} km`,
@@ -1438,10 +1077,10 @@ export default function LogisticsManager({ offDays, serviceLogs, clients, userRo
         <div id="routing-optimizer-tab" className="grid grid-cols-1 lg:grid-cols-12 gap-6 animate-fade-in">
           {/* Left Panel: Settings & Client Selection */}
           <div className="lg:col-span-4 flex flex-col gap-4">
-            <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm space-y-4">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 rounded-2xl shadow-sm space-y-4">
               <div>
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-2">
-                  <Route className="w-4 h-4 text-indigo-600" />
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-100 flex items-center gap-2">
+                  <Route className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                   Dispatch Parameters
                 </h4>
                 <p className="text-[10px] text-slate-400 mt-0.5 leading-relaxed">
