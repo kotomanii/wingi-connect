@@ -51,7 +51,7 @@ service cloud.firestore {
     }
 
     function isValidRole(r) {
-      return r is string && r.size() >= 2 && r.size() <= 32 && r in ['owner', 'manager', 'accountant', 'technician', 'it', 'admin', 'sales', 'operator'];
+      return r is string && r.size() >= 2 && r.size() <= 32 && r in ['owner', 'manager', 'accountant', 'technician', 'it', 'admin', 'sales', 'operator', 'hr'];
     }
 
     // -------------------------------------------------------------------------

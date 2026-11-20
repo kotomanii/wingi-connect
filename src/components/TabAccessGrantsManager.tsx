@@ -761,35 +761,36 @@ export default function TabAccessGrantsManager({
         }
       }
 
-      // 2. Also permanently update user_profiles collection in Cloud Firestore
+      // 2. Also permanently update existing user_profiles documents in Cloud Firestore
       try {
         const allowedTabsList = Object.entries(permanentPermissions)
           .filter(([_, r]) => r.status === 'unlocked')
           .map(([t]) => t);
 
-        await setDoc(doc(db, 'user_profiles', docId), {
-          tabPermissions: permanentPermissions,
-          allowedTabs: allowedTabsList,
-          permissionsUpdatedAt: now,
-          permissionsUpdatedBy: currentUserName || 'IT Admin Desk'
-        }, { merge: true });
-
-        // If employee profile exists in allProfiles with another docId, update that too
         const matchingProfiles = allProfiles.filter(p =>
           (p.email && cleanEmail && p.email.toLowerCase().trim() === cleanEmail) ||
           p.id === docId
         );
-        for (const mp of matchingProfiles) {
-          if (mp.id && mp.id !== docId) {
-            try {
-              await setDoc(doc(db, 'user_profiles', mp.id), {
+        const candidateIds = Array.from(new Set([
+          docId,
+          ...matchingProfiles.map(mp => mp.id).filter(Boolean)
+        ]));
+
+        for (const targetProfileId of candidateIds) {
+          if (!targetProfileId || targetProfileId.startsWith('all_') || ['p1', 'p_sales', 'p_it'].includes(targetProfileId)) {
+            continue;
+          }
+          try {
+            const profileSnap = await getDoc(doc(db, 'user_profiles', targetProfileId));
+            if (profileSnap.exists()) {
+              await updateDoc(doc(db, 'user_profiles', targetProfileId), {
                 tabPermissions: permanentPermissions,
                 allowedTabs: allowedTabsList,
                 permissionsUpdatedAt: now,
                 permissionsUpdatedBy: currentUserName || 'IT Admin Desk'
-              }, { merge: true });
-            } catch (_) {}
-          }
+              });
+            }
+          } catch (_) {}
         }
       } catch (errProfile) {
         console.warn('Note on user_profiles sync:', errProfile);

@@ -1,11 +1,12 @@
-import React, { useEffect, lazy, Suspense } from 'react';
+import React, { useEffect, Suspense } from 'react';
 import { History, Camera } from 'lucide-react';
 import { BillingRecord, Client, ServiceLog } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
 import WingiLoader from './WingiLoader';
 
-const ArchiveManager = lazy(() => import('./ArchiveManager'));
-const PhotoMetadataInspector = lazy(() => import('./PhotoMetadataInspector'));
+const ArchiveManager = lazyWithRetry(() => import('./ArchiveManager'));
+const PhotoMetadataInspector = lazyWithRetry(() => import('./PhotoMetadataInspector'));
 
 export type ComplianceSubTab = 'archive' | 'photo_audit';
 

@@ -19,6 +19,7 @@ import RecordUpfrontPaymentModal from './RecordUpfrontPaymentModal';
 import { calculateClientBalance, shouldSkipMonthlyInvoiceForClient } from '../utils/clientBalanceUtils';
 import { getClientPaymentPeriodNumbers } from '../utils/paymentScheduleUtils';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
+import { encodeCanvasOptimized } from '../utils/imageUtils';
 
 interface ClientProfileModalProps {
   client: Client;
@@ -510,7 +511,7 @@ export default function ClientProfileModal({
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.drawImage(img, 0, 0, w, h);
-          resolve(canvas.toDataURL('image/jpeg', quality));
+          resolve(encodeCanvasOptimized(canvas, quality));
         } else {
           resolve(base64Str);
         }

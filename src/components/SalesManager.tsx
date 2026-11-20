@@ -1,4 +1,5 @@
-import React, { useState, useEffect, lazy, Suspense } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
 import { 
   db, 
   handleFirestoreError, 
@@ -18,7 +19,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 import WingiLoader from './WingiLoader';
 
-const SalesCallCopilot = lazy(() => import('./SalesCallCopilot'));
+const SalesCallCopilot = lazyWithRetry(() => import('./SalesCallCopilot'));
 import { 
   Briefcase, 
   TrendingUp, 

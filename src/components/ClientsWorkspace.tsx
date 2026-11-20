@@ -1,13 +1,14 @@
-import React, { useEffect, lazy, Suspense } from 'react';
+import React, { useEffect, Suspense } from 'react';
 import { ClipboardList, Key, TrendingUp, Plus } from 'lucide-react';
 import { BillingRecord, Client, ServiceLog, UserProfile } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
 import DashboardStats from './DashboardStats';
 import WingiLoader from './WingiLoader';
 
-const ClientForm = lazy(() => import('./ClientForm'));
-const ClientList = lazy(() => import('./ClientList'));
-const SalesManager = lazy(() => import('./SalesManager'));
+const ClientForm = lazyWithRetry(() => import('./ClientForm'));
+const ClientList = lazyWithRetry(() => import('./ClientList'));
+const SalesManager = lazyWithRetry(() => import('./SalesManager'));
 
 export type ClientsSubTab = 'contracts' | 'cards' | 'sales';
 

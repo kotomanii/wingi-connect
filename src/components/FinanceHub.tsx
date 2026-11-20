@@ -1,13 +1,14 @@
-import React, { useEffect, lazy, Suspense } from 'react';
+import React, { useEffect, Suspense } from 'react';
 import { CreditCard, Split, Crown, ShoppingCart, Download } from 'lucide-react';
 import { BillingRecord, Client, ServiceLog, UserProfile } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
 import WingiLoader from './WingiLoader';
 
-const AccountingManager = lazy(() => import('./AccountingManager'));
-const IncomeSplitManager = lazy(() => import('./IncomeSplitManager'));
-const OwnerPaymentScheduleDesk = lazy(() => import('./OwnerPaymentScheduleDesk'));
-const ConsumablesView = lazy(() => import('./ConsumablesView'));
+const AccountingManager = lazyWithRetry(() => import('./AccountingManager'));
+const IncomeSplitManager = lazyWithRetry(() => import('./IncomeSplitManager'));
+const OwnerPaymentScheduleDesk = lazyWithRetry(() => import('./OwnerPaymentScheduleDesk'));
+const ConsumablesView = lazyWithRetry(() => import('./ConsumablesView'));
 
 export type FinanceSubTab =
   | 'accounting'

@@ -1,13 +1,14 @@
-import React, { useState, useEffect, lazy, Suspense } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import { db, collection, doc, updateDoc, onSnapshot } from '../firebase';
 import { Client, OffDay, ServiceLog, ServiceRequest, ServiceRequestStatus, UserProfile } from '../types';
 import { Route, Calendar as CalendarIcon, Wrench, Layers, Plus, CheckCircle2, CheckCircle, MapPin, Phone, User, MessageSquare, AlertCircle, Sparkles, Filter, RefreshCw, CalendarOff, Download } from 'lucide-react';
 import { showAppToast } from '../utils/appToast';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
 import WingiLoader from './WingiLoader';
 
-const CalendarView = lazy(() => import('./CalendarView'));
-const TripView = lazy(() => import('./TripView'));
-const LogisticsManager = lazy(() => import('./LogisticsManager'));
+const CalendarView = lazyWithRetry(() => import('./CalendarView'));
+const TripView = lazyWithRetry(() => import('./TripView'));
+const LogisticsManager = lazyWithRetry(() => import('./LogisticsManager'));
 
 export type RouteOpsSubTab = 'requests' | 'schedule' | 'routes' | 'off-days';
 

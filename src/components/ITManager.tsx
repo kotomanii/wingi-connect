@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, Suspense } from 'react';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
 import { db, handleFirestoreError, OperationType, collection, addDoc, updateDoc, deleteDoc, doc, onSnapshot, query, getDocs, where } from '../firebase';
 import { UserProfile, UserRole, PendingSignup } from '../types';
 import { deduplicateProfiles, getCanonicalEmail, isOwnerEmail, isOwnerUser, maskEmailForViewer, shouldHideEmailForViewer } from '../utils/userPrivacy';
@@ -41,10 +42,10 @@ import { runVapidPushHandshakeDiagnostic, testDeviceBackgroundPush, VapidHandsha
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 import WingiLoader from './WingiLoader';
 
-const ITQrScanTelemetry = lazy(() => import('./ITQrScanTelemetry'));
-const ITClientActivityDesk = lazy(() => import('./ITClientActivityDesk'));
-const TabAccessGrantsManager = lazy(() => import('./TabAccessGrantsManager'));
-const ITActionsHistoryDesk = lazy(() => import('./ITActionsHistoryDesk'));
+const ITQrScanTelemetry = lazyWithRetry(() => import('./ITQrScanTelemetry'));
+const ITClientActivityDesk = lazyWithRetry(() => import('./ITClientActivityDesk'));
+const TabAccessGrantsManager = lazyWithRetry(() => import('./TabAccessGrantsManager'));
+const ITActionsHistoryDesk = lazyWithRetry(() => import('./ITActionsHistoryDesk'));
 
 interface ITManagerProps {
   profiles: UserProfile[];

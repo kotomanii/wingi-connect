@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { encodeCanvasOptimized } from '../utils/imageUtils';
 import { 
   Plus, 
   Search, 
@@ -102,7 +103,7 @@ const compressImage = (base64Str: string, maxDim = 2560, quality = 0.90): Promis
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/jpeg', quality));
+        resolve(encodeCanvasOptimized(canvas, quality));
       } else {
         resolve(base64Str);
       }
@@ -912,8 +913,8 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(video, 0, 0, width, height);
-        // Ultra-clear compression at 0.92 quality
-        const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.92);
+        // Ultra-clear WebP-first compression at 0.92 quality
+        const compressedDataUrl = encodeCanvasOptimized(canvas, 0.92);
         
         // Turn off torch if temporarily enabled
         if (tempTorchOn && track && typeof track.applyConstraints === 'function') {

@@ -9,6 +9,7 @@ import { db, collection, getDocs } from '../firebase';
 import { useLanguage } from '../utils/LanguageContext';
 import { DEFAULT_PAYMENT_PERIODS, getClientPaymentPeriodNumbers } from '../utils/paymentScheduleUtils';
 import { showAppToast } from '../utils/appToast';
+import { encodeCanvasOptimized } from '../utils/imageUtils';
 
 const API_KEY =
   process.env.GOOGLE_MAPS_PLATFORM_KEY ||
@@ -414,7 +415,7 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
           }
           
           ctx.drawImage(img, 0, 0, width, height);
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.6);
+          const dataUrl = encodeCanvasOptimized(canvas, 0.72);
           resolve(dataUrl);
         };
         img.onerror = () => {
@@ -446,12 +447,13 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
       let fileName = file.name;
       
       if (isImage) {
-        // Compress images to JPEG with lower quality & max size of 1200px
+        // Compress images with WebP-first encoding for faster cloud transfer
         resultDataUrl = await compressImage(file);
-        mimeType = 'image/jpeg';
-        if (!fileName.toLowerCase().endsWith('.jpg') && !fileName.toLowerCase().endsWith('.jpeg')) {
-          fileName = fileName.substring(0, fileName.lastIndexOf('.')) + '.jpg';
-        }
+        const isWebp = resultDataUrl.startsWith('data:image/webp');
+        mimeType = isWebp ? 'image/webp' : 'image/jpeg';
+        const targetExt = isWebp ? '.webp' : '.jpg';
+        const dotIdx = fileName.lastIndexOf('.');
+        fileName = (dotIdx > 0 ? fileName.substring(0, dotIdx) : fileName) + targetExt;
       } else {
         // Read file as base64 standard
         resultDataUrl = await new Promise<string>((resolve, reject) => {

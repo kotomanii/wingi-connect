@@ -261,3 +261,73 @@ export async function saveFastBillingRecords(clientId: string, records: BillingR
     // Non-fatal
   }
 }
+
+/**
+ * Employee Portal Instant IndexedDB Hydration (caches full HD photos & records off main thread)
+ */
+async function getAllFromStore<T>(storeName: string): Promise<T[]> {
+  try {
+    const db = await openDB();
+    return new Promise((resolve) => {
+      const tx = db.transaction(storeName, 'readonly');
+      const store = tx.objectStore(storeName);
+      const req = store.getAll();
+      req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+      req.onerror = () => resolve([]);
+    });
+  } catch {
+    return [];
+  }
+}
+
+async function replaceAllInStore<T extends { id?: string }>(storeName: string, items: T[]): Promise<void> {
+  if (!Array.isArray(items)) return;
+  try {
+    const db = await openDB();
+    const tx = db.transaction(storeName, 'readwrite');
+    const store = tx.objectStore(storeName);
+    store.clear();
+    for (const item of items) {
+      if (item && item.id) {
+        store.put(item);
+      }
+    }
+    return new Promise((resolve) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // Non-fatal
+  }
+}
+
+export async function getAllFastClients(): Promise<Client[]> {
+  return getAllFromStore<Client>(STORE_CLIENTS);
+}
+
+export async function saveAllFastClients(clients: Client[]): Promise<void> {
+  if (!Array.isArray(clients) || clients.length === 0) return;
+  clients.forEach((c) => {
+    if (c?.id) hotClientCache.set(c.id, c);
+  });
+  return replaceAllInStore(STORE_CLIENTS, clients);
+}
+
+export async function getAllFastServiceLogs(): Promise<ServiceLog[]> {
+  return getAllFromStore<ServiceLog>(STORE_LOGS);
+}
+
+export async function saveAllFastServiceLogs(logs: ServiceLog[]): Promise<void> {
+  if (!Array.isArray(logs) || logs.length === 0) return;
+  return replaceAllInStore(STORE_LOGS, logs);
+}
+
+export async function getAllFastBillingRecords(): Promise<BillingRecord[]> {
+  return getAllFromStore<BillingRecord>(STORE_BILLS);
+}
+
+export async function saveAllFastBillingRecords(records: BillingRecord[]): Promise<void> {
+  if (!Array.isArray(records) || records.length === 0) return;
+  return replaceAllInStore(STORE_BILLS, records);
+}
+

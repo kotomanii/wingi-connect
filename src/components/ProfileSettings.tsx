@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { db, doc, updateDoc } from '../firebase';
 import { UserProfile, UserRole } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
+import { encodeCanvasOptimized } from '../utils/imageUtils';
 import { 
   User, 
   Mail, 
@@ -154,7 +155,7 @@ export default function ProfileSettings({
             targetDimension
           );
           
-          const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.82);
+          const compressedDataUrl = encodeCanvasOptimized(canvas, 0.82);
           setPhoto(compressedDataUrl);
         }
       };

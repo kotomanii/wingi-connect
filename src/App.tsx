@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef, useMemo, Suspense } from 'react';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 import { db, auth, onAuthStateChanged, firebaseSignOut, testFirestoreConnection, collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, getDocFromServer, setDoc, getDocs, query, orderBy, limit, handleFirestoreError, OperationType } from './firebase';
 import { Client, OffDay, ServiceLog, BillingRecord } from './types';
 
@@ -39,21 +40,29 @@ import { syncQueuedData, getQueuedConsumables, getQueuedServiceLogs } from './ut
 import { isPushSupported, subscribeDeviceToPush } from './utils/pushNotifications';
 import PasswordDeleteConfirmModal from './components/PasswordDeleteConfirmModal';
 import { AppToastDetail } from './utils/appToast';
+import {
+  getAllFastClients,
+  saveAllFastClients,
+  getAllFastServiceLogs,
+  saveAllFastServiceLogs,
+  getAllFastBillingRecords,
+  saveAllFastBillingRecords,
+} from './utils/portalFastStorage';
 
-const ClientsWorkspace = lazy(() => import('./components/ClientsWorkspace'));
-const ComplianceHub = lazy(() => import('./components/ComplianceHub'));
-const FinanceHub = lazy(() => import('./components/FinanceHub'));
-const CommunicationsHub = lazy(() => import('./components/CommunicationsHub'));
-const RouteScheduleOps = lazy(() => import('./components/RouteScheduleOps'));
-const SignInGate = lazy(() => import('./components/SignInGate'));
-const ITManager = lazy(() => import('./components/ITManager'));
-const ProfileSettings = lazy(() => import('./components/ProfileSettings'));
-const ClientPortal = lazy(() => import('./components/ClientPortal'));
-const HomePage = lazy(() => import('./components/HomePage'));
-const ServiceRequestModal = lazy(() => import('./components/ServiceRequestModal'));
-const DataExportCenterModal = lazy(() => import('./components/DataExportCenterModal'));
-const PublicCertificateDocumentView = lazy(() => import('./components/PublicCertificateDocumentView'));
-const EmployeeChat = lazy(() => import('./components/EmployeeChat'));
+const ClientsWorkspace = lazyWithRetry(() => import('./components/ClientsWorkspace'));
+const ComplianceHub = lazyWithRetry(() => import('./components/ComplianceHub'));
+const FinanceHub = lazyWithRetry(() => import('./components/FinanceHub'));
+const CommunicationsHub = lazyWithRetry(() => import('./components/CommunicationsHub'));
+const RouteScheduleOps = lazyWithRetry(() => import('./components/RouteScheduleOps'));
+const SignInGate = lazyWithRetry(() => import('./components/SignInGate'));
+const ITManager = lazyWithRetry(() => import('./components/ITManager'));
+const ProfileSettings = lazyWithRetry(() => import('./components/ProfileSettings'));
+const ClientPortal = lazyWithRetry(() => import('./components/ClientPortal'));
+const HomePage = lazyWithRetry(() => import('./components/HomePage'));
+const ServiceRequestModal = lazyWithRetry(() => import('./components/ServiceRequestModal'));
+const DataExportCenterModal = lazyWithRetry(() => import('./components/DataExportCenterModal'));
+const PublicCertificateDocumentView = lazyWithRetry(() => import('./components/PublicCertificateDocumentView'));
+const EmployeeChat = lazyWithRetry(() => import('./components/EmployeeChat'));
 
 import { deduplicateProfiles, getCanonicalEmail, isOwnerEmail, PRIMARY_OWNER_EMAIL } from './utils/userPrivacy';
 import {
@@ -934,6 +943,34 @@ export default function App() {
     }
 
     // --- AUTHENTICATED EMPLOYEE / OPERATIONS PORTAL SYNC ---
+    let isCancelled = false;
+    // Instant IndexedDB hydration (<50ms) so employees see cached clients, bills, and full HD photos immediately
+    Promise.all([
+      getAllFastClients().catch(() => []),
+      getAllFastServiceLogs().catch(() => []),
+      getAllFastBillingRecords().catch(() => []),
+    ]).then(([fastClients, fastLogs, fastBills]) => {
+      if (isCancelled) return;
+      if (fastClients.length > 0) {
+        setClients((prev) => (prev.length === 0 ? fastClients : prev));
+        setIsLoading(false);
+      }
+      if (fastLogs.length > 0) {
+        setServiceLogs((prev) => (prev.length === 0 ? fastLogs : prev));
+      }
+      if (fastBills.length > 0) {
+        setBillingRecords((prev) => (prev.length === 0 ? fastBills : prev));
+      }
+    });
+
+    const scheduleIdleWrite = (fn: () => void) => {
+      if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+        (window as any).requestIdleCallback(fn, { timeout: 2500 });
+      } else {
+        setTimeout(fn, 80);
+      }
+    };
+
     setIsLoading(true);
     const clientsCollection = collection(db, 'clients');
 
@@ -954,6 +991,7 @@ export default function App() {
         setClients(clientData);
         setIsLoading(false);
         setConnectionStatus('connected');
+        scheduleIdleWrite(() => saveAllFastClients(clientData));
       },
       (error) => {
         console.error('Firestore subscription error:', error);
@@ -1004,9 +1042,10 @@ export default function App() {
             ...(docSnap.data() as Omit<ServiceLog, 'id'>),
           });
         });
-        // Full high-resolution photos stay cached natively in Firestore IndexedDB persistentLocalCache;
+        // Full high-resolution photos stay cached natively in IndexedDB;
         // avoid blocking the main thread with synchronous multi-MB localStorage JSON stringification.
         setServiceLogs(logData);
+        scheduleIdleWrite(() => saveAllFastServiceLogs(logData));
       },
       (error) => {
         console.error('Firestore subscription error (service_logs):', error);
@@ -1028,6 +1067,7 @@ export default function App() {
           });
         });
         setBillingRecords(billingData);
+        scheduleIdleWrite(() => saveAllFastBillingRecords(billingData));
       },
       (error) => {
         console.error('Firestore subscription error (billing_records):', error);
@@ -1057,11 +1097,12 @@ export default function App() {
           }
         } else {
           let hasOwnerDoc = false;
-          const seenCanonicalDocs = new Map<string, { id: string; isPrimaryEmail: boolean }>();
+          const seenCanonicalDocs = new Map<string, { id: string; isPrimaryEmail: boolean; role?: string }>();
 
           for (const docSnap of snapshot.docs) {
             const data = docSnap.data() as any;
             const emailLower = (data.email || '').toLowerCase().trim();
+            const docRoleLower = (data.role || '').toLowerCase().trim();
             const obsoleteEmails = [
               'john.it@wingiconnect.com',
               'sarah.j@wingiconnect.com',
@@ -1073,7 +1114,7 @@ export default function App() {
               'robert.vance@wingiconnect.com'
             ];
             const isObsoleteId = ['p0', 'p1_alt', 'p2', 'p3', 'p4'].includes(docSnap.id);
-            if (obsoleteEmails.includes(emailLower) || isObsoleteId) {
+            if ((obsoleteEmails.includes(emailLower) || isObsoleteId) && docRoleLower !== 'owner') {
               const docRef = doc(db, 'user_profiles', docSnap.id);
               await deleteDoc(docRef);
               continue;
@@ -1084,15 +1125,15 @@ export default function App() {
               const existing = seenCanonicalDocs.get(canonicalEmail);
               const isPrimaryOwner = emailLower === PRIMARY_OWNER_EMAIL;
               if (existing) {
-                if (isPrimaryOwner && !existing.isPrimaryEmail) {
+                if (isPrimaryOwner && !existing.isPrimaryEmail && (existing.role || '').toLowerCase() !== 'owner') {
                   await deleteDoc(doc(db, 'user_profiles', existing.id));
-                  seenCanonicalDocs.set(canonicalEmail, { id: docSnap.id, isPrimaryEmail: true });
-                } else {
+                  seenCanonicalDocs.set(canonicalEmail, { id: docSnap.id, isPrimaryEmail: true, role: docRoleLower });
+                } else if (docRoleLower !== 'owner') {
                   await deleteDoc(doc(db, 'user_profiles', docSnap.id));
                   continue;
                 }
               } else {
-                seenCanonicalDocs.set(canonicalEmail, { id: docSnap.id, isPrimaryEmail: isPrimaryOwner });
+                seenCanonicalDocs.set(canonicalEmail, { id: docSnap.id, isPrimaryEmail: isPrimaryOwner, role: docRoleLower });
               }
             }
 
@@ -1199,6 +1240,7 @@ export default function App() {
     window.addEventListener('storage', handleLocalPermsUpdate);
 
     return () => {
+      isCancelled = true;
       unsubscribeClients();
       unsubscribeOffDays();
       unsubscribeLogs();

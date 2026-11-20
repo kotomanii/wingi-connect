@@ -1,11 +1,12 @@
-import React, { useEffect, lazy, Suspense } from 'react';
+import React, { useEffect, Suspense } from 'react';
 import { MessageSquare, Sparkles } from 'lucide-react';
 import { BillingRecord, Client, ServiceLog, UserProfile, WhatsAppTemplateType } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
 import WingiLoader from './WingiLoader';
 
-const WhatsAppCenter = lazy(() => import('./WhatsAppCenter'));
-const TemplateStudio = lazy(() => import('./TemplateStudio'));
+const WhatsAppCenter = lazyWithRetry(() => import('./WhatsAppCenter'));
+const TemplateStudio = lazyWithRetry(() => import('./TemplateStudio'));
 
 export type CommunicationsSubTab = 'whatsapp' | 'templates';
 

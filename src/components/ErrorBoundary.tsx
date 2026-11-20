@@ -1,4 +1,5 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
+import { isDynamicImportError } from '../utils/lazyWithRetry';
 
 interface Props {
   children?: ReactNode;
@@ -8,6 +9,8 @@ interface State {
   hasError: boolean;
   error: Error | null;
 }
+
+const CHUNK_RELOAD_KEY = 'wingi_chunk_reload_ts';
 
 export class ErrorBoundary extends Component<Props, State> {
   public state: State = {
@@ -21,6 +24,16 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('Uncaught error caught by ErrorBoundary:', error, errorInfo);
+    if (typeof window !== 'undefined' && isDynamicImportError(error)) {
+      try {
+        const lastReload = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || '0');
+        const now = Date.now();
+        if (!lastReload || now - lastReload > 12000) {
+          sessionStorage.setItem(CHUNK_RELOAD_KEY, String(now));
+          window.location.reload();
+        }
+      } catch (_) {}
+    }
   }
 
   public render() {
