@@ -10,6 +10,35 @@ export function buildApiUrl(apiPath: string): string {
   return cleanBase ? `${cleanBase}${cleanPath}` : cleanPath;
 }
 
+export async function fetchVapidPublicKey(): Promise<{ publicKey: string; source: 'api' | 'embedded' }> {
+  const endpoints = ['/api/vapid-public-key', '/api/push/vapid-public-key'];
+  for (const endpoint of endpoints) {
+    try {
+      const keyRes = await fetch(buildApiUrl(endpoint), { cache: 'no-store' });
+      const contentType = keyRes.headers.get('content-type') || '';
+      if (keyRes.ok && contentType.includes('application/json')) {
+        const data = await keyRes.json();
+        if (data && typeof data.publicKey === 'string' && data.publicKey.trim().length > 20) {
+          return { publicKey: data.publicKey.trim(), source: 'api' };
+        }
+      }
+    } catch {
+      // Try next endpoint or embedded fallback
+    }
+  }
+
+  const embeddedKey =
+    (typeof process !== 'undefined' && (process as any).env?.WINGI_VAPID_PUBLIC_KEY) ||
+    (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_VAPID_PUBLIC_KEY) ||
+    '';
+
+  if (typeof embeddedKey === 'string' && embeddedKey.trim().length > 20) {
+    return { publicKey: embeddedKey.trim(), source: 'embedded' };
+  }
+
+  throw new Error('Failed to fetch VAPID key from server and no embedded fallback key was found.');
+}
+
 export interface PushSubscriptionOptions {
   role?: UserRole | 'client' | 'employee' | 'dispatcher' | string;
   userId?: string;
@@ -226,15 +255,8 @@ export async function subscribeDeviceToPush(options: PushSubscriptionOptions = {
       return { success: false, permission, error: 'Service Worker failed to activate.' };
     }
 
-    // 3. Fetch VAPID Public Key from server
-    const keyRes = await fetch(buildApiUrl('/api/vapid-public-key'));
-    if (!keyRes.ok) {
-      throw new Error(`Failed to fetch VAPID key: ${keyRes.statusText}`);
-    }
-    const { publicKey } = await keyRes.json();
-    if (!publicKey) {
-      throw new Error('VAPID public key was empty from server.');
-    }
+    // 3. Fetch VAPID Public Key from server (with build-time embedded public key fallback)
+    const { publicKey } = await fetchVapidPublicKey();
 
     // 4. Subscribe to PushManager (auto-renew if missing, corrupt, or VAPID key mismatch)
     const convertedVapidKey = urlBase64ToUint8Array(publicKey);
@@ -357,6 +379,13 @@ export async function sendSystemPushNotification(payload: SendPushPayload): Prom
       body: JSON.stringify(payload)
     });
 
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return {
+        success: false,
+        error: `Push server returned non-JSON response (HTTP ${res.status}).`
+      };
+    }
     const data = await res.json();
     return data;
   } catch (err: any) {
@@ -549,18 +578,10 @@ export async function runVapidPushHandshakeDiagnostic(options: PushSubscriptionO
     const swState = activeReg.active ? activeReg.active.state : 'installing/waiting';
     addLog(`Active Service Worker ready! State: "${swState}"`);
 
-    // Step 4: Fetch VAPID Public Key from server
+    // Step 4: Fetch VAPID Public Key from server (with embedded fallback)
     addLog('Fetching VAPID Public Key from backend (/api/vapid-public-key)...');
-    const keyRes = await fetch(buildApiUrl('/api/vapid-public-key'));
-    if (!keyRes.ok) {
-      throw new Error(`Failed to fetch VAPID key: HTTP ${keyRes.status} ${keyRes.statusText}`);
-    }
-    const keyData = await keyRes.json();
-    const publicKey = keyData.publicKey;
-    if (!publicKey) {
-      throw new Error('Server returned empty or invalid VAPID public key.');
-    }
-    addLog(`VAPID Public Key retrieved (${publicKey.length} chars): ${publicKey.slice(0, 16)}...`);
+    const { publicKey, source } = await fetchVapidPublicKey();
+    addLog(`VAPID Public Key retrieved via ${source} (${publicKey.length} chars): ${publicKey.slice(0, 16)}...`);
 
     // Step 5: Perform Push Subscription Handshake with PushManager
     addLog('Converting VAPID key to Uint8Array...');

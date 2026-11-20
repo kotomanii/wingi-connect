@@ -1,10 +1,33 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import fs from 'fs';
 import path from 'path';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+function resolveVapidPublicKey(): string {
+  if (process.env.VAPID_PUBLIC_KEY) {
+    return process.env.VAPID_PUBLIC_KEY.trim();
+  }
+  if (process.env.VITE_VAPID_PUBLIC_KEY) {
+    return process.env.VITE_VAPID_PUBLIC_KEY.trim();
+  }
+  try {
+    const keysFile = path.resolve(__dirname, 'vapid-keys.json');
+    if (fs.existsSync(keysFile)) {
+      const parsed = JSON.parse(fs.readFileSync(keysFile, 'utf-8'));
+      if (parsed && typeof parsed.publicKey === 'string') {
+        return parsed.publicKey.trim();
+      }
+    }
+  } catch {
+    // Ignore file read errors and rely on runtime endpoint
+  }
+  return '';
+}
+
 export default defineConfig(() => {
+  const vapidPublicKey = resolveVapidPublicKey();
   return {
     plugins: [
       react(),
@@ -61,15 +84,7 @@ export default defineConfig(() => {
           runtimeCaching: [
             {
               urlPattern: ({ url }) => url.pathname.startsWith('/api/'),
-              handler: 'NetworkFirst',
-              options: {
-                cacheName: 'wingi-api-cache',
-                networkTimeoutSeconds: 10,
-                expiration: {
-                  maxEntries: 50,
-                  maxAgeSeconds: 60 * 60 * 24,
-                },
-              },
+              handler: 'NetworkOnly',
             },
           ],
         },
@@ -81,6 +96,7 @@ export default defineConfig(() => {
     ],
     define: {
       'process.env.GOOGLE_MAPS_PLATFORM_KEY': JSON.stringify(process.env.GOOGLE_MAPS_PLATFORM_KEY || ''),
+      'process.env.WINGI_VAPID_PUBLIC_KEY': JSON.stringify(vapidPublicKey),
     },
     resolve: {
       alias: {
