@@ -25,7 +25,7 @@ import {
   Maximize2,
   Minimize2
 } from 'lucide-react';
-import { db, collection, addDoc, onSnapshot, query, orderBy, limit } from '../firebase';
+import { db, collection, addDoc, onSnapshot, query, where, orderBy, limit } from '../firebase';
 import { Client, EmployeeChatMessage, BroadcastRecord } from '../types';
 import { compressImage } from '../utils/imageUtils';
 import { 
@@ -108,38 +108,18 @@ export default function ClientChatAndAnnouncements({
     } catch (_) {}
   };
 
-  // 1. Listen to real-time chat messages between client & staff
+  // 1. Listen to real-time chat messages scoped strictly to this client
   useEffect(() => {
     if (!client.id) return;
 
     const chatColl = collection(db, 'chat_messages');
-    const q = query(chatColl, orderBy('timestamp', 'asc'), limit(300));
+    const msgMap = new Map<string, EmployeeChatMessage>();
 
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const list: EmployeeChatMessage[] = [];
-      snapshot.forEach((docSnap) => {
-        const data = { id: docSnap.id, ...(docSnap.data() as EmployeeChatMessage) };
-        const clientId = client.id || '';
-        const clientEmail = client.email || '';
-        const clientName = (client.name || '').toLowerCase();
-
-        // Match if message belongs to this client's conversation
-        const isClientConversation = 
-          data.channelId === clientId || 
-          data.recipientId === clientId || 
-          data.senderId === clientId ||
-          data.recipientId === clientEmail ||
-          data.senderId === clientEmail ||
-          (data.recipientName && data.recipientName.toLowerCase() === clientName) ||
-          (data.channelId && data.channelId.includes(clientId));
-
-        if (isClientConversation) {
-          list.push(data);
-        }
-      });
-
+    const rebuildMessages = () => {
+      const list = Array.from(msgMap.values()).sort((a, b) =>
+        (a.timestamp || '').localeCompare(b.timestamp || '')
+      );
       setMessages(prev => {
-        // If new message from staff arrived, play chime
         if (list.length > prev.length) {
           const lastMsg = list[list.length - 1];
           if (lastMsg && lastMsg.senderId !== client.id && lastMsg.senderRole !== 'client') {
@@ -148,16 +128,39 @@ export default function ClientChatAndAnnouncements({
         }
         return list;
       });
-
-      // Update last read timestamp in local storage
       try {
         localStorage.setItem(`wingi_client_last_read_chat_${client.id}`, new Date().toISOString());
       } catch (_) {}
-    }, (err) => {
-      console.warn('Client chat subscription warning:', err);
-    });
+    };
 
-    return () => unsubscribe();
+    const handleSnap = (snapshot: any) => {
+      snapshot.forEach((docSnap: any) => {
+        msgMap.set(docSnap.id, { id: docSnap.id, ...(docSnap.data() as EmployeeChatMessage) });
+      });
+      rebuildMessages();
+    };
+
+    const unsubChannel = onSnapshot(
+      query(chatColl, where('channelId', '==', client.id), limit(150)),
+      handleSnap,
+      (err) => console.warn('Client chat channel subscription warning:', err)
+    );
+    const unsubRecipient = onSnapshot(
+      query(chatColl, where('recipientId', '==', client.id), limit(150)),
+      handleSnap,
+      (err) => console.warn('Client chat recipient subscription warning:', err)
+    );
+    const unsubSender = onSnapshot(
+      query(chatColl, where('senderId', '==', client.id), limit(150)),
+      handleSnap,
+      (err) => console.warn('Client chat sender subscription warning:', err)
+    );
+
+    return () => {
+      unsubChannel();
+      unsubRecipient();
+      unsubSender();
+    };
   }, [client.id, client.email, client.name]);
 
   // 2. Listen to official company announcements (broadcasts)
@@ -739,27 +742,44 @@ export function ClientFloatingChatBubble({
   const [unreadCount, setUnreadCount] = useState(0);
   const isAr = language === 'ar';
 
-  // Listen to unread messages count
+  // Listen to unread messages count (scoped to this client)
   useEffect(() => {
     if (!client.id) return;
     const chatColl = collection(db, 'chat_messages');
-    const q = query(chatColl, orderBy('timestamp', 'desc'), limit(50));
+    const unreadMap = new Map<string, EmployeeChatMessage>();
 
-    const unsubscribe = onSnapshot(q, (snapshot) => {
+    const recalcUnread = () => {
       let count = 0;
       const lastRead = localStorage.getItem(`wingi_client_last_read_chat_${client.id}`) || '';
-      snapshot.forEach((docSnap) => {
-        const data = docSnap.data() as EmployeeChatMessage;
-        const isForClient = data.recipientId === client.id || data.channelId === client.id;
+      unreadMap.forEach((data) => {
         const isFromStaff = data.senderRole !== 'client' && data.senderId !== client.id;
-        if (isForClient && isFromStaff && (!lastRead || (data.timestamp || '') > lastRead)) {
+        if (isFromStaff && (!lastRead || (data.timestamp || '') > lastRead)) {
           count++;
         }
       });
       setUnreadCount(count);
-    });
+    };
 
-    return () => unsubscribe();
+    const handleSnap = (snapshot: any) => {
+      snapshot.forEach((docSnap: any) => {
+        unreadMap.set(docSnap.id, docSnap.data() as EmployeeChatMessage);
+      });
+      recalcUnread();
+    };
+
+    const unsubChannel = onSnapshot(
+      query(chatColl, where('channelId', '==', client.id), limit(50)),
+      handleSnap
+    );
+    const unsubDirect = onSnapshot(
+      query(chatColl, where('recipientId', '==', client.id), limit(50)),
+      handleSnap
+    );
+
+    return () => {
+      unsubChannel();
+      unsubDirect();
+    };
   }, [client.id]);
 
   return (

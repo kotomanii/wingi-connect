@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertCircle, Database, RefreshCw, ShieldAlert, WifiOff, X } from 'lucide-react';
+import { AlertCircle, CloudOff, RefreshCw, ShieldAlert, X } from 'lucide-react';
 import { SyncDiagnosticDetail } from '../utils/firestoreSyncState';
 
 interface FirestoreSyncAlertModalProps {
@@ -10,6 +10,25 @@ interface FirestoreSyncAlertModalProps {
   onDismiss: () => void;
 }
 
+const getFriendlyAreaName = (path: string, isAr: boolean): string => {
+  const root = (path || '').split('/')[0];
+  switch (root) {
+    case 'clients':
+      return isAr ? 'بيانات العملاء' : 'Client Records';
+    case 'service_logs':
+      return isAr ? 'سجلات الخدمة والأرشيف' : 'Service Archive & Logs';
+    case 'billing_records':
+    case 'invoice_history':
+      return isAr ? 'الفواتير والمدفوعات' : 'Invoices & Billing';
+    case 'off_days':
+      return isAr ? 'الجدول والعطلات' : 'Schedules & Off-Days';
+    case 'user_profiles':
+      return isAr ? 'حسابات الفريق' : 'Team Accounts';
+    default:
+      return isAr ? 'البيانات السحابية' : 'Cloud Records';
+  }
+};
+
 export default function FirestoreSyncAlertModal({
   diagnostic,
   language,
@@ -19,124 +38,98 @@ export default function FirestoreSyncAlertModal({
 }: FirestoreSyncAlertModalProps) {
   if (!diagnostic) return null;
   const isAr = language === 'ar';
+  const areaName = getFriendlyAreaName(diagnostic.path, isAr);
 
   const getHeadingAndGuidance = () => {
     switch (diagnostic.category) {
       case 'permission':
         return {
-          badge: isAr ? 'ليست مشكلة شبكة · قواعد الحماية' : 'Not a Network Issue · Security Rules',
+          badge: isAr ? 'صلاحية الوصول مطلوبة' : 'Access Check Needed',
           title: isAr
-            ? 'تعذر تحميل البيانات أو الأرشيف بسبب صلاحيات Firestore'
-            : 'Firestore Sync Blocked (Not a Network Issue)',
+            ? `يتطلب عرض ${areaName} صلاحية حسابك`
+            : `${areaName} Need Account Permission`,
           summary: isAr
-            ? 'رفضت قاعدة بيانات Firestore قراءة أو مزامنة البيانات بسبب قواعد الأمان أو الصلاحيات (Permission Denied)، ولذلك قد لا تظهر البيانات أو الأرشيف رغم وجود اتصال بالإنترنت.'
-            : 'Firestore rejected syncing this collection or archive due to security rules or missing permissions — NOT because of an internet or network failure.',
+            ? 'اتصالك بالإنترنت يعمل بشكل طبيعي، لكن حسابك لا يملك حالياً إذن الوصول إلى هذه السجلات. يرجى التواصل مع الإدارة أو مسؤول النظام لتحديث الصلاحية، ثم الضغط على إعادة المحاولة.'
+            : `Your internet is working fine, but your current account doesn't have access to view or update ${areaName.toLowerCase()}. Please ask your manager or IT admin to check your permissions, then try again.`,
         };
       case 'unauthenticated':
         return {
-          badge: isAr ? 'ليست مشكلة شبكة · مطلوب تسجيل الدخول' : 'Not a Network Issue · Auth Session',
+          badge: isAr ? 'يرجى تسجيل الدخول' : 'Sign-In Required',
           title: isAr
-            ? 'مطلوب مصادقة Firebase لعرض السجلات والأرشيف'
-            : 'Firebase Session Required for Cloud Sync',
+            ? 'يرجى تأكيد تسجيل الدخول لمزامنة السجلات'
+            : 'Please Sign In Again to Sync Your Data',
           summary: isAr
-            ? 'اتصالك بالإنترنت سليم، لكن Firestore يتطلب جلسة مصادقة نشطة (مثل تسجيل الدخول عبر Google) لمزامنة البيانات والأرشيف.'
-            : 'Your internet connection is working, but Firestore requires an active Firebase Auth session before syncing cloud records and archives.',
+            ? 'انتهت صلاحية الجلسة الحالية. اتصالك بالإنترنت سليم، لكن يلزم تسجيل الدخول مجدداً لتحديث البيانات السحابية بأمان.'
+            : 'Your session needs a quick refresh before cloud records can finish loading. Please sign in again or click Retry Sync below.',
         };
       case 'quota':
         return {
-          badge: isAr ? 'ليست مشكلة شبكة · تجاوز الحصة اليومية' : 'Not a Network Issue · Quota Exceeded',
+          badge: isAr ? 'الوضع المحلي النشط' : 'Daily Limit Reached',
           title: isAr
-            ? 'تم بلوغ الحد اليومي لقراءة Firestore'
-            : 'Firestore Daily Quota Limit Reached',
+            ? 'تم الوصول للحد اليومي للمزامنة السحابية'
+            : 'Cloud Sync Paused for Today',
           summary: isAr
-            ? 'البيانات غير ظاهرة من السحابة بسبب استهلاك حصة القراءة المجانية اليومية في Firestore، وليس بسبب انقطاع الشبكة.'
-            : 'Cloud data and archive synchronization paused because the Firebase project reached its daily Firestore quota — this is NOT a network issue.',
+            ? 'اتصالك بالإنترنت سليم، ولكن تم الوصول للحد اليومي للخادم السحابي. يمكنك الاستمرار في العمل بشكل طبيعي على النسخة المحفوظة على جهازك وسيتم استئناف المزامنة تلقائياً لاحقاً.'
+            : 'Your internet connection is working normally, but the daily cloud usage limit has been reached. You can continue working smoothly with your saved records and syncing will resume automatically once the limit resets.',
         };
       case 'precondition':
-        return {
-          badge: isAr ? 'ليست مشكلة شبكة · إعداد الاستعلام/الفهرس' : 'Not a Network Issue · Query / Index',
-          title: isAr
-            ? 'تحتاج عملية مزامنة Firestore إلى فهرس أو تهيئة استعلام'
-            : 'Firestore Query Precondition Failed',
-          summary: isAr
-            ? 'اتصالك بالشبكة نشط، لكن الاستعلام السحابي يفتقر إلى فهرس أو شرط مسبق في Firestore (Failed Precondition).'
-            : 'Your network is connected, but Firestore reported a failed precondition or missing composite index on this query.',
-        };
       case 'config':
+      case 'unknown':
         return {
-          badge: isAr ? 'ليست مشكلة شبكة · إعدادات المشروع' : 'Not a Network Issue · Configuration',
+          badge: isAr ? 'تنبيه المزامنة' : 'Cloud Sync Notice',
           title: isAr
-            ? 'تعذر العثور على قاعدة بيانات Firestore المحددة'
-            : 'Firestore Project or Database Configuration Mismatch',
+            ? `تعذر تحميل ${areaName} مؤقتاً`
+            : `We Couldn't Load ${areaName} Right Now`,
           summary: isAr
-            ? 'الشبكة متصلة، لكن معرف المشروع أو قاعدة البيانات في الإعدادات لا يطابق قاعدة Firestore نشطة.'
-            : 'Your network is online, but the configured Firebase project or database ID did not respond.',
+            ? 'اتصالك بالإنترنت متصل، لكن الخادم السحابي واجه مشكلة مؤقتة أثناء تجهيز هذه البيانات (وليست مشكلة في الإنترنت لديك). جرّب إعادة المحاولة بعد لحظات، وإذا استمرت المشكلة تواصل مع الدعم الفني.'
+            : `Your internet connection is active, but the cloud service ran into a temporary setup issue while loading ${areaName.toLowerCase()}. Please click Retry Sync below, or let IT support know if it keeps happening.`,
         };
       case 'cache_only':
-        return {
-          badge: isAr ? 'ليست مشكلة شبكة · السحابة لم ترد' : 'Not a Network Issue · Server Unconfirmed',
-          title: isAr
-            ? 'الجهاز متصل بالإنترنت ولكن Firestore لم يزامن السجلات أو الأرشيف'
-            : 'Online, Yet Firestore Did Not Sync Data or Archive',
-          summary: isAr
-            ? 'تم اكتشاف اتصال إنترنت نشط، ومع ذلك يعرض التطبيق الذاكرة المحلية فقط لأن خادم Firestore لم يؤكد مزامنة البيانات بعد.'
-            : 'Your device is online, so missing data or archive items are NOT caused by a local network outage — Firestore has not returned a live server snapshot yet.',
-        };
       case 'network':
-        return {
-          badge: isAr ? 'تنبيه الاتصال بالشبكة' : 'Network / Offline State',
-          title: isAr
-            ? 'تعذر الوصول إلى خادم Firestore بسبب الشبكة'
-            : 'Cannot Reach Firestore Server (Network Offline)',
-          summary: isAr
-            ? 'يبدو أن الاتصال بالإنترنت منقطع أو غير مستقر. يتم عرض السجلات المحفوظة محلياً مؤقتاً.'
-            : 'Your device appears offline or unable to reach Cloud Firestore. Locally cached records are shown until connection returns.',
-        };
       default:
         return {
-          badge: isAr ? 'ليست مشكلة شبكة · خطأ في الخادم' : 'Not a Network Issue · Sync Exception',
+          badge: isAr ? 'حالة الاتصال' : 'Offline Mode',
           title: isAr
-            ? 'توقفت مزامنة Firestore عن جلب البيانات أو الأرشيف'
-            : 'Firestore Cloud Sync Failed (Not a Network Issue)',
+            ? 'يتم عرض النسخة المحفوظة على جهازك'
+            : 'Showing Saved Offline Copies',
           summary: isAr
-            ? 'حدث خطأ تقني في مزامنة Firestore منع تحديث البيانات أو الأرشيف، رغم سلامة اتصال الشبكة.'
-            : 'A non-network Firestore error prevented syncing cloud data or archive records.',
+            ? 'لم نتمكن من الوصول للخادم السحابي الآن، لذلك نعرض لك آخر نسخة محفوظة على جهازك. ستتم مزامنة أي تغييرات تلقائياً بمجرد عودة الاتصال.'
+            : 'We could not reach the cloud server just now, so you are seeing the latest records saved on this device. Updates will sync automatically once connected.',
         };
     }
   };
 
   const info = getHeadingAndGuidance();
-  const IconComp = diagnostic.isNetworkIssue
-    ? WifiOff
-    : diagnostic.category === 'permission' || diagnostic.category === 'unauthenticated'
-    ? ShieldAlert
-    : diagnostic.category === 'quota'
-    ? Database
-    : AlertCircle;
+  const IconComp =
+    diagnostic.isNetworkIssue || diagnostic.category === 'cache_only'
+      ? CloudOff
+      : diagnostic.category === 'permission' || diagnostic.category === 'unauthenticated'
+      ? ShieldAlert
+      : AlertCircle;
 
   return (
     <div
-      className="fixed inset-0 z-[270] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in no-print"
+      className="fixed inset-0 z-[270] bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in no-print"
       dir={isAr ? 'rtl' : 'ltr'}
       role="dialog"
       aria-modal="true"
       aria-labelledby="firestore-sync-alert-title"
     >
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl max-w-md w-full overflow-hidden">
         <div className="p-5 sm:p-6 space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-start gap-3">
               <div
                 className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
-                  diagnostic.isNetworkIssue
+                  diagnostic.isNetworkIssue || diagnostic.category === 'cache_only'
                     ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800 text-amber-600 dark:text-amber-400'
-                    : 'bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400'
+                    : 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400'
                 }`}
               >
                 <IconComp className="w-5 h-5" />
               </div>
               <div className="space-y-1">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
                   {info.badge}
                 </div>
                 <h3
@@ -151,7 +144,7 @@ export default function FirestoreSyncAlertModal({
               type="button"
               onClick={onDismiss}
               className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer shrink-0"
-              aria-label={isAr ? 'إغلاق التنبيه' : 'Close alert'}
+              aria-label={isAr ? 'إغلاق التنبيه' : 'Close notice'}
             >
               <X className="w-4 h-4" />
             </button>
@@ -161,29 +154,16 @@ export default function FirestoreSyncAlertModal({
             {info.summary}
           </p>
 
-          <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-1.5 text-xs font-mono">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-slate-500 dark:text-slate-400">
-                {isAr ? 'النطاق المتأثر:' : 'Affected Scope:'}
-              </span>
-              <span className="font-bold text-slate-900 dark:text-slate-100">
-                {diagnostic.path} ({diagnostic.operation})
-              </span>
+          <details className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2.5 text-[11px] text-slate-500 dark:text-slate-400">
+            <summary className="cursor-pointer font-bold select-none text-slate-600 dark:text-slate-300">
+              {isAr ? 'تفاصيل تقنية للدعم الفني' : 'Technical details for support'}
+            </summary>
+            <div className="mt-2 pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1 font-mono text-[10.5px] break-words">
+              <div>{isAr ? 'القسم:' : 'Section:'} {diagnostic.path} ({diagnostic.operation})</div>
+              <div>{isAr ? 'الحالة:' : 'Code:'} {diagnostic.code}</div>
+              {diagnostic.message && <div className="opacity-80">{diagnostic.message}</div>}
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-slate-500 dark:text-slate-400">
-                {isAr ? 'التصنيف:' : 'Diagnosis:'}
-              </span>
-              <span className="font-bold text-slate-900 dark:text-slate-100">
-                {diagnostic.code} · {diagnostic.isNetworkIssue ? 'NETWORK' : 'NON-NETWORK'}
-              </span>
-            </div>
-            {diagnostic.message && (
-              <div className="pt-1.5 border-t border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400 break-words">
-                {diagnostic.message}
-              </div>
-            )}
-          </div>
+          </details>
 
           <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
             <button
@@ -191,7 +171,7 @@ export default function FirestoreSyncAlertModal({
               onClick={onDismiss}
               className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer whitespace-nowrap"
             >
-              {isAr ? 'فهمت · إغلاق' : 'Dismiss'}
+              {isAr ? 'حسناً' : 'Got It'}
             </button>
             <button
               type="button"
@@ -200,7 +180,7 @@ export default function FirestoreSyncAlertModal({
               className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition cursor-pointer whitespace-nowrap disabled:opacity-60"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isRetrying ? 'animate-spin' : ''}`} />
-              <span>{isAr ? 'إعادة محاولة المزامنة' : 'Retry Cloud Sync'}</span>
+              <span>{isAr ? 'إعادة المزامنة' : 'Retry Sync'}</span>
             </button>
           </div>
         </div>

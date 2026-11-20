@@ -1477,6 +1477,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                       <option value="technician">Technician (Schedules only, proof logging)</option>
                       <option value="sales">Sales (Quotes, proposals, client agreements & sales desk)</option>
                       <option value="accountant">Accountant (Invoices, budgets, read-only structures)</option>
+                      <option value="hr">HR (Human Resources, fleet & off-days management)</option>
                       <option value="manager">Manager (Enters clients & schedules, read operational statistics)</option>
                       <option value="owner">Owner (Full business administrator, complete clearance)</option>
                       <option value="it">IT Administrator (Access configuration engine, dynamic accounts console)</option>

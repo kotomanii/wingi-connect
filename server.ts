@@ -1,4 +1,5 @@
 import express from "express";
+import http from "http";
 import path from "path";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, Type } from "@google/genai";
@@ -101,6 +102,7 @@ async function generateContentWithFallback(aiClient: GoogleGenAI, options: {
 
 async function startServer() {
   const app = express();
+  const httpServer = http.createServer(app);
   const PORT = 3000;
 
   // Enable JSON request body parsing with high limit for images
@@ -1853,7 +1855,10 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
   // Vite integration
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: process.env.DISABLE_HMR === "true" ? false : { server: httpServer },
+      },
       appType: "spa",
     });
     app.use(vite.middlewares);
@@ -2024,7 +2029,7 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
     }
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
+  httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`[Wingi Full-Stack Server] listening on http://localhost:${PORT}`);
     setTimeout(() => {
       initBackgroundPushSync();

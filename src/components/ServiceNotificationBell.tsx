@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { db, collection, onSnapshot } from '../firebase';
+import { db, collection, onSnapshot, query, orderBy, limit } from '../firebase';
 import { ServiceRequest, ClientReport, BillingRecord, UserProfile, PendingSignup } from '../types';
 import { Bell, Wrench, Calendar, MapPin, ChevronRight, Plus, AlertOctagon, Radio, CreditCard, ShieldAlert, MessageSquare, UserPlus } from 'lucide-react';
 import { isOwnerOrIT, maskEmailForViewer } from '../utils/userPrivacy';
@@ -12,6 +12,7 @@ interface ServiceNotificationBellProps {
   onOpenDevicePushModal?: () => void;
   language: 'en' | 'ar';
   currentUser?: UserProfile;
+  billingRecords?: BillingRecord[];
 }
 
 export interface EmployeeNotificationItem {
@@ -35,7 +36,8 @@ export default function ServiceNotificationBell({
   onNavigateTab,
   onOpenDevicePushModal,
   language,
-  currentUser
+  currentUser,
+  billingRecords
 }: ServiceNotificationBellProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState<'all' | 'clearance' | 'request' | 'incident' | 'broadcast' | 'billing' | 'message'>('all');
@@ -44,9 +46,10 @@ export default function ServiceNotificationBell({
   const [requests, setRequests] = useState<ServiceRequest[]>([]);
   const [reports, setReports] = useState<ClientReport[]>([]);
   const [broadcasts, setBroadcasts] = useState<any[]>([]);
-  const [billingAlerts, setBillingAlerts] = useState<BillingRecord[]>([]);
+  const [localBillingAlerts, setLocalBillingAlerts] = useState<BillingRecord[]>([]);
   const [chatMessages, setChatMessages] = useState<any[]>([]);
   const [pendingSignups, setPendingSignups] = useState<PendingSignup[]>([]);
+  const billingAlerts = billingRecords ?? localBillingAlerts;
 
   const dropdownRef = useRef<HTMLDivElement>(null);
 
@@ -61,10 +64,10 @@ export default function ServiceNotificationBell({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Real-time listener across collections
+  // Real-time bounded listeners across notification collections (reusing App billingRecords when passed)
   useEffect(() => {
-    // 1. Service Requests
-    const unsubReq = onSnapshot(collection(db, 'service_requests'), (snapshot) => {
+    // 1. Service Requests (bounded latest 100)
+    const unsubReq = onSnapshot(query(collection(db, 'service_requests'), limit(100)), (snapshot) => {
       const list: ServiceRequest[] = [];
       snapshot.forEach((docSnap) => {
         list.push({ id: docSnap.id, ...docSnap.data() } as ServiceRequest);
@@ -73,8 +76,8 @@ export default function ServiceNotificationBell({
       setRequests(list);
     }, (err) => console.warn('service_requests notification error:', err));
 
-    // 2. Incident Reports
-    const unsubRep = onSnapshot(collection(db, 'client_reports'), (snapshot) => {
+    // 2. Incident Reports (bounded latest 100)
+    const unsubRep = onSnapshot(query(collection(db, 'client_reports'), limit(100)), (snapshot) => {
       const list: ClientReport[] = [];
       snapshot.forEach((docSnap) => {
         list.push({ id: docSnap.id, ...docSnap.data() } as ClientReport);
@@ -83,8 +86,8 @@ export default function ServiceNotificationBell({
       setReports(list);
     }, (err) => console.warn('client_reports notification error:', err));
 
-    // 3. Broadcasts
-    const unsubBroad = onSnapshot(collection(db, 'broadcasts'), (snapshot) => {
+    // 3. Broadcasts (bounded latest 50)
+    const unsubBroad = onSnapshot(query(collection(db, 'broadcasts'), limit(50)), (snapshot) => {
       const list: any[] = [];
       snapshot.forEach((docSnap) => {
         list.push({ id: docSnap.id, ...docSnap.data() });
@@ -93,17 +96,20 @@ export default function ServiceNotificationBell({
       setBroadcasts(list);
     }, (err) => console.warn('broadcasts notification error:', err));
 
-    // 4. Billing Records
-    const unsubBill = onSnapshot(collection(db, 'billing_records'), (snapshot) => {
-      const list: BillingRecord[] = [];
-      snapshot.forEach((docSnap) => {
-        list.push({ id: docSnap.id, ...docSnap.data() } as BillingRecord);
-      });
-      setBillingAlerts(list);
-    }, (err) => console.warn('billing_records notification error:', err));
+    // 4. Billing Records (skip duplicate subscription when App passes billingRecords)
+    let unsubBill = () => {};
+    if (billingRecords === undefined) {
+      unsubBill = onSnapshot(query(collection(db, 'billing_records'), limit(500)), (snapshot) => {
+        const list: BillingRecord[] = [];
+        snapshot.forEach((docSnap) => {
+          list.push({ id: docSnap.id, ...docSnap.data() } as BillingRecord);
+        });
+        setLocalBillingAlerts(list);
+      }, (err) => console.warn('billing_records notification error:', err));
+    }
 
-    // 5. Chat Messages (Real-time team messages)
-    const unsubMsg = onSnapshot(collection(db, 'chat_messages'), (snapshot) => {
+    // 5. Chat Messages (bounded latest 150 messages instead of full history)
+    const unsubMsg = onSnapshot(query(collection(db, 'chat_messages'), orderBy('timestamp', 'desc'), limit(150)), (snapshot) => {
       const list: any[] = [];
       snapshot.forEach((docSnap) => {
         list.push({ id: docSnap.id, ...docSnap.data() });
@@ -115,7 +121,7 @@ export default function ServiceNotificationBell({
     // 6. Pending Account Clearance Registrations (Owner & IT only)
     let unsubSignups = () => {};
     if (canReviewClearances) {
-      unsubSignups = onSnapshot(collection(db, 'pending_signups'), (snapshot) => {
+      unsubSignups = onSnapshot(query(collection(db, 'pending_signups'), limit(100)), (snapshot) => {
         const list: PendingSignup[] = [];
         snapshot.forEach((docSnap) => {
           list.push({ id: docSnap.id, ...docSnap.data() } as PendingSignup);
@@ -135,7 +141,7 @@ export default function ServiceNotificationBell({
       unsubMsg();
       unsubSignups();
     };
-  }, [canReviewClearances]);
+  }, [canReviewClearances, billingRecords !== undefined]);
 
   // Filter items
   const pendingClearances = canReviewClearances

@@ -345,7 +345,7 @@ export interface ExtraService {
   createdBy?: string;
 }
 
-export type UserRole = 'owner' | 'manager' | 'accountant' | 'technician' | 'it' | 'admin' | 'sales' | 'operator' | (string & {});
+export type UserRole = 'owner' | 'manager' | 'accountant' | 'hr' | 'technician' | 'it' | 'admin' | 'sales' | 'operator' | (string & {});
 
 export interface UserProfile {
   id: string;

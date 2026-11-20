@@ -196,13 +196,16 @@ export function recordFirestoreSyncError(
     updatedAt: detail.timestamp,
   });
 
-  lastDiagnosticError = detail;
-  notifySyncListeners();
+  const isProbePath = (path || '').startsWith('test/');
+  if (!isProbePath || classified.category === 'permission' || classified.category === 'config') {
+    lastDiagnosticError = detail;
+    notifySyncListeners();
 
-  if (typeof window !== 'undefined') {
-    try {
-      window.dispatchEvent(new CustomEvent('wingi_firestore_sync_error', { detail }));
-    } catch (_) {}
+    if (typeof window !== 'undefined') {
+      try {
+        window.dispatchEvent(new CustomEvent('wingi_firestore_sync_error', { detail }));
+      } catch (_) {}
+    }
   }
 
   return detail;
@@ -224,8 +227,8 @@ export function reportUnconfirmedServerCache(path: string, docCount: number) {
     operation: 'sync',
     path: rootPath,
     message: isOnline
-      ? `Your device is online, but Firestore has not returned a live server snapshot for "${rootPath}". Data or archive records may be missing due to Firestore backend sync, database configuration, rules, or connection limits rather than your local internet.`
-      : `Device appears offline. "${rootPath}" is currently showing locally cached records only.`,
+      ? `Waiting for cloud confirmation for "${rootPath}". Saved device records remain available in the meantime.`
+      : `Offline mode active. Showing saved records for "${rootPath}".`,
     isNetworkIssue: !isOnline,
     isArchiveRelated: archiveRelated,
     timestamp: new Date().toISOString(),
@@ -233,12 +236,6 @@ export function reportUnconfirmedServerCache(path: string, docCount: number) {
 
   lastDiagnosticError = detail;
   notifySyncListeners();
-
-  if (typeof window !== 'undefined') {
-    try {
-      window.dispatchEvent(new CustomEvent('wingi_firestore_sync_error', { detail }));
-    } catch (_) {}
-  }
 }
 
 export function clearLastDiagnosticError() {

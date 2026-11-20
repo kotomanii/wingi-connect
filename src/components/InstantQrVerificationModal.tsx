@@ -23,6 +23,7 @@ import { Client, ServiceLog } from '../types';
 import { downloadElementAsPdf } from '../utils/pdfGenerator';
 import WingiLogo from './WingiLogo';
 import { showAppToast } from '../utils/appToast';
+import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 
 interface InstantQrVerificationModalProps {
   isOpen: boolean;
@@ -307,7 +308,7 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
                         {isRtl ? 'شهادة النظافة والامتثال الأخيرة' : 'Last Cleaning Certificate'}
                       </span>
                       <span className="text-[9px] font-mono font-bold text-indigo-700 dark:text-indigo-300">
-                        {currentLog.originalDate}
+                        {formatDateTimeDDMMYYYY(currentLog.originalDate, currentLog.timeIn)}
                       </span>
                     </div>
                     <p className="text-[10.5px] text-slate-700 dark:text-slate-300 font-medium">
@@ -411,7 +412,7 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
                   <div className="grid grid-cols-2 gap-3 text-xs">
                     <div>
                       <span className="text-[10px] text-slate-400 font-bold uppercase">{isRtl ? 'تاريخ التنفيذ:' : 'Service Date:'}</span>
-                      <p className="font-bold text-slate-800 dark:text-slate-200 font-mono mt-0.5">{currentLog.originalDate}</p>
+                      <p className="font-bold text-slate-800 dark:text-slate-200 font-mono mt-0.5">{formatDateTimeDDMMYYYY(currentLog.originalDate, currentLog.timeIn)}</p>
                     </div>
                     <div>
                       <span className="text-[10px] text-slate-400 font-bold uppercase">{isRtl ? 'وقت الزيارة:' : 'Work Hours:'}</span>
@@ -487,7 +488,7 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
             <div className="text-right font-mono">
               <span className="text-[9px] font-black uppercase text-indigo-700 block">Municipal Compliance Certificate</span>
               <span className="text-sm font-black text-slate-900 block">WT-DISP-{currentLog.id?.substring(0, 8).toUpperCase()}</span>
-              <span className="text-[9px] text-slate-700 block">Issued: {currentLog.originalDate}</span>
+              <span className="text-[9px] text-slate-700 block">Issued: {formatDateTimeDDMMYYYY(currentLog.signedAt || currentLog.updatedAt || currentLog.originalDate, currentLog.timeOut || currentLog.timeIn)}</span>
             </div>
           </div>
 
@@ -497,7 +498,7 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
               <div><strong>Client:</strong> {client.name} {client.branchName ? `(${client.branchName})` : ''}</div>
               <div><strong>Client ID:</strong> {client.id}</div>
               <div><strong>Location:</strong> {client.location}</div>
-              <div><strong>Service Date:</strong> {currentLog.originalDate}</div>
+              <div><strong>Service Date:</strong> {formatDateTimeDDMMYYYY(currentLog.originalDate, currentLog.timeIn)}</div>
               <div><strong>Status:</strong> <span className="text-emerald-700 font-bold uppercase">VERIFIED DONE & COMPLIANT</span></div>
               <div><strong>Service Type:</strong> Grease Trap Siphoning & Biological Treatment</div>
             </div>

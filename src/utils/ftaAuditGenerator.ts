@@ -1,5 +1,6 @@
 import { BillingRecord, ConsumableExpense } from '../types';
 import { WINGI_COMPANY_INFO } from './companyInfo';
+import { formatDateTimeDDMMYYYY } from './dateFormat';
 
 export interface FafAuditPeriod {
   startDate: string;
@@ -72,14 +73,14 @@ export function generateFafCsv(
   // --- 1. HEADER SECTION ---
   lines.push('SECTION,FIELD_NAME,FIELD_VALUE');
   lines.push(`HEADER,FAF_VERSION,1.0.0`);
-  lines.push(`HEADER,CREATION_DATE,${today}`);
+  lines.push(`HEADER,CREATION_DATE,${formatDateTimeDDMMYYYY(new Date())}`);
   lines.push(`HEADER,TAX_AUTHORITY,FEDERAL TAX AUTHORITY (FTA) - UNITED ARAB EMIRATES`);
   lines.push(`HEADER,COMPANY_NAME_EN,"${sanitize(WINGI_COMPANY_INFO.nameEn)}"`);
   lines.push(`HEADER,COMPANY_NAME_AR,"${sanitize(WINGI_COMPANY_INFO.nameAr)}"`);
   lines.push(`HEADER,TAX_REGISTRATION_NUMBER_TRN,${WINGI_COMPANY_INFO.trn}`);
   lines.push(`HEADER,JURISDICTION,Abu Dhabi & Al Ain - UAE`);
-  lines.push(`HEADER,TAX_PERIOD_START,${periodStart}`);
-  lines.push(`HEADER,TAX_PERIOD_END,${periodEnd}`);
+  lines.push(`HEADER,TAX_PERIOD_START,${formatDateTimeDDMMYYYY(periodStart)}`);
+  lines.push(`HEADER,TAX_PERIOD_END,${formatDateTimeDDMMYYYY(periodEnd)}`);
   lines.push(`HEADER,CURRENCY,AED`);
   lines.push(`HEADER,STANDARD_VAT_RATE,5.00%`);
   lines.push('');
@@ -99,7 +100,7 @@ export function generateFafCsv(
     const net = Math.round((gross / 1.05) * 100) / 100;
     const vat = Math.round((gross - net) * 100) / 100;
     const invNo = `WNG-INV-${b.billingPeriod?.replace(/\s+/g, '-') || '2026'}-${String(idx + 1).padStart(4, '0')}`;
-    const invDate = b.paidDate || b.dueDate || b.createdAt?.split('T')[0] || today;
+    const invDate = formatDateTimeDDMMYYYY(b.paidDate || b.dueDate || b.createdAt || new Date());
     const customer = sanitize(b.clientName || 'Commercial Client');
     const desc = sanitize(b.notes || `Grease Traps Cleaning & Suction Service (${b.billingPeriod || 'Standard Month'})`);
     const status = b.status?.toUpperCase() || 'PAID';
@@ -116,7 +117,7 @@ export function generateFafCsv(
     const net = Math.round((gross / 1.05) * 100) / 100;
     const vat = Math.round((gross - net) * 100) / 100;
     const billNo = e.id || `EXP-WNG-${String(idx + 1).padStart(4, '0')}`;
-    const billDate = e.purchaseDate || e.createdAt?.split('T')[0] || today;
+    const billDate = formatDateTimeDDMMYYYY(e.purchaseDate || e.createdAt || new Date());
     const supplier = sanitize(e.vendor || 'Approved Commercial Supplier');
     const category = sanitize(e.productName || e.category || 'Chemicals & Fleet Maintenance');
 
@@ -194,9 +195,9 @@ export function generateFafXml(
   xmlParts.push(`  <Header>`);
   xmlParts.push(`    <AuditFileCountry>AE</AuditFileCountry>`);
   xmlParts.push(`    <AuditFileVersion>1.0.0</AuditFileVersion>`);
-  xmlParts.push(`    <AuditFileDateCreated>${today}</AuditFileDateCreated>`);
-  xmlParts.push(`    <TaxPeriodStartDate>${periodStart}</TaxPeriodStartDate>`);
-  xmlParts.push(`    <TaxPeriodEndDate>${periodEnd}</TaxPeriodEndDate>`);
+  xmlParts.push(`    <AuditFileDateCreated>${formatDateTimeDDMMYYYY(new Date())}</AuditFileDateCreated>`);
+  xmlParts.push(`    <TaxPeriodStartDate>${formatDateTimeDDMMYYYY(periodStart)}</TaxPeriodStartDate>`);
+  xmlParts.push(`    <TaxPeriodEndDate>${formatDateTimeDDMMYYYY(periodEnd)}</TaxPeriodEndDate>`);
   xmlParts.push(`    <CurrencyCode>AED</CurrencyCode>`);
   xmlParts.push(`    <DefaultTaxRate>5.00</DefaultTaxRate>`);
   xmlParts.push(`  </Header>`);
@@ -233,7 +234,7 @@ export function generateFafXml(
     const net = Math.round((gross / 1.05) * 100) / 100;
     const vat = Math.round((gross - net) * 100) / 100;
     const invNo = `WNG-INV-${b.billingPeriod?.replace(/\s+/g, '-') || '2026'}-${String(idx + 1).padStart(4, '0')}`;
-    const invDate = b.paidDate || b.dueDate || b.createdAt?.split('T')[0] || today;
+    const invDate = formatDateTimeDDMMYYYY(b.paidDate || b.dueDate || b.createdAt || new Date());
     const customer = escapeXml(b.clientName || 'Commercial Client');
     const desc = escapeXml(b.notes || `Grease Traps Cleaning & Suction Service (${b.billingPeriod || 'Standard Month'})`);
 
@@ -260,7 +261,7 @@ export function generateFafXml(
     const net = Math.round((gross / 1.05) * 100) / 100;
     const vat = Math.round((gross - net) * 100) / 100;
     const billNo = escapeXml(e.id || `EXP-WNG-${String(idx + 1).padStart(4, '0')}`);
-    const billDate = e.purchaseDate || e.createdAt?.split('T')[0] || today;
+    const billDate = formatDateTimeDDMMYYYY(e.purchaseDate || e.createdAt || new Date());
     const supplier = escapeXml(e.vendor || 'Approved Commercial Supplier');
     const category = escapeXml(e.productName || e.category || 'Chemicals & Maintenance');
 

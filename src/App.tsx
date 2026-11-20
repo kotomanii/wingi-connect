@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
-import { db, auth, onAuthStateChanged, firebaseSignOut, testFirestoreConnection, collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, getDocFromServer, setDoc, getDocs, handleFirestoreError, OperationType } from './firebase';
+import { db, auth, onAuthStateChanged, firebaseSignOut, testFirestoreConnection, collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, getDocFromServer, setDoc, getDocs, query, orderBy, limit, handleFirestoreError, OperationType } from './firebase';
 import { Client, OffDay, ServiceLog, BillingRecord } from './types';
 
 import type { ClientsSubTab } from './components/ClientsWorkspace';
@@ -21,7 +21,6 @@ import {
   SyncDiagnosticDetail,
   clearLastDiagnosticError,
   getFirestoreSyncSnapshot,
-  reportUnconfirmedServerCache,
 } from './utils/firestoreSyncState';
 import {
   ALL_MAPPED_TAB_IDS,
@@ -198,8 +197,6 @@ export default function App() {
           });
         }
       }
-      localStorage.setItem('wingi_backup_service_logs', JSON.stringify(combined));
-      localStorage.setItem('wingi_cached_service_logs', JSON.stringify(combined));
       return combined;
     } catch (e) {}
     return [];
@@ -422,9 +419,20 @@ export default function App() {
   const [isExportCenterOpen, setIsExportCenterOpen] = useState<boolean>(false);
   const [exportCenterInitialTab, setExportCenterInitialTab] = useState<ExportReportType>('clients');
 
-  // Real-time unread messages listener across team channels & direct messages
+  // Real-time unread messages listener across team channels & direct messages (employees only, bounded)
   useEffect(() => {
-    const unsub = onSnapshot(collection(db, 'chat_messages'), (snapshot) => {
+    if (!isAuthenticated || isClientPortal || isHomePage || isPublicCertificateDoc) {
+      setUnreadChatCount(0);
+      return;
+    }
+
+    const chatQuery = query(
+      collection(db, 'chat_messages'),
+      orderBy('timestamp', 'desc'),
+      limit(200)
+    );
+
+    const unsub = onSnapshot(chatQuery, (snapshot) => {
       const lastRead = typeof window !== 'undefined' ? (localStorage.getItem('wingi_last_read_messages') || '') : '';
       const currentUserId = currentUser?.id || currentUser?.email || '';
       let count = 0;
@@ -440,7 +448,7 @@ export default function App() {
     }, (err) => console.warn('chat_messages count listener error:', err));
 
     return () => unsub();
-  }, [currentUser]);
+  }, [currentUser, isAuthenticated, isClientPortal, isHomePage, isPublicCertificateDoc]);
 
   // Mark messages as read when messages screen or floating window is opened
   useEffect(() => {
@@ -715,13 +723,25 @@ export default function App() {
     return () => unsubAuth();
   }, []);
 
+  const canAutoShowSyncAlertRef = useRef<boolean>(false);
+  useEffect(() => {
+    canAutoShowSyncAlertRef.current =
+      isAuthenticated && !isClientPortal && !isHomePage && !isPublicCertificateDoc;
+  }, [isAuthenticated, isClientPortal, isHomePage, isPublicCertificateDoc]);
+
   useEffect(() => {
     const handleSyncErrorEvent = (e: Event) => {
       const detail = (e as CustomEvent<SyncDiagnosticDetail>).detail;
       if (!detail) return;
+      if (!canAutoShowSyncAlertRef.current) return;
+      if (detail.isNetworkIssue || detail.category === 'cache_only' || detail.category === 'unauthenticated') {
+        return;
+      }
+      if ((detail.path || '').startsWith('test/') && detail.category !== 'permission' && detail.category !== 'config') {
+        return;
+      }
       const key = `${detail.category}:${detail.path.split('/')[0]}`;
-      // Surface all non-network issues automatically, or archive failures
-      if (!detail.isNetworkIssue && !dismissedSyncKeysRef.current.has(key)) {
+      if (!dismissedSyncKeysRef.current.has(key)) {
         setSyncAlertDiagnostic(detail);
       }
     };
@@ -739,26 +759,9 @@ export default function App() {
     window.addEventListener('wingi_firestore_sync_error', handleSyncErrorEvent);
     window.addEventListener('wingi_open_sync_diagnosis', handleOpenDiagnosis);
 
-    // Online server confirmation watchdog for core + archive collections
-    const watchdog = setTimeout(() => {
-      const manualOffline = localStorage.getItem('wingi_setting_offline') === 'true';
-      if (typeof navigator !== 'undefined' && navigator.onLine && !manualOffline) {
-        const snap = getFirestoreSyncSnapshot();
-        const watchedPaths = ['clients', 'service_logs', 'billing_records'];
-        for (const p of watchedPaths) {
-          const rec = snap.collections[p];
-          if (rec && rec.status === 'cache_only' && rec.docCount === 0) {
-            reportUnconfirmedServerCache(p, rec.docCount);
-            break;
-          }
-        }
-      }
-    }, 6500);
-
     return () => {
       window.removeEventListener('wingi_firestore_sync_error', handleSyncErrorEvent);
       window.removeEventListener('wingi_open_sync_diagnosis', handleOpenDiagnosis);
-      clearTimeout(watchdog);
     };
   }, []);
 
@@ -857,30 +860,98 @@ export default function App() {
     }
   }, [currentUser]);
 
-  // Listen to Firestore updates
+  // Listen to Firestore updates (strictly isolated by active portal/auth mode)
   useEffect(() => {
+    const isClientOrPublicMode = !isAuthenticated && (isClientPortal || isHomePage || isPublicCertificateDoc);
+    const isEmployeeAuthGateOnly = !isAuthenticated && !isClientOrPublicMode;
+
+    // Startup Firestore server reachability & rules diagnostic check (only popup on real config/permission blockers)
+    testFirestoreConnection().then((res) => {
+      if (
+        !isClientOrPublicMode &&
+        !isEmployeeAuthGateOnly &&
+        !res.ok &&
+        res.diagnostic &&
+        (res.diagnostic.category === 'permission' || res.diagnostic.category === 'config')
+      ) {
+        const key = `${res.diagnostic.category}:${res.diagnostic.path}`;
+        if (!dismissedSyncKeysRef.current.has(key)) {
+          setSyncAlertDiagnostic(res.diagnostic);
+        }
+      }
+    });
+
+    // In Client Portal, Home Page, or Public QR Verification mode, NEVER download company-wide collections.
+    // ClientPortal & PublicCertificateDocumentView perform isolated single-client queries for <1s sync.
+    if (isClientOrPublicMode) {
+      setIsLoading(false);
+      setProfilesLoading(false);
+      setConnectionStatus(navigator.onLine ? 'connected' : 'failed');
+      return;
+    }
+
+    let unsubscribeClients = () => {};
+    let unsubscribeOffDays = () => {};
+    let unsubscribeLogs = () => {};
+    let unsubscribeBilling = () => {};
+    let unsubscribeProfiles = () => {};
+    let unsubscribeGrants = () => {};
+    let unsubscribePerms = () => {};
+
+    // Staff profiles are needed both at the Employee Sign-In Gate and inside Employee Portal
+    setProfilesLoading(true);
+    const profilesCollection = collection(db, 'user_profiles');
+
+    unsubscribeProfiles = onSnapshot(
+      profilesCollection,
+      (snapshot) => {
+        const profileData: UserProfile[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as any;
+          profileData.push({
+            id: docSnap.id,
+            ...data,
+          });
+        });
+        setUserProfiles(deduplicateProfiles(profileData));
+        setProfilesLoading(false);
+      },
+      (error) => {
+        console.error('Firestore subscription error (user_profiles):', error);
+        setProfilesLoading(false);
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'user_profiles');
+        } catch (e) {}
+      }
+    );
+
+    // At the unauthenticated Employee Sign-In Gate, stop here (don't download clients/logs/bills until signed in)
+    if (isEmployeeAuthGateOnly) {
+      setIsLoading(false);
+      return () => {
+        unsubscribeProfiles();
+      };
+    }
+
+    // --- AUTHENTICATED EMPLOYEE / OPERATIONS PORTAL SYNC ---
     setIsLoading(true);
     const clientsCollection = collection(db, 'clients');
-    
-    // Realtime sync clients
-    const unsubscribeClients = onSnapshot(
+
+    unsubscribeClients = onSnapshot(
       clientsCollection,
       (snapshot) => {
         const clientData: Client[] = [];
-        snapshot.forEach((doc) => {
-          const data = doc.data() as Omit<Client, 'id'>;
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as Omit<Client, 'id'>;
           if (data.contractTerms) {
             data.contractTerms = cleanContractTerms(data.contractTerms);
           }
           clientData.push({
-            id: doc.id,
+            id: docSnap.id,
             ...data,
           });
         });
         setClients(clientData);
-        try {
-          localStorage.setItem('wingi_cached_clients', JSON.stringify(clientData));
-        } catch (e) {}
         setIsLoading(false);
         setConnectionStatus('connected');
       },
@@ -893,23 +964,20 @@ export default function App() {
           setConnectionStatus('failed');
           try {
             handleFirestoreError(error, OperationType.GET, 'clients');
-          } catch (e) {
-            // Compliant diagnostic call
-          }
+          } catch (e) {}
         }
       }
     );
 
-    // Realtime sync off days
     const offDaysCollection = collection(db, 'off_days');
-    const unsubscribeOffDays = onSnapshot(
+    unsubscribeOffDays = onSnapshot(
       offDaysCollection,
       (snapshot) => {
         const offDayData: OffDay[] = [];
-        snapshot.forEach((doc) => {
+        snapshot.forEach((docSnap) => {
           offDayData.push({
-            id: doc.id,
-            ...(doc.data() as Omit<OffDay, 'id'>),
+            id: docSnap.id,
+            ...(docSnap.data() as Omit<OffDay, 'id'>),
           });
         });
         setOffDays(offDayData);
@@ -925,80 +993,41 @@ export default function App() {
       }
     );
 
-    // Check if client is running in dedicated client portal mode on their device
-    const isPureClientView = !isAuthenticated && (
-      isClientPortal || 
-      (typeof window !== 'undefined' && (
-        localStorage.getItem('wingi_view_preference') === 'client' ||
-        window.location.search.includes('portal=') ||
-        window.location.search.includes('verify=') ||
-        window.location.search.includes('cert=')
-      ))
+    const logsCollection = collection(db, 'service_logs');
+    unsubscribeLogs = onSnapshot(
+      logsCollection,
+      (snapshot) => {
+        const logData: ServiceLog[] = [];
+        snapshot.forEach((docSnap) => {
+          logData.push({
+            id: docSnap.id,
+            ...(docSnap.data() as Omit<ServiceLog, 'id'>),
+          });
+        });
+        // Full high-resolution photos stay cached natively in Firestore IndexedDB persistentLocalCache;
+        // avoid blocking the main thread with synchronous multi-MB localStorage JSON stringification.
+        setServiceLogs(logData);
+      },
+      (error) => {
+        console.error('Firestore subscription error (service_logs):', error);
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'service_logs');
+        } catch (e) {}
+      }
     );
 
-    // Only subscribe to full global service_logs collection if in employee/admin mode.
-    // In client portal mode, ClientPortal performs a targeted sub-10ms query for only their logs,
-    // saving mobile devices from downloading 50MB+ of unrelated photos.
-    let unsubscribeLogs = () => {};
-    if (!isPureClientView) {
-      const logsCollection = collection(db, 'service_logs');
-      unsubscribeLogs = onSnapshot(
-        logsCollection,
-        (snapshot) => {
-          const logData: ServiceLog[] = [];
-          snapshot.forEach((doc) => {
-            logData.push({
-              id: doc.id,
-              ...(doc.data() as Omit<ServiceLog, 'id'>),
-            });
-          });
-
-          let mergedLogs: ServiceLog[] = [...logData];
-          try {
-            const existingBackup = localStorage.getItem('wingi_backup_service_logs');
-            if (existingBackup) {
-              const parsed = JSON.parse(existingBackup);
-              if (Array.isArray(parsed)) {
-                const fetchedIds = new Set(logData.map(l => l.id));
-                mergedLogs = [...logData];
-                parsed.forEach((b: ServiceLog) => {
-                  if (b && b.id && !fetchedIds.has(b.id)) {
-                    mergedLogs.push(b);
-                  }
-                });
-              }
-            }
-            localStorage.setItem('wingi_cached_service_logs', JSON.stringify(mergedLogs));
-            localStorage.setItem('wingi_backup_service_logs', JSON.stringify(mergedLogs));
-          } catch (e) {}
-
-          setServiceLogs(mergedLogs);
-        },
-        (error) => {
-          console.error('Firestore subscription error (service_logs):', error);
-          try {
-            handleFirestoreError(error, OperationType.LIST, 'service_logs');
-          } catch (e) {}
-        }
-      );
-    }
-
-    // Realtime sync billing records
     const billingCollection = collection(db, 'billing_records');
-    const unsubscribeBilling = onSnapshot(
+    unsubscribeBilling = onSnapshot(
       billingCollection,
       (snapshot) => {
         const billingData: BillingRecord[] = [];
-        snapshot.forEach((doc) => {
+        snapshot.forEach((docSnap) => {
           billingData.push({
-            id: doc.id,
-            ...(doc.data() as Omit<BillingRecord, 'id'>),
+            id: docSnap.id,
+            ...(docSnap.data() as Omit<BillingRecord, 'id'>),
           });
         });
         setBillingRecords(billingData);
-        try {
-          localStorage.setItem('wingi_cached_billing_records', JSON.stringify(billingData));
-        } catch (e) {}
       },
       (error) => {
         console.error('Firestore subscription error (billing_records):', error);
@@ -1008,26 +1037,11 @@ export default function App() {
       }
     );
 
-    // Startup Firestore server reachability & rules diagnostic check
-    testFirestoreConnection().then((res) => {
-      if (!res.ok && res.diagnostic && !res.diagnostic.isNetworkIssue) {
-        const key = `${res.diagnostic.category}:${res.diagnostic.path}`;
-        if (!dismissedSyncKeysRef.current.has(key)) {
-          setSyncAlertDiagnostic(res.diagnostic);
-        }
-      }
-    });
-
-    // Realtime sync user profiles
-    setProfilesLoading(true);
-    const profilesCollection = collection(db, 'user_profiles');
-
-    // One-time check, seed, and self-heal of profiles (loop-free)
+    // One-time check, seed, and self-heal of profiles (authenticated staff only)
     const runProfileMaintenance = async () => {
       try {
         const snapshot = await getDocs(profilesCollection);
         if (snapshot.empty) {
-          // Seed initial profiles if remote DB is empty
           for (const sp of AVAILABLE_PROFILES) {
             try {
               await addDoc(profilesCollection, {
@@ -1070,7 +1084,6 @@ export default function App() {
               const existing = seenCanonicalDocs.get(canonicalEmail);
               const isPrimaryOwner = emailLower === PRIMARY_OWNER_EMAIL;
               if (existing) {
-                // Keep primary owner email or first existing record; remove duplicate doc
                 if (isPrimaryOwner && !existing.isPrimaryEmail) {
                   await deleteDoc(doc(db, 'user_profiles', existing.id));
                   seenCanonicalDocs.set(canonicalEmail, { id: docSnap.id, isPrimaryEmail: true });
@@ -1097,7 +1110,6 @@ export default function App() {
             }
           }
 
-          // Self-heal: ensure single primary ownership profile exists in Firestore
           if (!hasOwnerDoc) {
             await addDoc(profilesCollection, {
               name: 'Ahmed Hussein',
@@ -1115,33 +1127,8 @@ export default function App() {
     };
     runProfileMaintenance();
 
-    // Strictly read-only realtime sync of user profiles to eliminate subscription feedback loop
-    const unsubscribeProfiles = onSnapshot(
-      profilesCollection,
-      (snapshot) => {
-        const profileData: UserProfile[] = [];
-        snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as any;
-          profileData.push({
-            id: docSnap.id,
-            ...data,
-          });
-        });
-        setUserProfiles(deduplicateProfiles(profileData));
-        setProfilesLoading(false);
-      },
-      (error) => {
-        console.error('Firestore subscription error (user_profiles):', error);
-        setProfilesLoading(false);
-        try {
-          handleFirestoreError(error, OperationType.LIST, 'user_profiles');
-        } catch (e) {}
-      }
-    );
-
-    // Real-time synchronization of IT Admin tab access grants
     const grantsCollection = collection(db, 'tab_access_grants');
-    const unsubscribeGrants = onSnapshot(
+    unsubscribeGrants = onSnapshot(
       grantsCollection,
       (snapshot) => {
         const grantsData: TabAccessGrant[] = [];
@@ -1164,9 +1151,8 @@ export default function App() {
       }
     );
 
-    // Real-time synchronization of employee tab permissions matrix from IT Desk
     const permsCollection = collection(db, 'employee_tab_permissions');
-    const unsubscribePerms = onSnapshot(
+    unsubscribePerms = onSnapshot(
       permsCollection,
       (snapshot) => {
         const permsMap: Record<string, EmployeeTabPermissionsProfile> = {};
@@ -1186,7 +1172,6 @@ export default function App() {
       }
     );
 
-    // Cross-tab and immediate local synchronization event for tab access grants
     const handleLocalGrantsUpdate = (e: any) => {
       if (e?.detail && Array.isArray(e.detail)) {
         setTabAccessGrants(e.detail);
@@ -1198,7 +1183,6 @@ export default function App() {
       }
     };
 
-    // Immediate local synchronization for employee tab permissions
     const handleLocalPermsUpdate = (e: any) => {
       if (e?.detail && typeof e.detail === 'object') {
         setEmployeeTabPermissions(prev => ({ ...prev, ...e.detail }));
@@ -1227,7 +1211,7 @@ export default function App() {
       window.removeEventListener('storage', handleLocalGrantsUpdate);
       window.removeEventListener('storage', handleLocalPermsUpdate);
     };
-  }, []);
+  }, [isAuthenticated, isClientPortal, isHomePage, isPublicCertificateDoc]);
 
   // Safe persistent cloud storage with no auto-purges on republish
 
@@ -1679,9 +1663,9 @@ export default function App() {
     
     // Fallback if no matching historical step is permitted: select the first actually permitted tab
     const candidateFallbackTabs = [
+      'schedules',
       'route_schedule_ops',
       'contracts',
-      'schedules',
       'trip',
       'accounting',
       'sales_desk',
@@ -1719,9 +1703,9 @@ export default function App() {
   useEffect(() => {
     if (!isTabAllowed(activeMainTab)) {
       const candidateTabs = [
+        'schedules',
         'route_schedule_ops',
         'contracts',
-        'schedules',
         'sales_desk',
         'expenses',
         'accounting',
@@ -1965,11 +1949,13 @@ export default function App() {
 
       await syncQueuedData();
 
-      // Force clear local caches
-      localStorage.removeItem('wingi_cached_service_logs');
-      localStorage.removeItem('wingi_cached_clients');
-      localStorage.removeItem('wingi_cached_offdays');
-      localStorage.removeItem('wingi_cached_billing_records');
+      // Force clear legacy lightweight caches (full high-res data stays in Firestore IndexedDB cache)
+      try {
+        localStorage.removeItem('wingi_cached_service_logs');
+        localStorage.removeItem('wingi_cached_clients');
+        localStorage.removeItem('wingi_cached_offdays');
+        localStorage.removeItem('wingi_cached_billing_records');
+      } catch (_) {}
 
       // Force fetch fresh data from cloud server for all collections
       const [clientsSnap, logsSnap, offDaysSnap, billingSnap] = await Promise.all([
@@ -1988,47 +1974,34 @@ export default function App() {
         clientData.push({ id: docSnap.id, ...data });
       });
       setClients(clientData);
-      localStorage.setItem('wingi_cached_clients', JSON.stringify(clientData));
+      try {
+        localStorage.setItem('wingi_cached_clients', JSON.stringify(clientData));
+      } catch (_) {}
 
       const logData: ServiceLog[] = [];
       logsSnap.forEach((docSnap) => {
         logData.push({ id: docSnap.id, ...(docSnap.data() as Omit<ServiceLog, 'id'>) });
       });
 
-      let mergedLogs: ServiceLog[] = [...logData];
-      try {
-        const existingBackup = localStorage.getItem('wingi_backup_service_logs');
-        if (existingBackup) {
-          const parsed = JSON.parse(existingBackup);
-          if (Array.isArray(parsed)) {
-            const fetchedIds = new Set(logData.map(l => l.id));
-            mergedLogs = [...logData];
-            parsed.forEach((b: ServiceLog) => {
-              if (b && b.id && !fetchedIds.has(b.id)) {
-                mergedLogs.push(b);
-              }
-            });
-          }
-        }
-        localStorage.setItem('wingi_cached_service_logs', JSON.stringify(mergedLogs));
-        localStorage.setItem('wingi_backup_service_logs', JSON.stringify(mergedLogs));
-      } catch (e) {}
-
-      setServiceLogs(mergedLogs);
+      setServiceLogs(logData);
 
       const offDayData: OffDay[] = [];
       offDaysSnap.forEach((docSnap) => {
         offDayData.push({ id: docSnap.id, ...(docSnap.data() as Omit<OffDay, 'id'>) });
       });
       setOffDays(offDayData);
-      localStorage.setItem('wingi_cached_offdays', JSON.stringify(offDayData));
+      try {
+        localStorage.setItem('wingi_cached_offdays', JSON.stringify(offDayData));
+      } catch (_) {}
 
       const billingData: BillingRecord[] = [];
       billingSnap.forEach((docSnap) => {
         billingData.push({ id: docSnap.id, ...(docSnap.data() as Omit<BillingRecord, 'id'>) });
       });
       setBillingRecords(billingData);
-      localStorage.setItem('wingi_cached_billing_records', JSON.stringify(billingData));
+      try {
+        localStorage.setItem('wingi_cached_billing_records', JSON.stringify(billingData));
+      } catch (_) {}
 
       const latestSnap = getFirestoreSyncSnapshot();
       if (!latestSnap.lastError && conn.ok) {
@@ -2070,10 +2043,8 @@ export default function App() {
             if (!res.ok && res.diagnostic) {
               setSyncAlertDiagnostic(res.diagnostic);
             } else {
-              const snap = getFirestoreSyncSnapshot();
-              if (!snap.lastError) {
-                setSyncAlertDiagnostic(null);
-              }
+              clearLastDiagnosticError();
+              setSyncAlertDiagnostic(null);
             }
           } finally {
             setSyncAlertRetrying(false);
@@ -2624,6 +2595,7 @@ export default function App() {
                 }}
                 language={language}
                 currentUser={currentUser}
+                billingRecords={billingRecords}
               />
             </div>
 
@@ -3253,7 +3225,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  const candidateTabs = ['route_schedule_ops', 'contracts', 'schedules', 'client_cards', 'messages', 'trip', 'profile_settings'];
+                  const candidateTabs = ['schedules', 'route_schedule_ops', 'contracts', 'client_cards', 'messages', 'trip', 'profile_settings'];
                   const fallbackTab = candidateTabs.find(t => isTabAllowed(t)) ||
                     OPERATIONS_HUB_MODULES.map(m => m.id).find(t => isTabAllowed(t)) ||
                     'profile_settings';
@@ -3338,7 +3310,10 @@ export default function App() {
                     requests: isTabAllowed('route_schedule_ops'),
                     schedule: isTabAllowed('schedules'),
                     routes: isTabAllowed('trip'),
-                    offDays: isTabAllowed('logistics'),
+                    offDays:
+                      ['manager', 'accountant', 'owner', 'hr'].includes(
+                        (currentUser?.role || '').toLowerCase().trim()
+                      ) && isTabAllowed('logistics'),
                   }}
                 />
               </div>

@@ -32,6 +32,8 @@ import { recordQrScanAudit } from '../utils/itAuditLogger';
 import { DocumentShareModal } from './DocumentShareModal';
 import { shareOrDownloadPdf } from '../utils/pdfGenerator';
 import { getClientTrapCount, resolveMediaTrapInfo, getTrapShortBadge } from '../utils/trapUtils';
+import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
+import { db, doc, getDoc, collection, query, where, limit, getDocs } from '../firebase';
 
 interface PublicCertificateDocumentViewProps {
   client: Client | null;
@@ -59,12 +61,60 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
   const [isSharing, setIsSharing] = useState(false);
   const [shareToast, setShareToast] = useState<{ type: 'success' | 'info'; message: string } | null>(null);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [fetchedClient, setFetchedClient] = useState<Client | null>(null);
+  const [fetchedLogs, setFetchedLogs] = useState<ServiceLog[]>([]);
   const documentRef = useRef<HTMLDivElement>(null);
 
   const isRtl = language === 'ar';
 
+  useEffect(() => {
+    if (client && (selectedLog || allLogs.length > 0)) return;
+    if (!clientId && !certId) return;
+    let cancelled = false;
+
+    const loadIsolated = async () => {
+      try {
+        if (!client && clientId) {
+          const cSnap: any = await getDoc(doc(db, 'clients', clientId));
+          const exists = cSnap && (typeof cSnap.exists === 'function' ? cSnap.exists() : Boolean(cSnap.exists));
+          if (!cancelled && exists && typeof cSnap.data === 'function') {
+            setFetchedClient({ id: cSnap.id, ...(cSnap.data() as Omit<Client, 'id'>) });
+          }
+        }
+        if (!selectedLog && allLogs.length === 0) {
+          if (certId) {
+            const lSnap: any = await getDoc(doc(db, 'service_logs', certId));
+            const exists = lSnap && (typeof lSnap.exists === 'function' ? lSnap.exists() : Boolean(lSnap.exists));
+            if (!cancelled && exists && typeof lSnap.data === 'function') {
+              setFetchedLogs([{ id: lSnap.id, ...(lSnap.data() as Omit<ServiceLog, 'id'>) }]);
+              return;
+            }
+          }
+          if (clientId) {
+            const logsSnap = await getDocs(
+              query(collection(db, 'service_logs'), where('clientId', '==', clientId), limit(15))
+            );
+            const list: ServiceLog[] = [];
+            logsSnap.forEach((d: any) => {
+              list.push({ id: d.id, ...(d.data() as Omit<ServiceLog, 'id'>) });
+            });
+            if (!cancelled && list.length > 0) {
+              list.sort((a, b) => (b.originalDate || '').localeCompare(a.originalDate || ''));
+              setFetchedLogs(list);
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('PublicCertificate isolated lookup warning:', err);
+      }
+    };
+
+    loadIsolated();
+    return () => { cancelled = true; };
+  }, [client, selectedLog, allLogs.length, clientId, certId]);
+
   // Derive effectiveClient immediately without any blocking network delay
-  const effectiveClient: Client = client || (() => {
+  const effectiveClient: Client = client || fetchedClient || (() => {
     try {
       const cached = localStorage.getItem('wingi_cached_clients');
       if (cached) {
@@ -94,7 +144,7 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
   })();
 
   // Derive effectiveLog immediately
-  const effectiveLog: ServiceLog = selectedLog || (allLogs.length > 0 ? allLogs[0] : null) || (() => {
+  const effectiveLog: ServiceLog = selectedLog || (allLogs.length > 0 ? allLogs[0] : null) || (fetchedLogs.length > 0 ? fetchedLogs[0] : null) || (() => {
     try {
       const cached = localStorage.getItem('wingi_cached_service_logs');
       if (cached) {
@@ -239,27 +289,33 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
     }, 300);
   };
 
-  // Format Dates
-  const serviceDateFormatted = effectiveLog?.originalDate
-    ? new Date(effectiveLog.originalDate).toLocaleDateString(language === 'ar' ? 'ar-AE' : 'en-US', {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric'
-      })
-    : new Date().toLocaleDateString(language === 'ar' ? 'ar-AE' : 'en-US', {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric'
-      });
+  // Format Dates (strict dd-mm-yyyy hh:mm)
+  const serviceDateFormatted = formatDateTimeDDMMYYYY(
+    effectiveLog?.originalDate,
+    effectiveLog?.timeIn || effectiveLog?.timeOut
+  );
 
   const nextDueDate = (() => {
-    const d = effectiveLog?.originalDate ? new Date(effectiveLog.originalDate) : new Date();
+    const raw = effectiveLog?.originalDate;
+    let d = new Date();
+    if (raw) {
+      const ymd = raw.split('T')[0].split('-');
+      if (ymd.length === 3) {
+        const y = parseInt(ymd[0], 10);
+        const m = parseInt(ymd[1], 10);
+        const day = parseInt(ymd[2], 10);
+        if (!Number.isNaN(y) && !Number.isNaN(m) && !Number.isNaN(day)) {
+          d = new Date(y, m - 1, day);
+        } else {
+          d = new Date(raw);
+        }
+      } else {
+        d = new Date(raw);
+      }
+    }
+    if (Number.isNaN(d.getTime())) d = new Date();
     d.setDate(d.getDate() + 30);
-    return d.toLocaleDateString(language === 'ar' ? 'ar-AE' : 'en-US', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric'
-    });
+    return formatDateTimeDDMMYYYY(d, effectiveLog?.timeIn || '09:00');
   })();
 
   const certificateRefNumber = `WG-MUNI-${effectiveClient.id.substring(0, 5).toUpperCase()}-${(effectiveLog?.id || '2026').substring(0, 6).toUpperCase()}`;
@@ -763,7 +819,7 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
               </div>
             </div>
             <div className="font-mono text-[9px] text-slate-400 shrink-0 text-right">
-              TIMESTAMP: {new Date().toISOString()}
+              TIMESTAMP: {formatDateTimeDDMMYYYY(effectiveLog?.signedAt || effectiveLog?.updatedAt || new Date(), effectiveLog?.timeOut || effectiveLog?.timeIn)}
             </div>
           </div>
 

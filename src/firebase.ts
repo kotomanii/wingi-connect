@@ -9,6 +9,9 @@ import {
 import { 
   getFirestore,
   initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  CACHE_SIZE_UNLIMITED,
   setLogLevel,
   collection as originalCollection,
   addDoc as originalAddDoc,
@@ -43,12 +46,23 @@ export { signInWithPopup, firebaseSignOut, onAuthStateChanged };
 
 let firestoreInstance: any;
 try {
-  // Use experimentalForceLongPolling for robust connectivity inside iframes, proxies, and web clients
+  // Enable native IndexedDB persistent cache (stores full-res photos locally for delta-only cloud sync)
+  // and auto-detect streaming vs long-polling so initial syncs don't stall on serialized HTTP polling.
   firestoreInstance = initializeFirestore(app, {
-    experimentalForceLongPolling: true,
+    experimentalAutoDetectLongPolling: true,
+    localCache: persistentLocalCache({
+      tabManager: persistentMultipleTabManager(),
+      cacheSizeBytes: CACHE_SIZE_UNLIMITED,
+    }),
   }, firebaseConfig.firestoreDatabaseId);
 } catch (_) {
-  firestoreInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  try {
+    firestoreInstance = initializeFirestore(app, {
+      experimentalAutoDetectLongPolling: true,
+    }, firebaseConfig.firestoreDatabaseId);
+  } catch (__) {
+    firestoreInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
 }
 
 export const db = firestoreInstance;
@@ -196,113 +210,56 @@ const getInitialServiceLogsFallback = (): ServiceLog[] => [];
 const getInitialBillingRecordsFallback = (): BillingRecord[] => [];
 const getInitialProfilesFallback = (): UserProfile[] => [];
 
-// --- LOCAL STORAGE DATA ENGINE ---
+// --- LOCAL STORAGE DATA ENGINE (Lightweight metadata emergency fallback; full media lives in IndexedDB) ---
+function stripHeavyMediaForLocalStorage(item: any): any {
+  if (!item || typeof item !== 'object') return item;
+  if (Array.isArray(item)) return item.map(stripHeavyMediaForLocalStorage);
+  const cleaned: any = {};
+  for (const k of Object.keys(item)) {
+    const val = item[k];
+    if (k === 'beforePicture' || k === 'afterPicture' || k === 'contractFile' || k === 'invoiceFile') {
+      cleaned[k] = typeof val === 'string' && val.startsWith('data:') ? '' : val;
+    } else if (k === 'beforeMedia' || k === 'afterMedia' || k === 'damagePhotos') {
+      cleaned[k] = [];
+    } else if (k === 'clientSignature' || k === 'issuerSignature' || k === 'contractOMSignature' || k === 'contractClientSignature') {
+      cleaned[k] = val ? 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=' : '';
+    } else if (typeof val === 'string' && (val.startsWith('data:') || val.length > 2500)) {
+      cleaned[k] = val.startsWith('data:') ? '' : val.substring(0, 1000);
+    } else if (typeof val === 'object' && val !== null) {
+      cleaned[k] = stripHeavyMediaForLocalStorage(val);
+    } else {
+      cleaned[k] = val;
+    }
+  }
+  return cleaned;
+}
+
 function saveFallbackData(collectionName: string, data: any[]) {
+  if (typeof window === 'undefined' || !window.localStorage) return;
   const key = `wingi_fallback_${collectionName}`;
-  
+
   if (collectionName === 'service_logs') {
-    let keepMediaCount = data.length;
-    let maxLogsCount = data.length;
-    let success = false;
-    
-    while (!success && keepMediaCount >= 0) {
-      // Sort and prune: newest logs first
-      const sorted = [...data].sort((a, b) => {
-        const dateA = a.updatedAt || a.signedAt || a.originalDate || '';
-        const dateB = b.updatedAt || b.signedAt || b.originalDate || '';
-        return dateB.localeCompare(dateA);
-      });
-      
-      const processed = sorted.slice(0, maxLogsCount).map((log, index) => {
-        if (index < keepMediaCount) {
-          return log;
-        }
-        const prunedLog = { ...log };
-        if (prunedLog.beforePicture) prunedLog.beforePicture = '';
-        if (prunedLog.afterPicture) prunedLog.afterPicture = '';
-        if (prunedLog.beforeMedia) prunedLog.beforeMedia = [];
-        if (prunedLog.afterMedia) prunedLog.afterMedia = [];
-        if (prunedLog.beforeMediaMeta) prunedLog.beforeMediaMeta = [];
-        if (prunedLog.afterMediaMeta) prunedLog.afterMediaMeta = [];
-        if (prunedLog.clientSignature) {
-          prunedLog.clientSignature = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
-        }
-        return prunedLog;
-      });
-      
+    const sorted = [...data].sort((a, b) => {
+      const dateA = a.updatedAt || a.signedAt || a.originalDate || '';
+      const dateB = b.updatedAt || b.signedAt || b.originalDate || '';
+      return dateB.localeCompare(dateA);
+    });
+    const stripped = sorted.slice(0, 150).map(stripHeavyMediaForLocalStorage);
+    for (const limit of [stripped.length, 60, 20]) {
       try {
-        localStorage.setItem(key, JSON.stringify(processed));
-        success = true;
-      } catch (err) {
-        console.warn(`Failed to save service logs with keepMediaCount=${keepMediaCount}. Retrying with fewer images...`);
-        if (keepMediaCount > 15) {
-          keepMediaCount = 15;
-        } else if (keepMediaCount > 10) {
-          keepMediaCount = 10;
-        } else if (keepMediaCount > 5) {
-          keepMediaCount = 5;
-        } else if (keepMediaCount > 2) {
-          keepMediaCount = 2;
-        } else if (keepMediaCount > 0) {
-          keepMediaCount = 0;
-        } else {
-          // If even 0 kept media exceeds quota, start reducing total logs count
-          if (maxLogsCount > 100) {
-            maxLogsCount = 100;
-          } else if (maxLogsCount > 50) {
-            maxLogsCount = 50;
-          } else if (maxLogsCount > 20) {
-            maxLogsCount = 20;
-          } else {
-            // Cannot compress any further, break to avoid infinite loop
-            break;
-          }
-        }
-      }
+        localStorage.setItem(key, JSON.stringify(stripped.slice(0, limit)));
+        return;
+      } catch (_) {}
     }
-  } else {
-    // For other collections (e.g. whatsapp_logs, billing_records, user_profiles)
-    let currentData = data;
-    let sliceSize = data.length;
-    let success = false;
-    let attemptedSanitize = false;
+    return;
+  }
 
-    const sanitizeItem = (item: any): any => {
-      if (!item || typeof item !== 'object') return item;
-      const cleaned: any = Array.isArray(item) ? [] : {};
-      for (const k of Object.keys(item)) {
-        const val = item[k];
-        if (typeof val === 'string' && (val.startsWith('data:') || val.length > 1000)) {
-          cleaned[k] = val.startsWith('data:') ? '' : val.substring(0, 500);
-        } else if (typeof val === 'object' && val !== null) {
-          cleaned[k] = sanitizeItem(val);
-        } else {
-          cleaned[k] = val;
-        }
-      }
-      return cleaned;
-    };
-
-    while (!success && sliceSize >= 0) {
-      try {
-        const payload = currentData.slice(0, sliceSize);
-        localStorage.setItem(key, JSON.stringify(payload));
-        success = true;
-      } catch (err: any) {
-        if (!attemptedSanitize) {
-          currentData = currentData.map(sanitizeItem);
-          attemptedSanitize = true;
-        } else {
-          if (sliceSize > 50) sliceSize = 50;
-          else if (sliceSize > 25) sliceSize = 25;
-          else if (sliceSize > 10) sliceSize = 10;
-          else if (sliceSize > 5) sliceSize = 5;
-          else if (sliceSize > 1) sliceSize = 1;
-          else if (sliceSize === 1) sliceSize = 0;
-          else break;
-        }
-      }
-    }
+  const sanitized = data.map(stripHeavyMediaForLocalStorage);
+  for (const limit of [sanitized.length, 50, 15]) {
+    try {
+      localStorage.setItem(key, JSON.stringify(sanitized.slice(0, limit)));
+      return;
+    } catch (_) {}
   }
 }
 

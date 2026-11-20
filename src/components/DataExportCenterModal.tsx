@@ -53,6 +53,7 @@ import {
 } from '../utils/exportEngine';
 import { generateFafCsv, generateFafXml, downloadFafFile } from '../utils/ftaAuditGenerator';
 import { calculateAgedReceivables, ClientAgingBucket, generateWhatsAppDebtDemandNotice } from '../utils/clientBalanceUtils';
+import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 
 export type ExportReportType = 
   | 'clients' 
@@ -1229,7 +1230,7 @@ export default function DataExportCenterModal({
               </div>
 
               <div className="text-right text-[10.5px] font-mono text-slate-500">
-                <p>Report Date: <span className="font-bold text-slate-800 dark:text-slate-200">{new Date().toLocaleDateString('en-GB')}</span></p>
+                <p>Report Date: <span className="font-bold text-slate-800 dark:text-slate-200">{formatDateTimeDDMMYYYY(new Date())}</span></p>
                 <p>Jurisdiction: <span className="font-bold text-slate-800 dark:text-slate-200">Abu Dhabi & Al Ain, UAE</span></p>
                 <p>VAT Filing Standard: <span className="font-bold text-emerald-600">5.00% Standard Rate</span></p>
               </div>
@@ -1306,8 +1307,8 @@ export default function DataExportCenterModal({
                           <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-800 dark:text-slate-200">{monthlyBase.toLocaleString()}</td>
                           <td className="py-2.5 px-3 text-right font-mono text-slate-500">{vat.toFixed(2)}</td>
                           <td className="py-2.5 px-3 text-right font-mono font-black text-indigo-600">{total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                          <td className="py-2.5 px-3 font-mono text-slate-500">{c.startDate || '—'}</td>
-                          <td className="py-2.5 px-3 font-mono text-slate-500">{c.endDate || '—'}</td>
+                          <td className="py-2.5 px-3 font-mono text-slate-500">{c.startDate ? formatDateTimeDDMMYYYY(c.startDate) : '—'}</td>
+                          <td className="py-2.5 px-3 font-mono text-slate-500">{c.endDate ? formatDateTimeDDMMYYYY(c.endDate) : '—'}</td>
                         </tr>
                       );
                     })}
@@ -1342,7 +1343,7 @@ export default function DataExportCenterModal({
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {(isExportingPdf || showAllRows ? filteredScheduleItems : filteredScheduleItems.slice(0, 25)).map((item, idx) => (
                       <tr key={idx} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
-                        <td className="py-2.5 px-3 font-mono font-bold text-slate-900 dark:text-white">{item.date}</td>
+                        <td className="py-2.5 px-3 font-mono font-bold text-slate-900 dark:text-white">{formatDateTimeDDMMYYYY(item.date)}</td>
                         <td className="py-2.5 px-3 text-slate-500">{item.dayName}</td>
                         <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-white">
                           <div>{item.clientName}</div>
@@ -1386,7 +1387,7 @@ export default function DataExportCenterModal({
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {(isExportingPdf || showAllRows ? filteredArchiveLogs : filteredArchiveLogs.slice(0, 25)).map((log) => (
                       <tr key={log.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
-                        <td className="py-2.5 px-3 font-mono font-bold text-slate-900 dark:text-white">{log.originalDate}</td>
+                        <td className="py-2.5 px-3 font-mono font-bold text-slate-900 dark:text-white">{formatDateTimeDDMMYYYY(log.originalDate, log.timeIn)}</td>
                         <td className="py-2.5 px-3 font-bold text-slate-800 dark:text-slate-200">{log.clientName}</td>
                         <td className="py-2.5 px-3 font-mono uppercase">{log.status}</td>
                         <td className="py-2.5 px-3 font-mono text-slate-500">{log.timeIn || '—'} - {log.timeOut || '—'}</td>
@@ -1514,7 +1515,7 @@ export default function DataExportCenterModal({
                       const vat = Math.round((gross - net) * 100) / 100;
                       return (
                         <tr key={idx} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
-                          <td className="py-2.5 px-3 font-mono font-bold text-slate-900 dark:text-white">{exp.purchaseDate}</td>
+                          <td className="py-2.5 px-3 font-mono font-bold text-slate-900 dark:text-white">{formatDateTimeDDMMYYYY(exp.purchaseDate)}</td>
                           <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-white">{exp.vendor}</td>
                           <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-400 font-extrabold">{exp.vendorTaxNumber}</td>
                           <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">{exp.productName}</td>
@@ -1557,7 +1558,7 @@ export default function DataExportCenterModal({
                       return (
                         <tr key={idx} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
                           <td className="py-2.5 px-3 font-mono font-bold text-slate-900 dark:text-white">WNG-INV-2026-{String(idx + 1).padStart(4, '0')}</td>
-                          <td className="py-2.5 px-3 font-mono text-slate-500">{inv.dueDate}</td>
+                          <td className="py-2.5 px-3 font-mono text-slate-500">{formatDateTimeDDMMYYYY(inv.dueDate)}</td>
                           <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-white">{inv.clientName}</td>
                           <td className="py-2.5 px-3 font-semibold text-slate-600 dark:text-slate-400">{inv.billingPeriod}</td>
                           <td className="py-2.5 px-3 text-right font-mono font-bold">{net.toLocaleString()}</td>
@@ -1605,7 +1606,7 @@ export default function DataExportCenterModal({
                       return (
                         <tr key={idx} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
                           <td className="py-2.5 px-3 font-mono font-bold text-slate-900 dark:text-white">WNG-INV-2026-{String(idx + 1).padStart(4, '0')}</td>
-                          <td className="py-2.5 px-3 font-mono text-slate-500">{inv.dueDate}</td>
+                          <td className="py-2.5 px-3 font-mono text-slate-500">{formatDateTimeDDMMYYYY(inv.dueDate)}</td>
                           <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-white">{inv.clientName}</td>
                           <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">Commercial Grease Trap Maintenance (GTC)</td>
                           <td className="py-2.5 px-3 text-right font-mono font-bold">{net.toLocaleString()}</td>

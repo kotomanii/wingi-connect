@@ -43,6 +43,7 @@ import {
   getBillingPeriodForDay
 } from '../utils/paymentScheduleUtils';
 import { logInvoiceDispatched, logInvoicePayment } from '../utils/invoiceHistoryLogger';
+import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 
 interface CollectingTeamExporterProps {
   clients: Client[];
@@ -1384,7 +1385,7 @@ export default function CollectingTeamExporter({
                             </div>
                             <div>
                               <span className="text-slate-400 block text-[8px] uppercase">Collection Date</span>
-                              <span className="font-bold text-slate-800 font-mono">{handoverDate}</span>
+                              <span className="font-bold text-slate-800 font-mono">{formatDateTimeDDMMYYYY(handoverDate)}</span>
                             </div>
                             <div>
                               <span className="text-slate-400 block text-[8px] uppercase">Collector Name</span>
@@ -1424,7 +1425,7 @@ export default function CollectingTeamExporter({
                                 <p className="text-[10px] text-slate-600 font-normal mt-0.5">{record.serviceDescription}</p>
                               )}
                               <span className="text-[9px] text-slate-400 font-mono block mt-0.5">
-                                {record.serviceDate ? `${documentLang === 'ar' ? 'تاريخ الخدمة: ' : 'Service Date: '}${record.serviceDate} • ` : ''}
+                                {record.serviceDate ? `${documentLang === 'ar' ? 'تاريخ الخدمة: ' : 'Service Date: '}${formatDateTimeDDMMYYYY(record.serviceDate)} • ` : ''}
                                 Period Cycle: {record.billingPeriod} • Client ID: {record.clientId.slice(0, 10)}
                               </span>
                             </td>
@@ -2088,7 +2089,7 @@ export default function CollectingTeamExporter({
                       </p>
                       <p className="text-slate-700">
                         <span className="text-slate-400 text-[10px]">{documentLang === 'ar' ? 'تاريخ الاستلام:' : 'Handover Date:'}</span>{' '}
-                        <strong className="font-mono text-slate-900">{handoverDate}</strong>
+                        <strong className="font-mono text-slate-900">{formatDateTimeDDMMYYYY(handoverDate)}</strong>
                       </p>
                       <p className="text-slate-700">
                         <span className="text-slate-400 text-[10px]">{documentLang === 'ar' ? 'المندوب المستلم:' : 'Collector:'}</span>{' '}
@@ -2126,7 +2127,7 @@ export default function CollectingTeamExporter({
                             )}
                             {record.serviceDate && (
                               <p className="text-[9px] text-slate-400 font-mono mt-0.5">
-                                {documentLang === 'ar' ? 'تاريخ الخدمة: ' : 'Service Date: '}{record.serviceDate}
+                                {documentLang === 'ar' ? 'تاريخ الخدمة: ' : 'Service Date: '}{formatDateTimeDDMMYYYY(record.serviceDate)}
                               </p>
                             )}
                           </td>

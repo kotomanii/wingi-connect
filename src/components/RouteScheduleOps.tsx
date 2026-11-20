@@ -38,11 +38,15 @@ export default function RouteScheduleOps({
   language,
   onOpenServiceRequestModal,
   onSendWhatsApp,
-  defaultSubTab = 'requests',
+  defaultSubTab = 'schedule',
   onSubTabChange,
   allowedSubTabs = { requests: true, schedule: true, routes: true, offDays: true },
   canExportReports = false
 }: RouteScheduleOpsProps) {
+  const normalizedRole = (currentUser?.role || '').toLowerCase().trim();
+  const canViewFleetOffDays =
+    allowedSubTabs.offDays && ['manager', 'accountant', 'owner', 'hr'].includes(normalizedRole);
+
   const [activeSubTab, setActiveSubTab] = useState<RouteOpsSubTab>(defaultSubTab);
 
   useEffect(() => {
@@ -51,19 +55,19 @@ export default function RouteScheduleOps({
 
   useEffect(() => {
     const isAllowed =
-      (activeSubTab === 'requests' && allowedSubTabs.requests) ||
       (activeSubTab === 'schedule' && allowedSubTabs.schedule) ||
       (activeSubTab === 'routes' && allowedSubTabs.routes) ||
-      (activeSubTab === 'off-days' && allowedSubTabs.offDays);
+      (activeSubTab === 'requests' && allowedSubTabs.requests) ||
+      (activeSubTab === 'off-days' && canViewFleetOffDays);
 
     if (!isAllowed) {
-      const next: RouteOpsSubTab | null = allowedSubTabs.requests
-        ? 'requests'
-        : allowedSubTabs.schedule
+      const next: RouteOpsSubTab | null = allowedSubTabs.schedule
         ? 'schedule'
         : allowedSubTabs.routes
         ? 'routes'
-        : allowedSubTabs.offDays
+        : allowedSubTabs.requests
+        ? 'requests'
+        : canViewFleetOffDays
         ? 'off-days'
         : null;
       if (next) {
@@ -71,7 +75,7 @@ export default function RouteScheduleOps({
         onSubTabChange?.(next);
       }
     }
-  }, [activeSubTab, allowedSubTabs.requests, allowedSubTabs.schedule, allowedSubTabs.routes, allowedSubTabs.offDays]);
+  }, [activeSubTab, allowedSubTabs.requests, allowedSubTabs.schedule, allowedSubTabs.routes, canViewFleetOffDays]);
 
   const handleSelectSubTab = (sub: RouteOpsSubTab) => {
     setActiveSubTab(sub);
@@ -125,142 +129,110 @@ export default function RouteScheduleOps({
 
   return (
     <div id="route-schedule-operations-window" className="space-y-6 text-slate-800 dark:text-slate-100 animate-fade-in">
-      
-      {/* Top Banner Header */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-3xl p-6 text-white shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
-        <div className="space-y-2 text-left">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2.5 bg-indigo-600 text-white rounded-2xl font-bold shadow-md">
-              <Route className="w-6 h-6" />
-            </div>
-            <div>
-              <span className="text-[10px] font-mono font-bold tracking-widest text-indigo-300 uppercase block">
-                {language === 'ar' ? 'مركز عمليات المسارات والجدول الشهرية' : 'Operations & Dispatch Control Center'}
+      {/* Main Tab Switcher Bar */}
+      <div className="flex flex-wrap items-center justify-between border border-slate-200 dark:border-slate-800 gap-2 bg-white dark:bg-slate-900 p-2 rounded-2xl shadow-xs">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Tab 1: Monthly Schedule */}
+          {allowedSubTabs.schedule && (
+            <button
+              type="button"
+              onClick={() => handleSelectSubTab('schedule')}
+              className={`px-4 py-2.5 text-xs font-black uppercase tracking-wider transition-all duration-150 rounded-xl cursor-pointer flex items-center gap-2 whitespace-nowrap ${
+                activeSubTab === 'schedule'
+                  ? 'bg-slate-900 dark:bg-indigo-600 text-white shadow-md'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <CalendarIcon className={`w-4 h-4 ${activeSubTab === 'schedule' ? 'text-indigo-300' : 'text-indigo-600 dark:text-indigo-400'}`} />
+              <span>{language === 'ar' ? 'الجدول الشهري' : 'Monthly Schedule'}</span>
+            </button>
+          )}
+
+          {/* Tab 2: GPS Routes & Trip */}
+          {allowedSubTabs.routes && (
+            <button
+              type="button"
+              onClick={() => handleSelectSubTab('routes')}
+              className={`px-4 py-2.5 text-xs font-black uppercase tracking-wider transition-all duration-150 rounded-xl cursor-pointer flex items-center gap-2 whitespace-nowrap ${
+                activeSubTab === 'routes'
+                  ? 'bg-emerald-600 text-white shadow-md'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Route className={`w-4 h-4 ${activeSubTab === 'routes' ? 'text-white' : 'text-emerald-600 dark:text-emerald-400'}`} />
+              <span>{language === 'ar' ? 'ترتيب المسارات' : 'GPS Routes & Trip'}</span>
+            </button>
+          )}
+
+          {/* Tab 3: Service Request */}
+          {allowedSubTabs.requests && (
+            <button
+              type="button"
+              onClick={() => handleSelectSubTab('requests')}
+              className={`px-4 py-2.5 text-xs font-black uppercase tracking-wider transition-all duration-150 rounded-xl cursor-pointer flex items-center gap-2 whitespace-nowrap ${
+                activeSubTab === 'requests'
+                  ? 'bg-slate-900 dark:bg-indigo-600 text-white shadow-md'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Wrench className={`w-4 h-4 ${activeSubTab === 'requests' ? 'text-amber-400' : 'text-amber-500'}`} />
+              <span>{language === 'ar' ? 'طلبات الخدمة' : 'Service Request'}</span>
+              {pendingCount > 0 ? (
+                <span className="bg-amber-500 text-slate-950 text-[9px] px-2 py-0.5 rounded-full font-mono tabular-nums font-black">
+                  {pendingCount} NEW
+                </span>
+              ) : (
+                <span className="bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-[9px] px-2 py-0.5 rounded-full font-mono tabular-nums font-bold">
+                  {serviceRequests.length}
+                </span>
+              )}
+            </button>
+          )}
+
+          {/* Tab 4: Fleet & Off-Days (manager, accountant, owner, hr only) */}
+          {canViewFleetOffDays && (
+            <button
+              type="button"
+              onClick={() => handleSelectSubTab('off-days')}
+              className={`px-4 py-2.5 text-xs font-black uppercase tracking-wider transition-all duration-150 rounded-xl cursor-pointer flex items-center gap-2 whitespace-nowrap ${
+                activeSubTab === 'off-days'
+                  ? 'bg-slate-900 dark:bg-indigo-600 text-white shadow-md'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <CalendarOff className="w-4 h-4 text-amber-500" />
+              <span>{language === 'ar' ? 'اللوجستيات والعطلات' : 'Fleet & Off-Days'}</span>
+              <span className="bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-[9px] px-2 py-0.5 rounded-full font-mono tabular-nums font-bold">
+                {offDays.length}
               </span>
-              <h2 className="text-xl md:text-2xl font-black uppercase tracking-tight text-white font-sans">
-                {language === 'ar' ? 'نافذة ترتيب المسارات والجدولة' : 'Route & Monthly Schedule Operations'}
-              </h2>
-            </div>
-          </div>
-          <p className="text-xs text-slate-300 font-medium max-w-2xl leading-relaxed">
-            Manage, arrange, and optimize monthly client schedules, GPS field routes, company off-days, and incoming service dispatch requests in one unified operations workspace.
-          </p>
+            </button>
+          )}
         </div>
 
-        {/* Action Controls */}
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
           {canExportReports && (
             <button
               type="button"
               onClick={() => {
                 window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'schedule' } }));
               }}
-              className="px-4 py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-2xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-lg active:scale-95 border border-indigo-400/40"
+              className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-xs active:scale-95"
               title={language === 'ar' ? 'تصدير الجدول الشهري بالكامل (Excel / PDF)' : 'Export Full Monthly Schedule (Excel / PDF)'}
             >
-              <Download className="w-4 h-4" />
-              <span>{language === 'ar' ? 'تصدير الجدول (Excel / PDF)' : 'Export Schedule'}</span>
+              <Download className="w-3.5 h-3.5" />
+              <span>{language === 'ar' ? 'تصدير الجدول' : 'Export Schedule'}</span>
             </button>
           )}
 
           <button
+            type="button"
             onClick={onOpenServiceRequestModal}
-            className="px-5 py-3 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-2xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-lg active:scale-95"
+            className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-xs active:scale-95"
           >
-            <Plus className="w-4.5 h-4.5 font-bold" />
+            <Plus className="w-4 h-4 font-bold" />
             <span>{language === 'ar' ? 'طلب خدمة جديد' : 'Request a Service'}</span>
           </button>
-
-          <div className="bg-white/10 backdrop-blur-md px-4 py-2.5 rounded-2xl border border-white/10 text-center min-w-[100px]">
-            <span className="text-[9px] uppercase tracking-wider text-indigo-200 font-mono font-bold block">
-              New Requests
-            </span>
-            <span className="text-lg font-black text-amber-400 font-mono">
-              {pendingCount}
-            </span>
-          </div>
         </div>
-      </div>
-
-      {/* Main Tab Switcher Bar */}
-      <div className="flex flex-wrap border border-slate-200 dark:border-slate-800 gap-1.5 bg-white dark:bg-slate-900 p-2 rounded-2xl shadow-xs">
-        
-        {/* 1. Service Requests Tab */}
-        {allowedSubTabs.requests && (
-          <button
-            type="button"
-            onClick={() => handleSelectSubTab('requests')}
-            className={`px-4 py-2.5 text-xs font-black uppercase tracking-wider transition-all duration-150 rounded-xl cursor-pointer flex items-center gap-2 whitespace-nowrap ${
-              activeSubTab === 'requests'
-                ? 'bg-slate-900 dark:bg-indigo-600 text-white shadow-md'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            <Wrench className={`w-4 h-4 ${activeSubTab === 'requests' ? 'text-amber-400' : 'text-amber-500'}`} />
-            <span>{language === 'ar' ? 'طلبات الخدمة' : 'Service Requests'}</span>
-            {pendingCount > 0 ? (
-              <span className="bg-amber-500 text-slate-950 text-[9px] px-2 py-0.5 rounded-full font-mono tabular-nums font-black">
-                {pendingCount} NEW
-              </span>
-            ) : (
-              <span className="bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-[9px] px-2 py-0.5 rounded-full font-mono tabular-nums font-bold">
-                {serviceRequests.length}
-              </span>
-            )}
-          </button>
-        )}
-
-        {/* 2. Monthly Schedule Tab */}
-        {allowedSubTabs.schedule && (
-          <button
-            type="button"
-            onClick={() => handleSelectSubTab('schedule')}
-            className={`px-4 py-2.5 text-xs font-black uppercase tracking-wider transition-all duration-150 rounded-xl cursor-pointer flex items-center gap-2 whitespace-nowrap ${
-              activeSubTab === 'schedule'
-                ? 'bg-slate-900 dark:bg-indigo-600 text-white shadow-md'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            <CalendarIcon className={`w-4 h-4 ${activeSubTab === 'schedule' ? 'text-indigo-300' : 'text-indigo-600 dark:text-indigo-400'}`} />
-            <span>{language === 'ar' ? 'الجدول الشهري' : 'Monthly Schedule'}</span>
-          </button>
-        )}
-
-        {/* 3. Route Arranger Tab */}
-        {allowedSubTabs.routes && (
-          <button
-            type="button"
-            onClick={() => handleSelectSubTab('routes')}
-            className={`px-4 py-2.5 text-xs font-black uppercase tracking-wider transition-all duration-150 rounded-xl cursor-pointer flex items-center gap-2 whitespace-nowrap ${
-              activeSubTab === 'routes'
-                ? 'bg-emerald-600 text-white shadow-md'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            <Route className={`w-4 h-4 ${activeSubTab === 'routes' ? 'text-white' : 'text-emerald-600 dark:text-emerald-400'}`} />
-            <span>{language === 'ar' ? 'ترتيب المسارات' : 'GPS Routes & Trip'}</span>
-          </button>
-        )}
-
-        {/* 4. Logistics & Company Off-Days Tab */}
-        {allowedSubTabs.offDays && (
-          <button
-            type="button"
-            onClick={() => handleSelectSubTab('off-days')}
-            className={`px-4 py-2.5 text-xs font-black uppercase tracking-wider transition-all duration-150 rounded-xl cursor-pointer flex items-center gap-2 whitespace-nowrap ${
-              activeSubTab === 'off-days'
-                ? 'bg-slate-900 dark:bg-indigo-600 text-white shadow-md'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            <CalendarOff className="w-4 h-4 text-amber-500" />
-            <span>{language === 'ar' ? 'اللوجستيات والعطلات' : 'Fleet & Off-Days'}</span>
-            <span className="bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-[9px] px-2 py-0.5 rounded-full font-mono tabular-nums font-bold">
-              {offDays.length}
-            </span>
-          </button>
-        )}
-
       </div>
 
       {/* TAB CONTENT: 1. CLIENT SERVICE REQUESTS DISPATCH */}
@@ -556,7 +528,7 @@ export default function RouteScheduleOps({
       )}
 
       {/* TAB CONTENT: 4. LOGISTICS & COMPANY OFF-DAYS */}
-      {activeSubTab === 'off-days' && allowedSubTabs.offDays && (
+      {activeSubTab === 'off-days' && canViewFleetOffDays && (
         <Suspense fallback={<div className="min-h-[260px] flex items-center justify-center"><WingiLoader fullScreen={false} size="sm" /></div>}>
           <LogisticsManager
             offDays={offDays}

@@ -6,7 +6,8 @@ import { Client } from '../types';
 import gsap from 'gsap';
 import TrustedClientsBanner from './TrustedClientsBanner';
 import ServiceMenuExporter from './ServiceMenuExporter';
-import { db, collection, getDocs, onSnapshot, query, where, setDoc, doc } from '../firebase';
+import { db, collection, getDocs, getDoc, onSnapshot, query, where, setDoc, doc } from '../firebase';
+import { getFastClient, saveFastClient } from '../utils/portalFastStorage';
 import {
   ShieldCheck,
   Building2,
@@ -143,6 +144,40 @@ export default function HomePage({
   const [isGuestTourOpen, setIsGuestTourOpen] = useState<boolean>(false);
   const [isGuestTourForceReplay, setIsGuestTourForceReplay] = useState<boolean>(false);
 
+  const [isolatedRememberedClient, setIsolatedRememberedClient] = useState<Client | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (localStorage.getItem('wingi_portal_remember_me') === 'false') return;
+    const savedId =
+      localStorage.getItem('wingi_portal_remember_client_id') ||
+      localStorage.getItem('wingi_portal_client_id');
+    if (!savedId) return;
+
+    const fromProp = (clients || []).find((c) => c.id === savedId);
+    if (fromProp) {
+      setIsolatedRememberedClient(fromProp);
+      return;
+    }
+
+    let cancelled = false;
+    getFastClient(savedId).then((cached) => {
+      if (!cancelled && cached) setIsolatedRememberedClient(cached);
+    }).catch(() => {});
+
+    getDoc(doc(db, 'clients', savedId)).then((snap: any) => {
+      if (cancelled) return;
+      const exists = snap && (typeof snap.exists === 'function' ? snap.exists() : Boolean(snap.exists));
+      if (exists && typeof snap.data === 'function') {
+        const fetched = { id: snap.id, ...(snap.data() as Omit<Client, 'id'>) };
+        setIsolatedRememberedClient(fetched);
+        saveFastClient(fetched);
+      }
+    }).catch(() => {});
+
+    return () => { cancelled = true; };
+  }, [clients]);
+
   // Detect remembered client on this device for 1-tap portal entry
   const rememberedClient = useMemo(() => {
     if (typeof window === 'undefined') return null;
@@ -151,12 +186,15 @@ export default function HomePage({
       const savedId =
         localStorage.getItem('wingi_portal_remember_client_id') ||
         localStorage.getItem('wingi_portal_client_id');
-      if (!savedId || !clients || clients.length === 0) return null;
-      return clients.find((c) => c.id === savedId) || null;
+      if (!savedId) return null;
+      if (clients && clients.length > 0) {
+        return clients.find((c) => c.id === savedId) || isolatedRememberedClient;
+      }
+      return isolatedRememberedClient;
     } catch {
       return null;
     }
-  }, [clients]);
+  }, [clients, isolatedRememberedClient]);
 
   // Clean up live tracking subscription on unmount
   useEffect(() => {

@@ -22,6 +22,7 @@ import {
 import { DocumentShareModal } from './DocumentShareModal';
 import { shareOrDownloadPdf } from '../utils/pdfGenerator';
 import { showAppToast } from '../utils/appToast';
+import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 
 interface MunicipalLogBookModalProps {
   clients: Client[];
@@ -479,7 +480,7 @@ export const MunicipalLogBookModal: React.FC<MunicipalLogBookModalProps> = ({
                     {docLanguage === 'en' && 'Compliant with Al Ain Municipality Public Health & Environmental Directives'}
                   </p>
                   <p className="text-[8px] font-mono font-bold text-slate-500 mt-0.5">
-                    LOG REF: AAM-WNG-{(selectedClient?.id || 'CLIENT').substring(0, 6).toUpperCase()}
+                    LOG REF: AAM-WNG-{(selectedClient?.id || 'CLIENT').substring(0, 6).toUpperCase()} • ISSUED: {formatDateTimeDDMMYYYY(new Date())}
                   </p>
                 </div>
               </div>
@@ -550,10 +551,12 @@ export const MunicipalLogBookModal: React.FC<MunicipalLogBookModalProps> = ({
                 <thead>
                   <tr className="bg-slate-100 text-slate-800 font-black text-center uppercase tracking-tight">
                     <th className="p-1.5 border border-slate-400 w-8">#</th>
-                    <th className="p-1.5 border border-slate-400 w-24">
+                    <th className="p-1.5 border border-slate-400 w-28">
                       {docLanguage !== 'en' && 'تاريخ ووقت الزيارة'}
                       {docLanguage === 'bilingual' && <br />}
                       {docLanguage !== 'ar' && 'Date & Time'}
+                      <br />
+                      <span className="text-[7.5px] font-mono font-semibold text-slate-500">dd-mm-yyyy hh:mm</span>
                     </th>
                     <th className="p-1.5 border border-slate-400 w-24">
                       {docLanguage !== 'en' && 'سمك طبقة الدهون (سم)'}

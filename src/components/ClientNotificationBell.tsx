@@ -1,12 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { db, collection, onSnapshot, query, where } from '../firebase';
+import { db, collection, onSnapshot, query, where, limit } from '../firebase';
 import { Bell, Truck, FileCheck, CreditCard, Radio, AlertTriangle, CheckCircle2, ChevronRight, Check, MessageSquare } from 'lucide-react';
-import { Client } from '../types';
+import { Client, ServiceLog, BillingRecord } from '../types';
 
 interface ClientNotificationBellProps {
   client: Client;
   language: 'en' | 'ar';
   onNavigateTab: (tab: any) => void;
+  serviceLogs?: ServiceLog[];
+  billingRecords?: BillingRecord[];
 }
 
 export interface NotificationItem {
@@ -24,10 +26,17 @@ export interface NotificationItem {
 export default function ClientNotificationBell({
   client,
   language,
-  onNavigateTab
+  onNavigateTab,
+  serviceLogs,
+  billingRecords,
 }: ClientNotificationBellProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [reqNotifs, setReqNotifs] = useState<NotificationItem[]>([]);
+  const [logNotifs, setLogNotifs] = useState<NotificationItem[]>([]);
+  const [billNotifs, setBillNotifs] = useState<NotificationItem[]>([]);
+  const [broadNotifs, setBroadNotifs] = useState<NotificationItem[]>([]);
+  const [chatChannelNotifs, setChatChannelNotifs] = useState<NotificationItem[]>([]);
+  const [chatDirectNotifs, setChatDirectNotifs] = useState<NotificationItem[]>([]);
   const [readIds, setReadIds] = useState<Set<string>>(() => {
     try {
       const saved = localStorage.getItem(`wingi_client_read_notifs_${client.id}`);
@@ -50,63 +59,108 @@ export default function ClientNotificationBell({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Sync real-time client notifications from multiple streams
+  // Build service log & certificate notifications directly from scoped prop when provided
+  useEffect(() => {
+    if (!client?.id || serviceLogs === undefined) return;
+    const list: NotificationItem[] = [];
+    serviceLogs.slice(0, 40).forEach((data) => {
+      if (!data?.id) return;
+      list.push({
+        id: `log_${data.id}`,
+        type: 'certificate',
+        title: 'Compliance Certificate & Service Completed',
+        titleAr: 'شهادة المطابقة واكتمال الخدمة جاهزة',
+        message: `Service report signed for ${data.originalDate || 'recent visit'}. Official municipality certificate ready for download.`,
+        messageAr: `تم اعتماد تقرير الخدمة وتوفير شهادة المطابقة الرسمية المعتمدة للتحميل.`,
+        timestamp: data.signedAt || data.updatedAt || data.originalDate || 'Recent',
+        targetTab: 'services',
+        severity: 'success',
+      });
+    });
+    setLogNotifs(list);
+  }, [client?.id, serviceLogs]);
+
+  // Build billing notifications directly from scoped prop when provided
+  useEffect(() => {
+    if (!client?.id || billingRecords === undefined) return;
+    const list: NotificationItem[] = [];
+    billingRecords.forEach((data) => {
+      if (!data?.id) return;
+      if (data.status === 'unpaid' || data.status === 'late' || (data as any).status === 'overdue') {
+        list.push({
+          id: `bill_${data.id}_${data.status}`,
+          type: 'billing',
+          title: 'Invoice Due Alert',
+          titleAr: 'تنبيه استحقاق فاتورة',
+          message: `Invoice #${(data as any).invoiceNumber || data.id.substring(0, 6)} for AED ${data.amountDue || 0} requires settlement.`,
+          messageAr: `الفاتورة رقم #${(data as any).invoiceNumber || data.id.substring(0, 6)} بمبلغ ${data.amountDue || 0} د.إ بانتظار السداد.`,
+          timestamp: data.dueDate || 'Pending',
+          targetTab: 'billing',
+          severity: 'urgent',
+        });
+      }
+    });
+    setBillNotifs(list);
+  }, [client?.id, billingRecords]);
+
+  // Sync real-time client notifications strictly scoped to this client (no full-collection scans)
   useEffect(() => {
     if (!client || !client.id) return;
 
-    const notifMap = new Map<string, NotificationItem>();
-
-    function updateNotificationsList() {
-      const arr = Array.from(notifMap.values());
-      // Sort newest first
-      arr.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
-      setNotifications(arr);
-    }
-
-    // 1. Service Requests & Dispatches (En-route, Rescheduled, In Progress)
-    const unsubRequests = onSnapshot(collection(db, 'service_requests'), (snapshot) => {
+    // 1. Service Requests & Dispatches scoped by clientId
+    const reqQuery = query(
+      collection(db, 'service_requests'),
+      where('clientId', '==', client.id),
+      limit(50)
+    );
+    const unsubRequests = onSnapshot(reqQuery, (snapshot) => {
+      const list: NotificationItem[] = [];
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as any;
-        if (data.clientId === client.id || data.clientName === client.name) {
-          const id = `req_${docSnap.id}_${data.status}`;
-          if (data.status === 'in-progress' || data.status === 'en-route') {
-            notifMap.set(id, {
-              id,
-              type: 'dispatch',
-              title: 'Specialised Technical Team En-Route',
-              titleAr: 'فريق الخدمة المتخصص في الطريق إليك',
-              message: `Specialised Technical Team assigned for ${data.serviceType || 'maintenance'} is en-route to ${client.name}.`,
-              messageAr: `فريق الخدمة المتخصص لخدمة ${data.serviceType || 'الصيانة'} في الطريق حالياً إلى الموقع.`,
-              timestamp: data.updatedAt || data.createdAt || 'Just now',
-              targetTab: 'request',
-              severity: 'urgent'
-            });
-          } else if (data.status === 'rescheduled') {
-            notifMap.set(id, {
-              id,
-              type: 'reschedule',
-              title: 'Visit Rescheduled',
-              titleAr: 'تم تحديث موعد الزيارة',
-              message: `Service visit for ${data.serviceType || 'Grease Trap'} has been rescheduled to ${data.preferredDate || 'next slot'}.`,
-              messageAr: `تم إعادة جدولة زيارة ${data.serviceType || 'مصيدة الدهون'} إلى تاريخ ${data.preferredDate || 'الموعد الجديد'}.`,
-              timestamp: data.updatedAt || 'Recently',
-              targetTab: 'request',
-              severity: 'normal'
-            });
-          }
+        const id = `req_${docSnap.id}_${data.status}`;
+        if (data.status === 'in-progress' || data.status === 'en-route') {
+          list.push({
+            id,
+            type: 'dispatch',
+            title: 'Specialised Technical Team En-Route',
+            titleAr: 'فريق الخدمة المتخصص في الطريق إليك',
+            message: `Specialised Technical Team assigned for ${data.serviceType || 'maintenance'} is en-route to ${client.name}.`,
+            messageAr: `فريق الخدمة المتخصص لخدمة ${data.serviceType || 'الصيانة'} في الطريق حالياً إلى الموقع.`,
+            timestamp: data.updatedAt || data.createdAt || 'Just now',
+            targetTab: 'request',
+            severity: 'urgent',
+          });
+        } else if (data.status === 'rescheduled') {
+          list.push({
+            id,
+            type: 'reschedule',
+            title: 'Visit Rescheduled',
+            titleAr: 'تم تحديث موعد الزيارة',
+            message: `Service visit for ${data.serviceType || 'Grease Trap'} has been rescheduled to ${data.preferredDate || 'next slot'}.`,
+            messageAr: `تم إعادة جدولة زيارة ${data.serviceType || 'مصيدة الدهون'} إلى تاريخ ${data.preferredDate || 'الموعد الجديد'}.`,
+            timestamp: data.updatedAt || 'Recently',
+            targetTab: 'request',
+            severity: 'normal',
+          });
         }
       });
-      updateNotificationsList();
-    });
+      setReqNotifs(list);
+    }, (err) => console.warn('Scoped service_requests bell error:', err));
 
-    // 2. Service Logs & Certificates
-    const unsubLogs = onSnapshot(collection(db, 'service_logs'), (snapshot) => {
-      snapshot.forEach((docSnap) => {
-        const data = docSnap.data() as any;
-        if (data.clientId === client.id) {
-          const id = `log_${docSnap.id}`;
-          notifMap.set(id, {
-            id,
+    // 2. Service Logs fallback listener ONLY if parent didn't supply serviceLogs
+    let unsubLogs = () => {};
+    if (serviceLogs === undefined) {
+      const logsQuery = query(
+        collection(db, 'service_logs'),
+        where('clientId', '==', client.id),
+        limit(40)
+      );
+      unsubLogs = onSnapshot(logsQuery, (snapshot) => {
+        const list: NotificationItem[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as any;
+          list.push({
+            id: `log_${docSnap.id}`,
             type: 'certificate',
             title: 'Compliance Certificate & Service Completed',
             titleAr: 'شهادة المطابقة واكتمال الخدمة جاهزة',
@@ -114,22 +168,28 @@ export default function ClientNotificationBell({
             messageAr: `تم اعتماد تقرير الخدمة وتوفير شهادة المطابقة الرسمية المعتمدة للتحميل.`,
             timestamp: data.signedAt || data.updatedAt || 'Recent',
             targetTab: 'services',
-            severity: 'success'
+            severity: 'success',
           });
-        }
-      });
-      updateNotificationsList();
-    });
+        });
+        setLogNotifs(list);
+      }, (err) => console.warn('Scoped service_logs bell error:', err));
+    }
 
-    // 3. Billing & Invoices
-    const unsubBills = onSnapshot(collection(db, 'billing_records'), (snapshot) => {
-      snapshot.forEach((docSnap) => {
-        const data = docSnap.data() as any;
-        if (data.clientId === client.id) {
-          const id = `bill_${docSnap.id}_${data.status}`;
-          if (data.status === 'unpaid' || data.status === 'overdue') {
-            notifMap.set(id, {
-              id,
+    // 3. Billing fallback listener ONLY if parent didn't supply billingRecords
+    let unsubBills = () => {};
+    if (billingRecords === undefined) {
+      const billsQuery = query(
+        collection(db, 'billing_records'),
+        where('clientId', '==', client.id),
+        limit(50)
+      );
+      unsubBills = onSnapshot(billsQuery, (snapshot) => {
+        const list: NotificationItem[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as any;
+          if (data.status === 'unpaid' || data.status === 'late' || data.status === 'overdue') {
+            list.push({
+              id: `bill_${docSnap.id}_${data.status}`,
               type: 'billing',
               title: 'Invoice Due Alert',
               titleAr: 'تنبيه استحقاق فاتورة',
@@ -137,36 +197,33 @@ export default function ClientNotificationBell({
               messageAr: `الفاتورة رقم #${data.invoiceNumber || docSnap.id.substring(0, 6)} بمبلغ ${data.amountDue || 0} د.إ بانتظار السداد.`,
               timestamp: data.dueDate || 'Pending',
               targetTab: 'billing',
-              severity: 'urgent'
+              severity: 'urgent',
             });
           }
-        }
-      });
-      updateNotificationsList();
-    });
+        });
+        setBillNotifs(list);
+      }, (err) => console.warn('Scoped billing_records bell error:', err));
+    }
 
-    // 4. Operational Broadcasts
-    const unsubBroadcasts = onSnapshot(collection(db, 'broadcasts'), (snapshot) => {
+    // 4. Operational Broadcasts (bounded to latest 30)
+    const unsubBroadcasts = onSnapshot(query(collection(db, 'broadcasts'), limit(30)), (snapshot) => {
+      const list: NotificationItem[] = [];
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as any;
-        
-        // Filter: do not show employee-only broadcasts to clients
         if (data.audienceType === 'all_employees') return;
 
-        // If custom/selected contacts, verify this client is in recipientIds or recipientNames
         if (data.audienceType === 'selected_contacts') {
           const ids = data.recipientIds || [];
           const names = data.recipientNames || [];
-          const isTargeted = 
-            ids.includes(client.id) || 
-            ids.includes(client.email) || 
+          const isTargeted =
+            ids.includes(client.id) ||
+            ids.includes(client.email) ||
             names.includes(client.name);
           if (!isTargeted) return;
         }
 
-        const id = `broad_${docSnap.id}`;
-        notifMap.set(id, {
-          id,
+        list.push({
+          id: `broad_${docSnap.id}`,
           type: 'broadcast',
           title: data.title || 'Operational Notice',
           titleAr: data.titleAr || data.title || 'تنبيه تشغيلي عام',
@@ -174,51 +231,64 @@ export default function ClientNotificationBell({
           messageAr: data.messageAr || data.message || 'تنويه مهم من مركز عمليات وينجي كونيكت.',
           timestamp: data.timestamp || 'Active',
           targetTab: 'messages',
-          severity: data.priority === 'urgent' ? 'urgent' : 'normal'
+          severity: data.priority === 'urgent' ? 'urgent' : 'normal',
         });
       });
-      updateNotificationsList();
-    });
+      setBroadNotifs(list);
+    }, (err) => console.warn('Scoped broadcasts bell error:', err));
 
-    // 5. Real-Time Chat Messages from Support / Technicians
-    const unsubChat = onSnapshot(collection(db, 'chat_messages'), (snapshot) => {
-      snapshot.forEach((docSnap) => {
+    // 5. Real-Time Chat Messages scoped to client channelId & recipientId
+    const mapChatSnap = (snapshot: any) => {
+      const list: NotificationItem[] = [];
+      snapshot.forEach((docSnap: any) => {
         const data = docSnap.data() as any;
-        const isForThisClient = 
-          data.recipientId === client.id || 
-          data.recipientId === client.email || 
-          data.channelId === client.id ||
-          (data.recipientName && data.recipientName.toLowerCase() === (client.name || '').toLowerCase());
-
-        // Don't notify if sent by client themselves
         if (data.senderId === client.id || data.senderId === client.email) return;
-
-        if (isForThisClient) {
-          const id = `chat_${docSnap.id}`;
-          notifMap.set(id, {
-            id,
-            type: 'message',
-            title: `Message from ${data.senderName || 'Operations Support'}`,
-            titleAr: `رسالة من ${data.senderName || 'فريق الدعم والعمليات'}`,
-            message: data.content || (data.mediaUrl ? 'Photo attachment' : 'New message received.'),
-            messageAr: data.content || (data.mediaUrl ? 'صورة مرفقة' : 'تم استلام رسالة جديدة.'),
-            timestamp: data.timestamp || 'Just now',
-            targetTab: 'messages',
-            severity: data.tag === 'urgent' ? 'urgent' : 'normal'
-          });
-        }
+        list.push({
+          id: `chat_${docSnap.id}`,
+          type: 'message',
+          title: `Message from ${data.senderName || 'Operations Support'}`,
+          titleAr: `رسالة من ${data.senderName || 'فريق الدعم والعمليات'}`,
+          message: data.content || (data.mediaUrl ? 'Photo attachment' : 'New message received.'),
+          messageAr: data.content || (data.mediaUrl ? 'صورة مرفقة' : 'تم استلام رسالة جديدة.'),
+          timestamp: data.timestamp || 'Just now',
+          targetTab: 'messages',
+          severity: data.tag === 'urgent' ? 'urgent' : 'normal',
+        });
       });
-      updateNotificationsList();
-    });
+      return list;
+    };
+
+    const unsubChatChannel = onSnapshot(
+      query(collection(db, 'chat_messages'), where('channelId', '==', client.id), limit(50)),
+      (snapshot) => setChatChannelNotifs(mapChatSnap(snapshot)),
+      (err) => console.warn('Scoped chat channel bell error:', err)
+    );
+
+    const unsubChatDirect = onSnapshot(
+      query(collection(db, 'chat_messages'), where('recipientId', '==', client.id), limit(50)),
+      (snapshot) => setChatDirectNotifs(mapChatSnap(snapshot)),
+      (err) => console.warn('Scoped chat recipient bell error:', err)
+    );
 
     return () => {
       unsubRequests();
       unsubLogs();
       unsubBills();
       unsubBroadcasts();
-      unsubChat();
+      unsubChatChannel();
+      unsubChatDirect();
     };
-  }, [client?.id]);
+  }, [client?.id, serviceLogs === undefined, billingRecords === undefined]);
+
+  const notifications = React.useMemo(() => {
+    const map = new Map<string, NotificationItem>();
+    [...reqNotifs, ...logNotifs, ...billNotifs, ...broadNotifs, ...chatChannelNotifs, ...chatDirectNotifs].forEach((n) => {
+      map.set(n.id, n);
+    });
+    const arr = Array.from(map.values());
+    arr.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+    return arr;
+  }, [reqNotifs, logNotifs, billNotifs, broadNotifs, chatChannelNotifs, chatDirectNotifs]);
 
   const unreadCount = notifications.filter(n => !readIds.has(n.id)).length;
 

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { db, handleFirestoreError, OperationType, collection, doc, getDoc, updateDoc, onSnapshot, query, where, setDoc, getDocs } from '../firebase';
+import { db, handleFirestoreError, OperationType, collection, doc, getDoc, updateDoc, onSnapshot, query, where, setDoc, getDocs, limit, orderBy } from '../firebase';
 import { Client, CleaningFrequency, ServiceLog, BillingRecord, ServiceRequest, ServiceRequestPriority, ClientFeedback, ClientReport } from '../types';
 import PhotoInspectionGallery, { InspectionPhotoItem } from './PhotoInspectionGallery';
 import ClientPortalSkeleton from './ClientPortalSkeleton';
@@ -7,9 +7,18 @@ import ServiceMenuExporter from './ServiceMenuExporter';
 import { FranchiseOverviewDashboard } from './FranchiseOverviewDashboard';
 import TrustedClientsBanner from './TrustedClientsBanner';
 import ClientBalanceBar from './ClientBalanceBar';
-import { getFastClientLogs, saveFastClientLogs, getSyncMemoryLogs } from '../utils/portalFastStorage';
+import {
+  getFastClientLogs,
+  saveFastClientLogs,
+  getSyncMemoryLogs,
+  getFastClient,
+  saveFastClient,
+  getFastBillingRecords,
+  saveFastBillingRecords,
+} from '../utils/portalFastStorage';
 import { calculateClientBalance, shouldSkipMonthlyInvoiceForClient } from '../utils/clientBalanceUtils';
 import { getClientTrapCount, resolveMediaTrapInfo, getTrapShortBadge } from '../utils/trapUtils';
+import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { showAppToast } from '../utils/appToast';
 import { 
   Building2, 
@@ -193,6 +202,33 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
 
   const [clientIdInput, setClientIdInput] = useState('');
   const [activeClient, setActiveClient] = useState<Client | null>(null);
+  const [isolatedBranches, setIsolatedBranches] = useState<Client[]>([]);
+  const [isolatedBillingRecords, setIsolatedBillingRecords] = useState<BillingRecord[]>([]);
+
+  const effectiveClients = React.useMemo(() => {
+    const map = new Map<string, Client>();
+    (clients || []).forEach((c) => {
+      if (c?.id) map.set(c.id, c);
+    });
+    isolatedBranches.forEach((c) => {
+      if (c?.id) map.set(c.id, c);
+    });
+    if (activeClient?.id) {
+      map.set(activeClient.id, activeClient);
+    }
+    return Array.from(map.values());
+  }, [clients, isolatedBranches, activeClient]);
+
+  const effectiveBillingRecords = React.useMemo(() => {
+    const map = new Map<string, BillingRecord>();
+    (billingRecords || []).forEach((b) => {
+      if (b?.id) map.set(b.id, b);
+    });
+    isolatedBillingRecords.forEach((b) => {
+      if (b?.id) map.set(b.id, b);
+    });
+    return Array.from(map.values());
+  }, [billingRecords, isolatedBillingRecords]);
   const [isFranchiseOverviewMode, setIsFranchiseOverviewMode] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
       const searchParams = new URLSearchParams(window.location.search);
@@ -261,7 +297,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
     const digits = raw.replace(/\D/g, '');
     if (/^\d+$/.test(raw) && digits.length < 4) return [];
 
-    let pool = clients || [];
+    let pool = effectiveClients || [];
     if (pool.length === 0 && typeof window !== 'undefined') {
       try {
         const cached = localStorage.getItem('wingi_cached_clients');
@@ -272,7 +308,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
       } catch (_) {}
     }
     return pool.filter((c) => matchClientIdentifier(raw, c)).slice(0, 4);
-  }, [clientIdentifierInput, clients, selectedLoginCandidate]);
+  }, [clientIdentifierInput, effectiveClients, selectedLoginCandidate]);
 
   // Service Request state
   const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
@@ -342,7 +378,8 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
   useEffect(() => {
     if (!activeClient?.id) return;
     try {
-      const unsub = onSnapshot(collection(db, 'broadcasts'), (snapshot) => {
+      const broadcastsQuery = query(collection(db, 'broadcasts'), limit(30));
+      const unsub = onSnapshot(broadcastsQuery, (snapshot) => {
         const list: any[] = [];
         snapshot.forEach((docSnap) => {
           const data = docSnap.data() as any;
@@ -366,6 +403,121 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
       console.warn('Broadcasts client listener error:', e);
     }
   }, [activeClient?.id]);
+
+  // Isolated Per-Client Profile + Sibling Franchise Branch Live Sync
+  useEffect(() => {
+    if (!activeClient?.id) return;
+    let isCancelled = false;
+    const unsubs: (() => void)[] = [];
+
+    saveFastClient(activeClient);
+
+    try {
+      const unsubSelf = onSnapshot(doc(db, 'clients', activeClient.id), (docSnap) => {
+        if (isCancelled || !docSnap.exists()) return;
+        const fresh = { id: docSnap.id, ...(docSnap.data() as Omit<Client, 'id'>) } as Client;
+        saveFastClient(fresh);
+        setActiveClient((prev) => {
+          if (!prev || prev.id !== fresh.id) return prev;
+          return JSON.stringify(prev) === JSON.stringify(fresh) ? prev : fresh;
+        });
+      });
+      unsubs.push(unsubSelf);
+    } catch (e) {
+      console.warn('Client single-doc listener error:', e);
+    }
+
+    if (activeClient.isFranchise && (activeClient.franchiseId || activeClient.franchiseName)) {
+      try {
+        const branchQuery = activeClient.franchiseId
+          ? query(collection(db, 'clients'), where('franchiseId', '==', activeClient.franchiseId), limit(50))
+          : query(collection(db, 'clients'), where('franchiseName', '==', activeClient.franchiseName), limit(50));
+
+        const unsubBranches = onSnapshot(branchQuery, (snap) => {
+          if (isCancelled) return;
+          const list: Client[] = [];
+          snap.forEach((d) => {
+            const c = { id: d.id, ...(d.data() as Omit<Client, 'id'>) } as Client;
+            list.push(c);
+            saveFastClient(c);
+          });
+          if (list.length > 0) setIsolatedBranches(list);
+        });
+        unsubs.push(unsubBranches);
+      } catch (e) {
+        console.warn('Franchise branch scoped listener error:', e);
+      }
+    } else {
+      setIsolatedBranches([]);
+    }
+
+    return () => {
+      isCancelled = true;
+      unsubs.forEach((u) => u());
+    };
+  }, [activeClient?.id, activeClient?.isFranchise, activeClient?.franchiseId, activeClient?.franchiseName]);
+
+  // Isolated Per-Client Billing Records Sync (IndexedDB hot hydration + scoped Firestore listener)
+  useEffect(() => {
+    if (!activeClient?.id) return;
+    let isCancelled = false;
+    const cid = activeClient.id.trim();
+
+    getFastBillingRecords(cid).then((cachedBills) => {
+      if (!isCancelled && cachedBills.length > 0) {
+        setIsolatedBillingRecords(cachedBills);
+      }
+    }).catch(() => {});
+
+    const targetIds = Array.from(
+      new Set([
+        cid,
+        ...isolatedBranches.map((b) => b.id).filter(Boolean),
+        ...(clients || [])
+          .filter((c) => activeClient.isFranchise && activeClient.franchiseId && c.franchiseId === activeClient.franchiseId)
+          .map((c) => c.id),
+      ].filter(Boolean))
+    ) as string[];
+
+    const chunks: string[][] = [];
+    for (let i = 0; i < targetIds.length; i += 10) {
+      chunks.push(targetIds.slice(i, i + 10));
+    }
+
+    const chunkMaps = new Map<number, BillingRecord[]>();
+    const unsubs: (() => void)[] = [];
+
+    const flushChunks = () => {
+      if (isCancelled) return;
+      const merged = new Map<string, BillingRecord>();
+      chunkMaps.forEach((arr) => arr.forEach((b) => { if (b.id) merged.set(b.id, b); }));
+      const list = Array.from(merged.values());
+      setIsolatedBillingRecords(list);
+      saveFastBillingRecords(cid, list.filter((b) => b.clientId === cid));
+    };
+
+    chunks.forEach((idChunk, idx) => {
+      try {
+        const q = query(collection(db, 'billing_records'), where('clientId', 'in', idChunk), limit(200));
+        const unsub = onSnapshot(q, (snap) => {
+          const rows: BillingRecord[] = [];
+          snap.forEach((d) => rows.push({ id: d.id, ...(d.data() as Omit<BillingRecord, 'id'>) }));
+          chunkMaps.set(idx, rows);
+          flushChunks();
+        }, (err) => {
+          console.warn('Scoped billing_records listener warning:', err);
+        });
+        unsubs.push(unsub);
+      } catch (e) {
+        console.warn('Scoped billing query setup error:', e);
+      }
+    });
+
+    return () => {
+      isCancelled = true;
+      unsubs.forEach((u) => u());
+    };
+  }, [activeClient?.id, activeClient?.isFranchise, activeClient?.franchiseId, isolatedBranches.length]);
 
   const [realtimePortalLogs, setRealtimePortalLogs] = useState<ServiceLog[] | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -1138,7 +1290,7 @@ const contractChunkCache = new Map<string, string>();
     setPortalAuthSuccess(null);
 
     try {
-      let clientListToSearch = clients || [];
+      let clientListToSearch = effectiveClients || [];
       if (clientListToSearch.length === 0 && typeof window !== 'undefined') {
         try {
           const cached = localStorage.getItem('wingi_cached_clients');
@@ -1152,7 +1304,7 @@ const contractChunkCache = new Map<string, string>();
       let authResult = verifyClientCredentials(rawIdentifier, rawPasscode, clientListToSearch);
       let targetClient: Client | null = authResult.matchedClient || null;
 
-      // Direct Firestore fallback if client list in memory was empty or missing target
+      // Direct Firestore isolated lookup if client list in memory was empty or missing target
       if (!targetClient) {
         try {
           const cleanId = rawIdentifier.trim();
@@ -1174,10 +1326,39 @@ const contractChunkCache = new Map<string, string>();
           if (!fetchedClient) {
             const digitsOnly = cleanId.replace(/\D/g, '');
             if (digitsOnly.length >= 7) {
-              const qSnap = await getDocs(query(collection(db, 'clients'), where('phone', '==', digitsOnly)));
+              const qSnap = await getDocs(query(collection(db, 'clients'), where('phone', '==', digitsOnly), limit(5)));
               qSnap.forEach(d => {
                 if (!fetchedClient) fetchedClient = { id: d.id, ...(d.data() as Omit<Client, 'id'>) };
               });
+            }
+          }
+
+          // Search Firestore by exact name / Arabic name before broader fallback
+          if (!fetchedClient) {
+            const [nameSnap, nameArSnap] = await Promise.all([
+              getDocs(query(collection(db, 'clients'), where('name', '==', cleanId), limit(5))).catch(() => null),
+              getDocs(query(collection(db, 'clients'), where('nameAr', '==', cleanId), limit(5))).catch(() => null),
+            ]);
+            nameSnap?.forEach(d => {
+              if (!fetchedClient) fetchedClient = { id: d.id, ...(d.data() as Omit<Client, 'id'>) };
+            });
+            if (!fetchedClient) {
+              nameArSnap?.forEach(d => {
+                if (!fetchedClient) fetchedClient = { id: d.id, ...(d.data() as Omit<Client, 'id'>) };
+              });
+            }
+          }
+
+          // On-demand fallback query ONLY at login time if identifier is a partial name or non-exact phone format
+          if (!fetchedClient && !authResult.errorReason) {
+            const allSnap = await getDocs(query(collection(db, 'clients'), limit(500)));
+            const allList: Client[] = [];
+            allSnap.forEach((d) => allList.push({ id: d.id, ...(d.data() as Omit<Client, 'id'>) }));
+            const fallbackVerify = verifyClientCredentials(rawIdentifier, rawPasscode, allList);
+            if (fallbackVerify.matchedClient) {
+              fetchedClient = fallbackVerify.matchedClient;
+            } else if (fallbackVerify.errorReason) {
+              authResult = fallbackVerify;
             }
           }
 
@@ -1195,6 +1376,7 @@ const contractChunkCache = new Map<string, string>();
       }
 
       if (targetClient) {
+        saveFastClient(targetClient);
         // Authenticate client
         const secureToken = generatePortalToken(targetClient);
         setActiveClient(targetClient);
@@ -1321,12 +1503,15 @@ const contractChunkCache = new Map<string, string>();
           } catch (_) {}
         }
 
-        // 1. Search in candidate list by Client ID
+        // 1. Search in candidate list or fast IndexedDB cache by Client ID
         if (targetClientId) {
           matched = candidateList.find(c => (c.id || '').toUpperCase() === targetClientId.toUpperCase()) || null;
+          if (!matched) {
+            matched = await getFastClient(targetClientId).catch(() => null);
+          }
         }
 
-        // 2. Direct Firestore document query if not loaded yet
+        // 2. Direct single-document Firestore query if not loaded yet (no full collection download)
         if (!matched && targetClientId) {
           try {
             const [d1, d2] = await Promise.all([
@@ -1356,6 +1541,7 @@ const contractChunkCache = new Map<string, string>();
             // Verify token match strictly against this client to prevent cross-account leaks
             const isTokenValid = !tokenParam || verifyClientAccessCandidate(tokenParam, matched).isValid;
             if (isTokenValid) {
+              saveFastClient(matched);
               setActiveClient(matched);
               setIsFranchiseBranchChosen(true);
               const secureToken = generatePortalToken(matched);
@@ -1410,9 +1596,23 @@ const contractChunkCache = new Map<string, string>();
             localStorage.getItem('wingi_portal_client_id') ||
             localStorage.getItem('wingi_portal_verified_client_id')
           : null);
-      if (tabSessionClientId && clients && clients.length > 0) {
-        const sessionClient = clients.find(c => c.id === tabSessionClientId);
-        if (sessionClient && !isCancelled) {
+      if (tabSessionClientId) {
+        let sessionClient = (clients || []).find(c => c.id === tabSessionClientId) || null;
+        if (!sessionClient) {
+          sessionClient = await getFastClient(tabSessionClientId).catch(() => null);
+          if (sessionClient && !isCancelled) {
+            setActiveClient(sessionClient);
+          }
+          // Fetch fresh single client doc in background
+          try {
+            const snap = await getDoc(doc(db, 'clients', tabSessionClientId));
+            if (snap.exists() && !isCancelled) {
+              const fresh = { id: snap.id, ...(snap.data() as Omit<Client, 'id'>) };
+              saveFastClient(fresh);
+              setActiveClient(fresh);
+            }
+          } catch (_) {}
+        } else if (!isCancelled) {
           setActiveClient(sessionClient);
         }
       }
@@ -1562,7 +1762,7 @@ const contractChunkCache = new Map<string, string>();
     const fName = (activeClient.franchiseName || '').trim().toLowerCase();
     const fId = (activeClient.franchiseId || '').trim().toLowerCase();
 
-    const list = clients.filter(c => {
+    const list = effectiveClients.filter(c => {
       if (!c.isFranchise) return false;
       if (fId && c.franchiseId && c.franchiseId.trim().toLowerCase() === fId) return true;
       if (fName && c.franchiseName && c.franchiseName.trim().toLowerCase() === fName) return true;
@@ -1570,7 +1770,7 @@ const contractChunkCache = new Map<string, string>();
     });
 
     return list.length > 0 ? list : [activeClient];
-  }, [clients, activeClient]);
+  }, [effectiveClients, activeClient]);
 
   const filteredBranches = React.useMemo(() => {
     if (!branchSearchTerm.trim()) return franchiseBranches;
@@ -1602,9 +1802,9 @@ const contractChunkCache = new Map<string, string>();
 
   const franchiseBranchIds = React.useMemo(() => {
     return activeClient?.isFranchise && activeClient?.franchiseId
-      ? clients.filter(c => c.isFranchise && c.franchiseId === activeClient.franchiseId).map(c => c.id).filter(Boolean) as string[]
+      ? effectiveClients.filter(c => c.isFranchise && c.franchiseId === activeClient.franchiseId).map(c => c.id).filter(Boolean) as string[]
       : [activeClient?.id || ''];
-  }, [activeClient?.isFranchise, activeClient?.franchiseId, activeClient?.id, clients]);
+  }, [activeClient?.isFranchise, activeClient?.franchiseId, activeClient?.id, effectiveClients]);
 
   const isLogForActiveClient = React.useCallback((log: ServiceLog) => {
     if (!activeClient || !log) return false;
@@ -1640,7 +1840,7 @@ const contractChunkCache = new Map<string, string>();
 
     // If log.clientId is present and points to a DIFFERENT known client branch, reject it
     if (logCid && activeCid && logCid !== activeCid) {
-      const isOtherKnownBranch = clients.some(c => {
+      const isOtherKnownBranch = effectiveClients.some(c => {
         if (c.id === activeClient.id) return false;
         const cId = (c.id || '').trim().toUpperCase();
         const cRawNum = cId.replace(/^CL[-_\s]*/i, '').replace(/[-_\s]/g, '');
@@ -1683,7 +1883,7 @@ const contractChunkCache = new Map<string, string>();
     }
 
     return false;
-  }, [activeClient, franchiseBranchIds, showAllBranchesLogs, clients, franchiseBranches]);
+  }, [activeClient, franchiseBranchIds, showAllBranchesLogs, effectiveClients, franchiseBranches]);
 
   // Real-time Service Logs Listener for Client Portal
   useEffect(() => {
@@ -2245,7 +2445,7 @@ const contractChunkCache = new Map<string, string>();
     const isPhoneSearch = digitsOnlyInput.length >= 7;
 
     // Find first client matching normalized ID, franchise ID, name, or phone number
-    const match = clients.find(c => {
+    const match = effectiveClients.find(c => {
       // Check exact / normalized client ID
       const targetId = (c.id || '').toUpperCase();
       const targetIdNormalized = targetId.replace(/[-_\s]/g, '');
@@ -2329,8 +2529,16 @@ const contractChunkCache = new Map<string, string>();
       return;
     }
 
-    // Check if passcode is unique among all clients
-    const isPasscodeUnique = !clients.some(c => c.id !== activeClient.id && (c.passcode || '1111') === trimmed);
+    // Check if passcode is unique among all clients (scoped Firestore query when global list not loaded)
+    let isPasscodeUnique = !effectiveClients.some(c => c.id !== activeClient.id && (c.passcode || '1111') === trimmed);
+    if (isPasscodeUnique) {
+      try {
+        const dupSnap = await getDocs(query(collection(db, 'clients'), where('passcode', '==', trimmed), limit(5)));
+        dupSnap.forEach((d) => {
+          if (d.id !== activeClient.id) isPasscodeUnique = false;
+        });
+      } catch (_) {}
+    }
     if (!isPasscodeUnique) {
       setPasscodeError('Error: This passcode is already in use by another client. Please choose a different 4-digit passcode.');
       return;
@@ -2343,7 +2551,7 @@ const contractChunkCache = new Map<string, string>();
     try {
       if (activeClient.isFranchise && activeClient.franchiseId) {
         // Find all branches of the same franchise and update them concurrently
-        const branches = clients.filter(
+        const branches = effectiveClients.filter(
           c => c.isFranchise && c.franchiseId === activeClient.franchiseId
         );
         const updatePromises = branches.map(b => {
@@ -2392,7 +2600,15 @@ const contractChunkCache = new Map<string, string>();
     }
 
     // Check if passcode is unique among all other clients
-    const isPasscodeUnique = !clients.some(c => c.id !== activeClient.id && (c.passcode || '1111') === trimmedPasscode);
+    let isPasscodeUnique = !effectiveClients.some(c => c.id !== activeClient.id && (c.passcode || '1111') === trimmedPasscode);
+    if (isPasscodeUnique) {
+      try {
+        const dupSnap = await getDocs(query(collection(db, 'clients'), where('passcode', '==', trimmedPasscode), limit(5)));
+        dupSnap.forEach((d) => {
+          if (d.id !== activeClient.id) isPasscodeUnique = false;
+        });
+      } catch (_) {}
+    }
     if (!isPasscodeUnique) {
       setAccountError('Error: This passcode is already in use by another client. Please choose a different 4-digit passcode.');
       return;
@@ -2418,7 +2634,7 @@ const contractChunkCache = new Map<string, string>();
 
       if (activeClient.isFranchise && activeClient.franchiseId) {
         // Sync passcode across all branches of the franchise
-        const otherBranches = clients.filter(
+        const otherBranches = effectiveClients.filter(
           c => c.isFranchise && c.franchiseId === activeClient.franchiseId && c.id !== activeClient.id
         );
         const updatePromises = otherBranches.map(b => {
@@ -2653,12 +2869,12 @@ const contractChunkCache = new Map<string, string>();
   
   // Filter billing records for active client (or all franchise branches if unified billing or checked)
   const clientBills = React.useMemo(() => {
-    return billingRecords.filter(bill => 
+    return effectiveBillingRecords.filter(bill => 
       ((showAllBranchesBills || activeClient?.billingResponsible === 'franchise_level') && activeClient?.isFranchise)
         ? franchiseBranchIds.includes(bill.clientId || '')
         : bill.clientId === activeClient?.id
     );
-  }, [billingRecords, showAllBranchesBills, activeClient?.billingResponsible, activeClient?.isFranchise, activeClient?.id, franchiseBranchIds]);
+  }, [effectiveBillingRecords, showAllBranchesBills, activeClient?.billingResponsible, activeClient?.isFranchise, activeClient?.id, franchiseBranchIds]);
 
   const outstandingInvoicesCount = React.useMemo(() => {
     return clientBills.filter(b => b.status !== 'paid').length;
@@ -2673,7 +2889,7 @@ const contractChunkCache = new Map<string, string>();
   const branchNameForBill = (clientId: string) => {
     if (!clientId) return activeClient?.branchName || activeClient?.name || 'Main Branch';
     const cidUpper = clientId.trim().toUpperCase();
-    const branch = clients.find(c => {
+    const branch = effectiveClients.find(c => {
       const bId = (c.id || '').trim().toUpperCase();
       return bId === cidUpper || bId.replace(/[-_\s]/g, '') === cidUpper.replace(/[-_\s]/g, '');
     });
@@ -2785,17 +3001,17 @@ const contractChunkCache = new Map<string, string>();
     
     if (activeClient.isFranchise && showAllBranchesLogs) {
       // Collect from all branches
-      const allBranches = clients.filter(c => c.isFranchise && c.franchiseId === activeClient.franchiseId);
+      const allBranches = effectiveClients.filter(c => c.isFranchise && c.franchiseId === activeClient.franchiseId);
       let allUpcoming: any[] = [];
       allBranches.forEach(branch => {
-        const branchUpcoming = getUpcomingVisitsForClient(branch, serviceLogs);
+        const branchUpcoming = getUpcomingVisitsForClient(branch, effectiveServiceLogs);
         allUpcoming = [...allUpcoming, ...branchUpcoming];
       });
       // Sort by date ascending
       return allUpcoming.sort((a, b) => a.dateStr.localeCompare(b.dateStr));
     } else {
       // Current branch only
-      const upcoming = getUpcomingVisitsForClient(activeClient, serviceLogs);
+      const upcoming = getUpcomingVisitsForClient(activeClient, effectiveServiceLogs);
       return upcoming.sort((a, b) => a.dateStr.localeCompare(b.dateStr));
     }
   };
@@ -2858,7 +3074,7 @@ const contractChunkCache = new Map<string, string>();
                 ? visitDate.toLocaleDateString('ar-AE', { day: 'numeric', month: 'long', year: 'numeric' })
                 : visitDate.toLocaleDateString('en-US', { day: 'numeric', month: 'long', year: 'numeric' });
  
-              const branchLogs = serviceLogs.filter(l => l.clientId === visit.clientId);
+              const branchLogs = effectiveServiceLogs.filter(l => l.clientId === visit.clientId);
               const previousCompletedLog = branchLogs
                 .filter(log => log.status === 'done' && log.originalDate < visit.dateStr)
                 .sort((a, b) => b.originalDate.localeCompare(a.originalDate))[0];
@@ -3426,9 +3642,9 @@ const contractChunkCache = new Map<string, string>();
             franchiseName={activeClient.franchiseName || activeClient.name}
             franchiseId={activeClient.franchiseId || activeClient.id}
             branches={franchiseBranches}
-            allClients={clients}
-            serviceLogs={serviceLogs}
-            billingRecords={billingRecords}
+            allClients={effectiveClients}
+            serviceLogs={effectiveServiceLogs}
+            billingRecords={effectiveBillingRecords}
             serviceRequests={serviceRequests}
             clientReports={clientReports}
             language={language}
@@ -3502,7 +3718,7 @@ const contractChunkCache = new Map<string, string>();
                       id="portal-branch-selector"
                       value={activeClient.id}
                       onChange={(e) => {
-                        const match = clients.find((c) => c.id === e.target.value);
+                        const match = effectiveClients.find((c) => c.id === e.target.value);
                         if (match) handleSelectBranch(match);
                       }}
                       className="w-full sm:w-auto sm:max-w-[320px] min-w-0 min-h-[42px] bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100 px-3 py-2 rounded-xl focus:outline-none focus:border-emerald-500 cursor-pointer truncate"
@@ -3524,6 +3740,8 @@ const contractChunkCache = new Map<string, string>();
                     client={activeClient}
                     language={language}
                     onNavigateTab={(tab) => setActiveTab(tab as any)}
+                    serviceLogs={clientLogs}
+                    billingRecords={clientBills}
                   />
                 </div>
                 <button
@@ -6944,7 +7162,7 @@ const contractChunkCache = new Map<string, string>();
                     WT-DISP-{selectedCertificateLog.id?.substring(0, 6).toUpperCase()}
                   </span>
                   <span className="text-[8px] font-extrabold text-slate-800 block font-mono">
-                    {certT.dateOfIssue}: {new Date(selectedCertificateLog.signedAt || selectedCertificateLog.originalDate || new Date()).toLocaleDateString(language === 'ar' ? 'ar-AE' : 'en-US', { year: 'numeric', month: 'long', day: 'numeric' })}
+                    {certT.dateOfIssue}: {formatDateTimeDDMMYYYY(selectedCertificateLog.signedAt || selectedCertificateLog.originalDate || new Date(), selectedCertificateLog.timeOut || selectedCertificateLog.timeIn)}
                   </span>
                 </div>
               </div>
@@ -6967,7 +7185,7 @@ const contractChunkCache = new Map<string, string>();
                   const targetCertClient = (() => {
                     if (selectedCertificateLog?.clientId) {
                       const cidUpper = (selectedCertificateLog.clientId || '').trim().toUpperCase();
-                      const matched = clients.find(c => {
+                      const matched = effectiveClients.find(c => {
                         const id = (c.id || '').trim().toUpperCase();
                         return id === cidUpper || id.replace(/[-_\s]/g, '') === cidUpper.replace(/[-_\s]/g, '');
                       });
@@ -7031,7 +7249,9 @@ const contractChunkCache = new Map<string, string>();
                   <div className="space-y-1.5">
                     <div className="flex justify-between">
                       <span className="text-slate-700 font-extrabold">{isRtl ? 'تاريخ الخدمة:' : 'Service Date:'}</span>
-                      <span className="font-bold text-slate-900 font-mono">{selectedCertificateLog.originalDate}</span>
+                      <span className="font-bold text-slate-900 font-mono">
+                        {formatDateTimeDDMMYYYY(selectedCertificateLog.originalDate, selectedCertificateLog.timeIn)}
+                      </span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-700 font-extrabold">{isRtl ? 'نوع الأعمال:' : 'Service Type:'}</span>
@@ -7239,7 +7459,7 @@ const contractChunkCache = new Map<string, string>();
                         {selectedCertificateLog.clientSigneeName || 'Representative Manager'}
                       </span>
                       <span className="block text-[7.5px] font-bold text-slate-700 font-mono">
-                        {selectedCertificateLog.signedAt ? `Signed at ${new Date(selectedCertificateLog.signedAt).toLocaleString()}` : ''}
+                        {selectedCertificateLog.signedAt ? `${isRtl ? 'وُقّع في' : 'Signed at'} ${formatDateTimeDDMMYYYY(selectedCertificateLog.signedAt)}` : ''}
                       </span>
                     </div>
                   ) : (

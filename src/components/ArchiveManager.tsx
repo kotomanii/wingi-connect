@@ -5,6 +5,7 @@ import { useLanguage } from '../utils/LanguageContext';
 import WingiLogo from './WingiLogo';
 import PhotoInspectionGallery, { InspectionPhotoItem } from './PhotoInspectionGallery';
 import { resolveMediaTrapInfo, getTrapShortBadge } from '../utils/trapUtils';
+import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { showAppToast } from '../utils/appToast';
 import {
   getFirestoreSyncSnapshot,
@@ -196,27 +197,27 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
   }, []);
 
   const archiveSyncIssue: SyncDiagnosticDetail | null = useMemo(() => {
-    const isDeviceOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+    const blockingCategories = new Set(['permission', 'quota', 'precondition', 'config']);
     const logsRec = syncSnapshot.collections['service_logs'];
     const billsRec = syncSnapshot.collections['billing_records'];
     const clientsRec = syncSnapshot.collections['clients'];
     const affectedRec = [logsRec, billsRec, clientsRec].find(
-      (r) => r && (r.status === 'error' || (isDeviceOnline && r.status === 'cache_only' && r.docCount === 0))
+      (r) => r && r.status === 'error' && r.category && blockingCategories.has(r.category)
     );
-    if (syncSnapshot.lastError && (!syncSnapshot.lastError.isNetworkIssue || syncSnapshot.lastError.isArchiveRelated)) {
+    if (syncSnapshot.lastError && blockingCategories.has(syncSnapshot.lastError.category)) {
       return syncSnapshot.lastError;
     }
     if (affectedRec) {
       return {
         id: `archive_diag_${affectedRec.path}`,
-        category: affectedRec.category || (affectedRec.status === 'cache_only' ? 'cache_only' : 'unknown'),
-        code: affectedRec.code || (affectedRec.status === 'cache_only' ? 'from-cache-without-server-sync' : 'sync-error'),
+        category: affectedRec.category || 'unknown',
+        code: affectedRec.code || 'sync-error',
         operation: 'list',
         path: affectedRec.path,
         message:
           affectedRec.message ||
-          `Collection "${affectedRec.path}" has not confirmed live cloud synchronization from Firestore.`,
-        isNetworkIssue: affectedRec.category === 'network' || !isDeviceOnline,
+          `We couldn't refresh archive records for "${affectedRec.path}" from the cloud.`,
+        isNetworkIssue: false,
         isArchiveRelated: true,
         timestamp: affectedRec.updatedAt,
       };
@@ -692,7 +693,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
         const client = clients.find(c => c.id === log.clientId);
         return [
           log.id || 'N/A',
-          log.originalDate,
+          formatDateTimeDDMMYYYY(log.originalDate, log.timeIn),
           log.clientId,
           `"${log.clientName?.replace(/"/g, '""')}"`,
           client ? client.serviceType : 'N/A',
@@ -700,7 +701,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
           log.timeIn || 'N/A',
           log.timeOut || 'N/A',
           log.clientSigneeName ? `"${log.clientSigneeName.replace(/"/g, '""')}"` : 'N/A',
-          log.signedAt || 'N/A',
+          log.signedAt ? formatDateTimeDDMMYYYY(log.signedAt) : 'N/A',
           `"${(log.comments || '').replace(/"/g, '""').replace(/\n/g, ' ')}"`
         ];
       });
@@ -788,19 +789,19 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
               }`}
             />
             <div className="space-y-0.5 text-xs">
-              <div className="font-black uppercase tracking-wider">
+              <div className="font-black">
                 {archiveSyncIssue.isNetworkIssue
                   ? isRtl
-                    ? 'الأرشيف غير متزامن (مشكلة شبكة / وضع عدم الاتصال)'
-                    : 'Archive Showing Local Cache (Network Offline)'
+                    ? 'يتم عرض السجلات المحفوظة مؤقتاً'
+                    : 'Showing Saved Archive Records'
                   : isRtl
-                  ? 'تنبيه Firestore: تعذر مزامنة الأرشيف (ليست مشكلة شبكة)'
-                  : 'Firestore Archive Sync Issue (Not a Network Issue)'}
+                  ? 'الأرشيف غير قادر على التحديث حالياً'
+                  : 'Archive Could Not Refresh Right Now'}
               </div>
               <p className="text-[11px] opacity-90 leading-relaxed">
                 {isRtl
-                  ? `المجموعة المتأثرة: ${archiveSyncIssue.path} (${archiveSyncIssue.code}). قد لا تظهر بعض السجلات السحابية حتى تتم معالجة هذا الخطأ.`
-                  : `Affected collection: ${archiveSyncIssue.path} (${archiveSyncIssue.code}). Cloud archive records may be hidden until Firestore sync succeeds.`}
+                  ? 'لم نتمكن من سحب أحدث سجلات الأرشيف من السحابة رغم توفر الإنترنت. يمكنك المحاولة مرة أخرى أو عرض خطوات المساعدة.'
+                  : 'We could not load the latest archive records from the cloud, even though your internet is working. You can try again or open quick help.'}
               </p>
             </div>
           </div>
@@ -810,9 +811,9 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
               onClick={() => {
                 window.dispatchEvent(new CustomEvent('wingi_open_sync_diagnosis', { detail: archiveSyncIssue }));
               }}
-              className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 text-[10px] font-black uppercase tracking-wider hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer whitespace-nowrap"
+              className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 text-[10px] font-black tracking-wider hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer whitespace-nowrap"
             >
-              {isRtl ? 'عرض التشخيص' : 'View Diagnosis'}
+              {isRtl ? 'عرض التفاصيل' : 'See Details'}
             </button>
             <button
               type="button"
@@ -1823,7 +1824,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
                     {t.certificateSub}
                   </p>
                   <div className="text-[8.5px] text-slate-800 font-extrabold uppercase tracking-widest mt-0.5 font-mono">
-                    {t.dateOfIssue}: {new Date().toLocaleDateString(language === 'ar' ? 'ar-AE' : 'en-US', { year: 'numeric', month: 'long', day: 'numeric' })}
+                    {t.dateOfIssue}: {formatDateTimeDDMMYYYY(selectedRecord.signedAt || selectedRecord.updatedAt || new Date(), selectedRecord.timeOut || selectedRecord.timeIn)}
                   </div>
                 </div>
 
@@ -1868,7 +1869,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
                     <div className="space-y-1 text-xs text-slate-900 font-sans">
                       <div className="flex justify-between">
                         <span className="text-slate-700 font-extrabold">{isRtl ? 'تاريخ الخدمة:' : 'Service Date:'}</span>
-                        <span className="font-bold text-slate-900 font-mono">{selectedRecord.originalDate}</span>
+                        <span className="font-bold text-slate-900 font-mono">{formatDateTimeDDMMYYYY(selectedRecord.originalDate, selectedRecord.timeIn)}</span>
                       </div>
                       <div className="flex justify-between">
                         <span className="text-slate-700 font-extrabold">{isRtl ? 'نوع الأعمال:' : 'Service Type:'}</span>
@@ -2066,7 +2067,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
                           {selectedRecord.clientSigneeName || 'Representative Manager'}
                         </span>
                         <span className="block text-[8px] font-medium text-slate-400 font-mono">
-                          {selectedRecord.signedAt ? `Signed at ${new Date(selectedRecord.signedAt).toLocaleString()}` : ''}
+                          {selectedRecord.signedAt ? `Signed at ${formatDateTimeDDMMYYYY(selectedRecord.signedAt)}` : ''}
                         </span>
                       </div>
                     ) : (

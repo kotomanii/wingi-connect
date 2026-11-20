@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import { Client, ServiceLog, BillingRecord, Lead, InventoryItem, ConsumableExpense } from '../types';
 import { WINGI_COMPANY_INFO } from './companyInfo';
+import { formatDateTimeDDMMYYYY } from './dateFormat';
 
 export { WINGI_COMPANY_INFO };
 
@@ -83,8 +84,8 @@ export function generateClientsExcel(clients: Client[], filterDescription = 'All
       c.trapCapacity ? `${c.trapCapacity} Gal` : 'Standard',
       `${freqTimes}/month`,
       c.status || 'active',
-      c.startDate || '',
-      c.endDate || '',
+      c.startDate ? formatDateTimeDDMMYYYY(c.startDate) : '',
+      c.endDate ? formatDateTimeDDMMYYYY(c.endDate) : '',
       price,
       monthlyBase,
       taxType === 'tax_included' ? 'TAX INCLUDED (شامل الضريبة 5%)' : 'TAX EXCLUDED (غير شامل الضريبة)',
@@ -121,7 +122,7 @@ export function generateClientsExcel(clients: Client[], filterDescription = 'All
   const metadata = [
     ['WINGI FOR GREASE TRAPS CLEANING & WATES REMOVAL L.L.C - S.P.C - OFFICIAL COMMERCIAL CLIENTS REGISTRY'],
     [`Filter Scope: ${filterDescription}`],
-    [`Generated Date: ${new Date().toISOString().split('T')[0]}`],
+    [`Generated Date: ${formatDateTimeDDMMYYYY(new Date())}`],
     [`Supplier TRN: ${WINGI_COMPANY_INFO.trn}`],
     []
   ];
@@ -182,7 +183,7 @@ export function generateScheduleExcel(items: ScheduleExportItem[], monthLabel = 
   ];
 
   const rows = items.map((item) => [
-    item.date,
+    formatDateTimeDDMMYYYY(item.date),
     item.dayName,
     item.clientCode || item.clientId,
     item.clientName,
@@ -201,7 +202,7 @@ export function generateScheduleExcel(items: ScheduleExportItem[], monthLabel = 
     ['WINGI FOR GREASE TRAPS CLEANING & WATES REMOVAL L.L.C - S.P.C - OPERATIONS ROUTE & VISIT SCHEDULE'],
     [`Schedule Period: ${monthLabel}`],
     [`Total Scheduled Runs: ${items.length}`],
-    [`Export Timestamp: ${new Date().toISOString()}`],
+    [`Export Timestamp: ${formatDateTimeDDMMYYYY(new Date())}`],
     []
   ];
 
@@ -254,7 +255,7 @@ export function generateComplianceArchiveExcel(logs: ServiceLog[], clients: Clie
 
     return [
       log.id || '',
-      log.originalDate || '',
+      log.originalDate ? formatDateTimeDDMMYYYY(log.originalDate, log.timeIn) : '',
       c?.clientUniqueCode || log.clientId,
       log.clientName || c?.name || '',
       c?.nameAr || '',
@@ -266,7 +267,7 @@ export function generateComplianceArchiveExcel(logs: ServiceLog[], clients: Clie
       (log as any).technicianName || 'Operations Field Crew',
       log.clientSigneeName || '',
       hasSignature ? 'YES (DIGITAL VERIFIED)' : 'PENDING',
-      log.signedAt || '',
+      log.signedAt ? formatDateTimeDDMMYYYY(log.signedAt) : '',
       beforeCount,
       afterCount,
       hasSignature && log.status === 'done' ? 'FULL MUNICIPAL COMPLIANCE' : 'PARTIAL / ATTENTION',
@@ -278,7 +279,7 @@ export function generateComplianceArchiveExcel(logs: ServiceLog[], clients: Clie
     ['WINGI FOR GREASE TRAPS CLEANING & WATES REMOVAL L.L.C - S.P.C - MUNICIPAL GREASE TRAP COMPLIANCE ARCHIVE & AUDIT TRAIL'],
     [`Scope: ${filterDescription}`],
     [`Total Completed Manifests: ${logs.filter(l => l.status === 'done').length}`],
-    [`Generated: ${new Date().toISOString().split('T')[0]}`],
+    [`Generated: ${formatDateTimeDDMMYYYY(new Date())}`],
     []
   ];
 
@@ -328,7 +329,7 @@ export function generateLeadsExcel(leads: Lead[], filterDescription = 'All Leads
     (l.status || 'new').toUpperCase(),
     Number(l.estimatedValue) || 0,
     l.quotationDetails?.contractDuration || (l as any).contractDuration || '12',
-    l.createdAt ? l.createdAt.split('T')[0] : '',
+    l.createdAt ? formatDateTimeDDMMYYYY(l.createdAt) : '',
     l.notes || ''
   ]);
 
@@ -345,7 +346,7 @@ export function generateLeadsExcel(leads: Lead[], filterDescription = 'All Leads
     ['WINGI FOR GREASE TRAPS CLEANING & WATES REMOVAL L.L.C - S.P.C - COMMERCIAL SALES PIPELINE & LEAD DIRECTORY'],
     [`Filter Scope: ${filterDescription}`],
     [`Total Pipeline Value: ${totalValue.toLocaleString()} AED`],
-    [`Export Date: ${new Date().toISOString().split('T')[0]}`],
+    [`Export Date: ${formatDateTimeDDMMYYYY(new Date())}`],
     []
   ];
 
@@ -416,7 +417,7 @@ export function generateInventoryVatExcel(items: InventoryItem[], filterDescript
       minThreshold,
       isLow ? 'REORDER REQUIRED' : 'SUFFICIENT STOCK',
       'Central Al Ain Depot & Tanker Mobile Fleet',
-      item.lastRestocked || new Date().toISOString().split('T')[0]
+      formatDateTimeDDMMYYYY(item.lastRestocked || new Date())
     ];
   });
 
@@ -446,7 +447,7 @@ export function generateInventoryVatExcel(items: InventoryItem[], filterDescript
     [`Reporting Standard: UAE Federal Decree-Law No. (8) of 2017 on Value Added Tax`],
     [`Report Scope: ${filterDescription}`],
     [`Valuation Standard: Weighted Average Cost Excl. VAT (5% Input Tax Recoverable)`],
-    [`Audit Date: ${new Date().toISOString().split('T')[0]}`],
+    [`Audit Date: ${formatDateTimeDDMMYYYY(new Date())}`],
     []
   ];
 
@@ -475,7 +476,7 @@ export function generateExpensesVatExcel(expenses: ConsumableExpense[], filterDe
   // UAE FTA Compliant Expense / Purchase Ledger Headers
   const headers = [
     'Voucher / Tax Inv Ref',
-    'Tax Invoice Date (DD/MM/YYYY)',
+    'Tax Invoice Date (dd-mm-yyyy hh:mm)',
     'Tax Period / Quarter',
     'Supplier / Vendor Legal Name',
     'Supplier TRN (15-Digit)',
@@ -497,9 +498,7 @@ export function generateExpensesVatExcel(expenses: ConsumableExpense[], filterDe
     const net = Math.round((gross / 1.05) * 100) / 100;
     const vat = Math.round((gross - net) * 100) / 100;
 
-    const dateFormatted = exp.purchaseDate
-      ? exp.purchaseDate.split('-').reverse().join('/')
-      : new Date().toLocaleDateString('en-GB');
+    const dateFormatted = formatDateTimeDDMMYYYY(exp.purchaseDate || new Date());
 
     const d = exp.purchaseDate ? new Date(exp.purchaseDate) : new Date();
     const quarter = `Q${Math.floor(d.getMonth() / 3) + 1} ${d.getFullYear()}`;
@@ -547,7 +546,7 @@ export function generateExpensesVatExcel(expenses: ConsumableExpense[], filterDe
     [`Reporting Framework: UAE Federal Tax Authority (FTA) Standard Audit File - Expenses (FAF)`],
     [`Filing Compatibility: Zoho Books UAE, QuickBooks MENA, Xero, Tally Prime UAE, FTA e-Services`],
     [`Filter Scope: ${filterDescription}`],
-    [`Generated Date: ${new Date().toISOString().split('T')[0]}`],
+    [`Generated Date: ${formatDateTimeDDMMYYYY(new Date())}`],
     []
   ];
 
@@ -575,7 +574,7 @@ export function generateInvoiceHistoryVatExcel(records: BillingRecord[], clients
   // UAE FTA Compliant Tax Invoice Register Headers
   const headers = [
     'Tax Invoice Number',
-    'Tax Invoice Date (DD/MM/YYYY)',
+    'Tax Invoice Date (dd-mm-yyyy hh:mm)',
     'Due Date',
     'Tax Period / Billing Month',
     'Customer Legal Trade Name',
@@ -606,9 +605,7 @@ export function generateInvoiceHistoryVatExcel(records: BillingRecord[], clients
     const paid = Number(inv.amountPaid) || 0;
     const balance = Math.max(0, amountDue - paid);
 
-    const invDate = inv.createdAt 
-      ? new Date(inv.createdAt).toLocaleDateString('en-GB')
-      : (inv.dueDate ? inv.dueDate.split('-').reverse().join('/') : new Date().toLocaleDateString('en-GB'));
+    const invDate = formatDateTimeDDMMYYYY(inv.createdAt || inv.dueDate || new Date());
 
     // Extract Emirate from client location (Abu Dhabi, Dubai, etc.)
     const loc = (c?.location || '').toLowerCase();
@@ -621,7 +618,7 @@ export function generateInvoiceHistoryVatExcel(records: BillingRecord[], clients
     return [
       invNumber,
       invDate,
-      inv.dueDate || '',
+      inv.dueDate ? formatDateTimeDDMMYYYY(inv.dueDate) : '',
       inv.billingPeriod || 'Current Period',
       inv.clientName || c?.name || '',
       c?.nameAr || '',
@@ -636,7 +633,7 @@ export function generateInvoiceHistoryVatExcel(records: BillingRecord[], clients
       paid,
       balance,
       (inv.status || 'unpaid').toUpperCase(),
-      inv.paidDate ? `Paid on ${inv.paidDate} (Bank Transfer)` : 'Unsettled / Under Collection',
+      inv.paidDate ? `Paid on ${formatDateTimeDDMMYYYY(inv.paidDate)} (Bank Transfer)` : 'Unsettled / Under Collection',
       'Box 1a - Standard Rated Supplies'
     ];
   });
@@ -668,7 +665,7 @@ export function generateInvoiceHistoryVatExcel(records: BillingRecord[], clients
     [`Reporting Standard: UAE Cabinet Decision No. (52) of 2017 & FTA Tax Invoice Rules`],
     [`Filing Standard: Direct Import Compatible with FTA Portal, Zoho Books, QuickBooks UAE`],
     [`Filter Scope: ${filterDescription}`],
-    [`Generated Date: ${new Date().toISOString().split('T')[0]}`],
+    [`Generated Date: ${formatDateTimeDDMMYYYY(new Date())}`],
     []
   ];
 
@@ -743,7 +740,7 @@ export function generateUaeVatExpensesCsv(expenses: ConsumableExpense[]): string
     const gross = Number(exp.totalAmount) || Number(exp.price) || 0;
     const net = Math.round((gross / 1.05) * 100) / 100;
     const vat = Math.round((gross - net) * 100) / 100;
-    const dateFormatted = exp.purchaseDate || new Date().toISOString().split('T')[0];
+    const dateFormatted = formatDateTimeDDMMYYYY(exp.purchaseDate || new Date());
     const ref = exp.id ? `EXP-${exp.id.slice(-6).toUpperCase()}` : `EXP-${String(idx + 1).padStart(4, '0')}`;
 
     return [
@@ -794,7 +791,7 @@ export function generateUaeVatInvoicesCsv(records: BillingRecord[], clients: Cli
     const paysVat = inv.paysVat !== false;
     const net = Math.round((gross / 1.05) * 100) / 100;
     const vat = Math.round((gross - net) * 100) / 100;
-    const dateFormatted = inv.dueDate || new Date().toISOString().split('T')[0];
+    const dateFormatted = formatDateTimeDDMMYYYY(inv.dueDate || new Date());
     const loc = (c?.location || '').toLowerCase();
     const emirate = loc.includes('dubai') ? 'Dubai' : loc.includes('sharjah') ? 'Sharjah' : 'Abu Dhabi';
     const invNum = inv.id && inv.id.startsWith('bill_')
@@ -804,7 +801,7 @@ export function generateUaeVatInvoicesCsv(records: BillingRecord[], clients: Cli
     return [
       escapeField(invNum),
       escapeField(dateFormatted),
-      escapeField(inv.dueDate || dateFormatted),
+      escapeField(inv.dueDate ? formatDateTimeDDMMYYYY(inv.dueDate) : dateFormatted),
       escapeField(inv.clientName || c?.name || ''),
       escapeField(c?.vatNumber || (paysVat ? '100987654300003' : 'Consumer')),
       escapeField(emirate),
@@ -914,7 +911,7 @@ export function generateAgedReceivablesExcel(items: AgedReceivableItem[], filter
       item.overdue31to60,
       item.overdue61to90,
       item.overdue90Plus,
-      item.oldestDueDate || 'N/A',
+      item.oldestDueDate ? formatDateTimeDDMMYYYY(item.oldestDueDate) : 'N/A',
       item.maxDaysOverdue,
       item.riskTier === '90+'
         ? 'CRITICAL (90+ Days Overdue)'
@@ -930,7 +927,7 @@ export function generateAgedReceivablesExcel(items: AgedReceivableItem[], filter
   const metadata = [
     ['WINGI FOR GREASE TRAPS CLEANING & WATES REMOVAL L.L.C - S.P.C - AGED RECEIVABLES & DEBT COLLECTION SCHEDULE'],
     [`Filter Scope: ${filterDescription}`],
-    [`Generated Date: ${new Date().toISOString().split('T')[0]}`],
+    [`Generated Date: ${formatDateTimeDDMMYYYY(new Date())}`],
     [`Supplier TRN: ${WINGI_COMPANY_INFO.trn}`],
     []
   ];

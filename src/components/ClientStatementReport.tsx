@@ -29,6 +29,7 @@ import WingiLogo from './WingiLogo';
 import { downloadElementAsPdf, shareOrDownloadPdf } from '../utils/pdfGenerator';
 import { useLanguage } from '../utils/LanguageContext';
 import { DocumentShareModal } from './DocumentShareModal';
+import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 
 interface ClientStatementReportProps {
   clients: Client[];
@@ -192,7 +193,7 @@ export default function ClientStatementReport({
       `⚠️ *Total Outstanding:* AED ${totalOutstanding.toLocaleString()}\n` +
       `🚨 *Overdue Arrears:* AED ${totalOverdue.toLocaleString()}\n` +
       `📈 *Collection Rate:* ${collectionRate}%\n` +
-      `📅 *Date Generated:* ${new Date().toLocaleDateString()}\n\n` +
+      `📅 *Date Generated:* ${formatDateTimeDDMMYYYY(new Date())}\n\n` +
       `*Client Breakdown Highlights (Top 10):*\n` +
       filteredRecords.slice(0, 10).map((r, i) => {
         const bal = (r.amountDue || 0) - (r.amountPaid || 0);
@@ -809,7 +810,7 @@ export default function ClientStatementReport({
               {reportRefCode}
             </div>
             <p className="text-slate-600">
-              <strong className="text-slate-900">{documentLang === 'ar' ? 'تاريخ التقرير:' : 'Issue Date:'}</strong> {new Date().toLocaleDateString(documentLang === 'ar' ? 'ar-AE' : 'en-US', { dateStyle: 'long' })}
+              <strong className="text-slate-900">{documentLang === 'ar' ? 'تاريخ التقرير:' : 'Issue Date:'}</strong> {formatDateTimeDDMMYYYY(new Date())}
             </p>
             <p className="text-slate-600">
               <strong className="text-slate-900">{documentLang === 'ar' ? 'نطاق الدورة:' : 'Billing Scope:'}</strong> {periodFilter === 'all' ? (documentLang === 'ar' ? 'كافة الدورات المالية' : 'All Cycles') : periodFilter}
@@ -955,11 +956,11 @@ export default function ClientStatementReport({
 
                       <td className="px-3.5 py-3 font-mono text-[10px]">
                         <span className={isLate ? 'text-rose-600 font-bold' : 'text-slate-600'}>
-                          {record.dueDate}
+                          {record.dueDate ? formatDateTimeDDMMYYYY(record.dueDate) : '—'}
                         </span>
                         {record.paidDate && (
                           <span className="block text-[8px] text-emerald-600 font-bold">
-                            {documentLang === 'ar' ? 'سُدِّد في:' : 'Paid:'} {record.paidDate}
+                            {documentLang === 'ar' ? 'سُدِّد في:' : 'Paid:'} {formatDateTimeDDMMYYYY(record.paidDate)}
                           </span>
                         )}
                       </td>

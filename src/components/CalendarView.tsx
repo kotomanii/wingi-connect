@@ -14,6 +14,8 @@ import TemplateStudio from './TemplateStudio';
 import { MunicipalLogBookModal } from './MunicipalLogBookModal';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 import { showAppToast } from '../utils/appToast';
+import { encodeCanvasOptimized } from '../utils/imageUtils';
+import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 
 // Safe date-only local parsing helper to prevent negative offset timezone shift bugs
 const parseLocalDate = (dateStr: string | null | undefined): Date => {
@@ -1213,7 +1215,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
             ctx.fillText(timestampText, safeX + paddingX, safeY + paddingY + fontSize / 2);
           }
 
-          resolve(canvas.toDataURL('image/jpeg', quality));
+          resolve(encodeCanvasOptimized(canvas, quality));
         } else {
           resolve(base64Str);
         }
@@ -5049,14 +5051,14 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                       <span className="block text-[8px] font-bold uppercase text-slate-400">
                         {jobCardLang === 'ar' ? 'التاريخ المجدول' : 'Scheduled Date'}
                       </span>
-                      <span className="font-mono font-bold text-slate-800">{selectedService.originalDateStr}</span>
+                      <span className="font-mono font-bold text-slate-800">{formatDateTimeDDMMYYYY(selectedService.originalDateStr, selectedService.log.timeIn)}</span>
                     </div>
                     <div>
                       <span className="block text-[8px] font-bold uppercase text-slate-400">
                         {jobCardLang === 'ar' ? 'تاريخ التنفيذ' : 'Execution Date'}
                       </span>
                       <span className="font-mono font-bold text-slate-800">
-                        {selectedService.log.updatedAt ? selectedService.log.updatedAt.substring(0, 10) : selectedService.originalDateStr}
+                        {formatDateTimeDDMMYYYY(selectedService.log.updatedAt || selectedService.originalDateStr, selectedService.log.timeOut || selectedService.log.timeIn)}
                       </span>
                     </div>
                     <div>
@@ -5371,7 +5373,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                       {jobCardLang === 'ar' ? 'طابع وتوقيت الاعتماد والتحقق' : 'Sign-off Timestamp'}
                     </span>
                     <span className="text-[9px] font-mono text-slate-500">
-                      {selectedService.log.isSigned === false ? (jobCardLang === 'ar' ? 'إثبات غير موقع' : 'Unsigned proof') : (selectedService.log.signedAt ? new Date(selectedService.log.signedAt).toLocaleString() : (jobCardLang === 'ar' ? 'غير متوفر' : 'N/A'))}
+                      {selectedService.log.isSigned === false ? (jobCardLang === 'ar' ? 'إثبات غير موقع' : 'Unsigned proof') : (selectedService.log.signedAt ? formatDateTimeDDMMYYYY(selectedService.log.signedAt) : (jobCardLang === 'ar' ? 'غير متوفر' : 'N/A'))}
                     </span>
                   </div>
                 </div>
@@ -5426,9 +5428,10 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                     const client = selectedService.client;
                     const logId = selectedService.id ? selectedService.id.substring(0, 8).toUpperCase() : 'DISP';
                     const branchText = client.isFranchise ? ` (Branch: *${client.branchName || 'Main Branch'}*)` : '';
+                    const formattedServiceDt = formatDateTimeDDMMYYYY(selectedService.originalDateStr, selectedService.log.timeIn);
                     const msg = jobCardLang === 'ar'
-                      ? `🛡️ *شهادة تنظيف وصيانة مصيدة الدهون - وينجي للحلول البيئية* 🚚\n\nعزيزي *${client.name}*${branchText}،\n\nنود إعلامكم بإنجاز واعتماد عملية تنظيف وصيانة مصيدة الدهون بفرعكم بنجاح بتاريخ *${selectedService.originalDateStr}*.\n\n✨ *بيانات الخدمة المنجزة:*\n• *نوع الخدمة:* ${client.serviceType}\n• *حالة المطابقة:* نظيفة ومعتمدة إلكترونياً ✓\n• *التوقيت:* ${selectedService.log.timeIn || '00:00'} - ${selectedService.log.timeOut || '08:00'}\n${client.isFranchise ? `• *الفرع:* ${client.branchName || 'Main Branch'}\n` : ''}\n📸 *معاينة الصور والشهادة الرسمية:* ${window.location.origin}\n🔑 *رمز العميل:* \`${client.id}\`\n\nمرفق نسخة PDF رسمية بالشهادة البلدية لتفتيش السلامة والصحة. شكرًا لتعاونكم! 🧼`
-                      : `🛡️ *Official Grease Trap Service Certificate - Wingi Solutions* 🚚\n\nHello *${client.name}*${branchText},\n\nOur operations team has completed and certified the scheduled grease trap cleaning and maintenance service on *${selectedService.originalDateStr}*.\n\n✨ *Service Summary:*\n• *Category:* ${client.serviceType}\n• *Compliance Status:* Fully Compliant & Certified ✓\n• *Service Window:* ${selectedService.log.timeIn || '00:00'} - ${selectedService.log.timeOut || '08:00'}\n${client.isFranchise ? `• *Branch:* ${client.branchName || 'Main Branch'}\n` : ''}\n📸 *View Photos & Digital Record:* ${window.location.origin}\n🔑 *Client ID:* \`${client.id}\`\n\nOfficial PDF Compliance Certificate attached for health inspector audits. Thank you! 🧼`;
+                      ? `🛡️ *شهادة تنظيف وصيانة مصيدة الدهون - وينجي للحلول البيئية* 🚚\n\nعزيزي *${client.name}*${branchText}،\n\nنود إعلامكم بإنجاز واعتماد عملية تنظيف وصيانة مصيدة الدهون بفرعكم بنجاح بتاريخ *${formattedServiceDt}*.\n\n✨ *بيانات الخدمة المنجزة:*\n• *نوع الخدمة:* ${client.serviceType}\n• *حالة المطابقة:* نظيفة ومعتمدة إلكترونياً ✓\n• *التوقيت:* ${selectedService.log.timeIn || '00:00'} - ${selectedService.log.timeOut || '08:00'}\n${client.isFranchise ? `• *الفرع:* ${client.branchName || 'Main Branch'}\n` : ''}\n📸 *معاينة الصور والشهادة الرسمية:* ${window.location.origin}\n🔑 *رمز العميل:* \`${client.id}\`\n\nمرفق نسخة PDF رسمية بالشهادة البلدية لتفتيش السلامة والصحة. شكرًا لتعاونكم! 🧼`
+                      : `🛡️ *Official Grease Trap Service Certificate - Wingi Solutions* 🚚\n\nHello *${client.name}*${branchText},\n\nOur operations team has completed and certified the scheduled grease trap cleaning and maintenance service on *${formattedServiceDt}*.\n\n✨ *Service Summary:*\n• *Category:* ${client.serviceType}\n• *Compliance Status:* Fully Compliant & Certified ✓\n• *Service Window:* ${selectedService.log.timeIn || '00:00'} - ${selectedService.log.timeOut || '08:00'}\n${client.isFranchise ? `• *Branch:* ${client.branchName || 'Main Branch'}\n` : ''}\n📸 *View Photos & Digital Record:* ${window.location.origin}\n🔑 *Client ID:* \`${client.id}\`\n\nOfficial PDF Compliance Certificate attached for health inspector audits. Thank you! 🧼`;
 
                     await sendWhatsAppWithPdf({
                       phone: client.phone || '',
@@ -6147,7 +6150,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                   </div>
                 </div>
                 <div className="text-right font-mono text-xs text-slate-500">
-                  <p>Generated: {new Date().toLocaleDateString()}</p>
+                  <p>Generated: {formatDateTimeDDMMYYYY(new Date())}</p>
                   <p className="text-indigo-600 font-bold">Status: OFFICIAL SCHEDULE</p>
                 </div>
               </div>

@@ -64,7 +64,7 @@ export const TAB_TO_WORKSPACE_MAP: Record<string, WorkspaceRouteTarget> = {
 
 export const WORKSPACE_MEMBER_TABS: Record<WorkspaceId, string[]> = {
   contracts: ['contracts', 'client_cards', 'sales_desk'],
-  route_schedule_ops: ['route_schedule_ops', 'schedules', 'trip', 'logistics'],
+  route_schedule_ops: ['schedules', 'trip', 'route_schedule_ops', 'logistics'],
   archive: ['archive', 'photo_audit'],
   accounting: ['accounting', 'income_split', 'owner_payment_schedule', 'expenses'],
   whatsapp: ['whatsapp', 'templates'],
