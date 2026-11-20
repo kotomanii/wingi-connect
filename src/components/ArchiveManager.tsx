@@ -7,6 +7,7 @@ import PhotoInspectionGallery, { InspectionPhotoItem } from './PhotoInspectionGa
 import { resolveMediaTrapInfo, getTrapShortBadge } from '../utils/trapUtils';
 import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { showAppToast } from '../utils/appToast';
+import { isSavedAndLoggedVisit, getEffectiveServiceLogDate } from '../utils/serviceLogUtils';
 import {
   getFirestoreSyncSnapshot,
   subscribeFirestoreSyncState,
@@ -347,11 +348,8 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
     const oneYearAgo = new Date(today);
     oneYearAgo.setDate(today.getDate() - 365);
 
-    // Filter out items that are automated/synthesized
-    const baseList = serviceLogs.filter(log => {
-      if (log.isSynthesized) return false;
-      return true;
-    });
+    // Filter out synthesized, scheduled-only, rescheduled, and schedule-slot-deletion entries
+    const baseList = serviceLogs.filter(log => isSavedAndLoggedVisit(log));
 
     // Apply active user filters
     return baseList.filter(log => {
@@ -384,7 +382,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
 
       // Date range filter
       let matchesDate = true;
-      const itemDate = parseLocalDate(log.originalDate);
+      const itemDate = parseLocalDate(getEffectiveServiceLogDate(log));
       itemDate.setHours(0, 0, 0, 0);
 
       if (dateRangeType === '7days') {
@@ -434,7 +432,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
       }
 
       return matchesSearch && matchesService && matchesStatus && matchesSignOff && matchesDate && matchesCompliance;
-    }).sort((a, b) => b.originalDate.localeCompare(a.originalDate));
+    }).sort((a, b) => getEffectiveServiceLogDate(b).localeCompare(getEffectiveServiceLogDate(a)));
   }, [serviceLogs, clients, searchQuery, serviceFilter, statusFilter, dateRangeType, customStart, customEnd, signOffFilter, complianceOnly]);
 
   // 1.5. Filtered Bills Computation
@@ -575,9 +573,9 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
       };
     }
 
-    // Populate with actual or synthetic logs in range
+    // Populate with actual logged records in range
     processedLogs.forEach(log => {
-      const dateParts = log.originalDate.split('-');
+      const dateParts = getEffectiveServiceLogDate(log).split('-');
       if (dateParts.length < 2) return;
       const key = `${dateParts[0]}-${dateParts[1]}`;
       if (monthlyCounts[key]) {
@@ -693,7 +691,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
         const client = clients.find(c => c.id === log.clientId);
         return [
           log.id || 'N/A',
-          formatDateTimeDDMMYYYY(log.originalDate, log.timeIn),
+          formatDateTimeDDMMYYYY(getEffectiveServiceLogDate(log), log.timeIn),
           log.clientId,
           `"${log.clientName?.replace(/"/g, '""')}"`,
           client ? client.serviceType : 'N/A',
@@ -833,7 +831,10 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
       <div className="flex flex-col sm:flex-row items-center justify-between gap-4 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
         <div className="flex items-center gap-1 bg-white dark:bg-slate-950 p-1 border border-slate-200 dark:border-slate-800 rounded-xl w-full sm:w-auto">
           <button
-            onClick={() => setArchiveTab('logs')}
+            onClick={() => {
+              setArchiveTab('logs');
+              if (statusFilter === 'rescheduled') setStatusFilter('all');
+            }}
             className={`flex-1 sm:flex-initial px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 ${
               archiveTab === 'logs'
                 ? 'bg-slate-900 dark:bg-indigo-600 text-white shadow-sm'
@@ -1183,7 +1184,6 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
                   <option value="all">{t.all}</option>
                   <option value="done">{t.done}</option>
                   <option value="cancelled">{t.cancelled}</option>
-                  <option value="rescheduled">{t.rescheduled}</option>
                 </select>
               </div>
 
@@ -1433,7 +1433,8 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
                 {processedLogs.map((log) => {
                   const clientObj = clients.find(c => c.id === log.clientId);
                   const isSigned = log.isSigned === true || !!log.clientSignature;
-                  const logDate = parseLocalDate(log.originalDate);
+                  const effectiveDate = getEffectiveServiceLogDate(log);
+                  const logDate = parseLocalDate(effectiveDate);
                   const diffTime = Date.now() - logDate.getTime();
                   const diffDays = diffTime / (1000 * 60 * 60 * 24);
                   const isPassed30Days = diffDays >= 30;
@@ -1460,7 +1461,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
                           </div>
                         </div>
                         <span className="font-mono font-bold text-slate-600 text-[10px] tabular-nums whitespace-nowrap shrink-0">
-                          {log.originalDate}
+                          {effectiveDate}
                         </span>
                       </div>
 
@@ -1538,7 +1539,8 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
                     {processedLogs.map((log) => {
                       const clientObj = clients.find(c => c.id === log.clientId);
                       const isSigned = log.isSigned === true || !!log.clientSignature;
-                      const logDate = parseLocalDate(log.originalDate);
+                      const effectiveDate = getEffectiveServiceLogDate(log);
+                      const logDate = parseLocalDate(effectiveDate);
                       const diffTime = Date.now() - logDate.getTime();
                       const diffDays = diffTime / (1000 * 60 * 60 * 24);
                       const isPassed30Days = diffDays >= 30;
@@ -1565,7 +1567,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
                             </div>
                           </td>
                         <td className="py-3.5 px-4 font-mono font-bold text-slate-600">
-                          {log.originalDate}
+                          {effectiveDate}
                         </td>
                         <td className="py-3.5 px-4">
                           <span className={`px-2 py-0.5 border rounded text-[9px] font-extrabold uppercase tracking-wide select-none whitespace-nowrap ${getServiceColor(clientObj?.serviceType)}`}>

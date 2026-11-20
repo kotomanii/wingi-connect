@@ -15,6 +15,7 @@ import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 import { showAppToast } from '../utils/appToast';
 import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { getClientCoordinates, calculateDistanceKm, getLocalDateStr, getStopArrivalTime } from '../utils/locationUtils';
+import { isSavedAndLoggedVisit, getEffectiveServiceLogDate } from '../utils/serviceLogUtils';
 import ServiceLogModal, { ServiceLogModalTarget } from './ServiceLogModal';
 
 // Safe date-only local parsing helper to prevent negative offset timezone shift bugs
@@ -94,6 +95,7 @@ interface ScheduledClean {
   offDayReason?: string;
   status: 'pending' | 'done' | 'cancelled' | 'rescheduled';
   log?: ServiceLog;
+  isRecurringSlot?: boolean;
 }
 
 export default function CalendarView({ clients, offDays, serviceLogs, userRole = 'owner', currentUser }: CalendarViewProps) {
@@ -141,13 +143,18 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     return [...queuedAsLogs, ...serviceLogs.filter((l) => !overridden.has(`${l.clientId}_${l.originalDate}`))];
   }, [serviceLogs, offlineServiceLogs]);
 
+  // Only visits that have actually been saved and logged (excludes schedule-only / rescheduled slots)
+  const loggedServiceLogs = React.useMemo(() => {
+    return combinedServiceLogs.filter(isSavedAndLoggedVisit);
+  }, [combinedServiceLogs]);
+
   // Tab and Logs Filtering states
   const [activeTab, setActiveTab] = useState<'schedule' | 'editor' | 'logs'>('schedule');
   const [showTemplateStudioModal, setShowTemplateStudioModal] = useState(false);
   const [showMunicipalLogBookModal, setShowMunicipalLogBookModal] = useState(false);
   const [logSearchQuery, setLogSearchQuery] = useState('');
 
-  const [logStatusFilter, setLogStatusFilter] = useState<'all' | 'done' | 'cancelled' | 'rescheduled'>('all');
+  const [logStatusFilter, setLogStatusFilter] = useState<'all' | 'done' | 'cancelled'>('all');
   const [logDateRange, setLogDateRange] = useState<'all' | 'thisMonth' | 'lastMonth' | '30days' | '90days'>('all');
   const [logStartDate, setLogStartDate] = useState<string>('');
   const [logEndDate, setLogEndDate] = useState<string>('');
@@ -169,6 +176,19 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
   const [dayServiceFilter, setDayServiceFilter] = useState<string>('all');
   const [showDayAddForm, setShowDayAddForm] = useState<boolean>(false);
 
+  // Interactive Monthly Schedule Editor multi-select & bulk action states
+  const [editorDateFilter, setEditorDateFilter] = useState<string>('');
+  const [selectedVisitIds, setSelectedVisitIds] = useState<Set<string>>(() => new Set());
+  const [bulkShiftTargets, setBulkShiftTargets] = useState<ScheduledClean[]>([]);
+  const [showBulkShiftModal, setShowBulkShiftModal] = useState<boolean>(false);
+  const [bulkShiftDate, setBulkShiftDate] = useState<string>('');
+  const [bulkShiftUpdateTime, setBulkShiftUpdateTime] = useState<boolean>(false);
+  const [bulkShiftTimeIn, setBulkShiftTimeIn] = useState<string>('09:00');
+  const [bulkShiftTimeOut, setBulkShiftTimeOut] = useState<string>('11:00');
+  const [bulkShiftComments, setBulkShiftComments] = useState<string>('');
+  const [isBulkProcessing, setIsBulkProcessing] = useState<boolean>(false);
+  const [deletingVisitId, setDeletingVisitId] = useState<string | null>(null);
+
   const handlePrevCustomizerMonth = () => {
     const parts = customizerMonth.split('-');
     const y = parseInt(parts[0], 10) || new Date().getFullYear();
@@ -177,6 +197,8 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     const newY = prevDate.getFullYear();
     const newM = String(prevDate.getMonth() + 1).padStart(2, '0');
     setCustomizerMonth(`${newY}-${newM}`);
+    setEditorDateFilter('');
+    setSelectedVisitIds(new Set());
   };
 
   const handleNextCustomizerMonth = () => {
@@ -187,6 +209,8 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     const newY = nextDate.getFullYear();
     const newM = String(nextDate.getMonth() + 1).padStart(2, '0');
     setCustomizerMonth(`${newY}-${newM}`);
+    setEditorDateFilter('');
+    setSelectedVisitIds(new Set());
   };
   
   // Custom Visit Creation form inside Schedule Editor
@@ -309,6 +333,10 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     };
   }, [language]);
 
+  useEffect(() => {
+    setSelectedVisitIds(new Set());
+  }, [fullScreenDayDate, activeTab]);
+
   const [addCustomClientId, setAddCustomClientId] = useState<string>('');
   const [addCustomDate, setAddCustomDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
   const [addCustomTimeIn, setAddCustomTimeIn] = useState<string>('00:00');
@@ -326,10 +354,10 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
   const [isSavingReschedule, setIsSavingReschedule] = useState(false);
   const [showRescheduleDeleteConfirm, setShowRescheduleDeleteConfirm] = useState(false);
 
-  // Computed filtered logs for the unified Logs tab
+  // Computed filtered logs for the unified Logs tab (only saved & logged visits)
   const filteredLogs = React.useMemo(() => {
-    const sorted = [...combinedServiceLogs].sort((a, b) => {
-      return (b.originalDate || '').localeCompare(a.originalDate || '');
+    const sorted = [...loggedServiceLogs].sort((a, b) => {
+      return getEffectiveServiceLogDate(b).localeCompare(getEffectiveServiceLogDate(a));
     });
 
     const now = new Date();
@@ -347,16 +375,17 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       const matchesStatus = logStatusFilter === 'all' || log.status === logStatusFilter;
 
       let matchesDate = true;
-      if (log.originalDate) {
+      const effectiveDate = getEffectiveServiceLogDate(log);
+      if (effectiveDate) {
         if (logStartDate) {
-          matchesDate = matchesDate && log.originalDate >= logStartDate;
+          matchesDate = matchesDate && effectiveDate >= logStartDate;
         }
         if (logEndDate) {
-          matchesDate = matchesDate && log.originalDate <= logEndDate;
+          matchesDate = matchesDate && effectiveDate <= logEndDate;
         }
 
         if (logDateRange !== 'all') {
-          const itemDate = parseLocalDate(log.originalDate);
+          const itemDate = parseLocalDate(effectiveDate);
           itemDate.setHours(0, 0, 0, 0);
 
           if (logDateRange === 'thisMonth') {
@@ -381,7 +410,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
       return matchesSearch && matchesStatus && matchesDate;
     });
-  }, [combinedServiceLogs, clients, logSearchQuery, logStatusFilter, logDateRange, logStartDate, logEndDate]);
+  }, [loggedServiceLogs, clients, logSearchQuery, logStatusFilter, logDateRange, logStartDate, logEndDate]);
 
   // Dynamic schedule filtering states
   const [scheduleFilter, setScheduleFilter] = useState<'today' | 'tomorrow' | 'date' | 'weekly' | 'monthly' | 'all'>('today');
@@ -427,6 +456,8 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
     const start = client.mostRecentVisit ? parseLocalDate(client.mostRecentVisit) : parseLocalDate(effectiveStartDate);
     const end = client.endDate ? parseLocalDate(client.endDate) : endLimit;
+    const consumedLogIds = new Set<string>();
+    const generatedIdsForClient = new Set<string>();
 
     // Loop to generate dates
     let currentCleanDate = new Date(start);
@@ -451,6 +482,9 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       const existingLog = combinedServiceLogs.find(
         (log) => log.clientId === client.id && log.originalDate === dateStr
       );
+      if (existingLog?.id) {
+        consumedLogIds.add(existingLog.id);
+      }
 
       if (existingLog?.status === 'cancelled') {
         currentCleanDate.setDate(currentCleanDate.getDate() + daysInterval);
@@ -469,7 +503,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
         if (existingLog) {
           finalStatus = existingLog.status;
-          if (existingLog.status === 'rescheduled' && existingLog.rescheduledDate) {
+          if (existingLog.rescheduledDate && (existingLog.status === 'rescheduled' || existingLog.status === 'done')) {
             finalDateStr = existingLog.rescheduledDate;
             finalDate = parseLocalDate(existingLog.rescheduledDate);
           }
@@ -504,9 +538,11 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
         // Re-check off day status for the final date
         const isTargetOffDay = offDays.some((day) => day.date === finalDateStr);
+        const slotId = `${client.id}-${dateStr}`;
+        generatedIdsForClient.add(slotId);
 
         upcomingCleans.push({
-          id: `${client.id}-${dateStr}`,
+          id: slotId,
           originalDateStr: dateStr,
           currentDateStr: finalDateStr,
           date: finalDate,
@@ -515,6 +551,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
           offDayReason: companyOffDay?.reason || actualOffDay?.reason,
           status: finalStatus,
           log: existingLog,
+          isRecurringSlot: true,
         });
       }
 
@@ -522,25 +559,35 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       iterations++;
     }
 
-    // Include any custom/manually logged visits from the database that don't align with the generated calendar loop (or are in the past)
+    // Include any custom/manually logged visits from the database that don't align with the generated calendar loop (or are extra logs)
     const generatedDatesForClient = new Set(upcomingCleans.filter(uc => uc.client.id === client.id).map(uc => uc.originalDateStr));
     const clientLogs = combinedServiceLogs.filter(log => log.clientId === client.id);
     clientLogs.forEach(log => {
       if (!log.originalDate) return;
-      if (!generatedDatesForClient.has(log.originalDate)) {
-        const logDate = parseLocalDate(log.originalDate);
-        const actualOffDay = offDays.find((day) => day.date === log.originalDate);
+      const alreadyConsumed = log.id
+        ? consumedLogIds.has(log.id)
+        : generatedDatesForClient.has(log.originalDate);
+      if (!alreadyConsumed) {
+        const effectiveDateStr = (log.rescheduledDate && (log.status === 'rescheduled' || log.status === 'done'))
+          ? log.rescheduledDate
+          : log.originalDate;
+        const logDate = parseLocalDate(effectiveDateStr);
+        const actualOffDay = offDays.find((day) => day.date === effectiveDateStr);
+        const baseId = `${client.id}-${log.originalDate}`;
+        const uniqueId = generatedIdsForClient.has(baseId) && log.id ? `${baseId}-${log.id}` : baseId;
+        generatedIdsForClient.add(uniqueId);
 
         upcomingCleans.push({
-          id: `${client.id}-${log.originalDate}`,
+          id: uniqueId,
           originalDateStr: log.originalDate,
-          currentDateStr: log.originalDate,
+          currentDateStr: effectiveDateStr,
           date: logDate,
           client: client,
           isOffDay: !!actualOffDay,
           offDayReason: actualOffDay?.reason,
           status: log.status,
           log: log,
+          isRecurringSlot: false,
         });
       }
     });
@@ -572,6 +619,41 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     const indexA = group.findIndex(x => x.id === a.id);
     const indexB = group.findIndex(x => x.id === b.id);
     return indexA - indexB;
+  });
+
+  // Compute automatic chronological Visit Number per client per calendar month (YYYY-MM)
+  // e.g. cl101 first active visit in Nov -> Visit 1, second visit after it -> Visit 2, etc.
+  const visitNumberMap = new Map<string, { visitNumber: number; totalInMonth: number }>();
+  const visitsByClientMonth = new Map<string, ScheduledClean[]>();
+  optimizedUpcomingCleans.forEach((visit) => {
+    if (visit.status === 'cancelled') return;
+    const clientKey = visit.client.id || visit.client.name;
+    const monthKey = (visit.currentDateStr || '').slice(0, 7);
+    if (!clientKey || !monthKey) return;
+    const bucketKey = `${clientKey}__${monthKey}`;
+    const bucket = visitsByClientMonth.get(bucketKey);
+    if (bucket) {
+      bucket.push(visit);
+    } else {
+      visitsByClientMonth.set(bucketKey, [visit]);
+    }
+  });
+  visitsByClientMonth.forEach((group) => {
+    group.sort((a, b) => {
+      const dateCmp = a.currentDateStr.localeCompare(b.currentDateStr);
+      if (dateCmp !== 0) return dateCmp;
+      const timeCmp = (a.log?.timeIn || '00:00').localeCompare(b.log?.timeIn || '00:00');
+      if (timeCmp !== 0) return timeCmp;
+      const origCmp = a.originalDateStr.localeCompare(b.originalDateStr);
+      if (origCmp !== 0) return origCmp;
+      return a.id.localeCompare(b.id);
+    });
+    group.forEach((visit, idx) => {
+      visitNumberMap.set(visit.id, {
+        visitNumber: idx + 1,
+        totalInMonth: group.length,
+      });
+    });
   });
 
   // Filter schedule based on current selected time filter
@@ -842,7 +924,12 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       }
 
       setRescheduleTarget(null);
-      showAppToast(language === 'ar' ? 'تم تعديل وتأخير/تقديم الموعد بنجاح!' : 'Visit schedule successfully moved!', 'success');
+      showAppToast(
+        language === 'ar'
+          ? 'تم تعديل موعد الزيارة في الجدول (لن يُسجّل في السجل التاريخي أو الأرشيف حتى إتمام الزيارة وتوثيقها).'
+          : 'Visit schedule moved (not logged to History or Archive until service is saved & logged).',
+        'success'
+      );
     } catch (err) {
       console.error('Error saving rescheduled visit:', err);
       showAppToast('Failed to reschedule visit.', 'error');
@@ -851,45 +938,328 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     }
   };
 
+  const getSecurityActor = (): UserProfile => {
+    if (currentUser && (currentUser.email || currentUser.password || currentUser.passcode)) {
+      return currentUser;
+    }
+    try {
+      const raw = localStorage.getItem('wingi_current_user');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed) return parsed;
+      }
+    } catch (_) {}
+    return currentUser || {
+      id: 'calendar_usr',
+      name: 'Schedule Operations',
+      email: '',
+      role: (userRole as any) || 'owner',
+      avatarColor: 'bg-indigo-600'
+    };
+  };
+
+  // Shared deletion execution for a single visit/log (used after passcode verification succeeds)
+  const performVisitDeletion = async (visit: ScheduledClean, reason?: string) => {
+    const targetClientId = visit.client.id || '';
+    const targetDateStr = visit.originalDateStr;
+    const serviceLogsRef = collection(db, 'service_logs');
+
+    let docIdToSave = visit.log?.id || null;
+    if (docIdToSave && (docIdToSave.startsWith('synth_log_') || docIdToSave.startsWith('offline_temp_log_'))) {
+      docIdToSave = null;
+    }
+
+    if (!docIdToSave && targetClientId && targetDateStr) {
+      const q = query(
+        serviceLogsRef,
+        where('clientId', '==', targetClientId),
+        where('originalDate', '==', targetDateStr)
+      );
+      const snapshot = await getDocs(q);
+      if (!snapshot.empty) {
+        docIdToSave = snapshot.docs[0].id;
+      }
+    }
+
+    if (!visit.isRecurringSlot && docIdToSave) {
+      // Custom/manual service log doc: delete permanently from Firestore
+      await deleteDoc(doc(db, 'service_logs', docIdToSave));
+      return;
+    }
+
+    // Recurring contract slot: mark as cancelled so the recurring schedule generator does not re-emit it
+    const logPayload: Omit<ServiceLog, 'id'> = {
+      clientId: targetClientId,
+      clientName: visit.client.name,
+      originalDate: targetDateStr,
+      status: 'cancelled',
+      comments: reason
+        ? `[Schedule Slot Removed] ${reason}`
+        : (language === 'ar' ? 'تم حذف السجل من محرر الجدول الشهري' : 'Log deleted from monthly schedule editor'),
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (docIdToSave) {
+      await updateDoc(doc(db, 'service_logs', docIdToSave), logPayload as any);
+    } else {
+      await addDoc(serviceLogsRef, logPayload);
+    }
+  };
+
+  // Single Delete Log action (requires user passcode + writes immutable audit record)
+  const handleDeleteSingleVisit = async (visit: ScheduledClean, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    const visitInfo = visitNumberMap.get(visit.id);
+    const visitNumText = visitInfo ? `Visit ${visitInfo.visitNumber}` : 'Visit';
+    setDeletingVisitId(visit.id);
+    try {
+      const confirmed = await requestPasswordDeletion({
+        currentUser: getSecurityActor(),
+        actionType: 'SERVICE_LOG_DELETE',
+        actionTitleEn: 'Delete Scheduled Service Log',
+        actionTitleAr: 'حذف سجل الزيارة المجدولة',
+        targetDetailsEn: `${visit.client.name} (${visit.client.id}) — ${visit.currentDateStr} • ${visitNumText}`,
+        targetDetailsAr: `${visit.client.name} (${visit.client.id}) — ${visit.currentDateStr} • زيارة ${visitInfo?.visitNumber || ''}`,
+        entityType: 'service_log',
+        entityId: visit.log?.id || visit.id,
+        entityLabel: `${visit.client.name} — ${visit.currentDateStr} (${visitNumText})`,
+        changeSummary: `Deleted service log for ${visit.client.name} (${visit.client.id}) on ${visit.currentDateStr} [${visitNumText}, original date: ${visit.originalDateStr}]`,
+        beforeSnapshot: {
+          visitId: visit.id,
+          logId: visit.log?.id || null,
+          clientId: visit.client.id,
+          clientName: visit.client.name,
+          originalDate: visit.originalDateStr,
+          currentDate: visit.currentDateStr,
+          status: visit.status,
+          visitNumber: visitInfo?.visitNumber || null,
+        }
+      });
+      if (!confirmed) return;
+
+      await performVisitDeletion(visit);
+      setSelectedVisitIds((prev) => {
+        if (!prev.has(visit.id)) return prev;
+        const next = new Set(prev);
+        next.delete(visit.id);
+        return next;
+      });
+      await handleSaveTimetableToCloud(true);
+      showAppToast(
+        language === 'ar' ? 'تم حذف سجل الزيارة بنجاح وتوثيق العملية.' : 'Service log deleted and action recorded.',
+        'success'
+      );
+    } catch (err) {
+      console.error('Error deleting visit log:', err);
+      showAppToast(language === 'ar' ? 'فشل حذف سجل الزيارة.' : 'Failed to delete service log.', 'error');
+    } finally {
+      setDeletingVisitId(null);
+    }
+  };
+
+  // Bulk Delete Selected Visits/Logs (single passcode prompt + full audit log)
+  const handleBulkDeleteSelected = async (targetVisits: ScheduledClean[]) => {
+    if (!targetVisits || targetVisits.length === 0) return;
+    setIsBulkProcessing(true);
+    try {
+      const summaryList = targetVisits
+        .slice(0, 8)
+        .map((v) => `${v.client.name} (${v.currentDateStr})`)
+        .join(', ');
+      const extraCount = targetVisits.length > 8 ? ` +${targetVisits.length - 8} more` : '';
+
+      const confirmed = await requestPasswordDeletion({
+        currentUser: getSecurityActor(),
+        actionType: 'SERVICE_LOG_DELETE',
+        actionTitleEn: `Bulk Delete ${targetVisits.length} Service Logs`,
+        actionTitleAr: `حذف جماعي لعدد ${targetVisits.length} سجل زيارة`,
+        targetDetailsEn: `${summaryList}${extraCount}`,
+        targetDetailsAr: `${summaryList}${extraCount}`,
+        entityType: 'service_log',
+        entityId: `bulk_logs_${targetVisits.length}_${Date.now()}`,
+        entityLabel: `${targetVisits.length} Scheduled Service Logs`,
+        changeSummary: `Bulk deleted ${targetVisits.length} scheduled service logs: ${summaryList}${extraCount}`,
+        beforeSnapshot: {
+          count: targetVisits.length,
+          visits: targetVisits.slice(0, 30).map((v) => ({
+            visitId: v.id,
+            logId: v.log?.id || null,
+            clientId: v.client.id,
+            clientName: v.client.name,
+            originalDate: v.originalDateStr,
+            currentDate: v.currentDateStr,
+            status: v.status,
+            visitNumber: visitNumberMap.get(v.id)?.visitNumber || null,
+          })),
+        }
+      });
+      if (!confirmed) return;
+
+      for (const v of targetVisits) {
+        await performVisitDeletion(v);
+      }
+
+      await handleSaveTimetableToCloud(true);
+      setSelectedVisitIds(new Set());
+      showAppToast(
+        language === 'ar'
+          ? `تم حذف ${targetVisits.length} سجل زيارة بنجاح وتوثيق العملية!`
+          : `Successfully deleted ${targetVisits.length} service logs and recorded action!`,
+        'success'
+      );
+    } catch (err) {
+      console.error('Error bulk deleting visits:', err);
+      showAppToast(language === 'ar' ? 'فشل الحذف الجماعي للسجلات.' : 'Failed to delete selected logs.', 'error');
+    } finally {
+      setIsBulkProcessing(false);
+    }
+  };
+
+  // Bulk Shift Selected Visits Modal Helpers
+  const handleOpenBulkShiftModal = (targetVisits: ScheduledClean[]) => {
+    if (!targetVisits || targetVisits.length === 0) return;
+    setBulkShiftTargets(targetVisits);
+    setBulkShiftDate(fullScreenDayDate || editorDateFilter || targetVisits[0].currentDateStr || '');
+    setBulkShiftUpdateTime(false);
+    setBulkShiftTimeIn('09:00');
+    setBulkShiftTimeOut('11:00');
+    setBulkShiftComments('');
+    setShowBulkShiftModal(true);
+  };
+
+  const handleExecuteBulkShift = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bulkShiftDate || bulkShiftTargets.length === 0) return;
+    setIsBulkProcessing(true);
+    try {
+      const serviceLogsRef = collection(db, 'service_logs');
+      for (const visit of bulkShiftTargets) {
+        const targetClientId = visit.client.id || '';
+        const targetDateStr = visit.originalDateStr;
+        let docIdToSave = visit.log?.id || null;
+        if (docIdToSave && (docIdToSave.startsWith('synth_log_') || docIdToSave.startsWith('offline_temp_log_'))) {
+          docIdToSave = null;
+        }
+
+        if (!docIdToSave && targetClientId && targetDateStr) {
+          const q = query(
+            serviceLogsRef,
+            where('clientId', '==', targetClientId),
+            where('originalDate', '==', targetDateStr)
+          );
+          const snapshot = await getDocs(q);
+          if (!snapshot.empty) {
+            docIdToSave = snapshot.docs[0].id;
+          }
+        }
+
+        const logPayload: Omit<ServiceLog, 'id'> = {
+          clientId: targetClientId,
+          clientName: visit.client.name,
+          originalDate: targetDateStr,
+          status: 'rescheduled',
+          rescheduledDate: bulkShiftDate,
+          timeIn: bulkShiftUpdateTime ? bulkShiftTimeIn : (visit.log?.timeIn || '00:00'),
+          timeOut: bulkShiftUpdateTime ? bulkShiftTimeOut : (visit.log?.timeOut || '08:00'),
+          comments: bulkShiftComments.trim() || visit.log?.comments || '',
+          updatedAt: new Date().toISOString(),
+        };
+
+        if (docIdToSave) {
+          await updateDoc(doc(db, 'service_logs', docIdToSave), logPayload as any);
+        } else {
+          await addDoc(serviceLogsRef, logPayload);
+        }
+      }
+
+      await handleSaveTimetableToCloud(true);
+      const shiftedCount = bulkShiftTargets.length;
+      setShowBulkShiftModal(false);
+      setBulkShiftTargets([]);
+      setSelectedVisitIds(new Set());
+      showAppToast(
+        language === 'ar'
+          ? `تم ترحيل وتعديل موعد ${shiftedCount} زيارة إلى ${bulkShiftDate} في الجدول (لن تُدرج في السجل أو الأرشيف حتى التوثيق).`
+          : `Shifted ${shiftedCount} visits to ${bulkShiftDate} on schedule (not logged until completed).`,
+        'success'
+      );
+    } catch (err) {
+      console.error('Error shifting selected visits:', err);
+      showAppToast(language === 'ar' ? 'فشل ترحيل المواعيد المحددة.' : 'Failed to shift selected visits.', 'error');
+    } finally {
+      setIsBulkProcessing(false);
+    }
+  };
+
+  const toggleVisitSelection = (visitId: string, e?: React.MouseEvent | React.ChangeEvent) => {
+    if (e) e.stopPropagation();
+    setSelectedVisitIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(visitId)) {
+        next.delete(visitId);
+      } else {
+        next.add(visitId);
+      }
+      return next;
+    });
+  };
+
+  const handleToggleSelectAllForList = (visits: ScheduledClean[]) => {
+    const visibleIds = visits.map((v) => v.id);
+    const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedVisitIds.has(id));
+    setSelectedVisitIds((prev) => {
+      const next = new Set(prev);
+      if (allSelected) {
+        visibleIds.forEach((id) => next.delete(id));
+      } else {
+        visibleIds.forEach((id) => next.add(id));
+      }
+      return next;
+    });
+  };
+
   const handleDeleteVisitFromReschedule = async () => {
     if (!rescheduleTarget) return;
     setIsSavingReschedule(true);
     try {
-      const targetClientId = rescheduleTarget.client.id || '';
-      const targetDateStr = rescheduleTarget.originalDateStr;
-      const serviceLogsRef = collection(db, 'service_logs');
-
-      let docIdToSave = rescheduleTarget.log?.id || null;
-      if (!docIdToSave && targetClientId && targetDateStr) {
-        const q = query(
-          serviceLogsRef,
-          where('clientId', '==', targetClientId),
-          where('originalDate', '==', targetDateStr)
-        );
-        const snapshot = await getDocs(q);
-        if (!snapshot.empty) {
-          docIdToSave = snapshot.docs[0].id;
+      const visitInfo = visitNumberMap.get(rescheduleTarget.id);
+      const confirmed = await requestPasswordDeletion({
+        currentUser: getSecurityActor(),
+        actionType: 'SERVICE_LOG_DELETE',
+        actionTitleEn: 'Delete Scheduled Service Log',
+        actionTitleAr: 'حذف سجل الزيارة المجدولة',
+        targetDetailsEn: `${rescheduleTarget.client.name} (${rescheduleTarget.client.id}) — ${rescheduleTarget.currentDateStr}`,
+        targetDetailsAr: `${rescheduleTarget.client.name} (${rescheduleTarget.client.id}) — ${rescheduleTarget.currentDateStr}`,
+        entityType: 'service_log',
+        entityId: rescheduleTarget.log?.id || rescheduleTarget.id,
+        entityLabel: `${rescheduleTarget.client.name} — ${rescheduleTarget.currentDateStr}`,
+        changeSummary: `Deleted service log for ${rescheduleTarget.client.name} (${rescheduleTarget.client.id}) scheduled on ${rescheduleTarget.currentDateStr} (original: ${rescheduleTarget.originalDateStr})`,
+        beforeSnapshot: {
+          visitId: rescheduleTarget.id,
+          logId: rescheduleTarget.log?.id || null,
+          clientId: rescheduleTarget.client.id,
+          clientName: rescheduleTarget.client.name,
+          originalDate: rescheduleTarget.originalDateStr,
+          currentDate: rescheduleTarget.currentDateStr,
+          status: rescheduleTarget.status,
+          visitNumber: visitInfo?.visitNumber || null,
         }
+      });
+      if (!confirmed) {
+        return;
       }
 
-      const logPayload: Omit<ServiceLog, 'id'> = {
-        clientId: targetClientId,
-        clientName: rescheduleTarget.client.name,
-        originalDate: targetDateStr,
-        status: 'cancelled',
-        comments: rescheduleComments.trim() || (language === 'ar' ? 'تم حذف الزيارة من جدول المواعيد' : 'Visit deleted from schedule editor'),
-        updatedAt: new Date().toISOString(),
-      };
-
-      if (docIdToSave && !docIdToSave.startsWith('synth_log_')) {
-        await updateDoc(doc(db, 'service_logs', docIdToSave), logPayload as any);
-      } else {
-        await addDoc(serviceLogsRef, logPayload);
-      }
-
+      await performVisitDeletion(rescheduleTarget, rescheduleComments.trim());
+      setSelectedVisitIds((prev) => {
+        if (!prev.has(rescheduleTarget.id)) return prev;
+        const next = new Set(prev);
+        next.delete(rescheduleTarget.id);
+        return next;
+      });
+      await handleSaveTimetableToCloud(true);
       setRescheduleTarget(null);
       setShowRescheduleDeleteConfirm(false);
-      showAppToast(language === 'ar' ? 'تم حذف الزيارة من جدول المواعيد بنجاح.' : 'Visit successfully deleted from schedule.', 'success');
+      showAppToast(language === 'ar' ? 'تم حذف الزيارة من جدول المواعيد وتوثيق العملية بنجاح.' : 'Visit successfully deleted from schedule and action recorded.', 'success');
     } catch (err) {
       console.error('Error deleting visit from schedule:', err);
       showAppToast('Failed to delete visit.', 'error');
@@ -929,8 +1299,8 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       await handleSaveTimetableToCloud(true);
       setCustomScheduleSuccess(
         language === 'ar'
-          ? `تم إضافة ونشر الموعد المخصص للعميل ${clientName} في تاريخ ${addCustomDate}!`
-          : `Custom visit added & published for ${clientName} on ${addCustomDate}!`
+          ? `تمت جدولة ونشر الموعد للعميل ${clientName} بتاريخ ${addCustomDate} (سيظهر في السجل والأرشيف بعد توثيق الزيارة).`
+          : `Visit scheduled for ${clientName} on ${addCustomDate} (will appear in History & Archive once saved and logged).`
       );
       setAddCustomComments('');
     } catch (err) {
@@ -1085,8 +1455,8 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
       setCustomScheduleSuccess(
         language === 'ar'
-          ? `تم إنشاء وجدولة ونشر ${generatedDates.length} موعد للعميل ${clientName} لشهر ${monthlyTargetMonth} بنجاح!`
-          : `Successfully generated, scheduled & published ${generatedDates.length} visits for ${clientName} for ${monthlyTargetMonth}!`
+          ? `تمت جدولة ونشر ${generatedDates.length} موعد للعميل ${clientName} لشهر ${monthlyTargetMonth} (تُسجل في السجل والأرشيف عند إتمام كل زيارة).`
+          : `Scheduled & published ${generatedDates.length} visits for ${clientName} (${monthlyTargetMonth}) — not logged to History or Archive until completed.`
       );
       setMonthlyComments('');
     } catch (err) {
@@ -1139,9 +1509,9 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
           >
             <ClipboardList className="w-3.5 h-3.5" />
             <span>{language === 'ar' ? 'سجل الزيارات والعمليات' : 'Visit History & Logs'}</span>
-            {combinedServiceLogs.length > 0 && (
+            {loggedServiceLogs.length > 0 && (
               <span className={`text-[9px] font-mono px-1.5 py-0.5 rounded-full ${activeTab === 'logs' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'}`}>
-                {combinedServiceLogs.length}
+                {loggedServiceLogs.length}
               </span>
             )}
           </button>
@@ -1496,6 +1866,15 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                               {language === 'ar' ? `الفرع: ${scheduled.client.branchName}` : `Branch: ${scheduled.client.branchName}`}
                             </span>
                           )}
+                          {scheduled.status !== 'cancelled' && (() => {
+                            const vInfo = visitNumberMap.get(scheduled.id);
+                            if (!vInfo) return null;
+                            return (
+                              <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 border border-indigo-200 font-mono">
+                                {language === 'ar' ? `زيارة ${vInfo.visitNumber}` : `Visit ${vInfo.visitNumber}`}
+                              </span>
+                            );
+                          })()}
                           {scheduled.status === 'done' && <CheckCircle className="w-3.5 h-3.5 text-green-600 shrink-0" />}
                           {scheduled.status === 'cancelled' && <XCircle className="w-3.5 h-3.5 text-rose-500 shrink-0" />}
                           {scheduled.status === 'rescheduled' && <RefreshCw className="w-3.5 h-3.5 text-indigo-500 shrink-0" />}
@@ -1668,7 +2047,11 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                 <input
                   type="month"
                   value={customizerMonth}
-                  onChange={(e) => setCustomizerMonth(e.target.value)}
+                  onChange={(e) => {
+                    setCustomizerMonth(e.target.value);
+                    setEditorDateFilter('');
+                    setSelectedVisitIds(new Set());
+                  }}
                   className="px-2 py-1 bg-transparent text-xs font-black font-mono text-indigo-900 text-center focus:outline-none"
                 />
                 <button
@@ -2243,31 +2626,45 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
                             {/* Visits inside cell */}
                             <div className="space-y-1 flex-1 overflow-y-auto max-h-[130px] pr-0.5">
-                              {dayVisits.map((visit, vIdx) => (
-                                <div
-                                  key={`${visit.id}-${vIdx}`}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleOpenQuickReschedule(visit, e);
-                                  }}
-                                  className="p-1.5 bg-slate-50 hover:bg-indigo-50/90 border border-slate-200 hover:border-indigo-300 rounded-xl shadow-2xs transition cursor-pointer group/item"
-                                  title="Click to reschedule or move visit date"
-                                >
-                                  <div className="flex items-center justify-between gap-1">
-                                    <span className="text-[10px] font-extrabold text-slate-800 group-hover/item:text-indigo-900 truncate max-w-[85px]">
-                                      {visit.client.name}
-                                    </span>
-                                    <span className={`text-[7.5px] font-black uppercase px-1 py-0.2 rounded border shrink-0 ${getServiceColor(visit.client.serviceType)}`}>
-                                      {visit.client.serviceType.substring(0, 3)}
-                                    </span>
+                              {dayVisits.map((visit, vIdx) => {
+                                const vInfo = visitNumberMap.get(visit.id);
+                                return (
+                                  <div
+                                    key={`${visit.id}-${vIdx}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleOpenQuickReschedule(visit, e);
+                                    }}
+                                    className="p-1.5 bg-slate-50 hover:bg-indigo-50/90 border border-slate-200 hover:border-indigo-300 rounded-xl shadow-2xs transition cursor-pointer group/item"
+                                    title="Click to reschedule, shift, or delete visit"
+                                  >
+                                    <div className="flex items-center justify-between gap-1">
+                                      <span className="text-[10px] font-extrabold text-slate-800 group-hover/item:text-indigo-900 truncate max-w-[85px]">
+                                        {visit.client.name}
+                                      </span>
+                                      <span className={`text-[7.5px] font-black uppercase px-1 py-0.2 rounded border shrink-0 ${getServiceColor(visit.client.serviceType)}`}>
+                                        {visit.client.serviceType.substring(0, 3)}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center justify-between gap-1 mt-0.5">
+                                      {visit.client.branchName ? (
+                                        <span className="text-[8.5px] text-slate-500 block truncate font-medium">
+                                          {visit.client.branchName}
+                                        </span>
+                                      ) : (
+                                        <span className="text-[8px] text-slate-400 font-mono truncate">
+                                          {visit.client.id}
+                                        </span>
+                                      )}
+                                      {vInfo && (
+                                        <span className="text-[7.5px] font-black uppercase px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-800 border border-amber-300 font-mono shrink-0">
+                                          {language === 'ar' ? `زيارة ${vInfo.visitNumber}` : `Visit ${vInfo.visitNumber}`}
+                                        </span>
+                                      )}
+                                    </div>
                                   </div>
-                                  {visit.client.branchName && (
-                                    <span className="text-[8.5px] text-slate-500 block truncate font-medium mt-0.5">
-                                      {visit.client.branchName}
-                                    </span>
-                                  )}
-                                </div>
-                              ))}
+                                );
+                              })}
                               {dayVisits.length === 0 && (
                                 <span className="text-[9px] text-slate-300 group-hover:text-indigo-500 italic block text-center py-3 font-medium transition">
                                   {language === 'ar' ? '+ اضغط لفتح اليوم' : '+ Click for full page'}
@@ -2285,107 +2682,275 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
           )}
 
           {/* LIST VIEW */}
-          {customizerViewMode === 'list' && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-2">
-                  <ClipboardList className="w-4 h-4 text-slate-500" />
-                  <span>
-                    {language === 'ar'
-                      ? `زيارات الجدول المحددة لشهر ${customizerMonth}`
-                      : `Scheduled Visits for ${customizerMonth}`}
+          {customizerViewMode === 'list' && (() => {
+            const monthVisitsBase = optimizedUpcomingCleans.filter(c => {
+              if (c.status === 'cancelled') return false;
+              if (!c.currentDateStr.startsWith(customizerMonth)) return false;
+              if (customizerClientId !== 'all' && c.client.id !== customizerClientId) return false;
+              if (customizerSearch) {
+                const q = customizerSearch.toLowerCase();
+                return (
+                  c.client.name.toLowerCase().includes(q) ||
+                  (c.client.id || '').toLowerCase().includes(q) ||
+                  (c.client.branchName || '').toLowerCase().includes(q)
+                );
+              }
+              return true;
+            });
+
+            const distinctDates = Array.from(new Set(monthVisitsBase.map(v => v.currentDateStr))).sort();
+            const monthVisits = editorDateFilter
+              ? monthVisitsBase.filter(v => v.currentDateStr === editorDateFilter)
+              : monthVisitsBase;
+
+            const selectedListVisits = monthVisits.filter(v => selectedVisitIds.has(v.id));
+            const allListSelected = monthVisits.length > 0 && monthVisits.every(v => selectedVisitIds.has(v.id));
+
+            return (
+              <div className="space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-100 pb-3 gap-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-2">
+                    <ClipboardList className="w-4 h-4 text-slate-500" />
+                    <span>
+                      {language === 'ar'
+                        ? `زيارات الجدول المحددة لشهر ${customizerMonth}`
+                        : `Scheduled Visits for ${customizerMonth}`}
+                    </span>
+                  </h4>
+                  <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 rounded-full font-mono w-fit">
+                    {`${monthVisits.length} ${language === 'ar' ? 'زيارة' : 'visits'}`}
                   </span>
-                </h4>
-                <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 rounded-full font-mono">
-                  {(() => {
-                    const monthVisits = optimizedUpcomingCleans.filter(c => {
-                      if (!c.currentDateStr.startsWith(customizerMonth)) return false;
-                      if (customizerClientId !== 'all' && c.client.id !== customizerClientId) return false;
-                      if (customizerSearch) {
-                        const q = customizerSearch.toLowerCase();
-                        return c.client.name.toLowerCase().includes(q) || (c.client.id || '').toLowerCase().includes(q);
-                      }
-                      return true;
-                    });
-                    return `${monthVisits.length} ${language === 'ar' ? 'زيارة' : 'visits'}`;
-                  })()}
-                </span>
-              </div>
+                </div>
 
-              <div className="space-y-2 max-h-[400px] overflow-y-auto pr-1">
-                {(() => {
-                  const monthVisits = optimizedUpcomingCleans.filter(c => {
-                    if (!c.currentDateStr.startsWith(customizerMonth)) return false;
-                    if (customizerClientId !== 'all' && c.client.id !== customizerClientId) return false;
-                    if (customizerSearch) {
-                      const q = customizerSearch.toLowerCase();
-                      return c.client.name.toLowerCase().includes(q) || (c.client.id || '').toLowerCase().includes(q);
-                    }
-                    return true;
-                  });
-
-                  if (monthVisits.length === 0) {
-                    return (
-                      <div className="text-center py-12 text-slate-400 bg-slate-50 border border-dashed border-slate-200 rounded-2xl">
-                        <p className="text-xs font-bold uppercase tracking-wider">
-                          {language === 'ar' ? 'لا توجد زيارات مجدولة في هذا الشهر للتصفية المحددة' : 'No visits scheduled for this month under current filter'}
-                        </p>
-                        <p className="text-[10px] mt-1 text-slate-400">
-                          {language === 'ar' ? 'استخدم نموذج الإضافة السريع أعلاه لإدراج مواعيد مخصصة' : 'Use the form above to add custom visit dates'}
-                        </p>
-                      </div>
-                    );
-                  }
-
-                  return monthVisits.map((visit, idx) => (
-                    <div
-                      key={`${visit.id}-${idx}`}
-                      className="p-3.5 bg-white border border-slate-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs hover:bg-slate-50/80 transition"
-                    >
-                      <div className="flex items-center gap-3">
-                        <div className="p-2.5 bg-slate-100 border border-slate-200 rounded-xl text-center min-w-[55px]">
-                          <span className="text-[9px] font-extrabold uppercase text-slate-500 block">
-                            {visit.date.toLocaleDateString('en-US', { weekday: 'short' })}
-                          </span>
-                          <span className="text-sm font-extrabold font-mono text-slate-800 block">
-                            {visit.date.getDate()}
-                          </span>
-                        </div>
-
-                        <div>
-                          <h5 className="text-xs font-bold text-slate-800 uppercase tracking-wide flex items-center gap-1.5">
-                            {visit.client.name}
-                            {visit.client.branchName && (
-                              <span className="text-[9px] text-slate-500 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded capitalize">
-                                {visit.client.branchName}
-                              </span>
-                            )}
-                            <span className={`text-[8px] font-black uppercase px-1.5 py-0.5 rounded border ${getServiceColor(visit.client.serviceType)}`}>
-                              {getServiceLabel(visit.client.serviceType)}
-                            </span>
-                          </h5>
-                          <p className="text-[10px] text-slate-400 font-mono mt-0.5">
-                            {language === 'ar' ? 'التاريخ الحالي:' : 'Current Date:'} <strong className="text-indigo-900">{visit.currentDateStr}</strong> | ID: {visit.client.id}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 self-end sm:self-auto">
+                {/* Date Picker / Specific Date Multi-Select & Bulk Action Bar */}
+                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2.5">
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="text-[10px] font-black uppercase tracking-wider text-slate-600">
+                        {language === 'ar' ? 'تحديد تاريخ معين:' : 'Filter Specific Date:'}
+                      </label>
+                      <input
+                        type="date"
+                        value={editorDateFilter}
+                        onChange={(e) => {
+                          setEditorDateFilter(e.target.value);
+                          setSelectedVisitIds(new Set());
+                        }}
+                        className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                      {distinctDates.length > 0 && (
+                        <select
+                          value={editorDateFilter}
+                          onChange={(e) => {
+                            setEditorDateFilter(e.target.value);
+                            setSelectedVisitIds(new Set());
+                          }}
+                          className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        >
+                          <option value="">
+                            {language === 'ar' ? `كل تواريخ الشهر (${monthVisitsBase.length})` : `All Dates in Month (${monthVisitsBase.length})`}
+                          </option>
+                          {distinctDates.map((dStr) => {
+                            const countOnDate = monthVisitsBase.filter(v => v.currentDateStr === dStr).length;
+                            return (
+                              <option key={dStr} value={dStr}>
+                                {dStr} ({countOnDate} {language === 'ar' ? 'زيارات' : 'logs'})
+                              </option>
+                            );
+                          })}
+                        </select>
+                      )}
+                      {editorDateFilter && (
                         <button
                           type="button"
-                          onClick={(e) => handleOpenQuickReschedule(visit, e)}
-                          className="px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center gap-1"
+                          onClick={() => {
+                            setEditorDateFilter('');
+                            setSelectedVisitIds(new Set());
+                          }}
+                          className="px-2.5 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl text-[10px] font-bold uppercase cursor-pointer transition"
                         >
-                          <RefreshCw className="w-3 h-3 text-indigo-600" />
-                          <span>{language === 'ar' ? 'تغيير الموعد' : 'Shift Date'}</span>
+                          {language === 'ar' ? 'عرض الكل' : 'All Dates'}
+                        </button>
+                      )}
+                    </div>
+
+                    {monthVisits.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleSelectAllForList(monthVisits)}
+                          className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider border transition cursor-pointer flex items-center gap-1.5 ${
+                            allListSelected
+                              ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                              : 'bg-white hover:bg-indigo-50 text-indigo-700 border-indigo-200'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={allListSelected}
+                            onChange={() => {}}
+                            className="w-3.5 h-3.5 accent-indigo-600 pointer-events-none"
+                          />
+                          <span>
+                            {editorDateFilter
+                              ? (language === 'ar' ? `تحديد الكل لتاريخ ${editorDateFilter} (${monthVisits.length})` : `Select All on ${editorDateFilter} (${monthVisits.length})`)
+                              : (language === 'ar' ? `تحديد الكل (${monthVisits.length})` : `Select All (${monthVisits.length})`)}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {selectedListVisits.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-indigo-200 bg-indigo-50/90 -mx-1 px-3 py-2 rounded-xl animate-fade-in">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-black uppercase text-indigo-900 font-mono">
+                          {language === 'ar'
+                            ? `تم تحديد ${selectedListVisits.length} سجل`
+                            : `${selectedListVisits.length} Selected`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedVisitIds(new Set())}
+                          className="text-[10px] font-bold text-slate-600 hover:text-slate-900 underline cursor-pointer"
+                        >
+                          {language === 'ar' ? 'إلغاء التحديد' : 'Clear'}
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={isBulkProcessing}
+                          onClick={() => handleOpenBulkShiftModal(selectedListVisits)}
+                          className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-xs disabled:opacity-50"
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                          <span>{language === 'ar' ? `تغيير موعد المحدد (${selectedListVisits.length})` : `Shift Selected (${selectedListVisits.length})`}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBulkProcessing}
+                          onClick={() => handleBulkDeleteSelected(selectedListVisits)}
+                          className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-xs disabled:opacity-50"
+                        >
+                          {isBulkProcessing ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Trash2 className="w-3 h-3" />}
+                          <span>{language === 'ar' ? `حذف المحدد (${selectedListVisits.length})` : `Delete Selected (${selectedListVisits.length})`}</span>
                         </button>
                       </div>
                     </div>
-                  ));
-                })()}
+                  )}
+                </div>
+
+                <div className="space-y-2 max-h-[450px] overflow-y-auto pr-1">
+                  {monthVisits.length === 0 ? (
+                    <div className="text-center py-12 text-slate-400 bg-slate-50 border border-dashed border-slate-200 rounded-2xl">
+                      <p className="text-xs font-bold uppercase tracking-wider">
+                        {language === 'ar' ? 'لا توجد زيارات مجدولة في هذا الشهر للتصفية المحددة' : 'No visits scheduled for this month under current filter'}
+                      </p>
+                      <p className="text-[10px] mt-1 text-slate-400">
+                        {language === 'ar' ? 'استخدم نموذج الإضافة السريع أعلاه لإدراج مواعيد مخصصة' : 'Use the form above to add custom visit dates'}
+                      </p>
+                    </div>
+                  ) : (
+                    monthVisits.map((visit, idx) => {
+                      const vInfo = visitNumberMap.get(visit.id);
+                      const isSelected = selectedVisitIds.has(visit.id);
+                      const isDeletingThis = deletingVisitId === visit.id;
+                      return (
+                        <div
+                          key={`${visit.id}-${idx}`}
+                          className={`p-3.5 border rounded-2xl flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-2xs transition ${
+                            isSelected
+                              ? 'bg-indigo-50/70 border-indigo-400 ring-1 ring-indigo-300'
+                              : 'bg-white border-slate-200 hover:bg-slate-50/80'
+                          }`}
+                        >
+                          <div className="flex items-center gap-3">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={(e) => toggleVisitSelection(visit.id, e)}
+                              aria-label={`Select ${visit.client.name} on ${visit.currentDateStr}`}
+                              className="w-4 h-4 accent-indigo-600 rounded cursor-pointer shrink-0"
+                            />
+
+                            <div className="p-2.5 bg-slate-100 border border-slate-200 rounded-xl text-center min-w-[55px] shrink-0">
+                              <span className="text-[9px] font-extrabold uppercase text-slate-500 block">
+                                {visit.date.toLocaleDateString('en-US', { weekday: 'short' })}
+                              </span>
+                              <span className="text-sm font-extrabold font-mono text-slate-800 block">
+                                {visit.date.getDate()}
+                              </span>
+                            </div>
+
+                            <div>
+                              <h5 className="text-xs font-bold text-slate-800 uppercase tracking-wide flex flex-wrap items-center gap-1.5">
+                                <span>{visit.client.name}</span>
+                                {vInfo && (
+                                  <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 font-mono">
+                                    {language === 'ar' ? `زيارة ${vInfo.visitNumber}` : `Visit ${vInfo.visitNumber}`}
+                                  </span>
+                                )}
+                                {visit.client.branchName && (
+                                  <span className="text-[9px] text-slate-500 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded capitalize">
+                                    {visit.client.branchName}
+                                  </span>
+                                )}
+                                <span className={`text-[8px] font-black uppercase px-1.5 py-0.5 rounded border ${getServiceColor(visit.client.serviceType)}`}>
+                                  {getServiceLabel(visit.client.serviceType)}
+                                </span>
+                                <span className={`text-[8px] font-black uppercase px-1.5 py-0.5 rounded border font-mono ${
+                                  visit.status === 'done'
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : visit.status === 'rescheduled'
+                                    ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                    : 'bg-slate-100 text-slate-600 border-slate-200'
+                                }`}>
+                                  {visit.status}
+                                </span>
+                              </h5>
+                              <p className="text-[10px] text-slate-400 font-mono mt-0.5">
+                                {language === 'ar' ? 'التاريخ الحالي:' : 'Current Date:'} <strong className="text-indigo-900">{visit.currentDateStr}</strong> | ID: {visit.client.id}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 self-end lg:self-auto shrink-0">
+                            <button
+                              type="button"
+                              onClick={(e) => handleOpenQuickReschedule(visit, e)}
+                              className="px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center gap-1"
+                            >
+                              <RefreshCw className="w-3 h-3 text-indigo-600" />
+                              <span>{language === 'ar' ? 'تغيير الموعد' : 'Shift Date'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleItemClick(visit)}
+                              className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center gap-1"
+                            >
+                              <CheckCircle className="w-3 h-3 text-emerald-600" />
+                              <span>{language === 'ar' ? 'تسجيل الإنجاز' : 'Log Service'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isDeletingThis}
+                              onClick={(e) => handleDeleteSingleVisit(visit, e)}
+                              className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center gap-1 disabled:opacity-50"
+                            >
+                              {isDeletingThis ? <RefreshCw className="w-3 h-3 animate-spin text-rose-600" /> : <Trash2 className="w-3 h-3 text-rose-600" />}
+                              <span>{language === 'ar' ? 'حذف السجل' : 'Delete Log'}</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
       ) : activeTab === 'logs' ? (
         <>
@@ -2488,17 +3053,6 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                   >
                     Cancelled
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setLogStatusFilter('rescheduled')}
-                    className={`px-3 py-1.5 text-[9px] font-bold uppercase tracking-wider rounded-xl transition cursor-pointer ${
-                      logStatusFilter === 'rescheduled'
-                        ? 'bg-indigo-600 text-white shadow-md shadow-indigo-200'
-                        : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200'
-                    }`}
-                  >
-                    Rescheduled
-                  </button>
                 </div>
               </div>
 
@@ -2581,10 +3135,11 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                 const serviceType = client?.serviceType || 'GTC';
                 const price = client?.pricePerClean || 0;
                 
-                // Parse date nicely
+                // Parse effective execution date nicely
+                const effectiveDateStr = getEffectiveServiceLogDate(log);
                 let logDate: Date;
                 try {
-                  logDate = parseLocalDate(log.originalDate);
+                  logDate = parseLocalDate(effectiveDateStr);
                 } catch (e) {
                   logDate = new Date();
                 }
@@ -2634,9 +3189,9 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
                         <div className="flex flex-col gap-0.5 mt-1 text-[10px] text-slate-400 font-medium">
                           <p>
-                            Visit Date: <span className="font-mono font-bold text-slate-600">{log.originalDate}</span>
-                            {log.status === 'rescheduled' && log.rescheduledDate && (
-                              <span> → New Date: <span className="font-mono font-bold text-indigo-600">{log.rescheduledDate}</span></span>
+                            Visit Date: <span className="font-mono font-bold text-slate-600">{effectiveDateStr}</span>
+                            {log.rescheduledDate && log.originalDate && log.rescheduledDate !== log.originalDate && (
+                              <span className="text-slate-400"> (Scheduled: <span className="font-mono">{log.originalDate}</span>)</span>
                             )}
                           </p>
                           {log.status === 'done' && log.timeIn && log.timeOut && (
@@ -3475,6 +4030,125 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       )}
 
       {/* ---------------------------------------------------- */}
+      {/* 1B. BULK SHIFT SELECTED VISITS MODAL                  */}
+      {/* ---------------------------------------------------- */}
+      {showBulkShiftModal && bulkShiftTargets.length > 0 && (
+        <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4 z-[85] animate-fade-in">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full shadow-2xl p-6 space-y-5">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <div className="p-2 bg-indigo-50 text-indigo-600 rounded-xl">
+                  <RefreshCw className="w-5 h-5 text-indigo-600" />
+                </div>
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                    {language === 'ar'
+                      ? `تغيير وترحيل موعد ${bulkShiftTargets.length} زيارة`
+                      : `Bulk Shift Date (${bulkShiftTargets.length} Visits)`}
+                  </h3>
+                  <p className="text-[10px] text-slate-500 font-mono">
+                    {bulkShiftTargets.slice(0, 3).map(v => v.client.name).join(', ')}
+                    {bulkShiftTargets.length > 3 ? ` +${bulkShiftTargets.length - 3}` : ''}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBulkShiftModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleExecuteBulkShift} className="space-y-4">
+              <div>
+                <label className="block text-[10px] font-extrabold uppercase tracking-wider text-indigo-700 mb-1">
+                  {language === 'ar' ? 'تحديد التاريخ الجديد لجميع السجلات المحددة' : 'Target New Date for All Selected Logs'}
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={bulkShiftDate}
+                  onChange={(e) => setBulkShiftDate(e.target.value)}
+                  className="w-full px-3.5 py-2.5 bg-indigo-50/50 border border-indigo-200 rounded-xl text-xs font-mono font-bold text-indigo-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <div className="space-y-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={bulkShiftUpdateTime}
+                    onChange={(e) => setBulkShiftUpdateTime(e.target.checked)}
+                    className="w-4 h-4 accent-indigo-600 rounded"
+                  />
+                  <span>{language === 'ar' ? 'تطبيق وقت محدد جديد على جميع الزيارات' : 'Override target time window for all selected'}</span>
+                </label>
+                {bulkShiftUpdateTime && (
+                  <div className="grid grid-cols-2 gap-3 pt-1">
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                        {language === 'ar' ? 'وقت البدء' : 'Time In'}
+                      </label>
+                      <input
+                        type="time"
+                        value={bulkShiftTimeIn}
+                        onChange={(e) => setBulkShiftTimeIn(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-800"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                        {language === 'ar' ? 'وقت الانتهاء' : 'Time Out'}
+                      </label>
+                      <input
+                        type="time"
+                        value={bulkShiftTimeOut}
+                        onChange={(e) => setBulkShiftTimeOut(e.target.value)}
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-800"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  {language === 'ar' ? 'سبب التغيير / ملاحظات (اختياري)' : 'Reason / Notes (Optional)'}
+                </label>
+                <input
+                  type="text"
+                  placeholder={language === 'ar' ? 'مثال: تعديل جماعي لمواعيد اليوم' : 'e.g. Bulk schedule shift'}
+                  value={bulkShiftComments}
+                  onChange={(e) => setBulkShiftComments(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setShowBulkShiftModal(false)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-[10px] font-bold uppercase tracking-wider transition cursor-pointer"
+                >
+                  {language === 'ar' ? 'إلغاء' : 'Cancel'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={isBulkProcessing}
+                  className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[10px] font-bold uppercase tracking-wider transition shadow-md cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {isBulkProcessing && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{language === 'ar' ? `تأكيد الترحيل (${bulkShiftTargets.length})` : `Shift All (${bulkShiftTargets.length})`}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ---------------------------------------------------- */}
       {/* FULL-SCREEN DAY / DATE CLIENTS OVERLAY PAGE           */}
       {/* ---------------------------------------------------- */}
       {fullScreenDayDate && (
@@ -3531,6 +4205,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                   onClick={() => {
                     setFullScreenDayDate(null);
                     setShowDayAddForm(false);
+                    setSelectedVisitIds(new Set());
                   }}
                   className="flex items-center gap-2 px-5 py-2.5 bg-white/10 hover:bg-white/20 border border-white/20 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition shadow-lg cursor-pointer"
                 >
@@ -3542,7 +4217,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
             {/* Stats Summary & Client List Body */}
             {(() => {
-              const dayVisits = optimizedUpcomingCleans.filter(c => c.currentDateStr === fullScreenDayDate);
+              const dayVisits = optimizedUpcomingCleans.filter(c => c.currentDateStr === fullScreenDayDate && c.status !== 'cancelled');
               const filteredDayVisits = dayVisits.filter(c => {
                 if (dayServiceFilter !== 'all' && c.client.serviceType !== dayServiceFilter) return false;
                 if (daySearchQuery) {
@@ -3712,137 +4387,244 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                   </div>
 
                   {/* Client Cards Display Grid */}
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-sm font-extrabold uppercase tracking-wider text-slate-300 flex items-center gap-2">
-                        <User className="w-4 h-4 text-indigo-400" />
-                        <span>
-                          {language === 'ar'
-                            ? `قائمة العملاء المجدولين (${filteredDayVisits.length})`
-                            : `Scheduled Clients List (${filteredDayVisits.length})`}
-                        </span>
-                      </h3>
-                    </div>
+                  {(() => {
+                    const selectedDayVisits = filteredDayVisits.filter(v => selectedVisitIds.has(v.id));
+                    const allDaySelected = filteredDayVisits.length > 0 && filteredDayVisits.every(v => selectedVisitIds.has(v.id));
 
-                    {filteredDayVisits.length === 0 ? (
-                      <div className="text-center py-16 bg-slate-800/40 border border-dashed border-slate-700/80 rounded-3xl p-8 space-y-3">
-                        <Calendar className="w-12 h-12 text-slate-600 mx-auto" />
-                        <h4 className="text-sm font-extrabold uppercase text-slate-300">
-                          {language === 'ar' ? 'لا يوجد عملاء مجدولون في هذا اليوم' : 'No clients scheduled on this date'}
-                        </h4>
-                        <p className="text-xs text-slate-400 max-w-md mx-auto">
-                          {language === 'ar'
-                            ? 'لا توجد مواعيد زيارات مسجلة لهذا التاريخ. يمكنك إضافة زيارات جديدة مباشرة بالضغط على الزر أعلاه.'
-                            : 'There are no scheduled visit appointments for this date. You can add new visits using the button above.'}
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAddCustomDate(fullScreenDayDate);
-                            setShowDayAddForm(true);
-                          }}
-                          className="mt-2 inline-flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-extrabold uppercase tracking-wider shadow-md transition cursor-pointer"
-                        >
-                          <Plus className="w-4 h-4" />
-                          <span>{language === 'ar' ? 'إضافة أول زيارة اليوم' : 'Add First Visit Today'}</span>
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                        {filteredDayVisits.map((visit, idx) => (
-                          <div
-                            key={`${visit.id}-${idx}`}
-                            className="bg-slate-800 border border-slate-700 hover:border-indigo-500/80 rounded-2xl p-5 shadow-xl transition-all space-y-4 flex flex-col justify-between group"
-                          >
-                            <div className="space-y-3">
-                              {/* Top Card Bar */}
-                              <div className="flex items-start justify-between gap-2 border-b border-slate-700/80 pb-3">
-                                <div>
-                                  <span className="text-[9px] font-mono font-bold text-indigo-400 bg-indigo-950/80 border border-indigo-800 px-2 py-0.5 rounded-md uppercase block w-fit mb-1">
-                                    ID: {visit.client.id}
-                                  </span>
-                                  <h4 className="text-base font-extrabold text-white group-hover:text-indigo-300 transition">
-                                    {visit.client.name}
-                                  </h4>
-                                  {visit.client.branchName && (
-                                    <p className="text-xs text-slate-400 flex items-center gap-1 mt-0.5 font-medium">
-                                      <MapPin className="w-3 h-3 text-indigo-400 shrink-0" />
-                                      <span>{visit.client.branchName}</span>
-                                    </p>
-                                  )}
-                                </div>
+                    return (
+                      <div className="space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-800/70 border border-slate-700/80 p-3.5 rounded-2xl">
+                          <h3 className="text-sm font-extrabold uppercase tracking-wider text-slate-200 flex items-center gap-2">
+                            <User className="w-4 h-4 text-indigo-400" />
+                            <span>
+                              {language === 'ar'
+                                ? `قائمة العملاء المجدولين (${filteredDayVisits.length})`
+                                : `Scheduled Clients List (${filteredDayVisits.length})`}
+                            </span>
+                          </h3>
 
-                                <span className={`text-[9px] font-black uppercase px-2.5 py-1 rounded-lg border shrink-0 ${getServiceColor(visit.client.serviceType)}`}>
-                                  {getServiceLabel(visit.client.serviceType)}
+                          {filteredDayVisits.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleSelectAllForList(filteredDayVisits)}
+                                className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider border transition cursor-pointer flex items-center gap-1.5 ${
+                                  allDaySelected
+                                    ? 'bg-indigo-600 text-white border-indigo-400 shadow-md'
+                                    : 'bg-slate-900 hover:bg-slate-700 text-indigo-200 border-slate-600'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={allDaySelected}
+                                  onChange={() => {}}
+                                  className="w-3.5 h-3.5 accent-indigo-500 pointer-events-none"
+                                />
+                                <span>
+                                  {language === 'ar'
+                                    ? `تحديد الكل (${filteredDayVisits.length})`
+                                    : `Select All (${filteredDayVisits.length})`}
                                 </span>
-                              </div>
+                              </button>
 
-                              {/* Details List */}
-                              <div className="space-y-2 text-xs font-medium text-slate-300">
-                                <div className="flex items-center justify-between bg-slate-900/60 p-2.5 rounded-xl border border-slate-700/50">
-                                  <span className="text-slate-400 text-[10px] uppercase font-bold tracking-wider flex items-center gap-1">
-                                    <Clock className="w-3.5 h-3.5 text-indigo-400" />
-                                    {language === 'ar' ? 'الوقت المخصص:' : 'Target Time:'}
-                                  </span>
-                                  <span className="font-mono font-black text-indigo-300 text-xs">
-                                    {(visit as any).timeIn || visit.log?.timeIn || '00:00'} - {(visit as any).timeOut || visit.log?.timeOut || '08:00'}
-                                  </span>
-                                </div>
-
-                                {visit.client.phone && (
-                                  <div className="flex items-center justify-between bg-slate-900/60 p-2.5 rounded-xl border border-slate-700/50">
-                                    <span className="text-slate-400 text-[10px] uppercase font-bold tracking-wider flex items-center gap-1">
-                                      <Phone className="w-3.5 h-3.5 text-emerald-400" />
-                                      {language === 'ar' ? 'الهاتف:' : 'Phone:'}
+                              {selectedDayVisits.length > 0 && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={isBulkProcessing}
+                                    onClick={() => handleOpenBulkShiftModal(selectedDayVisits)}
+                                    className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-md disabled:opacity-50"
+                                  >
+                                    <RefreshCw className="w-3.5 h-3.5" />
+                                    <span>
+                                      {language === 'ar'
+                                        ? `تغيير موعد المحدد (${selectedDayVisits.length})`
+                                        : `Shift Selected (${selectedDayVisits.length})`}
                                     </span>
-                                    <div className="flex items-center gap-2 font-mono text-white font-bold">
-                                      <span>{visit.client.phone}</span>
-                                      <a
-                                        href={`https://wa.me/${visit.client.phone.replace(/[^0-9]/g, '')}`}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="text-emerald-400 hover:text-emerald-300 p-1 hover:bg-emerald-950 rounded transition"
-                                        title="WhatsApp"
-                                      >
-                                        <MessageSquare className="w-3.5 h-3.5" />
-                                      </a>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    disabled={isBulkProcessing}
+                                    onClick={() => handleBulkDeleteSelected(selectedDayVisits)}
+                                    className="px-3 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-md disabled:opacity-50"
+                                  >
+                                    {isBulkProcessing ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                                    <span>
+                                      {language === 'ar'
+                                        ? `حذف المحدد (${selectedDayVisits.length})`
+                                        : `Delete Selected (${selectedDayVisits.length})`}
+                                    </span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedVisitIds(new Set())}
+                                    className="px-2.5 py-1.5 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded-xl text-[10px] font-bold uppercase cursor-pointer transition"
+                                  >
+                                    {language === 'ar' ? 'إلغاء' : 'Clear'}
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        {filteredDayVisits.length === 0 ? (
+                          <div className="text-center py-16 bg-slate-800/40 border border-dashed border-slate-700/80 rounded-3xl p-8 space-y-3">
+                            <Calendar className="w-12 h-12 text-slate-600 mx-auto" />
+                            <h4 className="text-sm font-extrabold uppercase text-slate-300">
+                              {language === 'ar' ? 'لا يوجد عملاء مجدولون في هذا اليوم' : 'No clients scheduled on this date'}
+                            </h4>
+                            <p className="text-xs text-slate-400 max-w-md mx-auto">
+                              {language === 'ar'
+                                ? 'لا توجد مواعيد زيارات مسجلة لهذا التاريخ. يمكنك إضافة زيارات جديدة مباشرة بالضغط على الزر أعلاه.'
+                                : 'There are no scheduled visit appointments for this date. You can add new visits using the button above.'}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAddCustomDate(fullScreenDayDate);
+                                setShowDayAddForm(true);
+                              }}
+                              className="mt-2 inline-flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-extrabold uppercase tracking-wider shadow-md transition cursor-pointer"
+                            >
+                              <Plus className="w-4 h-4" />
+                              <span>{language === 'ar' ? 'إضافة أول زيارة اليوم' : 'Add First Visit Today'}</span>
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                            {filteredDayVisits.map((visit, idx) => {
+                              const vInfo = visitNumberMap.get(visit.id);
+                              const isSelected = selectedVisitIds.has(visit.id);
+                              const isDeletingThis = deletingVisitId === visit.id;
+                              return (
+                                <div
+                                  key={`${visit.id}-${idx}`}
+                                  className={`bg-slate-800 rounded-2xl p-5 shadow-xl transition-all space-y-4 flex flex-col justify-between group border ${
+                                    isSelected
+                                      ? 'border-indigo-400 ring-2 ring-indigo-500/50 bg-slate-800/95'
+                                      : 'border-slate-700 hover:border-indigo-500/80'
+                                  }`}
+                                >
+                                  <div className="space-y-3">
+                                    {/* Top Card Bar */}
+                                    <div className="flex items-start justify-between gap-2 border-b border-slate-700/80 pb-3">
+                                      <div className="flex items-start gap-2.5 min-w-0">
+                                        <input
+                                          type="checkbox"
+                                          checked={isSelected}
+                                          onChange={(e) => toggleVisitSelection(visit.id, e)}
+                                          aria-label={`Select ${visit.client.name}`}
+                                          className="w-4 h-4 mt-1 accent-indigo-500 rounded cursor-pointer shrink-0"
+                                        />
+                                        <div className="min-w-0">
+                                          <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                                            <span className="text-[9px] font-mono font-bold text-indigo-400 bg-indigo-950/80 border border-indigo-800 px-2 py-0.5 rounded-md uppercase">
+                                              ID: {visit.client.id}
+                                            </span>
+                                            {vInfo && (
+                                              <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/50 font-mono">
+                                                {language === 'ar' ? `زيارة ${vInfo.visitNumber}` : `Visit ${vInfo.visitNumber}`}
+                                              </span>
+                                            )}
+                                          </div>
+                                          <h4 className="text-base font-extrabold text-white group-hover:text-indigo-300 transition truncate">
+                                            {visit.client.name}
+                                          </h4>
+                                          {visit.client.branchName && (
+                                            <p className="text-xs text-slate-400 flex items-center gap-1 mt-0.5 font-medium">
+                                              <MapPin className="w-3 h-3 text-indigo-400 shrink-0" />
+                                              <span className="truncate">{visit.client.branchName}</span>
+                                            </p>
+                                          )}
+                                        </div>
+                                      </div>
+
+                                      <span className={`text-[9px] font-black uppercase px-2.5 py-1 rounded-lg border shrink-0 ${getServiceColor(visit.client.serviceType)}`}>
+                                        {getServiceLabel(visit.client.serviceType)}
+                                      </span>
+                                    </div>
+
+                                    {/* Details List */}
+                                    <div className="space-y-2 text-xs font-medium text-slate-300">
+                                      <div className="flex items-center justify-between bg-slate-900/60 p-2.5 rounded-xl border border-slate-700/50">
+                                        <span className="text-slate-400 text-[10px] uppercase font-bold tracking-wider flex items-center gap-1">
+                                          <Clock className="w-3.5 h-3.5 text-indigo-400" />
+                                          {language === 'ar' ? 'الوقت المخصص:' : 'Target Time:'}
+                                        </span>
+                                        <span className="font-mono font-black text-indigo-300 text-xs">
+                                          {(visit as any).timeIn || visit.log?.timeIn || '00:00'} - {(visit as any).timeOut || visit.log?.timeOut || '08:00'}
+                                        </span>
+                                      </div>
+
+                                      {visit.client.phone && (
+                                        <div className="flex items-center justify-between bg-slate-900/60 p-2.5 rounded-xl border border-slate-700/50">
+                                          <span className="text-slate-400 text-[10px] uppercase font-bold tracking-wider flex items-center gap-1">
+                                            <Phone className="w-3.5 h-3.5 text-emerald-400" />
+                                            {language === 'ar' ? 'الهاتف:' : 'Phone:'}
+                                          </span>
+                                          <div className="flex items-center gap-2 font-mono text-white font-bold">
+                                            <span>{visit.client.phone}</span>
+                                            <a
+                                              href={`https://wa.me/${visit.client.phone.replace(/[^0-9]/g, '')}`}
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                              className="text-emerald-400 hover:text-emerald-300 p-1 hover:bg-emerald-950 rounded transition"
+                                              title="WhatsApp"
+                                            >
+                                              <MessageSquare className="w-3.5 h-3.5" />
+                                            </a>
+                                          </div>
+                                        </div>
+                                      )}
+
+                                      {visit.client.location && (
+                                        <div className="flex items-center justify-between text-[11px] text-slate-400 px-1">
+                                          <span>{language === 'ar' ? 'الموقع / العنوان:' : 'Location / Address:'}</span>
+                                          <span className="font-bold text-slate-200 truncate max-w-[180px]">{visit.client.location}</span>
+                                        </div>
+                                      )}
                                     </div>
                                   </div>
-                                )}
 
-                                {visit.client.location && (
-                                  <div className="flex items-center justify-between text-[11px] text-slate-400 px-1">
-                                    <span>{language === 'ar' ? 'الموقع / العنوان:' : 'Location / Address:'}</span>
-                                    <span className="font-bold text-slate-200 truncate max-w-[180px]">{visit.client.location}</span>
+                                  {/* Card Actions */}
+                                  <div className="pt-3 border-t border-slate-700/80 grid grid-cols-3 gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => handleOpenQuickReschedule(visit, e)}
+                                      className="py-2 px-2 bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-500/50 text-indigo-200 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-1"
+                                    >
+                                      <RefreshCw className="w-3 h-3 text-indigo-400 shrink-0" />
+                                      <span className="truncate">{language === 'ar' ? 'تغيير' : 'Shift Date'}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleItemClick(visit)}
+                                      className="py-2 px-2 bg-emerald-600/30 hover:bg-emerald-600/50 border border-emerald-500/50 text-emerald-200 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-1"
+                                    >
+                                      <CheckCircle className="w-3 h-3 text-emerald-400 shrink-0" />
+                                      <span className="truncate">{language === 'ar' ? 'تسجيل' : 'Log Service'}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isDeletingThis}
+                                      onClick={(e) => handleDeleteSingleVisit(visit, e)}
+                                      className="py-2 px-2 bg-rose-600/30 hover:bg-rose-600/50 border border-rose-500/50 text-rose-200 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-1 disabled:opacity-50"
+                                    >
+                                      {isDeletingThis ? <RefreshCw className="w-3 h-3 animate-spin text-rose-400 shrink-0" /> : <Trash2 className="w-3 h-3 text-rose-400 shrink-0" />}
+                                      <span className="truncate">{language === 'ar' ? 'حذف السجل' : 'Delete Log'}</span>
+                                    </button>
                                   </div>
-                                )}
-                              </div>
-                            </div>
-
-                            {/* Card Actions */}
-                            <div className="pt-3 border-t border-slate-700/80 flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={(e) => handleOpenQuickReschedule(visit, e)}
-                                className="flex-1 py-2 px-3 bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-500/50 text-indigo-200 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-1"
-                              >
-                                <RefreshCw className="w-3.5 h-3.5 text-indigo-400" />
-                                <span>{language === 'ar' ? 'تغيير الموعد' : 'Shift Date'}</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleItemClick(visit)}
-                                className="flex-1 py-2 px-3 bg-emerald-600/30 hover:bg-emerald-600/50 border border-emerald-500/50 text-emerald-200 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-1"
-                              >
-                                <CheckCircle className="w-3.5 h-3.5 text-emerald-400" />
-                                <span>{language === 'ar' ? 'تسجيل الإنجاز' : 'Log Service'}</span>
-                              </button>
-                            </div>
+                                </div>
+                              );
+                            })}
                           </div>
-                        ))}
+                        )}
                       </div>
-                    )}
-                  </div>
+                    );
+                  })()}
                 </>
               );
             })()}

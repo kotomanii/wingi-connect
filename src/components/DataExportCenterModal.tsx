@@ -32,6 +32,7 @@ import { db, collection, onSnapshot } from '../firebase';
 import { Client, ServiceLog, BillingRecord, OffDay, Lead, InventoryItem, ConsumableExpense, UserProfile } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
 import { downloadElementAsPdf } from '../utils/pdfGenerator';
+import { isSavedAndLoggedVisit, getEffectiveServiceLogDate } from '../utils/serviceLogUtils';
 import { 
   WINGI_COMPANY_INFO, 
   downloadWorkbook, 
@@ -293,14 +294,16 @@ export default function DataExportCenterModal({
     return list;
   }, [clients, serviceLogs, scheduleMonth, scheduleStatusFilter, scheduleSearchText, isAr]);
 
-  // 3. Filtered Compliance Archive
+  // 3. Filtered Compliance Archive (only saved & logged visits)
   const filteredArchiveLogs = useMemo(() => {
     return serviceLogs.filter((log) => {
+      if (!isSavedAndLoggedVisit(log)) return false;
       if (archiveSignatureFilter === 'signed' && !log.clientSignature && !log.isSigned) return false;
       if (archiveSignatureFilter === 'unsigned' && (log.clientSignature || log.isSigned)) return false;
 
-      if (archiveDateRange !== 'all' && log.originalDate) {
-        const d = new Date(log.originalDate);
+      const effectiveDate = getEffectiveServiceLogDate(log);
+      if (archiveDateRange !== 'all' && effectiveDate) {
+        const d = new Date(effectiveDate);
         const now = new Date();
         if (archiveDateRange === 'this_month') {
           if (d.getMonth() !== now.getMonth() || d.getFullYear() !== now.getFullYear()) return false;

@@ -54,16 +54,29 @@ export default function PasswordDeleteConfirmModal({ currentUser }: PasswordDele
   };
 
   const getActingUser = (): Partial<UserProfile> => {
-    if (pending?.request.currentUser?.id || pending?.request.currentUser?.email || pending?.request.currentUser?.name) {
-      return pending.request.currentUser;
-    }
-    if (currentUser?.id || currentUser?.email || currentUser?.name) {
-      return currentUser;
-    }
+    let sessionUser: Partial<UserProfile> | null = null;
     try {
       const raw = localStorage.getItem('wingi_current_user');
-      if (raw) return JSON.parse(raw);
+      if (raw) sessionUser = JSON.parse(raw);
     } catch (_) {}
+
+    const modalUser = (currentUser?.email || currentUser?.password || currentUser?.passcode)
+      ? currentUser
+      : sessionUser;
+    const reqUser = pending?.request.currentUser;
+
+    if (reqUser && (reqUser.email || reqUser.password || reqUser.passcode)) {
+      return { ...(modalUser || {}), ...reqUser };
+    }
+    if (modalUser) {
+      return modalUser;
+    }
+    if (reqUser?.id || reqUser?.name) {
+      return reqUser;
+    }
+    if (currentUser?.id || currentUser?.name) {
+      return currentUser;
+    }
     return { id: 'unknown', name: 'Authorized Staff', role: 'staff', email: '' };
   };
 
@@ -73,7 +86,7 @@ export default function PasswordDeleteConfirmModal({ currentUser }: PasswordDele
 
     const cleanPass = passwordInput.trim();
     if (!cleanPass) {
-      setError(isAr ? 'يرجى كتابة كلمة مرور حسابك لتأكيد الحذف النهائي.' : 'Please type your account password to confirm permanent deletion.');
+      setError(isAr ? 'يرجى كتابة كلمة مرور الحساب أو رمز المرور لتأكيد الحذف النهائي.' : 'Please type your account password or passcode to confirm permanent deletion.');
       return;
     }
 
@@ -83,12 +96,12 @@ export default function PasswordDeleteConfirmModal({ currentUser }: PasswordDele
     const actingUser = getActingUser();
 
     try {
-      const verification = await verifyUserAccountPassword(cleanPass, actingUser);
+      const verification = await verifyUserAccountPassword(cleanPass, actingUser, { allowPin: true });
       if (!verification.valid) {
         setError(
           isAr
-            ? 'كلمة المرور غير صحيحة! يرجى إدخال كلمة مرور حسابك الشخصي لتنفيذ الحذف النهائي.'
-            : 'Incorrect password! Type your exact account password to confirm permanent deletion.'
+            ? 'كلمة المرور أو رمز المرور غير صحيح! يرجى إدخال كلمة مرور حسابك الشخصي أو رمز المرور لتنفيذ الحذف النهائي.'
+            : 'Incorrect password or passcode! Type your account password or passcode to confirm permanent deletion.'
         );
         setIsVerifying(false);
         return;
@@ -200,7 +213,7 @@ export default function PasswordDeleteConfirmModal({ currentUser }: PasswordDele
           <div className="space-y-1.5">
             <label className="text-[11px] font-black uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
               <Lock className="w-3.5 h-3.5 text-rose-600" />
-              <span>{isAr ? 'اكتب كلمة مرور حسابك للتأكيد:' : 'Type Your Account Password to Confirm:'}</span>
+              <span>{isAr ? 'اكتب كلمة مرور حسابك أو رمز المرور للتأكيد:' : 'Type Your Account Password or Passcode to Confirm:'}</span>
             </label>
             <div className="relative">
               <input
@@ -211,7 +224,7 @@ export default function PasswordDeleteConfirmModal({ currentUser }: PasswordDele
                   setPasswordInput(e.target.value);
                   setError(null);
                 }}
-                placeholder={isAr ? 'أدخل كلمة المرور الخاصة بك...' : 'Enter your password...'}
+                placeholder={isAr ? 'أدخل كلمة المرور أو رمز المرور...' : 'Enter your password or passcode...'}
                 autoComplete="current-password"
                 className="w-full px-4 py-3 bg-slate-50 dark:bg-slate-800 border-2 border-slate-200 dark:border-slate-700 focus:border-rose-500 rounded-2xl text-sm font-mono outline-none text-slate-900 dark:text-white pr-11"
               />

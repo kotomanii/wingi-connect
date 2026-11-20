@@ -9,6 +9,7 @@ import { showAppToast } from '../utils/appToast';
 import { encodeCanvasOptimized } from '../utils/imageUtils';
 import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { getCurrentHHMM, getLocalDateStr, getStopArrivalTime } from '../utils/locationUtils';
+import { stripSchedulePlaceholderComment } from '../utils/serviceLogUtils';
 import SearchableClientSelect from './SearchableClientSelect';
 import {
   User,
@@ -180,7 +181,8 @@ export default function ServiceLogModal({
       (target.client?.id ? getStopArrivalTime(target.currentDateStr || target.originalDateStr, target.client.id) : null);
 
     if (target.log) {
-      setLogStatus(target.log.status);
+      // When opening a scheduled/rescheduled visit to log service, default the form to 'done'
+      setLogStatus(target.log.status === 'rescheduled' ? 'done' : target.log.status);
       setTimeIn(target.log.timeIn && target.log.timeIn !== '00:00' ? target.log.timeIn : recordedArrival || nowHHMM);
       setTimeOut(target.log.timeOut && target.log.timeOut !== '08:00' ? target.log.timeOut : nowHHMM);
       setRescheduledDate(target.log.rescheduledDate || '');
@@ -193,7 +195,7 @@ export default function ServiceLogModal({
       setSelectedBeforeTrap(1);
       setSelectedAfterTrap(1);
       setSelectedDamageTrap(1);
-      setComments(target.log.comments || '');
+      setComments(stripSchedulePlaceholderComment(target.log.comments));
       setClientSigneeName(target.log.clientSigneeName || '');
       setClientSignature(target.log.clientSignature || '');
       setIsEditingSignature(!target.log.clientSignature);
@@ -663,6 +665,14 @@ export default function ServiceLogModal({
       } else if (logStatus === 'rescheduled') {
         logPayload.rescheduledDate = rescheduledDate;
       }
+      if (logStatus !== 'rescheduled') {
+        const preservedShiftDate =
+          target.log?.rescheduledDate ||
+          (target.currentDateStr && target.currentDateStr !== targetDateStr ? target.currentDateStr : '');
+        if (preservedShiftDate) {
+          logPayload.rescheduledDate = preservedShiftDate;
+        }
+      }
 
       logPayload.hasIssue = hasIssue;
       if (hasIssue) {
@@ -709,10 +719,11 @@ export default function ServiceLogModal({
       if (logStatus === 'done' && targetClientId) {
         const targetClient = clients.find((c) => c.id === targetClientId);
         if (targetClient) {
+          const executedDateStr = logPayload.rescheduledDate || targetDateStr;
           const currentMostRecent = targetClient.mostRecentVisit || '';
-          if (!currentMostRecent || targetDateStr > currentMostRecent) {
+          if (!currentMostRecent || executedDateStr > currentMostRecent) {
             await updateDoc(doc(db, 'clients', targetClientId), {
-              mostRecentVisit: targetDateStr,
+              mostRecentVisit: executedDateStr,
             });
           }
         }
@@ -724,7 +735,16 @@ export default function ServiceLogModal({
         await addDoc(serviceLogsRef, logPayload);
       }
 
-      showAppToast(isAr ? 'تم حفظ سجل الزيارة بنجاح!' : 'Visit record saved!', 'success');
+      showAppToast(
+        logStatus === 'rescheduled'
+          ? isAr
+            ? 'تمت إعادة جدولة الموعد وتحديث الجدول (لن يظهر في السجل أو الأرشيف حتى يتم توثيق الزيارة).'
+            : 'Visit rescheduled on schedule (will not appear in History or Archive until saved and logged).'
+          : isAr
+            ? 'تم حفظ سجل الزيارة بنجاح!'
+            : 'Visit record saved!',
+        'success'
+      );
       onClose();
       onSaveSuccess?.({ clientId: targetClientId, dateStr: targetDateStr, status: logStatus, openNextStop });
     } catch (err) {

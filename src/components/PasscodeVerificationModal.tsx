@@ -126,7 +126,7 @@ export default function PasscodeVerificationModal({
     if (!candidate || isVerifying) return;
     setIsVerifying(true);
     setError(null);
-    const res = await verifyUserAccountPassword(candidate, currentUser);
+    const res = await verifyUserAccountPassword(candidate, currentUser, { allowPin: true });
     if (res.valid) {
       setIsVerifying(false);
       onSuccess(candidate);

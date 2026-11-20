@@ -2,6 +2,7 @@ import * as XLSX from 'xlsx';
 import { Client, ServiceLog, BillingRecord, Lead, InventoryItem, ConsumableExpense } from '../types';
 import { WINGI_COMPANY_INFO } from './companyInfo';
 import { formatDateTimeDDMMYYYY } from './dateFormat';
+import { isSavedAndLoggedVisit, getEffectiveServiceLogDate } from './serviceLogUtils';
 
 export { WINGI_COMPANY_INFO };
 
@@ -247,15 +248,17 @@ export function generateComplianceArchiveExcel(logs: ServiceLog[], clients: Clie
     'Comments & Waste Disposal Notes'
   ];
 
-  const rows = logs.map((log) => {
+  const loggedOnly = logs.filter(isSavedAndLoggedVisit);
+  const rows = loggedOnly.map((log) => {
     const c = clientMap.get(log.clientId) || clients.find(cl => cl.name === log.clientName);
     const hasSignature = !!log.clientSignature || !!log.isSigned;
     const beforeCount = (log.beforeMedia?.length || 0) + (log.beforePicture ? 1 : 0);
     const afterCount = (log.afterMedia?.length || 0) + (log.afterPicture ? 1 : 0);
+    const effectiveDate = getEffectiveServiceLogDate(log);
 
     return [
       log.id || '',
-      log.originalDate ? formatDateTimeDDMMYYYY(log.originalDate, log.timeIn) : '',
+      effectiveDate ? formatDateTimeDDMMYYYY(effectiveDate, log.timeIn) : '',
       c?.clientUniqueCode || log.clientId,
       log.clientName || c?.name || '',
       c?.nameAr || '',
@@ -278,7 +281,7 @@ export function generateComplianceArchiveExcel(logs: ServiceLog[], clients: Clie
   const metadata = [
     ['WINGI FOR GREASE TRAPS CLEANING & WATES REMOVAL L.L.C - S.P.C - MUNICIPAL GREASE TRAP COMPLIANCE ARCHIVE & AUDIT TRAIL'],
     [`Scope: ${filterDescription}`],
-    [`Total Completed Manifests: ${logs.filter(l => l.status === 'done').length}`],
+    [`Total Completed Manifests: ${loggedOnly.filter(l => l.status === 'done').length}`],
     [`Generated: ${formatDateTimeDDMMYYYY(new Date())}`],
     []
   ];

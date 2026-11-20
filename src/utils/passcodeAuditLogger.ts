@@ -1,6 +1,6 @@
 import { db, collection, addDoc, onSnapshot, getDocs, getDoc, doc, query, where, handleFirestoreError, OperationType } from '../firebase';
 import { UserProfile } from '../types';
-import { isOwnerEmail } from './userPrivacy';
+import { getCanonicalEmail, isOwnerEmail } from './userPrivacy';
 import {
   verifySecret,
   BOOTSTRAP_OWNER_PASSWORD_HASH,
@@ -134,56 +134,68 @@ export async function verifyUserAccountPassword(
   }
 
   const emailNorm = (effectiveUser.email || '').trim().toLowerCase();
+  const canonicalEmail = emailNorm ? getCanonicalEmail(emailNorm) : '';
   const userId = (effectiveUser.id || '').trim();
+  const isOwner = isOwnerEmail(emailNorm) || isOwnerEmail(canonicalEmail) || (effectiveUser.role || '').toLowerCase() === 'owner';
 
-  // Check Firestore live profile first (to reflect any password resets/updates)
-  let firestorePassword: string | undefined;
-  let firestorePasscode: string | undefined;
+  // Check Firestore live profile(s) first (to reflect any password/passcode resets/updates)
+  const firestorePasswords: string[] = [];
+  const firestorePasscodes: string[] = [];
   try {
     if (userId) {
       const dSnap = await getDoc(doc(db, 'user_profiles', userId));
       const exists = dSnap && (typeof dSnap.exists === 'function' ? dSnap.exists() : Boolean(dSnap));
       if (exists) {
         const data = dSnap.data();
-        if (data?.password) firestorePassword = String(data.password).trim();
-        if (data?.passcode) firestorePasscode = String(data.passcode).trim();
+        if (data?.password) firestorePasswords.push(String(data.password).trim());
+        if (data?.passcode) firestorePasscodes.push(String(data.passcode).trim());
       }
     }
-    if (!firestorePassword && emailNorm) {
-      const qSnap = await getDocs(query(collection(db, 'user_profiles'), where('email', '==', emailNorm)));
+
+    const emailsToQuery = Array.from(new Set([emailNorm, canonicalEmail].filter(Boolean)));
+    for (const targetEmail of emailsToQuery) {
+      const qSnap = await getDocs(query(collection(db, 'user_profiles'), where('email', '==', targetEmail)));
       if (!qSnap.empty) {
-        const data = qSnap.docs[0].data();
-        if (data?.password) firestorePassword = String(data.password).trim();
-        if (!firestorePasscode && data?.passcode) firestorePasscode = String(data.passcode).trim();
+        qSnap.docs.forEach((docSnap) => {
+          const data = docSnap.data();
+          if (data?.password) firestorePasswords.push(String(data.password).trim());
+          if (data?.passcode) firestorePasscodes.push(String(data.passcode).trim());
+        });
       }
     }
   } catch (err) {
     console.warn('Live password check fallback to session profile:', err);
   }
 
-  const candidateSecrets: string[] = [];
-  if (firestorePassword) candidateSecrets.push(firestorePassword);
+  const candidateSecrets: string[] = [...firestorePasswords];
   if (effectiveUser.password && String(effectiveUser.password).trim()) {
     candidateSecrets.push(String(effectiveUser.password).trim());
   }
 
+  const bootstrapEntry =
+    (emailNorm ? BOOTSTRAP_HASHES_BY_EMAIL[emailNorm] : undefined) ||
+    (canonicalEmail ? BOOTSTRAP_HASHES_BY_EMAIL[canonicalEmail] : undefined);
+
   // If user is a bootstrap account (or owner) and has no custom Firestore password overriding it
-  if (!firestorePassword) {
-    const bootstrapEntry = emailNorm ? BOOTSTRAP_HASHES_BY_EMAIL[emailNorm] : undefined;
+  if (firestorePasswords.length === 0) {
     if (bootstrapEntry) {
       candidateSecrets.push(bootstrapEntry.passwordHash);
-    } else if (isOwnerEmail(emailNorm) || (effectiveUser.role || '').toLowerCase() === 'owner') {
+    } else if (isOwner) {
       candidateSecrets.push(BOOTSTRAP_OWNER_PASSWORD_HASH);
     }
   }
 
   if (options?.allowPin || candidateSecrets.length === 0) {
-    if (firestorePasscode) candidateSecrets.push(firestorePasscode);
+    candidateSecrets.push(...firestorePasscodes);
     if (effectiveUser.passcode && String(effectiveUser.passcode).trim()) {
       candidateSecrets.push(String(effectiveUser.passcode).trim());
     }
-    if (!firestorePasscode && emailNorm && BOOTSTRAP_HASHES_BY_EMAIL[emailNorm]) {
-      candidateSecrets.push(BOOTSTRAP_HASHES_BY_EMAIL[emailNorm].pinHash);
+    if (firestorePasscodes.length === 0) {
+      if (bootstrapEntry) {
+        candidateSecrets.push(bootstrapEntry.pinHash);
+      } else if (isOwner) {
+        candidateSecrets.push(BOOTSTRAP_OWNER_PIN_HASH);
+      }
     }
   }
 
@@ -191,7 +203,7 @@ export async function verifyUserAccountPassword(
     return { valid: true };
   }
 
-  return { valid: false, reason: 'Incorrect account password.' };
+  return { valid: false, reason: 'Incorrect account password or passcode.' };
 }
 
 /**

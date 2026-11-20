@@ -20,6 +20,7 @@ import { calculateClientBalance, shouldSkipMonthlyInvoiceForClient } from '../ut
 import { getClientTrapCount, resolveMediaTrapInfo, getTrapShortBadge } from '../utils/trapUtils';
 import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { showAppToast } from '../utils/appToast';
+import { isSavedAndLoggedVisit, getEffectiveServiceLogDate } from '../utils/serviceLogUtils';
 import { 
   Building2, 
   Search, 
@@ -2718,11 +2719,12 @@ const contractChunkCache = new Map<string, string>();
     }
   }, [activeClient, clientLogs]);
 
-  // Compute & memoize compliance logs, most recent service, and monthly archive grouping
+  // Compute & memoize compliance logs, most recent service, and monthly archive grouping (only saved & logged visits)
   const { sortedLogs, completedLogs, mostRecentLog, pastLogs, groupedPastLogs } = React.useMemo(() => {
-    const sorted = [...clientLogs].sort((a, b) => {
-      const timeA = parseLocalDate(a.originalDate || a.updatedAt || a.signedAt).getTime();
-      const timeB = parseLocalDate(b.originalDate || b.updatedAt || b.signedAt).getTime();
+    const executedOnly = clientLogs.filter(isSavedAndLoggedVisit);
+    const sorted = [...executedOnly].sort((a, b) => {
+      const timeA = parseLocalDate(getEffectiveServiceLogDate(a) || a.updatedAt || a.signedAt).getTime();
+      const timeB = parseLocalDate(getEffectiveServiceLogDate(b) || b.updatedAt || b.signedAt).getTime();
       if (timeB !== timeA) return timeB - timeA;
       const secA = new Date(a.updatedAt || a.signedAt || 0).getTime();
       const secB = new Date(b.updatedAt || b.signedAt || 0).getTime();
@@ -2739,17 +2741,18 @@ const contractChunkCache = new Map<string, string>();
     const completed = sorted.filter(isCompletedLog);
     const mostRecent = completed[0] || sorted[0] || null;
 
-    // Apply date range filters across all logs for the compliance archive
+    // Apply date range filters across all logged visits for the compliance archive
     const pastFiltered = sorted.filter(log => {
-      if (logStartDate && log.originalDate < logStartDate) return false;
-      if (logEndDate && log.originalDate > logEndDate) return false;
+      const effDate = getEffectiveServiceLogDate(log);
+      if (logStartDate && effDate < logStartDate) return false;
+      if (logEndDate && effDate > logEndDate) return false;
       return true;
     });
 
     // Group logs by Month Year
     const grouped: Record<string, ServiceLog[]> = {};
     pastFiltered.forEach(log => {
-      const dateObj = parseLocalDate(log.originalDate);
+      const dateObj = parseLocalDate(getEffectiveServiceLogDate(log));
       const monthYear = dateObj.toLocaleString('en-US', { month: 'long', year: 'numeric' });
       if (!grouped[monthYear]) {
         grouped[monthYear] = [];
@@ -4449,7 +4452,7 @@ const contractChunkCache = new Map<string, string>();
                           </button>
                         </div>
 
-                        {clientLogs.length === 0 ? (
+                        {sortedLogs.length === 0 ? (
                           <div className="p-6 text-center border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl space-y-2">
                             <Folder className="w-6 h-6 text-slate-400 mx-auto" />
                             <p className="text-xs text-slate-500 font-mono font-bold">

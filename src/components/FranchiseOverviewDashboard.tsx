@@ -24,6 +24,7 @@ import {
   Filter
 } from 'lucide-react';
 import { Client, ServiceLog, BillingRecord, ServiceRequest, ClientReport } from '../types';
+import { isSavedAndLoggedVisit, getEffectiveServiceLogDate } from '../utils/serviceLogUtils';
 
 interface FranchiseOverviewDashboardProps {
   franchiseName: string;
@@ -77,9 +78,10 @@ export const FranchiseOverviewDashboard: React.FC<FranchiseOverviewDashboardProp
   // Branch IDs in this franchise
   const branchIds = useMemo(() => branches.map(b => b.id).filter(Boolean) as string[], [branches]);
 
-  // Aggregate Logs for all branches in this franchise
+  // Aggregate Logs for all branches in this franchise (only saved & logged visits)
   const franchiseLogs = useMemo(() => {
     return serviceLogs.filter(log => {
+      if (!isSavedAndLoggedVisit(log)) return false;
       const logCid = (log.clientId || '').trim().toUpperCase();
       const logCidNum = logCid.replace(/^CL[-_\s]*/i, '').replace(/[-_\s]/g, '');
 
@@ -103,7 +105,7 @@ export const FranchiseOverviewDashboard: React.FC<FranchiseOverviewDashboardProp
       }
 
       return false;
-    }).sort((a, b) => (b.originalDate || '').localeCompare(a.originalDate || ''));
+    }).sort((a, b) => getEffectiveServiceLogDate(b).localeCompare(getEffectiveServiceLogDate(a)));
   }, [serviceLogs, branchIds, branches, franchiseName]);
 
   // Filtered branches for directory

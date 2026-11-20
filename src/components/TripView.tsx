@@ -430,7 +430,10 @@ export default function TripView({
 
       // Check for log on selectedDateStr (rescheduled TO this date OR originalDate === selectedDateStr)
       const rescheduledInLog = combinedLogs.find(
-        (l) => l.clientId === client.id && l.status === 'rescheduled' && l.rescheduledDate === selectedDateStr
+        (l) =>
+          l.clientId === client.id &&
+          (l.status === 'rescheduled' || l.status === 'done') &&
+          l.rescheduledDate === selectedDateStr
       );
       const originalLog = combinedLogs.find(
         (l) => l.clientId === client.id && l.originalDate === selectedDateStr
@@ -440,7 +443,8 @@ export default function TripView({
       // Exclude cancelled visits or visits rescheduled AWAY from selectedDateStr
       if (existingLog?.status === 'cancelled') return;
       if (
-        existingLog?.status === 'rescheduled' &&
+        existingLog &&
+        (existingLog.status === 'rescheduled' || existingLog.status === 'done') &&
         existingLog.rescheduledDate &&
         existingLog.rescheduledDate !== selectedDateStr
       ) {

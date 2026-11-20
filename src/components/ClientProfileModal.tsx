@@ -20,6 +20,7 @@ import { calculateClientBalance, shouldSkipMonthlyInvoiceForClient } from '../ut
 import { getClientPaymentPeriodNumbers } from '../utils/paymentScheduleUtils';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 import { encodeCanvasOptimized } from '../utils/imageUtils';
+import { isSavedAndLoggedVisit, getEffectiveServiceLogDate } from '../utils/serviceLogUtils';
 
 interface ClientProfileModalProps {
   client: Client;
@@ -124,11 +125,11 @@ export default function ClientProfileModal({
     }
   };
 
-  // Client specific filtered data
+  // Client specific filtered data (only saved & logged service visits)
   const clientLogs = useMemo(() => {
     return serviceLogs
       .filter(log => {
-        if (!log) return false;
+        if (!isSavedAndLoggedVisit(log)) return false;
         const logCid = (log.clientId || '').trim().toUpperCase();
         const clientCid = (client.id || '').trim().toUpperCase();
         if (logCid && clientCid) {
@@ -144,7 +145,7 @@ export default function ClientProfileModal({
         if (logName && branchName && (logName === branchName || logName.includes(branchName) || branchName.includes(logName))) return true;
         return false;
       })
-      .sort((a, b) => new Date(b.originalDate).getTime() - new Date(a.originalDate).getTime());
+      .sort((a, b) => new Date(getEffectiveServiceLogDate(b)).getTime() - new Date(getEffectiveServiceLogDate(a)).getTime());
   }, [serviceLogs, client.id, client.name, client.branchName]);
 
   const clientBilling = useMemo(() => {

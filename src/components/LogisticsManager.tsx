@@ -7,6 +7,7 @@ import MapRecenterControl from './MapRecenterControl';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 import { showAppToast } from '../utils/appToast';
 import { getClientCoordinates, calculateDistanceKm } from '../utils/locationUtils';
+import { isSavedAndLoggedVisit, getEffectiveServiceLogDate } from '../utils/serviceLogUtils';
 
 export { getClientCoordinates };
 
@@ -587,7 +588,9 @@ export default function LogisticsManager({ offDays, serviceLogs, clients, userRo
         </div>
       )}
 
-      {activeSubTab === 'logs' && (
+      {activeSubTab === 'logs' && (() => {
+        const loggedOnly = serviceLogs.filter(isSavedAndLoggedVisit);
+        return (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-2xl shadow-sm space-y-4">
           <div className="flex justify-between items-center">
             <div>
@@ -595,19 +598,19 @@ export default function LogisticsManager({ offDays, serviceLogs, clients, userRo
               <p className="text-[10px] text-slate-400 mt-0.5">Proof of service, timing snapshots, client remarks, and history ledger.</p>
             </div>
             <span className="px-2.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200 uppercase tracking-wider">
-              {serviceLogs.length} entries
+              {loggedOnly.length} entries
             </span>
           </div>
 
-          {serviceLogs.length === 0 ? (
+          {loggedOnly.length === 0 ? (
             <div className="text-center py-16 text-slate-400 border border-dashed border-slate-200 rounded-xl">
               <FileText className="w-10 h-10 text-slate-300 mx-auto mb-2" />
               <p className="text-xs font-bold uppercase tracking-wider">No service events logged yet</p>
-              <p className="text-[11px] mt-0.5 text-slate-400">Click a service in the calendar side forecast to mark it as Done, Cancel, or Reschedule immediately.</p>
+              <p className="text-[11px] mt-0.5 text-slate-400">Click a service in the calendar side forecast to log a visit once completed.</p>
             </div>
           ) : (
             <div className="space-y-4 max-h-[500px] overflow-y-auto pr-1">
-              {serviceLogs.map((log) => (
+              {loggedOnly.map((log) => (
                 <div key={log.id} className="p-4 border border-slate-200 rounded-xl space-y-3.5 hover:bg-slate-50/50 transition">
                   {/* Log Header */}
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-2">
@@ -628,7 +631,7 @@ export default function LogisticsManager({ offDays, serviceLogs, clients, userRo
                       <div>
                         <h5 className="text-xs font-bold text-slate-800 uppercase tracking-wider">{getClientName(log.clientId)}</h5>
                         <p className="text-[10px] text-slate-400 mt-0.5 font-medium">
-                          Original scheduled: <span className="font-mono text-slate-600 font-bold">{log.originalDate}</span>
+                          Service Date: <span className="font-mono text-slate-600 font-bold">{getEffectiveServiceLogDate(log)}</span>
                         </p>
                       </div>
                     </div>
@@ -789,7 +792,8 @@ export default function LogisticsManager({ offDays, serviceLogs, clients, userRo
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
 
       {activeSubTab === 'locator' && (
         <div id="interactive-site-locator-tab" className="grid grid-cols-1 lg:grid-cols-12 gap-6">
