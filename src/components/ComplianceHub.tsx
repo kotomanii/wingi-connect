@@ -1,6 +1,6 @@
 import React, { useEffect, Suspense } from 'react';
 import { History, Camera } from 'lucide-react';
-import { BillingRecord, Client, ServiceLog } from '../types';
+import { BillingRecord, Client, ServiceLog, UserProfile } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import WingiLoader from './WingiLoader';
@@ -14,6 +14,7 @@ interface ComplianceHubProps {
   clients: Client[];
   serviceLogs: ServiceLog[];
   billingRecords: BillingRecord[];
+  currentUser?: UserProfile;
   userRole: string;
   canExportReports: boolean;
   activeSubTab: ComplianceSubTab;
@@ -28,6 +29,7 @@ export default function ComplianceHub({
   clients,
   serviceLogs,
   billingRecords,
+  currentUser,
   userRole,
   canExportReports,
   activeSubTab,
@@ -96,7 +98,12 @@ export default function ComplianceHub({
         )}
 
         {activeSubTab === 'photo_audit' && allowedSubTabs.photoAudit && (
-          <PhotoMetadataInspector clients={clients} serviceLogs={serviceLogs} />
+          <PhotoMetadataInspector
+            clients={clients}
+            serviceLogs={serviceLogs}
+            currentUser={currentUser}
+            userRole={userRole}
+          />
         )}
       </Suspense>
     </div>

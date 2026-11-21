@@ -3461,6 +3461,7 @@ export default function App() {
                 clients={clients}
                 serviceLogs={fullyMergedServiceLogs}
                 billingRecords={billingRecords}
+                currentUser={currentUser}
                 userRole={currentUser.role}
                 canExportReports={isTabAllowed('reports_vat_export')}
                 activeSubTab={activeSubTab as ComplianceSubTab}

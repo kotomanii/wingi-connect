@@ -1,336 +1,711 @@
-import React, { useState } from 'react';
-import ExifReader from 'exifreader';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useLanguage } from '../utils/LanguageContext';
-import { Client, ServiceLog } from '../types';
-import { 
-  Camera, 
-  MapPin, 
-  Calendar, 
-  Clock, 
-  CheckCircle2, 
-  XCircle, 
-  AlertCircle, 
-  Building2, 
-  FileText, 
-  Printer, 
-  Upload, 
-  Trash2, 
+import { Client, ServiceLog, UserProfile } from '../types';
+import {
+  Camera,
+  MapPin,
+  Calendar,
+  Clock,
+  CheckCircle2,
+  XCircle,
+  AlertCircle,
+  AlertTriangle,
+  Building2,
+  Printer,
+  Upload,
+  Trash2,
   HelpCircle,
-  Smartphone,
-  Eye,
   X,
-  Download
+  Download,
+  Users,
+  ListChecks,
+  ChevronLeft,
+  ChevronRight,
+  Wand2,
+  ShieldAlert,
+  History,
+  Edit3,
+  Save,
+  Search,
+  CheckSquare,
+  Square,
+  RefreshCw,
 } from 'lucide-react';
 import WingiLogo from './WingiLogo';
+import SearchableClientSelect from './SearchableClientSelect';
+import PhotoAuditVisitEditor from './PhotoAuditVisitEditor';
+import {
+  analyzeBatchErrors,
+  AuditedPhoto,
+  BulkAuditSessionEntry,
+  buildVisitClustersAndAssignRoles,
+  compareDateTimeDesc,
+  deleteSavedServiceLogDoc,
+  DraftServiceVisit,
+  formatTime12From24,
+  parseExifPhoto,
+  PhotoServiceRole,
+  propagateSessionClients,
+  saveDraftVisitToFirestore,
+  updateExistingServiceLogInFirestore,
+} from '../utils/photoAuditUtils';
+import { getEffectiveServiceLogDate, isSavedAndLoggedVisit } from '../utils/serviceLogUtils';
+import { requestPasswordDeletion } from '../utils/passwordConfirmService';
+import {
+  logPasscodeAction,
+  PasscodeActionAudit,
+  subscribePasscodeActions,
+} from '../utils/passcodeAuditLogger';
+import { showAppToast } from '../utils/appToast';
+import { hasExactClientCoordinates, calculateDistanceKm } from '../utils/locationUtils';
 
 interface PhotoMetadataInspectorProps {
   clients: Client[];
   serviceLogs: ServiceLog[];
+  currentUser?: UserProfile;
+  userRole?: string;
 }
 
-interface ImageAuditResult {
-  id: string;
-  fileName: string;
-  fileSize: string;
-  previewUrl: string;
-  captureDate: string; // YYYY-MM-DD
-  captureTime: string; // HH:MM:SS
-  latitude: number | null;
-  longitude: number | null;
-  cameraModel: string;
-  gpsStatus: 'valid' | 'missing' | 'out_of_bounds';
-  dateStatus: 'valid' | 'stale';
-  matchedClient: Client | null;
-  distanceMeters: number | null;
-  gpsSource: 'exif' | 'file_system' | 'custom';
-}
+type AuditWorkspaceMode =
+  | 'way1_all'
+  | 'way2_single'
+  | 'way3_client'
+  | 'error_analyzer'
+  | 'audit_history';
 
-export default function PhotoMetadataInspector({ clients, serviceLogs }: PhotoMetadataInspectorProps) {
-  const { language, t } = useLanguage();
-  const [auditedImages, setAuditedImages] = useState<ImageAuditResult[]>([]);
+const BULK_HISTORY_STORAGE_KEY = 'wingi_bulk_photo_audit_sessions_v1';
+
+export default function PhotoMetadataInspector({
+  clients,
+  serviceLogs,
+  currentUser,
+  userRole = 'owner',
+}: PhotoMetadataInspectorProps) {
+  const { language } = useLanguage();
+  const isAr = language === 'ar';
+  const isReadOnly = (userRole || '').toLowerCase() === 'accountant';
+
+  const actor: UserProfile = currentUser || {
+    id: 'photo_audit_operator',
+    name: 'Photo Audit Operator',
+    email: '',
+    role: (userRole as any) || 'operator',
+    avatarColor: 'bg-indigo-600',
+  };
+
+  // Core state
+  const [photos, setPhotos] = useState<AuditedPhoto[]>([]);
+  const [draftVisits, setDraftVisits] = useState<DraftServiceVisit[]>([]);
+  const [activeMode, setActiveMode] = useState<AuditWorkspaceMode>('way1_all');
+  const [gpsRadiusMeters, setGpsRadiusMeters] = useState<number>(500);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [selectedAuditId, setSelectedAuditId] = useState<string | null>(null);
+  const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
-  const [lightboxImage, setLightboxImage] = useState<ImageAuditResult | null>(null);
 
-  // Helper: Haversine distance in meters between two coordinates
-  const calculateDistance = (lat1: number, lon1: number, lat2: number, lon2: number): number => {
-    const R = 6371e3; // Earth's radius in meters
-    const phi1 = (lat1 * Math.PI) / 180;
-    const phi2 = (lat2 * Math.PI) / 180;
-    const deltaPhi = ((lat2 - lat1) * Math.PI) / 180;
-    const deltaLambda = ((lon2 - lon1) * Math.PI) / 180;
+  // Batch Save Progress
+  const [bulkSaveProgress, setBulkSaveProgress] = useState<{
+    running: boolean;
+    done: number;
+    total: number;
+    label: string;
+  } | null>(null);
 
-    const a =
-      Math.sin(deltaPhi / 2) * Math.sin(deltaPhi / 2) +
-      Math.cos(phi1) * Math.cos(phi2) * Math.sin(deltaLambda / 2) * Math.sin(deltaLambda / 2);
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  // Way 1 filters & editing modal/drawer
+  const [way1Filter, setWay1Filter] = useState<'all' | 'ready' | 'issues' | 'conflicts' | 'saved'>('all');
+  const [editingVisitId, setEditingVisitId] = useState<string | null>(null);
 
-    return R * c; // in meters
+  // Way 2 steppers (Image-by-Image OR Visit-by-Visit)
+  const [way2SubMode, setWay2SubMode] = useState<'visit_by_visit' | 'image_by_image'>('visit_by_visit');
+  const [way2VisitIndex, setWay2VisitIndex] = useState<number>(0);
+  const [way2PhotoIndex, setWay2PhotoIndex] = useState<number>(0);
+
+  // Way 3 per-client expansion & filtering
+  const [clientSearchTerm, setClientSearchTerm] = useState('');
+  const [expandedClients, setExpandedClients] = useState<Record<string, boolean>>({});
+  const [way3ExpandedVisitId, setWay3ExpandedVisitId] = useState<string | null>(null);
+
+  // Lightbox
+  const [lightboxPhoto, setLightboxPhoto] = useState<AuditedPhoto | null>(null);
+
+  // History Audit & Saved Logs management
+  const [bulkSessions, setBulkSessions] = useState<BulkAuditSessionEntry[]>(() => {
+    try {
+      const raw = localStorage.getItem(BULK_HISTORY_STORAGE_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [passcodeHistory, setPasscodeHistory] = useState<PasscodeActionAudit[]>([]);
+  const [savedLogSearch, setSavedLogSearch] = useState('');
+  const [editingSavedLog, setEditingSavedLog] = useState<ServiceLog | null>(null);
+  const [savedLogForm, setSavedLogForm] = useState<{
+    originalDate: string;
+    timeIn: string;
+    timeOut: string;
+    status: 'done' | 'cancelled';
+    comments: string;
+    isSigned: boolean;
+    clientSigneeName: string;
+    unsignedReasonCategory: string;
+  } | null>(null);
+
+  // Subscribe to passcode_actions_history for audit trail
+  useEffect(() => {
+    const unsub = subscribePasscodeActions((records) => {
+      setPasscodeHistory(records);
+    });
+    return () => unsub();
+  }, []);
+
+  // Clamp steppers within bounds after deletions or re-grouping
+  useEffect(() => {
+    if (draftVisits.length > 0 && way2VisitIndex >= draftVisits.length) {
+      setWay2VisitIndex(draftVisits.length - 1);
+    }
+  }, [draftVisits.length, way2VisitIndex]);
+
+  useEffect(() => {
+    if (photos.length > 0 && way2PhotoIndex >= photos.length) {
+      setWay2PhotoIndex(photos.length - 1);
+    }
+  }, [photos.length, way2PhotoIndex]);
+
+  // Cleanup preview object URLs on unmount
+  useEffect(() => {
+    return () => {
+      photos.forEach((p) => URL.revokeObjectURL(p.previewUrl));
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Re-cluster draft visits whenever photos, clients, or serviceLogs change
+  const recomputeClusters = (
+    nextPhotos: AuditedPhoto[],
+    prevDrafts: DraftServiceVisit[] = draftVisits
+  ) => {
+    const { photosWithRoles, draftVisits: nextDrafts } = buildVisitClustersAndAssignRoles(
+      nextPhotos,
+      clients,
+      serviceLogs,
+      prevDrafts
+    );
+    setPhotos(photosWithRoles);
+    setDraftVisits(nextDrafts);
+    return { photosWithRoles, nextDrafts };
   };
 
-  const extractTimeFromFileName = (fileName: string): { date: string; time: string } | null => {
-    // 1. WhatsApp style: "WhatsApp Image 2026-07-11 at 15.30.22.jpeg" or similar
-    const waMatch = fileName.match(/WhatsApp[ _]Image[ _](\d{4}-\d{2}-\d{2})[ _]at[ _](\d{2})\.(\d{2})\.(\d{2})/i);
-    if (waMatch) {
-      return {
-        date: waMatch[1],
-        time: `${waMatch[2]}:${waMatch[3]}:${waMatch[4]}`
-      };
-    }
+  // Re-evaluate existing conflict logs whenever live Firestore serviceLogs update
+  useEffect(() => {
+    if (photos.length === 0) return;
+    recomputeClusters(photos, draftVisits);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serviceLogs]);
 
-    // 2. Android / Samsung / Pixel style: "20260711_153022.jpg" or "PXL_20260711_153022.jpg"
-    const standardMatch = fileName.match(/(\d{4})(\d{2})(\d{2})[_-](\d{2})(\d{2})(\d{2})/);
-    if (standardMatch) {
-      return {
-        date: `${standardMatch[1]}-${standardMatch[2]}-${standardMatch[3]}`,
-        time: `${standardMatch[4]}:${standardMatch[5]}:${standardMatch[6]}`
-      };
-    }
-
-    // 3. WhatsApp Android format: "IMG-20260711-WA0002.jpg"
-    const waAndroidMatch = fileName.match(/IMG-(\d{4})(\d{2})(\d{2})-WA/i);
-    if (waAndroidMatch) {
-      return {
-        date: `${waAndroidMatch[1]}-${waAndroidMatch[2]}-${waAndroidMatch[3]}`,
-        time: "12:00:00"
-      };
-    }
-
-    // 4. General dashed style: "Screenshot_2026-07-11-15-30-22.png"
-    const dashMatch = fileName.match(/(\d{4})-(\d{2})-(\d{2})[_-](\d{2})[_-](\d{2})[_-](\d{2})/);
-    if (dashMatch) {
-      return {
-        date: `${dashMatch[1]}-${dashMatch[2]}-${dashMatch[3]}`,
-        time: `${dashMatch[4]}:${dashMatch[5]}:${dashMatch[6]}`
-      };
-    }
-
-    return null;
-  };
-
-  // Extract EXIF and parse
-  const processFile = async (file: File): Promise<ImageAuditResult> => {
-    return new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onload = async (e) => {
-        let latitude: number | null = null;
-        let longitude: number | null = null;
-        let captureDate = '';
-        let captureTime = '';
-        let cameraModel = 'Unknown Camera';
-        let gpsSource: 'exif' | 'file_system' | 'custom' = 'file_system';
-
-        if (e.target?.result instanceof ArrayBuffer) {
-          try {
-            // Load tags
-            const tags = ExifReader.load(e.target.result);
-
-            // 1. Extract GPS
-            if (tags.GPSLatitude && tags.GPSLongitude) {
-              const latDescription = tags.GPSLatitude.description;
-              const lonDescription = tags.GPSLongitude.description;
-
-              if (typeof latDescription === 'number') {
-                latitude = latDescription;
-              } else if (Array.isArray(tags.GPSLatitude.value)) {
-                // Read from value structure
-                latitude = tags.GPSLatitude.value as unknown as number;
-              } else if (typeof latDescription === 'string') {
-                latitude = parseFloat(latDescription);
-              }
-
-              if (typeof lonDescription === 'number') {
-                longitude = lonDescription;
-              } else if (Array.isArray(tags.GPSLongitude.value)) {
-                longitude = tags.GPSLongitude.value as unknown as number;
-              } else if (typeof lonDescription === 'string') {
-                longitude = parseFloat(lonDescription);
-              }
-
-              if (latitude !== null && longitude !== null) {
-                gpsSource = 'exif';
-              }
-            }
-
-            // 2. Extract Date/Time Original
-            if (tags.DateTimeOriginal?.description) {
-              // Format: "YYYY:MM:DD HH:MM:SS"
-              const parts = tags.DateTimeOriginal.description.split(' ');
-              if (parts.length === 2) {
-                captureDate = parts[0].replace(/:/g, '-');
-                captureTime = parts[1];
-              }
-            } else if (tags.DateTime?.description) {
-              const parts = tags.DateTime.description.split(' ');
-              if (parts.length === 2) {
-                captureDate = parts[0].replace(/:/g, '-');
-                captureTime = parts[1];
-              }
-            }
-
-            // 3. Extract Camera Model
-            if (tags.Model?.description) {
-              cameraModel = `${tags.Make?.description || ''} ${tags.Model.description}`.trim();
-            }
-          } catch (exifErr) {
-            console.warn('Exif reading skipped or failed:', exifErr);
-          }
-        }
-
-        // Fallbacks: Check filename first, then standard lastModified properties
-        if (!captureDate) {
-          const nameMatch = extractTimeFromFileName(file.name);
-          if (nameMatch) {
-            captureDate = nameMatch.date;
-            captureTime = nameMatch.time;
-            gpsSource = 'custom'; // Custom indicates metadata parsed via file context
-          } else {
-            const fileDate = new Date(file.lastModified);
-            captureDate = fileDate.toISOString().split('T')[0];
-            captureTime = fileDate.toTimeString().split(' ')[0];
-          }
-        }
-
-        // Match with closest client branch
-        let matchedClient: Client | null = null;
-        let distanceMeters: number | null = null;
-        let gpsStatus: 'valid' | 'missing' | 'out_of_bounds' = 'missing';
-
-        if (latitude !== null && longitude !== null) {
-          let minDistance = Infinity;
-          let closestClient: Client | null = null;
-
-          clients.forEach((client) => {
-            if (client.latitude !== undefined && client.longitude !== undefined) {
-              const dist = calculateDistance(latitude!, longitude!, client.latitude, client.longitude);
-              if (dist < minDistance) {
-                minDistance = dist;
-                closestClient = client;
-              }
-            }
-          });
-
-          if (closestClient) {
-            matchedClient = closestClient;
-            distanceMeters = Math.round(minDistance);
-            // Threshold for on-site presence: 500 meters
-            gpsStatus = minDistance <= 500 ? 'valid' : 'out_of_bounds';
-          } else {
-            gpsStatus = 'out_of_bounds';
-          }
-        }
-
-        // Date status check (stale if captured > 7 days ago)
-        const photoDate = new Date(captureDate);
-        const today = new Date();
-        const diffTime = Math.abs(today.getTime() - photoDate.getTime());
-        const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-        const dateStatus = diffDays <= 7 ? 'valid' : 'stale';
-
-        // Read preview image URL
-        const previewUrl = URL.createObjectURL(file);
-
-        resolve({
-          id: `${file.name}-${file.size}-${file.lastModified}`,
-          fileName: file.name,
-          fileSize: (file.size / 1024 / 1024).toFixed(2) + ' MB',
-          previewUrl,
-          captureDate,
-          captureTime,
-          latitude,
-          longitude,
-          cameraModel,
-          gpsStatus,
-          dateStatus,
-          matchedClient,
-          distanceMeters,
-          gpsSource
-        });
-      };
-
-      reader.readAsArrayBuffer(file);
+  const recordBulkSessionEntry = (entry: Omit<BulkAuditSessionEntry, 'id' | 'timestamp' | 'actorName' | 'actorRole'>) => {
+    const full: BulkAuditSessionEntry = {
+      ...entry,
+      id: `bulk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: new Date().toISOString(),
+      actorName: actor.name || 'Operator',
+      actorRole: actor.role || 'operator',
+    };
+    setBulkSessions((prev) => {
+      const next = [full, ...prev].slice(0, 60);
+      try {
+        localStorage.setItem(BULK_HISTORY_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota
+      }
+      return next;
     });
   };
 
-  const handleFiles = async (files: FileList) => {
+  // Bulk file importer (supports 100+ files without locking UI)
+  const handleFiles = async (fileList: FileList) => {
+    const imageFiles: File[] = [];
+    for (let i = 0; i < fileList.length; i++) {
+      const f = fileList[i];
+      if (f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name)) {
+        imageFiles.push(f);
+      }
+    }
+    if (imageFiles.length === 0) {
+      showAppToast(isAr ? 'لم يتم العثور على ملفات صور صالحة.' : 'No valid image files found.', 'warning');
+      return;
+    }
+
     setIsProcessing(true);
-    const results: ImageAuditResult[] = [];
-    
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      if (file.type.startsWith('image/')) {
-        const res = await processFile(file);
-        results.push(res);
-      }
+    setImportProgress({ done: 0, total: imageFiles.length });
+
+    const parsedBatch: AuditedPhoto[] = [];
+    const CHUNK_SIZE = 8;
+
+    for (let i = 0; i < imageFiles.length; i += CHUNK_SIZE) {
+      const slice = imageFiles.slice(i, i + CHUNK_SIZE);
+      const chunkResults = await Promise.all(
+        slice.map((file) => parseExifPhoto(file, clients, gpsRadiusMeters))
+      );
+      parsedBatch.push(...chunkResults);
+      setImportProgress({ done: Math.min(i + CHUNK_SIZE, imageFiles.length), total: imageFiles.length });
+      // Yield to browser paint loop for responsiveness on 100+ photos
+      await new Promise((r) => setTimeout(r, 0));
     }
 
-    setAuditedImages((prev) => {
-      const updated = [...prev, ...results];
-      if (updated.length > 0 && !selectedAuditId) {
-        setSelectedAuditId(updated[0].id);
-      }
-      return updated;
+    const combined = [...photos, ...parsedBatch];
+    // Auto-run nearby-time GPS propagation for missing-GPS photos (e.g. WhatsApp stripped images)
+    const { updated: propagated, propagatedCount } = propagateSessionClients(combined, 90);
+    // Sort photos strictly Newest First
+    propagated.sort((a, b) =>
+      compareDateTimeDesc(a.captureDate, a.captureTime, b.captureDate, b.captureTime)
+    );
+
+    const { nextDrafts } = recomputeClusters(propagated, draftVisits);
+    setExpandedClients((prev) => {
+      const next = { ...prev };
+      nextDrafts.forEach((v) => {
+        if (next[v.clientId] === undefined) next[v.clientId] = true;
+      });
+      return next;
     });
+
     setIsProcessing(false);
+    setImportProgress(null);
+
+    showAppToast(
+      isAr
+        ? `تم تحليل ${parsedBatch.length} صورة واكتشاف ${nextDrafts.length} زيارة${propagatedCount > 0 ? ` (مطابقة زمنية لـ ${propagatedCount} صورة)` : ''}.`
+        : `Analyzed ${parsedBatch.length} images into ${nextDrafts.length} service visits${propagatedCount > 0 ? ` (${propagatedCount} matched by nearby session time)` : ''}.`,
+      'success'
+    );
   };
 
-  const onDrag = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.type === 'dragenter' || e.type === 'dragover') {
-      setDragActive(true);
-    } else if (e.type === 'dragleave') {
-      setDragActive(false);
-    }
-  };
+  // Re-evaluate all GPS distances if geofence tolerance radius changes
+  const handleRadiusChange = (newRadius: number) => {
+    setGpsRadiusMeters(newRadius);
+    if (photos.length === 0) return;
 
-  const onDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setDragActive(false);
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      handleFiles(e.dataTransfer.files);
-    }
-  };
-
-  const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      handleFiles(e.target.files);
-    }
-  };
-
-  const removeImage = (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    setAuditedImages((prev) => {
-      const filtered = prev.filter((img) => img.id !== id);
-      if (selectedAuditId === id) {
-        setSelectedAuditId(filtered.length > 0 ? filtered[0].id : null);
+    const rescored = photos.map((p) => {
+      if (p.latitude === null || p.longitude === null || p.matchSource === 'manual') return p;
+      let bestClient: Client | null = null;
+      let minDist = Infinity;
+      for (const c of clients) {
+        if (!c.id || !hasExactClientCoordinates(c)) continue;
+        const d = Math.round(
+          calculateDistanceKm(p.latitude, p.longitude, Number(c.latitude), Number(c.longitude)) * 1000
+        );
+        if (d < minDist) {
+          minDist = d;
+          bestClient = c;
+        }
       }
-      return filtered;
+      if (!bestClient) return p;
+      const valid = minDist <= newRadius;
+      return {
+        ...p,
+        gpsStatus: (valid ? 'valid' : 'out_of_bounds') as AuditedPhoto['gpsStatus'],
+        distanceMeters: minDist,
+        matchedClientId: valid || minDist <= 2500 ? bestClient.id || '' : '',
+        matchedClient: valid || minDist <= 2500 ? bestClient : null,
+        matchSource: (valid ? 'gps_verified' : 'gps_out_of_bounds') as AuditedPhoto['matchSource'],
+      };
     });
+
+    recomputeClusters(rescored, draftVisits);
   };
 
-  const clearAll = () => {
-    auditedImages.forEach((img) => URL.revokeObjectURL(img.previewUrl));
-    setAuditedImages([]);
-    setSelectedAuditId(null);
+  // Photo-level mutations
+  const handleReassignPhotoClient = (photoId: string, newClientId: string) => {
+    if (isReadOnly) return;
+    const targetClient = clients.find((c) => c.id === newClientId) || null;
+    const nextPhotos = photos.map((p) => {
+      if (p.id !== photoId) return p;
+      let dist: number | null = p.distanceMeters;
+      if (p.latitude !== null && p.longitude !== null && targetClient && hasExactClientCoordinates(targetClient)) {
+        dist = Math.round(
+          calculateDistanceKm(
+            p.latitude,
+            p.longitude,
+            Number(targetClient.latitude),
+            Number(targetClient.longitude)
+          ) * 1000
+        );
+      }
+      return {
+        ...p,
+        matchedClientId: newClientId,
+        matchedClient: targetClient,
+        matchSource: (newClientId ? 'manual' : 'unmatched') as AuditedPhoto['matchSource'],
+        distanceMeters: dist,
+        manualVisitGroupId: undefined,
+      };
+    });
+    recomputeClusters(nextPhotos, draftVisits);
   };
 
-  const triggerPrintReport = () => {
-    window.print();
+  const handleChangePhotoDateTime = (photoId: string, newDate: string, newTime?: string) => {
+    if (isReadOnly) return;
+    const nextPhotos = photos.map((p) => {
+      if (p.id !== photoId) return p;
+      const t24 = newTime ? newTime.slice(0, 5) : p.time24;
+      return {
+        ...p,
+        captureDate: newDate || p.captureDate,
+        time24: t24,
+        captureTime: newTime ? `${t24}:00` : p.captureTime,
+        time12: formatTime12From24(t24),
+        timestampSource: 'manual' as const,
+      };
+    });
+    recomputeClusters(nextPhotos, draftVisits);
   };
 
-  const activeAudit = auditedImages.find((img) => img.id === selectedAuditId);
+  const handleChangePhotoRole = (photoId: string, role: PhotoServiceRole) => {
+    if (isReadOnly) return;
+    const nextPhotos = photos.map((p) =>
+      p.id === photoId ? { ...p, serviceRole: role, roleSource: 'manual' as const } : p
+    );
+    recomputeClusters(nextPhotos, draftVisits);
+  };
 
-  // Statistics
-  const totalUploaded = auditedImages.length;
-  const verifiedLocations = auditedImages.filter((img) => img.gpsStatus === 'valid').length;
-  const outOfBounds = auditedImages.filter((img) => img.gpsStatus === 'out_of_bounds').length;
-  const missingGps = auditedImages.filter((img) => img.gpsStatus === 'missing').length;
+  const handleChangePhotoTrap = (photoId: string, trapNumber: number) => {
+    if (isReadOnly) return;
+    setPhotos((prev) => prev.map((p) => (p.id === photoId ? { ...p, trapNumber } : p)));
+  };
 
-  const downloadWatermarkedImage = (imgResult: ImageAuditResult) => {
+  // Passcode-protected Photo Delete
+  const handleDeletePhotoWithPasscode = async (photo: AuditedPhoto) => {
+    if (isReadOnly) return;
+    const confirmed = await requestPasswordDeletion({
+      currentUser: actor,
+      actionType: 'SERVICE_LOG_DELETE',
+      actionTitleEn: 'Delete Photo from Photo Audit Queue',
+      actionTitleAr: 'حذف صورة من قائمة تدقيق الصور',
+      targetDetailsEn: `${photo.fileName} (${photo.captureDate} ${photo.time24})`,
+      targetDetailsAr: `${photo.fileName} (${photo.captureDate} ${photo.time24})`,
+      entityType: 'service_log',
+      entityId: photo.id,
+      entityLabel: `${photo.matchedClient?.name || 'Unassigned'} - ${photo.fileName}`,
+      changeSummary: `Deleted photo "${photo.fileName}" (${photo.captureDate}) from photo audit batch`,
+      beforeSnapshot: {
+        fileName: photo.fileName,
+        captureDate: photo.captureDate,
+        captureTime: photo.captureTime,
+        clientName: photo.matchedClient?.name || 'Unassigned',
+      },
+    });
+    if (!confirmed) return;
+
+    URL.revokeObjectURL(photo.previewUrl);
+    const remaining = photos.filter((p) => p.id !== photo.id);
+    recomputeClusters(remaining, draftVisits);
+    showAppToast(isAr ? 'تم حذف الصورة وتسجيل العملية.' : 'Photo deleted & audited.', 'info');
+  };
+
+  // Passcode-protected Visit Delete
+  const handleDeleteVisitWithPasscode = async (visit: DraftServiceVisit) => {
+    if (isReadOnly) return;
+    const confirmed = await requestPasswordDeletion({
+      currentUser: actor,
+      actionType: 'SERVICE_LOG_DELETE',
+      actionTitleEn: 'Delete Staged Visit from Photo Audit',
+      actionTitleAr: 'حذف زيارة مجدولة من تدقيق الصور',
+      targetDetailsEn: `${visit.clientName} · ${visit.serviceDate} (${visit.photoIds.length} photos)`,
+      targetDetailsAr: `${visit.clientName} · ${visit.serviceDate} (${visit.photoIds.length} صور)`,
+      entityType: 'service_log',
+      entityId: visit.id,
+      entityLabel: `${visit.clientName} (${visit.serviceDate})`,
+      changeSummary: `Deleted staged photo-audit visit for ${visit.clientName} on ${visit.serviceDate} (${visit.photoIds.length} photos)`,
+      beforeSnapshot: {
+        clientId: visit.clientId,
+        clientName: visit.clientName,
+        serviceDate: visit.serviceDate,
+        photoCount: visit.photoIds.length,
+      },
+    });
+    if (!confirmed) return;
+
+    const toRemove = new Set(visit.photoIds);
+    photos.forEach((p) => {
+      if (toRemove.has(p.id)) URL.revokeObjectURL(p.previewUrl);
+    });
+    const remaining = photos.filter((p) => !toRemove.has(p.id));
+    const remainingDrafts = draftVisits.filter((d) => d.id !== visit.id);
+    recomputeClusters(remaining, remainingDrafts);
+    if (editingVisitId === visit.id) setEditingVisitId(null);
+    showAppToast(isAr ? 'تم حذف الزيارة وتسجيل العملية.' : 'Visit removed & action audited.', 'info');
+  };
+
+  // Passcode-protected Clear All
+  const handleClearAllWithPasscode = async () => {
+    if (photos.length === 0 || isReadOnly) return;
+    const confirmed = await requestPasswordDeletion({
+      currentUser: actor,
+      actionType: 'SERVICE_LOG_DELETE',
+      actionTitleEn: 'Clear All Staged Photos & Visits in Photo Audit',
+      actionTitleAr: 'مسح جميع الصور والزيارات في أداة تدقيق الصور',
+      targetDetailsEn: `${photos.length} photos across ${draftVisits.length} staged visits`,
+      targetDetailsAr: `${photos.length} صورة عبر ${draftVisits.length} زيارة`,
+      entityType: 'service_log',
+      entityId: `bulk_clear_${Date.now()}`,
+      entityLabel: `Clear ${photos.length} Staged Photos`,
+      changeSummary: `Cleared entire staged Photo Audit queue (${photos.length} photos, ${draftVisits.length} visits)`,
+      beforeSnapshot: { photoCount: photos.length, visitCount: draftVisits.length },
+    });
+    if (!confirmed) return;
+
+    photos.forEach((p) => URL.revokeObjectURL(p.previewUrl));
+    setPhotos([]);
+    setDraftVisits([]);
+    setEditingVisitId(null);
+    setWay2VisitIndex(0);
+    setWay2PhotoIndex(0);
+    showAppToast(isAr ? 'تم مسح قائمة التدقيق وتسجيل العملية.' : 'Photo Audit workspace cleared & audited.', 'info');
+  };
+
+  const handleChangeVisit = (visitId: string, patch: Partial<DraftServiceVisit>) => {
+    setDraftVisits((prev) =>
+      prev.map((v) => (v.id === visitId ? { ...v, ...patch, saveError: undefined } : v))
+    );
+  };
+
+  const photoMap = useMemo(() => {
+    const map = new Map<string, AuditedPhoto>();
+    photos.forEach((p) => map.set(p.id, p));
+    return map;
+  }, [photos]);
+
+  const auditIssues = useMemo(
+    () => analyzeBatchErrors(photos, draftVisits),
+    [photos, draftVisits]
+  );
+
+  const blockingErrorVisitIds = useMemo(() => {
+    const set = new Set<string>();
+    auditIssues.forEach((iss) => {
+      if (iss.severity === 'error' && iss.visitId) set.add(iss.visitId);
+    });
+    return set;
+  }, [auditIssues]);
+
+  // Save a single DraftServiceVisit
+  const handleSaveSingleVisit = async (
+    visit: DraftServiceVisit,
+    advanceNext = false,
+    mode: BulkAuditSessionEntry['mode'] = 'single_visit'
+  ) => {
+    if (isReadOnly) return;
+    if (visit.status === 'done' && visit.isSigned && !visit.clientSigneeName.trim()) {
+      showAppToast(
+        isAr
+          ? 'يرجى إدخال اسم ممثل العميل أو تحويل التوقيع إلى "بدون توقيع".'
+          : 'Please enter Client Signee Name or switch Sign-Off to Unsigned.',
+        'warning'
+      );
+      return;
+    }
+
+    handleChangeVisit(visit.id, { saveState: 'saving', saveError: undefined });
+
+    try {
+      const res = await saveDraftVisitToFirestore(visit, photoMap, clients, actor);
+      handleChangeVisit(visit.id, {
+        saveState: res.action === 'skipped' ? 'skipped' : 'saved',
+        savedLogId: res.docId,
+        lastSavedAt: new Date().toISOString(),
+      });
+
+      recordBulkSessionEntry({
+        mode,
+        clientId: visit.clientId,
+        clientName: visit.clientName,
+        serviceDate: visit.serviceDate,
+        totalProcessed: 1,
+        savedCount: res.action === 'created' ? 1 : 0,
+        updatedCount: res.action === 'updated' ? 1 : 0,
+        skippedCount: res.action === 'skipped' ? 1 : 0,
+        failedCount: 0,
+        summary: `${visit.clientName} (${visit.serviceDate}): ${res.action}`,
+        errors: [],
+      });
+
+      showAppToast(
+        res.action === 'skipped'
+          ? isAr ? 'تم تخطي الزيارة حسب اختيارك.' : 'Visit skipped per conflict setting.'
+          : isAr
+            ? `تم حفظ سجل ${visit.clientName} (${visit.serviceDate}) بنجاح!`
+            : `Saved Service Log for ${visit.clientName} (${visit.serviceDate})!`,
+        res.action === 'skipped' ? 'info' : 'success'
+      );
+
+      if (advanceNext && way2VisitIndex < draftVisits.length - 1) {
+        setWay2VisitIndex((idx) => Math.min(idx + 1, draftVisits.length - 1));
+      }
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to save service log';
+      handleChangeVisit(visit.id, { saveState: 'error', saveError: msg });
+      recordBulkSessionEntry({
+        mode,
+        clientId: visit.clientId,
+        clientName: visit.clientName,
+        serviceDate: visit.serviceDate,
+        totalProcessed: 1,
+        savedCount: 0,
+        updatedCount: 0,
+        skippedCount: 0,
+        failedCount: 1,
+        summary: `Failed saving ${visit.clientName} (${visit.serviceDate})`,
+        errors: [msg],
+      });
+      showAppToast(msg, 'error');
+    }
+  };
+
+  // Batch save multiple visits (Way 1 All OR Way 3 Per Client)
+  const runBatchSave = async (
+    targets: DraftServiceVisit[],
+    mode: 'all_at_once' | 'per_client',
+    clientLabel?: string
+  ) => {
+    if (isReadOnly || targets.length === 0) return;
+
+    // Validate before batch run
+    const invalidTargets = targets.filter(
+      (v) =>
+        !v.clientId ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(v.serviceDate) ||
+        (v.status === 'done' && v.isSigned && !v.clientSigneeName.trim())
+    );
+    if (invalidTargets.length > 0) {
+      showAppToast(
+        isAr
+          ? `توجد ${invalidTargets.length} زيارات تحتاج لمراجعة البيانات (اسم الموقّع أو التاريخ). راجع محلل الأخطاء.`
+          : `${invalidTargets.length} visit(s) have blocking errors (missing signee name or date). Fix in Error Analyzer first.`,
+        'warning'
+      );
+      setActiveMode('error_analyzer');
+      return;
+    }
+
+    setBulkSaveProgress({
+      running: true,
+      done: 0,
+      total: targets.length,
+      label: clientLabel || (isAr ? 'الدفعة الكاملة' : 'All Selected Visits'),
+    });
+
+    let savedCount = 0;
+    let updatedCount = 0;
+    let skippedCount = 0;
+    let failedCount = 0;
+    const errorMessages: string[] = [];
+
+    for (let i = 0; i < targets.length; i++) {
+      const visit = targets[i];
+      handleChangeVisit(visit.id, { saveState: 'saving', saveError: undefined });
+      try {
+        const res = await saveDraftVisitToFirestore(visit, photoMap, clients, actor);
+        if (res.action === 'created') savedCount += 1;
+        else if (res.action === 'updated') updatedCount += 1;
+        else skippedCount += 1;
+
+        handleChangeVisit(visit.id, {
+          saveState: res.action === 'skipped' ? 'skipped' : 'saved',
+          savedLogId: res.docId,
+          lastSavedAt: new Date().toISOString(),
+        });
+      } catch (err: any) {
+        failedCount += 1;
+        const msg = `${visit.clientName} (${visit.serviceDate}): ${err?.message || 'Save failed'}`;
+        errorMessages.push(msg);
+        handleChangeVisit(visit.id, { saveState: 'error', saveError: err?.message || 'Save failed' });
+      }
+      setBulkSaveProgress({
+        running: true,
+        done: i + 1,
+        total: targets.length,
+        label: visit.clientName,
+      });
+    }
+
+    recordBulkSessionEntry({
+      mode,
+      clientName: clientLabel,
+      totalProcessed: targets.length,
+      savedCount,
+      updatedCount,
+      skippedCount,
+      failedCount,
+      summary: `${clientLabel || 'Bulk Batch'}: ${savedCount} created, ${updatedCount} merged, ${skippedCount} skipped, ${failedCount} failed`,
+      errors: errorMessages,
+    });
+
+    setBulkSaveProgress(null);
+
+    showAppToast(
+      isAr
+        ? `اكتمل الحفظ: ${savedCount} جديد · ${updatedCount} محدث · ${skippedCount} متخطى · ${failedCount} فشل`
+        : `Batch complete: ${savedCount} created · ${updatedCount} merged · ${skippedCount} skipped · ${failedCount} failed`,
+      failedCount > 0 ? 'warning' : 'success'
+    );
+  };
+
+  // Auto-fix utilities inside Error Analyzer
+  const handleAutoPropagateSession = () => {
+    const { updated, propagatedCount } = propagateSessionClients(photos, 90);
+    if (propagatedCount === 0) {
+      showAppToast(
+        isAr ? 'لم يتم العثور على صور قريبة زمنياً لمطابقتها.' : 'No additional nearby-time photos could be auto-matched.',
+        'info'
+      );
+      return;
+    }
+    recomputeClusters(updated, draftVisits);
+    showAppToast(
+      isAr ? `تمت مطابقة ${propagatedCount} صورة تلقائياً حسب وقت الزيارة.` : `Matched ${propagatedCount} photo(s) from nearby-time session.`,
+      'success'
+    );
+  };
+
+  const handleAutoSwapReversedTimes = () => {
+    let fixed = 0;
+    setDraftVisits((prev) =>
+      prev.map((v) => {
+        if (v.timeIn && v.timeOut && v.timeOut < v.timeIn) {
+          fixed += 1;
+          return { ...v, timeIn: v.timeOut, timeOut: v.timeIn };
+        }
+        return v;
+      })
+    );
+    showAppToast(
+      fixed > 0
+        ? isAr ? `تم تصحيح الوقت في ${fixed} زيارة.` : `Fixed reversed Time In/Out on ${fixed} visit(s).`
+        : isAr ? 'لا توجد أوقات معكوسة.' : 'No reversed timestamps found.',
+      fixed > 0 ? 'success' : 'info'
+    );
+  };
+
+  const handleSetAllConflictsMode = (mode: 'update_existing' | 'create_new' | 'skip') => {
+    let changed = 0;
+    setDraftVisits((prev) =>
+      prev.map((v) => {
+        if (v.existingConflictLog) {
+          changed += 1;
+          return { ...v, conflictResolution: mode };
+        }
+        return v;
+      })
+    );
+    showAppToast(
+      isAr ? `تم تطبيق القرار على ${changed} تعارض.` : `Applied resolution "${mode}" to ${changed} conflicting visit(s).`,
+      'info'
+    );
+  };
+
+  // Watermark Download (Preserved existing capability)
+  const downloadWatermarkedImage = (photo: AuditedPhoto) => {
     const img = document.createElement('img');
     img.crossOrigin = 'anonymous';
     img.onload = () => {
@@ -339,690 +714,2039 @@ export default function PhotoMetadataInspector({ clients, serviceLogs }: PhotoMe
       canvas.height = img.naturalHeight || img.height;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
-
-      // Draw the original image
       ctx.drawImage(img, 0, 0);
 
-      // Add camera-style watermark box on bottom-right or bottom-left
-      // Responsive scale based on canvas size
       const padding = Math.max(20, canvas.width * 0.02);
       const fontSizeTitle = Math.max(14, canvas.width * 0.015);
       const fontSizeBody = Math.max(11, canvas.width * 0.011);
-      
-      const boxWidth = Math.max(280, canvas.width * 0.3);
-      const boxHeight = Math.max(120, canvas.height * 0.15);
+      const boxWidth = Math.max(280, canvas.width * 0.32);
+      const boxHeight = Math.max(125, canvas.height * 0.16);
       const x = padding;
       const y = canvas.height - boxHeight - padding;
 
-      // Draw a subtle translucent dark background
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.75)';
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
       ctx.beginPath();
-      // Simple rect fallback for roundRect compatibility
-      if (typeof ctx.roundRect === 'function') {
-        ctx.roundRect(x, y, boxWidth, boxHeight, 12);
-      } else {
-        ctx.rect(x, y, boxWidth, boxHeight);
-      }
+      if (typeof ctx.roundRect === 'function') ctx.roundRect(x, y, boxWidth, boxHeight, 12);
+      else ctx.rect(x, y, boxWidth, boxHeight);
       ctx.fill();
 
-      // Border outline
-      ctx.strokeStyle = 'rgba(99, 102, 241, 0.4)';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      // Draw Watermark texts
       ctx.fillStyle = '#ffffff';
       ctx.font = `bold ${fontSizeTitle}px sans-serif`;
-      ctx.fillText('🛡️ WINGI SOLUTIONS', x + 16, y + fontSizeTitle + 16);
-
+      ctx.fillText('WINGI SOLUTIONS · AUDIT VERIFIED', x + 16, y + fontSizeTitle + 16);
       ctx.fillStyle = '#cbd5e1';
       ctx.font = `${fontSizeBody}px monospace`;
-      
-      ctx.fillText(`Date: ${imgResult.captureDate}`, x + 16, y + fontSizeTitle + 16 + fontSizeBody + 10);
-      ctx.fillText(`Time: ${imgResult.captureTime}`, x + 16, y + fontSizeTitle + 16 + (fontSizeBody + 10) * 2);
-
-      if (imgResult.latitude && imgResult.longitude) {
-        ctx.fillText(`GPS: ${imgResult.latitude.toFixed(6)}, ${imgResult.longitude.toFixed(6)}`, x + 16, y + fontSizeTitle + 16 + (fontSizeBody + 10) * 3);
-      } else {
-        ctx.fillText(`GPS: MUNICIPAL STANDBY`, x + 16, y + fontSizeTitle + 16 + (fontSizeBody + 10) * 3);
-      }
-
-      if (imgResult.matchedClient) {
-        ctx.fillStyle = '#67e8f9'; // Cyan
+      ctx.fillText(`Date: ${photo.captureDate}`, x + 16, y + fontSizeTitle + 16 + fontSizeBody + 10);
+      ctx.fillText(`Time: ${photo.captureTime} (${photo.serviceRole.toUpperCase()})`, x + 16, y + fontSizeTitle + 16 + (fontSizeBody + 10) * 2);
+      ctx.fillText(
+        photo.latitude && photo.longitude
+          ? `GPS: ${photo.latitude.toFixed(6)}, ${photo.longitude.toFixed(6)}`
+          : 'GPS: NO EXIF TAG',
+        x + 16,
+        y + fontSizeTitle + 16 + (fontSizeBody + 10) * 3
+      );
+      if (photo.matchedClient) {
+        ctx.fillStyle = '#67e8f9';
         ctx.font = `bold ${fontSizeBody}px sans-serif`;
-        ctx.fillText(`Client: ${imgResult.matchedClient.name}`, x + 16, y + fontSizeTitle + 16 + (fontSizeBody + 10) * 4);
+        ctx.fillText(`Client: ${photo.matchedClient.name}`, x + 16, y + fontSizeTitle + 16 + (fontSizeBody + 10) * 4);
       }
 
-      // Trigger standard download
       const link = document.createElement('a');
-      link.download = `WINGI_WATERMARKED_${imgResult.fileName}`;
-      link.href = canvas.toDataURL('image/jpeg');
+      link.download = `WINGI_AUDIT_${photo.fileName}`;
+      link.href = canvas.toDataURL('image/jpeg', 0.9);
       link.click();
     };
-    img.src = imgResult.previewUrl;
+    img.src = photo.previewUrl;
   };
 
+  // Way 1 Filtered list
+  const filteredWay1Visits = useMemo(() => {
+    return draftVisits.filter((v) => {
+      if (way1Filter === 'saved') return v.saveState === 'saved';
+      if (way1Filter === 'conflicts') return !!v.existingConflictLog;
+      if (way1Filter === 'issues') {
+        return auditIssues.some((iss) => iss.visitId === v.id);
+      }
+      if (way1Filter === 'ready') {
+        return v.saveState !== 'saved' && !blockingErrorVisitIds.has(v.id);
+      }
+      return true;
+    });
+  }, [draftVisits, way1Filter, auditIssues, blockingErrorVisitIds]);
+
+  const selectedReadyVisits = useMemo(
+    () =>
+      draftVisits.filter(
+        (v) => v.selectedForBulk && v.saveState !== 'saved' && v.conflictResolution !== 'skip'
+      ),
+    [draftVisits]
+  );
+
+  // Way 3 Per-Client Grouping (strictly sorted Newest First per client!)
+  const clientGroups = useMemo(() => {
+    const groupsMap = new Map<
+      string,
+      {
+        clientId: string;
+        clientName: string;
+        branchName?: string;
+        clientCode?: string;
+        visits: DraftServiceVisit[];
+        photos: AuditedPhoto[];
+      }
+    >();
+
+    draftVisits.forEach((v) => {
+      const existing = groupsMap.get(v.clientId) || {
+        clientId: v.clientId,
+        clientName: v.clientName,
+        branchName: v.branchName,
+        clientCode: v.clientCode,
+        visits: [],
+        photos: [],
+      };
+      existing.visits.push(v);
+      v.photoIds.forEach((pid) => {
+        const p = photoMap.get(pid);
+        if (p) existing.photos.push(p);
+      });
+      groupsMap.set(v.clientId, existing);
+    });
+
+    const result = Array.from(groupsMap.values());
+    result.forEach((g) => {
+      g.visits.sort((a, b) => compareDateTimeDesc(a.serviceDate, a.timeIn, b.serviceDate, b.timeIn));
+      g.photos.sort((a, b) => compareDateTimeDesc(a.captureDate, a.captureTime, b.captureDate, b.captureTime));
+    });
+
+    // Sort client groups by their newest photo/visit first
+    result.sort((a, b) => {
+      const aTop = a.visits[0];
+      const bTop = b.visits[0];
+      if (!aTop || !bTop) return 0;
+      return compareDateTimeDesc(aTop.serviceDate, aTop.timeIn, bTop.serviceDate, bTop.timeIn);
+    });
+
+    if (clientSearchTerm.trim()) {
+      const q = clientSearchTerm.toLowerCase().trim();
+      return result.filter(
+        (g) =>
+          g.clientName.toLowerCase().includes(q) ||
+          (g.branchName || '').toLowerCase().includes(q) ||
+          (g.clientCode || '').toLowerCase().includes(q)
+      );
+    }
+
+    return result;
+  }, [draftVisits, photoMap, clientSearchTerm]);
+
+  const unassignedPhotos = useMemo(
+    () =>
+      photos
+        .filter((p) => !p.matchedClientId)
+        .sort((a, b) => compareDateTimeDesc(a.captureDate, a.captureTime, b.captureDate, b.captureTime)),
+    [photos]
+  );
+
+  // Saved logs filtered & sorted newest first for Log History Audit
+  const savedAuditLogs = useMemo(() => {
+    const q = savedLogSearch.toLowerCase().trim();
+    return serviceLogs
+      .filter((log) => isSavedAndLoggedVisit(log))
+      .filter((log) => {
+        if (!q) return true;
+        return (
+          (log.clientName || '').toLowerCase().includes(q) ||
+          getEffectiveServiceLogDate(log).toLowerCase().includes(q) ||
+          (log.comments || '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) =>
+        compareDateTimeDesc(
+          getEffectiveServiceLogDate(a),
+          a.timeIn || '00:00',
+          getEffectiveServiceLogDate(b),
+          b.timeIn || '00:00'
+        )
+      );
+  }, [serviceLogs, savedLogSearch]);
+
+  const serviceLogPasscodeAudits = useMemo(
+    () =>
+      passcodeHistory.filter(
+        (rec) =>
+          rec.entityType === 'service_log' ||
+          rec.actionType.includes('SERVICE_LOG') ||
+          rec.actionType.includes('PHOTO_AUDIT')
+      ),
+    [passcodeHistory]
+  );
+
+  // Edit / Delete Saved Firestore Service Log handlers
+  const openSavedLogEditor = (log: ServiceLog) => {
+    setEditingSavedLog(log);
+    setSavedLogForm({
+      originalDate: getEffectiveServiceLogDate(log) || log.originalDate,
+      timeIn: log.timeIn || '09:00',
+      timeOut: log.timeOut || '09:30',
+      status: log.status === 'cancelled' ? 'cancelled' : 'done',
+      comments: log.comments || '',
+      isSigned: log.isSigned !== false,
+      clientSigneeName: log.clientSigneeName || '',
+      unsignedReasonCategory:
+        log.unsignedReasonCategory || 'Historical Visit — Bulk Photo Audit Upload',
+    });
+  };
+
+  const handleSaveEditedExistingLog = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingSavedLog?.id || !savedLogForm || isReadOnly) return;
+
+    try {
+      await updateExistingServiceLogInFirestore(
+        editingSavedLog.id,
+        {
+          originalDate: savedLogForm.originalDate,
+          ...(editingSavedLog.rescheduledDate ? { rescheduledDate: savedLogForm.originalDate } : {}),
+          timeIn: savedLogForm.timeIn,
+          timeOut: savedLogForm.timeOut,
+          status: savedLogForm.status,
+          comments: savedLogForm.comments.trim(),
+          isSigned: savedLogForm.isSigned,
+          clientSigneeName: savedLogForm.isSigned ? savedLogForm.clientSigneeName.trim() : '',
+          unsignedReasonCategory: savedLogForm.isSigned ? '' : savedLogForm.unsignedReasonCategory,
+        },
+        editingSavedLog,
+        actor
+      );
+      showAppToast(isAr ? 'تم تحديث السجل المحفوظ وتسجيل المراجعة.' : 'Saved service log updated & audited.', 'success');
+      setEditingSavedLog(null);
+      setSavedLogForm(null);
+    } catch (err: any) {
+      showAppToast(err?.message || 'Failed to update service log', 'error');
+    }
+  };
+
+  const handleDeleteSavedLogWithPasscode = async (log: ServiceLog) => {
+    if (!log.id || isReadOnly) return;
+    const effDate = getEffectiveServiceLogDate(log);
+    const confirmed = await requestPasswordDeletion({
+      currentUser: actor,
+      actionType: 'SERVICE_LOG_DELETE',
+      actionTitleEn: 'Delete Saved Service Log (Photo Audit History)',
+      actionTitleAr: 'حذف سجل خدمة محفوظ (سجل تدقيق الصور)',
+      targetDetailsEn: `${log.clientName} · ${effDate} (${log.timeIn || '—'}–${log.timeOut || '—'})`,
+      targetDetailsAr: `${log.clientName} · ${effDate}`,
+      entityType: 'service_log',
+      entityId: log.id,
+      entityLabel: `${log.clientName} (${effDate})`,
+      changeSummary: `Permanently deleted saved service log for ${log.clientName} on ${effDate} from Photo Audit History`,
+      beforeSnapshot: log,
+    });
+    if (!confirmed) return;
+
+    try {
+      await deleteSavedServiceLogDoc(log.id);
+      recordBulkSessionEntry({
+        mode: 'log_delete',
+        clientId: log.clientId,
+        clientName: log.clientName,
+        serviceDate: effDate,
+        totalProcessed: 1,
+        savedCount: 0,
+        updatedCount: 0,
+        skippedCount: 0,
+        failedCount: 0,
+        summary: `Passcode-verified deletion of ${log.clientName} (${effDate})`,
+        errors: [],
+      });
+      showAppToast(isAr ? 'تم حذف سجل الخدمة نهائياً وتسجيله في التدقيق.' : 'Service log deleted & audited.', 'success');
+    } catch (err: any) {
+      showAppToast(err?.message || 'Failed to delete service log', 'error');
+    }
+  };
+
+  // Summary metrics
+  const totalPhotos = photos.length;
+  const totalVisits = draftVisits.length;
+  const savedVisitsCount = draftVisits.filter((v) => v.saveState === 'saved').length;
+  const errorCount = auditIssues.filter((i) => i.severity === 'error').length;
+  const warningCount = auditIssues.filter((i) => i.severity === 'warning').length;
+  const conflictCount = draftVisits.filter((v) => !!v.existingConflictLog && v.saveState !== 'saved').length;
+
+  const editingVisitObj = editingVisitId ? draftVisits.find((v) => v.id === editingVisitId) || null : null;
+  const way2CurrentVisit = draftVisits[way2VisitIndex] || null;
+  const way2CurrentPhoto = photos[way2PhotoIndex] || null;
+
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-16 px-1 animate-fade-in text-slate-800 dark:text-slate-200">
-      
-      {/* Visual Title Header */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-200 dark:border-slate-800 pb-5 no-print">
-        <div>
-          <h2 className="text-xl md:text-2xl font-black text-slate-900 dark:text-emerald-400 tracking-tight flex items-center gap-2">
-            {language === 'ar' ? 'مطابقة الـ GPS وتدقيق الصور' : 'GPS Compliance & Photo Audit'}
-            <span className="text-[10px] bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider">
-              {language === 'ar' ? 'أداة المشغل' : 'Operator Tool'}
-            </span>
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-300 font-medium">
-            {language === 'ar' 
-              ? 'قم باستيراد صور الخدمة للتحقق تلقائيًا من البيانات التعريفية (التاريخ والوقت الأصليين وعلامة نظام تحديد المواقع العالمي) ومطابقتها بإحداثيات موقع العميل المسجلة.'
-              : 'Import service photos to automatically verify metadata (Original Date, Time, and GPS Geotag) against registered client site coordinates.'}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => setShowHelp(!showHelp)}
-            className="px-3.5 py-2 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 rounded-xl text-[10.5px] font-bold uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-sm"
-          >
-            <HelpCircle className="w-4 h-4 text-slate-400 dark:text-slate-500" />
-            <span>{showHelp ? 'Hide Help Guide' : 'How it works'}</span>
-          </button>
-
-          {totalUploaded > 0 && (
-            <>
-              <button
-                onClick={clearAll}
-                className="px-3.5 py-2 bg-rose-50 dark:bg-rose-950/20 hover:bg-rose-100 dark:hover:bg-rose-900/40 border border-rose-200 dark:border-rose-900/30 text-rose-700 dark:text-rose-400 rounded-xl text-[10.5px] font-bold uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-sm"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Clear All</span>
-              </button>
-              <button
-                onClick={triggerPrintReport}
-                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white rounded-xl text-[10.5px] font-bold uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-md"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>Print Audit Report</span>
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Help Guide Banner */}
-      {showHelp && (
-        <div className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 text-left text-xs leading-relaxed space-y-3 no-print animate-fade-in shadow-sm">
-          <h4 className="font-extrabold text-slate-800 dark:text-white text-sm flex items-center gap-2">
-            💡 Operational Quality Assurance (QA) Guide
-          </h4>
-          <p className="text-slate-600 dark:text-slate-300 font-medium">
-            To ensure operators and field technicians are servicing the correct grease traps on schedule, this tool extracts original digital metadata directly from the images uploaded.
-          </p>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
-            <div className="p-3 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl space-y-1">
-              <span className="font-bold text-slate-800 dark:text-white block">1. Snap with GPS On</span>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">Ensure smartphones have location services enabled in their camera settings before capturing field service photos.</span>
-            </div>
-            <div className="p-3 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl space-y-1">
-              <span className="font-bold text-slate-800 dark:text-white block">2. Automatic verification</span>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">The tool reads EXIF tags for capture time, original dates, and coordinates, matching them against client branch coordinates.</span>
-            </div>
-            <div className="p-3 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl space-y-1">
-              <span className="font-bold text-slate-800 dark:text-white block">3. Regulatory proof</span>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">Generate a stamped, professional verification report with the company logo to present as municipal proof of actual physical visit.</span>
-            </div>
+    <div className="space-y-5 max-w-7xl mx-auto pb-16 px-1 animate-fade-in text-slate-800 dark:text-slate-200">
+      {/* Header Zone */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4 no-print">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="text-xl md:text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+              {isAr ? 'تدقيق الصور والتوثيق الجماعي للزيارات السابقة' : 'Bulk Photo Audit & Historical Service Logging'}
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {isAr
+                ? 'استيراد عشرات الصور دفعة واحدة، تحديد العميل والتاريخ والوقت تلقائياً عبر GPS وبيانات EXIF، تصنيف قبل/بعد الخدمة، ثم الحفظ جماعياً أو لكل زيارة أو حسب العميل.'
+                : 'Import bulk historical service photos, auto-match clients via GPS/EXIF/timestamps, classify Before & After photos, and save logs in bulk, visit-by-visit, or grouped per client.'}
+            </p>
           </div>
-        </div>
-      )}
 
-      {/* Main UI layout - No-print layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 no-print">
-        
-        {/* Left Side: Upload zone and Image Grid */}
-        <div className="lg:col-span-4 space-y-6">
-          {/* File drag & drop zone */}
-          <div
-            onDragEnter={onDrag}
-            onDragOver={onDrag}
-            onDragLeave={onDrag}
-            onDrop={onDrop}
-            className={`border-2 border-dashed rounded-3xl p-8 text-center transition-all cursor-pointer relative flex flex-col items-center justify-center min-h-[180px] bg-white dark:bg-slate-900 shadow-sm ${
-              dragActive 
-                ? 'border-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/20 scale-[0.99]' 
-                : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50/30 dark:hover:bg-slate-800/30'
-            }`}
-          >
-            <input
-              type="file"
-              multiple
-              accept="image/*"
-              onChange={onFileChange}
-              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-            />
-            <div className="p-3.5 bg-slate-50 dark:bg-slate-800 text-slate-400 rounded-full mb-3 shadow-inner">
-              <Upload className="w-6 h-6 text-slate-400 dark:text-slate-500" />
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {/* Geofence tolerance control */}
+            <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5">
+              <MapPin className="w-3.5 h-3.5 text-slate-400" />
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                {isAr ? 'نطاق GPS:' : 'GPS Radius:'}
+              </span>
+              <select
+                value={gpsRadiusMeters}
+                onChange={(e) => handleRadiusChange(Number(e.target.value))}
+                className="text-xs font-mono font-semibold bg-transparent text-slate-800 dark:text-slate-200 focus:outline-none cursor-pointer"
+              >
+                <option value={250}>250m</option>
+                <option value={500}>500m</option>
+                <option value={1000}>1,000m</option>
+                <option value={2000}>2,000m</option>
+              </select>
             </div>
-            <span className="text-xs font-bold text-slate-800 dark:text-white block">
-              Drag & Drop Multiple Photos
-            </span>
-            <span className="text-[10px] text-slate-400 dark:text-slate-500 font-medium block mt-1">
-              Supports JPEG, PNG with location coordinates (GPS geotags)
-            </span>
-            <button className="mt-3.5 px-3.5 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[10px] font-extrabold uppercase tracking-wider rounded-xl transition border border-slate-200 dark:border-slate-700 pointer-events-none">
-              Choose Photos
+
+            <button
+              type="button"
+              onClick={() => setShowHelp(!showHelp)}
+              className="px-3 py-2 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <HelpCircle className="w-3.5 h-3.5 text-slate-400" />
+              <span>{showHelp ? (isAr ? 'إخفاء الدليل' : 'Hide Guide') : (isAr ? 'كيف يعمل' : 'How it works')}</span>
             </button>
-          </div>
 
-          {/* Upload summary stats */}
-          {totalUploaded > 0 && (
-            <div className="bg-white dark:bg-slate-900 border border-slate-300/60 dark:border-slate-800 p-4 rounded-3xl space-y-3.5 shadow-sm text-left">
-              <h4 className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800 pb-2">
-                Audit Registry summary
-              </h4>
-              <div className="grid grid-cols-3 gap-2.5 text-center">
-                <div className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 p-2.5 rounded-2xl">
-                  <span className="block text-lg font-black text-slate-900 dark:text-white">{totalUploaded}</span>
-                  <span className="block text-[8px] text-slate-400 dark:text-slate-500 font-extrabold uppercase tracking-widest mt-0.5">Total</span>
-                </div>
-                <div className="bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-100 dark:border-emerald-900/30 p-2.5 rounded-2xl">
-                  <span className="block text-lg font-black text-emerald-700 dark:text-emerald-400">{verifiedLocations}</span>
-                  <span className="block text-[8px] text-emerald-500 dark:text-emerald-500 font-extrabold uppercase tracking-widest mt-0.5">Matched</span>
-                </div>
-                <div className="bg-rose-50 dark:bg-rose-950/20 border border-rose-100 dark:border-rose-900/30 p-2.5 rounded-2xl">
-                  <span className="block text-lg font-black text-rose-700 dark:text-rose-400">{outOfBounds + missingGps}</span>
-                  <span className="block text-[8px] text-rose-400 dark:text-rose-500 font-extrabold uppercase tracking-widest mt-0.5">Warning</span>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Files List / Grid Selection */}
-          <div className="space-y-2 text-left">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 pl-1">
-              Uploaded Photos ({totalUploaded})
-            </h3>
-            
-            {totalUploaded === 0 ? (
-              <div className="text-center py-12 bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-slate-800 rounded-3xl text-slate-400 dark:text-slate-500 text-xs font-medium">
-                No compliance photos uploaded yet.
-              </div>
-            ) : (
-              <div className="space-y-2 max-h-[350px] overflow-y-auto scrollbar-thin pr-1">
-                {auditedImages.map((img) => (
-                  <div
-                    key={img.id}
-                    onClick={() => setSelectedAuditId(img.id)}
-                    className={`flex items-center gap-3 p-3.5 bg-white dark:bg-slate-900 border rounded-2xl cursor-pointer transition-all hover:shadow-sm ${
-                      selectedAuditId === img.id
-                        ? 'border-indigo-500 bg-indigo-50/10 dark:bg-indigo-950/20 ring-1 ring-indigo-500'
-                        : 'border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
-                    }`}
+            {totalPhotos > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-3 py-2 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'طباعة التقرير' : 'Print Audit'}</span>
+                </button>
+                {!isReadOnly && (
+                  <button
+                    type="button"
+                    onClick={handleClearAllWithPasscode}
+                    className="px-3 py-2 bg-rose-50 dark:bg-rose-950/30 hover:bg-rose-100 dark:hover:bg-rose-900/40 border border-rose-200 dark:border-rose-900/40 text-rose-700 dark:text-rose-400 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
                   >
-                    <div className="w-12 h-12 rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 relative">
-                      <img src={img.previewUrl} className="w-full h-full object-cover" alt="" referrerPolicy="no-referrer" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <span className="block text-xs font-bold text-slate-800 dark:text-white truncate">
-                        {img.fileName}
-                      </span>
-                      <span className="block text-[10px] text-slate-400 dark:text-slate-500 truncate mt-0.5">
-                        {img.captureDate} • {img.fileSize}
-                      </span>
-                      <div className="flex items-center gap-1.5 mt-1.5">
-                        {img.gpsStatus === 'valid' ? (
-                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-emerald-50 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-400 border border-emerald-100 dark:border-emerald-900/40 text-[8px] font-black uppercase rounded-md font-mono">
-                            ✓ On-Site
-                          </span>
-                        ) : img.gpsStatus === 'out_of_bounds' ? (
-                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-amber-50 dark:bg-amber-950/20 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-900/40 text-[8px] font-black uppercase rounded-md font-mono">
-                            ⚠ Off-Site
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-700/80 text-[8px] font-black uppercase rounded-md font-mono">
-                            No GPS
-                          </span>
-                        )}
-                        {img.dateStatus === 'valid' ? (
-                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/80 text-[8px] font-bold rounded-md font-mono">
-                            Recent
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-amber-50 dark:bg-amber-950/20 text-amber-600 dark:text-amber-400 border border-amber-100 dark:border-amber-900/30 text-[8px] font-bold rounded-md font-mono">
-                            Stale
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <button
-                      onClick={(e) => removeImage(img.id, e)}
-                      className="p-1.5 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-xl text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition shrink-0 cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                ))}
-              </div>
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{isAr ? 'مسح الكل' : 'Clear All'}</span>
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>
 
-        {/* Right Side: Detailed analysis report of selected image */}
-        <div className="lg:col-span-8">
-          {!activeAudit ? (
-            <div className="h-full min-h-[300px] flex flex-col items-center justify-center p-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl text-slate-400 dark:text-slate-500 space-y-2.5">
-              <Camera className="w-8 h-8 text-slate-300 dark:text-slate-600 stroke-[1.5]" />
-              <span className="text-xs font-bold text-slate-800 dark:text-white">No Image Selected</span>
-              <p className="text-[11px] text-slate-400 dark:text-slate-500 max-w-xs text-center font-medium leading-relaxed">
-                Upload image files to view detailed location audits, file timestamps, and compliance coordinates.
-              </p>
-            </div>
-          ) : (
-            <div className="bg-white dark:bg-slate-900 border border-slate-300/60 dark:border-slate-800 rounded-3xl overflow-hidden shadow-sm flex flex-col text-left">
-              {/* Card Header */}
-              <div className="px-6 py-4.5 bg-slate-50/50 dark:bg-slate-800/50 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                <div>
-                  <h3 className="text-xs font-black uppercase tracking-widest text-indigo-700 dark:text-indigo-400">
-                    Photo Metadata Analysis Report
-                  </h3>
-                  <p className="text-[10px] text-slate-400 dark:text-slate-400 font-bold tracking-tight uppercase font-mono mt-0.5">
-                    {activeAudit.fileName}
-                  </p>
-                </div>
-                <span className="px-2.5 py-1 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-400 text-[9px] font-black uppercase tracking-widest rounded-xl font-mono border border-indigo-200 dark:border-indigo-900/40">
-                  {activeAudit.fileSize}
-                </span>
-              </div>
-
-              <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-6">
-                
-                {/* Visual Thumbnail Frame */}
-                <div className="space-y-4">
-                  <div 
-                    onClick={() => setLightboxImage(activeAudit)}
-                    className="relative aspect-video rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-inner flex items-center justify-center cursor-pointer group hover:opacity-95 transition-all"
-                    title="Click to view full image with timestamp and GPS watermarks"
-                  >
-                    <img src={activeAudit.previewUrl} className="max-w-full max-h-full object-contain group-hover:scale-102 transition duration-300" alt="Audited Preview" referrerPolicy="no-referrer" />
-                    <div className="absolute inset-0 bg-slate-900/30 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all">
-                      <div className="px-3 py-2 bg-white/95 dark:bg-slate-800/95 rounded-xl text-slate-800 dark:text-white shadow-lg flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider scale-95 group-hover:scale-100 transition-all">
-                        <Eye className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                        <span>View Watermarked Fullscreen</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="bg-slate-50 dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3.5">
-                    <h4 className="text-[9.5px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800 pb-1.5">
-                      Extracted Hardware EXIF info
-                    </h4>
-                    <div className="space-y-2 text-xs font-medium text-slate-600 dark:text-slate-300">
-                      <div className="flex justify-between">
-                        <span className="text-slate-400 dark:text-slate-500 flex items-center gap-1"><Smartphone className="w-3.5 h-3.5" /> Camera:</span>
-                        <span className="font-bold text-slate-800 dark:text-white truncate max-w-[150px]">{activeAudit.cameraModel}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-400 dark:text-slate-500 flex items-center gap-1"><Calendar className="w-3.5 h-3.5" /> Date:</span>
-                        <span className="font-bold text-slate-800 dark:text-white font-mono">{activeAudit.captureDate}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-400 dark:text-slate-500 flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> Time:</span>
-                        <span className="font-bold text-slate-800 dark:text-white font-mono">{activeAudit.captureTime}</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Audit Checklist and Geo-matching info */}
-                <div className="space-y-5">
-                  <h4 className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800 pb-2">
-                    Location Verification Check
-                  </h4>
-
-                  {/* GPS Matching details block */}
-                  <div className="space-y-4">
-                    {activeAudit.latitude && activeAudit.longitude ? (
-                      <div className="space-y-3">
-                        <div className="p-3 bg-indigo-50/40 dark:bg-indigo-950/20 rounded-2xl border border-indigo-100 dark:border-indigo-900/30 space-y-1">
-                          <span className="text-[8px] font-black uppercase tracking-widest text-indigo-600 dark:text-indigo-400 block">
-                            Photo Coordinates
-                          </span>
-                          <span className="text-xs font-mono font-bold text-slate-800 dark:text-white block">
-                            Lat: {activeAudit.latitude.toFixed(6)}, Lng: {activeAudit.longitude.toFixed(6)}
-                          </span>
-                        </div>
-
-                        {activeAudit.matchedClient ? (
-                          <div className={`p-4 rounded-2xl border ${
-                            activeAudit.gpsStatus === 'valid'
-                              ? 'bg-emerald-50/50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-900/40 text-emerald-950 dark:text-emerald-100'
-                              : 'bg-amber-50/50 dark:bg-amber-950/20 border-amber-200 dark:border-amber-900/40 text-amber-950 dark:text-amber-100'
-                          } space-y-2`}>
-                            <div className="flex items-center gap-2">
-                              {activeAudit.gpsStatus === 'valid' ? (
-                                <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                              ) : (
-                                <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                              )}
-                              <span className="text-[11px] font-black uppercase tracking-wide">
-                                {activeAudit.gpsStatus === 'valid' ? '✓ MATCHED ON-SITE' : '⚠ DISTANCE WARNING'}
-                              </span>
-                            </div>
-                            
-                            <p className="text-xs leading-relaxed font-medium">
-                              {activeAudit.gpsStatus === 'valid' ? (
-                                <>
-                                  This photo was verified as captured directly at <strong className="font-extrabold">{activeAudit.matchedClient.name}</strong> ({activeAudit.matchedClient.location}).
-                                </>
-                              ) : (
-                                <>
-                                  The nearest registered client is <strong className="font-extrabold">{activeAudit.matchedClient.name}</strong> ({activeAudit.matchedClient.location}).
-                                </>
-                              )}
-                            </p>
-                            
-                            <div className="text-[11px] flex justify-between font-bold font-mono pt-1.5 border-t border-dashed border-slate-200 dark:border-slate-700">
-                              <span>Distance to Branch:</span>
-                              <span className={activeAudit.gpsStatus === 'valid' ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}>
-                                {activeAudit.distanceMeters !== null && activeAudit.distanceMeters > 1000 
-                                  ? `${(activeAudit.distanceMeters / 1000).toFixed(2)} km`
-                                  : `${activeAudit.distanceMeters} meters`}
-                              </span>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="p-4 bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/30 rounded-2xl text-amber-800 dark:text-amber-200 flex items-start gap-3">
-                            <AlertCircle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                            <div>
-                              <span className="block font-bold text-xs">No Matching Branches Found</span>
-                              <span className="block text-[11px] text-amber-600 dark:text-amber-400 mt-1">There are no client branches in the database with location coordinates mapped yet. Map coordinates under client details.</span>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="p-4 bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/30 text-amber-950 dark:text-amber-200 rounded-2xl space-y-2">
-                        <div className="flex items-center gap-1.5 text-amber-700 dark:text-amber-400">
-                          <AlertCircle className="w-4 h-4" />
-                          <span className="text-[11px] font-black uppercase tracking-wider">No GPS Data Extracted</span>
-                        </div>
-                        <p className="text-xs font-medium leading-relaxed text-amber-900/85 dark:text-amber-300">
-                          This image does not contain EXIF GPS tags. This can occur if the photo was shared via WhatsApp (which strips metadata), saved from browser cache, or captured with disabled camera location permissions.
-                        </p>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Verification checklist review */}
-                  <div className="bg-slate-50 dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-2.5">
-                    <h5 className="text-[9.5px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500 font-sans">Compliance Audit Checklist</h5>
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between text-xs font-medium">
-                        <span className="text-slate-500 dark:text-slate-400">Image Source Security</span>
-                        <span className="font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">✓ Secure Image File</span>
-                      </div>
-                      <div className="flex items-center justify-between text-xs font-medium">
-                        <span className="text-slate-500 dark:text-slate-400">Captured Location Status</span>
-                        {activeAudit.gpsStatus === 'valid' ? (
-                          <span className="font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">✓ On-Site Match</span>
-                        ) : (
-                          <span className="font-bold text-amber-600 dark:text-amber-400 flex items-center gap-1">⚠ Coordinate Mismatch</span>
-                        )}
-                      </div>
-                      <div className="flex items-center justify-between text-xs font-medium">
-                        <span className="text-slate-500 dark:text-slate-400">Capture Date Recency</span>
-                        {activeAudit.dateStatus === 'valid' ? (
-                          <span className="font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">✓ Captured Recently</span>
-                        ) : (
-                          <span className="font-bold text-amber-600 dark:text-amber-400 flex items-center gap-1">⚠ Stale Capture Date</span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-              </div>
-            </div>
-          )}
+        {/* Clean Unboxed Tabular Summary Bar */}
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 pt-3 border-t border-slate-200 dark:border-slate-800 text-xs">
+          <div>
+            <span className="text-slate-500 dark:text-slate-400 block">{isAr ? 'الصور المستوردة' : 'Imported Photos'}</span>
+            <span className="text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white">{totalPhotos}</span>
+          </div>
+          <div>
+            <span className="text-slate-500 dark:text-slate-400 block">{isAr ? 'الزيارات المكتشفة' : 'Detected Visits'}</span>
+            <span className="text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white">{totalVisits}</span>
+          </div>
+          <div>
+            <span className="text-slate-500 dark:text-slate-400 block">{isAr ? 'العملاء المطابقون' : 'Matched Clients'}</span>
+            <span className="text-lg font-bold font-mono tabular-nums text-indigo-600 dark:text-indigo-400">{clientGroups.length}</span>
+          </div>
+          <div>
+            <span className="text-slate-500 dark:text-slate-400 block">{isAr ? 'التنبيهات والتعارضات' : 'Issues & Conflicts'}</span>
+            <span className={`text-lg font-bold font-mono tabular-nums ${errorCount + warningCount > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-900 dark:text-white'}`}>
+              {errorCount} err · {warningCount} warn
+            </span>
+          </div>
+          <div>
+            <span className="text-slate-500 dark:text-slate-400 block">{isAr ? 'السجلات المحفوظة' : 'Saved This Batch'}</span>
+            <span className="text-lg font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+              {savedVisitsCount} / {totalVisits}
+            </span>
+          </div>
         </div>
-
       </div>
 
-      {/* ========================================================================= */}
-      {/* PRINT LAYOUT: Only rendered on window.print() (hidden on screen with print:block) */}
-      {/* ========================================================================= */}
-      <div className="hidden print:block p-8 space-y-8 bg-white text-black font-sans leading-normal text-left" id="photo-audit-print-view">
-        
-        {/* Printable Document Header */}
-        <div className="border-b-2 border-slate-900 pb-5 flex justify-between items-center">
-          <div className="flex items-center gap-4">
-            <WingiLogo size="sm" showTagline={false} className="shrink-0" />
-            <div>
-              <h1 className="text-lg font-black tracking-tight text-slate-900 uppercase">
-                WINGI SOLUTIONS for grease trap cleaning Compliance Audit Report
-              </h1>
-              <p className="text-[9px] font-bold uppercase tracking-widest text-indigo-600 leading-none">
-                Smart Wastewater & Grease Trap Environmental Audits
-              </p>
-              <p className="text-[8px] text-slate-400 font-bold uppercase tracking-widest mt-0.5 leading-none">
-                Operational GPS Photo & Timestamp Evidence Ledger
-              </p>
-            </div>
-          </div>
-          <div className="text-right">
-            <span className="inline-block border border-slate-900 px-3 py-1 text-[9px] font-black uppercase tracking-widest">
-              OFFICIAL COMPLIANCE DOCUMENT
-            </span>
-            <p className="text-[9px] font-mono text-slate-400 mt-1.5">
-              Ref: #WNG-AUD-{new Date().toISOString().substring(0, 10).replace(/-/g, '')}
-            </p>
-          </div>
-        </div>
-
-        {/* Audit Meta Summary */}
-        <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl grid grid-cols-4 gap-4">
-          <div className="space-y-0.5">
-            <span className="block text-[8px] font-bold uppercase text-slate-400">Report Date</span>
-            <span className="block text-xs font-bold text-slate-800 font-mono">
-              {new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}
-            </span>
-          </div>
-          <div className="space-y-0.5">
-            <span className="block text-[8px] font-bold uppercase text-slate-400">Total Audited Photos</span>
-            <span className="block text-xs font-bold text-slate-800">{totalUploaded} Images</span>
-          </div>
-          <div className="space-y-0.5">
-            <span className="block text-[8px] font-bold uppercase text-slate-400">GPS On-Site Matches</span>
-            <span className="block text-xs font-bold text-emerald-600">{verifiedLocations} Verified</span>
-          </div>
-          <div className="space-y-0.5">
-            <span className="block text-[8px] font-bold uppercase text-slate-400">Status Clearance</span>
-            <span className="block text-xs font-bold text-indigo-600 uppercase">
-              {verifiedLocations === totalUploaded ? 'Fully Approved' : 'Audits Pending Verification'}
-            </span>
-          </div>
-        </div>
-
-        {/* Photos Evidence Ledger Loop */}
-        <div className="space-y-6 pt-4">
-          <h3 className="text-xs font-bold uppercase tracking-widest text-slate-500 border-b border-slate-200 pb-1">
-            Visual Proof of Physical Site Service
-          </h3>
-
-          <div className="grid grid-cols-2 gap-6">
-            {auditedImages.map((img, idx) => (
-              <div key={img.id} className="border border-slate-300 rounded-2xl p-4 space-y-3 flex flex-col justify-between break-inside-avoid bg-white">
-                <div>
-                  <div className="flex justify-between items-start border-b border-slate-200 pb-2 mb-2">
-                    <span className="text-xs font-black text-slate-900">
-                      Photo #{idx + 1}: {img.fileName}
-                    </span>
-                    <span className="text-[9px] font-mono text-slate-400">{img.fileSize}</span>
-                  </div>
-
-                  <div className="aspect-video w-full rounded-lg overflow-hidden border border-slate-200 bg-slate-100 flex items-center justify-center mb-2">
-                    <img src={img.previewUrl} className="max-h-full max-w-full object-contain" alt="" referrerPolicy="no-referrer" />
-                  </div>
-                </div>
-
-                <div className="space-y-2 text-[11px]">
-                  <div className="grid grid-cols-2 gap-2 text-[10px] font-mono text-slate-600 bg-slate-50 p-2 rounded-lg">
-                    <div>
-                      <span className="block text-[8px] text-slate-400 uppercase">Capture Date</span>
-                      <strong className="text-slate-800 font-bold">{img.captureDate}</strong>
-                    </div>
-                    <div>
-                      <span className="block text-[8px] text-slate-400 uppercase">Capture Time</span>
-                      <strong className="text-slate-800 font-bold">{img.captureTime}</strong>
-                    </div>
-                    <div className="col-span-2 pt-1 border-t border-slate-200">
-                      <span className="block text-[8px] text-slate-400 uppercase">Coordinates</span>
-                      <strong className="text-slate-800 font-bold">
-                        {img.latitude ? `${img.latitude.toFixed(6)}, ${img.longitude?.toFixed(6)}` : 'No GPS tag'}
-                      </strong>
-                    </div>
-                  </div>
-
-                  <div className="p-2.5 rounded-lg border text-[10.5px] font-medium leading-relaxed bg-white">
-                    <div className="flex items-center gap-1 text-[9.5px] font-extrabold uppercase mb-1">
-                      {img.gpsStatus === 'valid' ? (
-                        <span className="text-emerald-700">✓ GEOTAG VERIFIED ON-SITE</span>
-                      ) : img.gpsStatus === 'out_of_bounds' ? (
-                        <span className="text-amber-700">⚠ OFF-SITE DISTANCE AUDIT</span>
-                      ) : (
-                        <span className="text-slate-600">⚠ GEOTAGS NOT FOUND</span>
-                      )}
-                    </div>
-                    
-                    {img.matchedClient ? (
-                      <div>
-                        Closest matched client: <strong className="font-bold">{img.matchedClient.name}</strong> ({img.matchedClient.location}).
-                        <div className="flex justify-between font-mono font-bold text-[9px] pt-1.5 border-t border-dashed border-slate-200 mt-1">
-                          <span>Physical Distance:</span>
-                          <span>{img.distanceMeters} meters</span>
-                        </div>
-                      </div>
-                    ) : (
-                      <span className="text-slate-500 italic">No spatial client match found.</span>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Signature and Stamp Proof Block */}
-        <div className="pt-8 border-t border-slate-200 grid grid-cols-2 gap-12 text-xs">
-          <div className="space-y-6">
-            <span className="block text-[9px] font-bold text-slate-400 uppercase tracking-wider">
-              OPERATIONAL QA AUDITOR
-            </span>
-            <div className="h-12 border-b border-dashed border-slate-300"></div>
-            <p className="font-mono text-[9.5px] text-slate-500">
-              Technical Dispatch Inspector Signature
-            </p>
-          </div>
-          <div className="space-y-6 text-center">
-            <span className="block text-[9px] font-bold text-slate-400 uppercase tracking-wider">
-              OFFICIAL REGISTERED COMPLIANCE SEAL
-            </span>
-            <div className="h-16 border border-dashed border-slate-300 rounded-2xl flex items-center justify-center p-2 bg-slate-50 relative max-w-[180px] mx-auto">
-              <span className="font-mono text-[10px] italic text-slate-400 font-semibold tracking-wider uppercase">
-                Wingi Al Ain Verified
+      {/* Help Guide */}
+      {showHelp && (
+        <div className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 text-xs space-y-3 no-print">
+          <h4 className="font-bold text-sm text-slate-900 dark:text-white">
+            {isAr ? 'آلية عمل توثيق الزيارات السابقة بالجملة' : 'Bulk Historical Photo Audit Workflow'}
+          </h4>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="space-y-1">
+              <span className="font-semibold text-slate-900 dark:text-white block">
+                {isAr ? '1. استخراج الموقع والوقت والتصنيف' : '1. Smart EXIF, GPS & Role Matching'}
               </span>
+              <p className="text-slate-600 dark:text-slate-400">
+                {isAr
+                  ? 'يقرأ النظام إحداثيات GPS وتاريخ الالتقاط الأصلي (أو من اسم الملف) ثم يربط الصور بالعميل الأقرب ويصنفها تلقائياً إلى قبل الخدمة وبعدها.'
+                  : 'Extracts GPS coordinates, original camera timestamps, and filename hints, matches each photo to the closest client branch, propagates client matches to nearby-time photos, and classifies Before vs After chronologically.'}
+              </p>
             </div>
-            <p className="font-mono text-[9.5px] text-slate-500">
-              Municipal Waste Validation Ledger Stamped
-            </p>
-          </div>
-        </div>
-
-        {/* Footer */}
-        <div className="text-center text-[9px] font-mono text-slate-400 pt-8 border-t border-slate-200">
-          Wingi Connect Operations CRM • Al Ain Wastewater Compliance System
-        </div>
-      </div>
-
-      {/* Dynamic Watermarked Fullscreen Lightbox Modal */}
-      {lightboxImage && (
-        <div 
-          className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-md flex flex-col items-center justify-center p-4 select-none no-print animate-fade-in"
-          onClick={() => setLightboxImage(null)}
-        >
-          <div className="absolute top-4 left-4 right-4 flex justify-between items-center z-50">
-            <div className="text-white text-xs font-bold font-mono bg-slate-900/80 px-3 py-1.5 rounded-xl border border-slate-700 backdrop-blur">
-              {lightboxImage.fileName}
+            <div className="space-y-1">
+              <span className="font-semibold text-slate-900 dark:text-white block">
+                {isAr ? '2. ثلاث طرق مرنة للرفع' : '2. Three Flexible Upload Modes'}
+              </span>
+              <p className="text-slate-600 dark:text-slate-400">
+                {isAr
+                  ? 'اختر رفع الكل دفعة واحدة، أو مراجعة زيارة تلو الأخرى / صورة بصورة، أو التجميع حسب اسم العميل مرتباً من الأحدث للأقدم.'
+                  : 'Save all visits at once (Way 1), step visit-by-visit or image-by-image (Way 2), or upload grouped per client sorted newest first (Way 3).'}
+              </p>
             </div>
-            <div className="flex gap-2">
-              <button 
-                onClick={(e) => {
-                  e.stopPropagation();
-                  downloadWatermarkedImage(lightboxImage);
-                }}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-extrabold uppercase tracking-wider flex items-center gap-1.5 shadow-md cursor-pointer transition-all"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Download Watermarked Photo</span>
-              </button>
-              <button 
-                onClick={() => setLightboxImage(null)}
-                className="p-2 bg-slate-800/80 hover:bg-slate-700 text-white rounded-xl border border-slate-700 backdrop-blur cursor-pointer transition-all"
-              >
-                <X className="w-5 h-5" />
-              </button>
+            <div className="space-y-1">
+              <span className="font-semibold text-slate-900 dark:text-white block">
+                {isAr ? '3. محلل الأخطاء والحماية برمز المرور' : '3. Error Analyzer & Passcode Security'}
+              </span>
+              <p className="text-slate-600 dark:text-slate-400">
+                {isAr
+                  ? 'يكشف السجلات المكررة والصور المفقودة ومشاكل الموقع قبل الحفظ، ويتطلب أي إجراء حذف إدخال كلمة المرور مع تسجيل دائم في سجل التدقيق.'
+                  : 'Detects duplicate existing logs, missing photos, and timestamp issues before saving. Every delete operation requires account password verification and records an audit entry.'}
+              </p>
             </div>
-          </div>
-
-          {/* Image Canvas / View Frame */}
-          <div 
-            className="relative max-w-full max-h-[80vh] rounded-3xl overflow-hidden shadow-2xl border border-slate-800 bg-black flex items-center justify-center"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <img 
-              src={lightboxImage.previewUrl} 
-              className="max-w-full max-h-[80vh] object-contain" 
-              alt="Compliance Watermark Preview" 
-              referrerPolicy="no-referrer"
-            />
-            
-            {/* The Overlay Watermark Card (Superimposed on Image) */}
-            <div className="absolute bottom-4 left-4 bg-slate-950/85 backdrop-blur text-white p-4.5 rounded-2xl border border-indigo-500/30 shadow-xl max-w-sm text-left select-text font-mono text-[10.5px] leading-relaxed space-y-1">
-              <div className="flex items-center gap-1.5 text-indigo-400 font-extrabold font-sans text-xs tracking-wider border-b border-slate-800/60 pb-1.5 mb-1.5">
-                <span>🛡️ WINGI SOLUTIONS</span>
-              </div>
-              <div className="grid grid-cols-3 gap-x-2">
-                <span className="text-slate-400">DATE:</span>
-                <span className="col-span-2 text-slate-200 font-bold">{lightboxImage.captureDate}</span>
-              </div>
-              <div className="grid grid-cols-3 gap-x-2">
-                <span className="text-slate-400">TIME:</span>
-                <span className="col-span-2 text-slate-200 font-bold">{lightboxImage.captureTime}</span>
-              </div>
-              <div className="grid grid-cols-3 gap-x-2">
-                <span className="text-slate-400">GPS:</span>
-                <span className="col-span-2 text-slate-200 font-bold">
-                  {lightboxImage.latitude && lightboxImage.longitude 
-                    ? `${lightboxImage.latitude.toFixed(6)}, ${lightboxImage.longitude.toFixed(6)}`
-                    : 'OFFLINE STANDBY'}
-                </span>
-              </div>
-              {lightboxImage.matchedClient && (
-                <div className="grid grid-cols-3 gap-x-2 pt-1 border-t border-slate-800 mt-1">
-                  <span className="text-slate-400">CLIENT:</span>
-                  <span className="col-span-2 text-cyan-400 font-bold font-sans text-[10px]">{lightboxImage.matchedClient.name}</span>
-                </div>
-              )}
-            </div>
-          </div>
-          
-          <div className="mt-4 text-[10px] text-slate-400 font-medium font-mono text-center max-w-md bg-slate-900/40 px-4 py-2 rounded-xl border border-slate-800/40">
-            This live compliance watermark is generated dynamically using extracted camera EXIF / filename ledger records.
           </div>
         </div>
       )}
 
+      {/* Bulk Dropzone */}
+      <div
+        onDragEnter={onDrag}
+        onDragLeave={onDrag}
+        onDragOver={onDrag}
+        onDrop={onDrop}
+        className={`relative border-2 border-dashed rounded-2xl p-6 text-center transition-all no-print ${
+          dragActive
+            ? 'border-indigo-600 bg-indigo-50/70 dark:bg-indigo-950/30'
+            : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-slate-400 dark:hover:border-slate-600'
+        }`}
+      >
+        <input
+          type="file"
+          multiple
+          accept="image/*"
+          onChange={(e) => {
+            if (e.target.files?.length) handleFiles(e.target.files);
+            e.target.value = '';
+          }}
+          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+        />
+        <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pointer-events-none">
+          <div className="w-11 h-11 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0">
+            <Upload className="w-5 h-5" />
+          </div>
+          <div className="text-center sm:text-left">
+            <p className="text-sm font-bold text-slate-900 dark:text-white">
+              {isProcessing && importProgress
+                ? isAr
+                  ? `جاري فحص الصور: ${importProgress.done} / ${importProgress.total}...`
+                  : `Scanning EXIF & GPS: ${importProgress.done} / ${importProgress.total} images...`
+                : isAr
+                  ? 'اسحب وأفلت عشرات أو مئات صور الزيارات السابقة هنا (أو اضغط للاختيار)'
+                  : 'Drag & drop bulk historical service photos here (100+ supported) or click to browse'}
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              {isAr
+                ? 'يدعم JPEG / PNG / WEBP — يستخرج GPS والتاريخ والوقت ويضغط الصور تلقائياً قبل الحفظ'
+                : 'Supports JPEG / PNG / WEBP — extracts GPS coordinates, capture date/time, and compresses images cleanly for storage'}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Live Batch Progress Bar */}
+      {bulkSaveProgress && bulkSaveProgress.running && (
+        <div className="bg-slate-900 text-white rounded-xl p-4 space-y-2 no-print">
+          <div className="flex items-center justify-between text-xs font-semibold">
+            <span>
+              {isAr ? `جاري حفظ السجلات: ${bulkSaveProgress.label}` : `Saving Service Logs: ${bulkSaveProgress.label}`}
+            </span>
+            <span className="font-mono tabular-nums">
+              {bulkSaveProgress.done} / {bulkSaveProgress.total}
+            </span>
+          </div>
+          <div className="h-2 bg-slate-700 rounded-full overflow-hidden">
+            <div
+              className="h-full bg-emerald-500 transition-all duration-200"
+              style={{ width: `${Math.round((bulkSaveProgress.done / Math.max(1, bulkSaveProgress.total)) * 100)}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Workflow Mode Tabs */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-2 flex items-center gap-1.5 overflow-x-auto scrollbar-none no-print">
+        {(
+          [
+            {
+              id: 'way1_all',
+              icon: ListChecks,
+              en: `Way 1: All Visits (${totalVisits})`,
+              ar: `طريقة 1: كل الزيارات (${totalVisits})`,
+            },
+            {
+              id: 'way2_single',
+              icon: Camera,
+              en: 'Way 2: Single Visit / Image',
+              ar: 'طريقة 2: زيارة / صورة فردية',
+            },
+            {
+              id: 'way3_client',
+              icon: Users,
+              en: `Way 3: Per Client (${clientGroups.length})`,
+              ar: `طريقة 3: حسب العميل (${clientGroups.length})`,
+            },
+            {
+              id: 'error_analyzer',
+              icon: ShieldAlert,
+              en: `Error Analyzer (${errorCount + warningCount})`,
+              ar: `محلل الأخطاء (${errorCount + warningCount})`,
+            },
+            {
+              id: 'audit_history',
+              icon: History,
+              en: 'Log History Audit',
+              ar: 'سجل التدقيق والمراجعة',
+            },
+          ] as const
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const active = activeMode === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveMode(tab.id)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-2 whitespace-nowrap shrink-0 ${
+                active
+                  ? 'bg-slate-900 dark:bg-indigo-600 text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span>{isAr ? tab.ar : tab.en}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* ===================================================================== */}
+      {/* WAY 1: ALL VISITS AT ONCE (BULK QUEUE)                                */}
+      {/* ===================================================================== */}
+      {activeMode === 'way1_all' && (
+        <div className="space-y-4 no-print">
+          {totalVisits === 0 ? (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 text-center space-y-2">
+              <Camera className="w-9 h-9 text-slate-300 dark:text-slate-700 mx-auto" />
+              <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                {unassignedPhotos.length > 0
+                  ? isAr
+                    ? `تم استيراد ${unassignedPhotos.length} صورة ولكنها غير مربوطة بعميل بعد. انتقل لطريقة 2 أو محلل الأخطاء لتعيين العملاء.`
+                    : `${unassignedPhotos.length} imported image(s) still need a client match. Assign them in Way 2 (Image-by-Image) or Error Analyzer.`
+                  : isAr
+                    ? 'قم باستيراد صور الزيارات لبدء التجميع والتوثيق الجماعي.'
+                    : 'Import historical service photos above to group visits and review them here.'}
+              </p>
+            </div>
+          ) : (
+            <>
+              {/* Bulk Action Toolbar */}
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'all', en: `All (${totalVisits})`, ar: `الكل (${totalVisits})` },
+                      { id: 'ready', en: 'Ready', ar: 'جاهز' },
+                      { id: 'issues', en: `Issues (${auditIssues.length})`, ar: `تنبيهات` },
+                      { id: 'conflicts', en: `Duplicates (${conflictCount})`, ar: `مكرر (${conflictCount})` },
+                      { id: 'saved', en: `Saved (${savedVisitsCount})`, ar: `محفوظ (${savedVisitsCount})` },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setWay1Filter(f.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                        way1Filter === f.id
+                          ? 'bg-slate-900 dark:bg-indigo-600 text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      {isAr ? f.ar : f.en}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const allSelected = draftVisits.every((v) => v.selectedForBulk);
+                      setDraftVisits((prev) =>
+                        prev.map((v) => ({ ...v, selectedForBulk: !allSelected }))
+                      );
+                    }}
+                    className="px-3 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                  >
+                    {draftVisits.every((v) => v.selectedForBulk)
+                      ? isAr ? 'إلغاء تحديد الكل' : 'Deselect All'
+                      : isAr ? 'تحديد الكل' : 'Select All'}
+                  </button>
+
+                  {!isReadOnly && (
+                    <button
+                      type="button"
+                      disabled={selectedReadyVisits.length === 0 || !!bulkSaveProgress?.running}
+                      onClick={() => runBatchSave(selectedReadyVisits, 'all_at_once')}
+                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>
+                        {isAr
+                          ? `حفظ كل الزيارات المحددة (${selectedReadyVisits.length})`
+                          : `Save All Selected Visits (${selectedReadyVisits.length})`}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Bulk Visits Table */}
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 font-semibold">
+                      <tr>
+                        <th className="py-3 px-3 w-10"></th>
+                        <th className="py-3 px-3">{isAr ? 'العميل' : 'Client'}</th>
+                        <th className="py-3 px-3">{isAr ? 'تاريخ الخدمة' : 'Service Date'}</th>
+                        <th className="py-3 px-3">{isAr ? 'وقت الدخول / الخروج' : 'Time In – Out'}</th>
+                        <th className="py-3 px-3">{isAr ? 'قبل / بعد / عطل' : 'Before / After'}</th>
+                        <th className="py-3 px-3">{isAr ? 'الحالة والتعارض' : 'Status / Conflict'}</th>
+                        <th className="py-3 px-3 text-right">{isAr ? 'إجراءات' : 'Actions'}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                      {filteredWay1Visits.map((visit) => {
+                        const visitIssues = auditIssues.filter((i) => i.visitId === visit.id);
+                        const hasBlocking = visitIssues.some((i) => i.severity === 'error');
+                        const thumbIds = visit.photoIds.slice(0, 3);
+
+                        return (
+                          <tr
+                            key={visit.id}
+                            className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition"
+                          >
+                            <td className="py-3 px-3 align-top">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleChangeVisit(visit.id, { selectedForBulk: !visit.selectedForBulk })
+                                }
+                                className="p-1 text-slate-600 dark:text-slate-300 cursor-pointer"
+                              >
+                                {visit.selectedForBulk ? (
+                                  <CheckSquare className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                                ) : (
+                                  <Square className="w-4 h-4" />
+                                )}
+                              </button>
+                            </td>
+
+                            <td className="py-3 px-3 align-top">
+                              <div className="font-semibold text-slate-900 dark:text-white">
+                                {visit.clientName}
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                {visit.branchName || (visit.clientCode ? `Code ${visit.clientCode}` : visit.clientId)}
+                              </div>
+                              <div className="flex items-center gap-1 mt-1.5">
+                                {thumbIds.map((pid) => {
+                                  const p = photoMap.get(pid);
+                                  if (!p) return null;
+                                  return (
+                                    <img
+                                      key={pid}
+                                      src={p.previewUrl}
+                                      alt={p.fileName}
+                                      onClick={() => setLightboxPhoto(p)}
+                                      className="w-8 h-8 rounded object-cover border border-slate-200 dark:border-slate-700 cursor-pointer"
+                                    />
+                                  );
+                                })}
+                                {visit.photoIds.length > 3 && (
+                                  <span className="text-[11px] font-mono text-slate-500 px-1">
+                                    +{visit.photoIds.length - 3}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+
+                            <td className="py-3 px-3 align-top">
+                              <input
+                                type="date"
+                                value={visit.serviceDate}
+                                disabled={isReadOnly || visit.saveState === 'saved'}
+                                onChange={(e) =>
+                                  handleChangeVisit(visit.id, { serviceDate: e.target.value })
+                                }
+                                className="px-2 py-1 text-xs font-mono tabular-nums bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-md"
+                              />
+                            </td>
+
+                            <td className="py-3 px-3 align-top">
+                              <div className="flex items-center gap-1 font-mono tabular-nums">
+                                <input
+                                  type="time"
+                                  value={visit.timeIn}
+                                  disabled={isReadOnly || visit.saveState === 'saved'}
+                                  onChange={(e) =>
+                                    handleChangeVisit(visit.id, { timeIn: e.target.value })
+                                  }
+                                  className="px-1.5 py-1 text-xs bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-md"
+                                />
+                                <span>–</span>
+                                <input
+                                  type="time"
+                                  value={visit.timeOut}
+                                  disabled={isReadOnly || visit.saveState === 'saved'}
+                                  onChange={(e) =>
+                                    handleChangeVisit(visit.id, { timeOut: e.target.value })
+                                  }
+                                  className="px-1.5 py-1 text-xs bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-md"
+                                />
+                              </div>
+                            </td>
+
+                            <td className="py-3 px-3 align-top font-mono tabular-nums">
+                              <div className="space-y-0.5">
+                                <span className="text-amber-700 dark:text-amber-400 font-semibold">
+                                  {visit.beforePhotoIds.length} {isAr ? 'قبل' : 'Before'}
+                                </span>
+                                <span className="text-slate-400"> · </span>
+                                <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                                  {visit.afterPhotoIds.length} {isAr ? 'بعد' : 'After'}
+                                </span>
+                                {visit.damagePhotoIds.length > 0 && (
+                                  <>
+                                    <span className="text-slate-400"> · </span>
+                                    <span className="text-rose-600 dark:text-rose-400 font-semibold">
+                                      {visit.damagePhotoIds.length} {isAr ? 'ضرر' : 'Issue'}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-500 mt-0.5">
+                                {visit.isSigned
+                                  ? `${isAr ? 'موقّع:' : 'Signed:'} ${visit.clientSigneeName || '—'}`
+                                  : isAr ? 'بدون توقيع (أرشيف)' : 'Unsigned (Historical)'}
+                              </div>
+                            </td>
+
+                            <td className="py-3 px-3 align-top space-y-1">
+                              {visit.saveState === 'saved' ? (
+                                <span className="text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-1">
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>{isAr ? 'تم الحفظ' : 'Saved'}</span>
+                                </span>
+                              ) : visit.saveState === 'error' ? (
+                                <span className="text-rose-600 dark:text-rose-400 font-semibold">
+                                  {visit.saveError || 'Error'}
+                                </span>
+                              ) : hasBlocking ? (
+                                <span className="text-rose-600 dark:text-rose-400 font-semibold flex items-center gap-1">
+                                  <XCircle className="w-3.5 h-3.5" />
+                                  <span>{isAr ? 'خطأ يمنع الحفظ' : 'Blocking Error'}</span>
+                                </span>
+                              ) : visitIssues.length > 0 ? (
+                                <span className="text-amber-600 dark:text-amber-400 font-semibold flex items-center gap-1">
+                                  <AlertTriangle className="w-3.5 h-3.5" />
+                                  <span>{visitIssues.length} {isAr ? 'تنبيه' : 'Warning(s)'}</span>
+                                </span>
+                              ) : (
+                                <span className="text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1">
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>{isAr ? 'جاهز للحفظ' : 'Ready'}</span>
+                                </span>
+                              )}
+
+                              {visit.existingConflictLog && visit.saveState !== 'saved' && (
+                                <select
+                                  value={visit.conflictResolution}
+                                  disabled={isReadOnly}
+                                  onChange={(e) =>
+                                    handleChangeVisit(visit.id, {
+                                      conflictResolution: e.target.value as any,
+                                    })
+                                  }
+                                  className="block w-full px-1.5 py-1 text-[11px] bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded text-amber-900 dark:text-amber-200"
+                                >
+                                  <option value="update_existing">{isAr ? 'دمج مع السجل الموجود' : 'Merge into existing'}</option>
+                                  <option value="create_new">{isAr ? 'حفظ كزيارة إضافية' : 'Save extra visit'}</option>
+                                  <option value="skip">{isAr ? 'تخطي' : 'Skip'}</option>
+                                </select>
+                              )}
+                            </td>
+
+                            <td className="py-3 px-3 align-top text-right">
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingVisitId(visit.id)}
+                                  className="px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap"
+                                >
+                                  {isAr ? 'تعديل النموذج' : 'Edit Form'}
+                                </button>
+                                {!isReadOnly && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={visit.saveState === 'saving'}
+                                      onClick={() => handleSaveSingleVisit(visit, false, 'all_at_once')}
+                                      className="px-2.5 py-1.5 bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                                    >
+                                      {visit.saveState === 'saving'
+                                        ? '...'
+                                        : visit.saveState === 'saved'
+                                          ? isAr ? 'تحديث' : 'Update'
+                                          : isAr ? 'حفظ' : 'Save'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteVisitWithPasscode(visit)}
+                                      title={isAr ? 'حذف (برمز المرور)' : 'Delete (Passcode Required)'}
+                                      className="p-1.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* WAY 2: SINGLE VISIT-BY-VISIT OR IMAGE-BY-IMAGE                        */}
+      {/* ===================================================================== */}
+      {activeMode === 'way2_single' && (
+        <div className="space-y-4 no-print">
+          {/* Sub-mode switch: Visit-by-Visit vs Image-by-Image */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-950 p-1 rounded-lg border border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setWay2SubMode('visit_by_visit')}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                  way2SubMode === 'visit_by_visit'
+                    ? 'bg-white dark:bg-indigo-600 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                {isAr ? `زيارة بزيارة (${totalVisits})` : `Visit by Visit (${totalVisits})`}
+              </button>
+              <button
+                type="button"
+                onClick={() => setWay2SubMode('image_by_image')}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                  way2SubMode === 'image_by_image'
+                    ? 'bg-white dark:bg-indigo-600 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                {isAr ? `صورة بصورة (${totalPhotos})` : `Image by Image (${totalPhotos})`}
+              </button>
+            </div>
+
+            {way2SubMode === 'visit_by_visit' && totalVisits > 0 && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={way2VisitIndex <= 0}
+                  onClick={() => setWay2VisitIndex((i) => Math.max(0, i - 1))}
+                  className="p-2 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <span className="text-xs font-mono tabular-nums font-semibold">
+                  {isAr ? 'زيارة' : 'Visit'} {way2VisitIndex + 1} / {totalVisits}
+                </span>
+                <button
+                  type="button"
+                  disabled={way2VisitIndex >= totalVisits - 1}
+                  onClick={() => setWay2VisitIndex((i) => Math.min(totalVisits - 1, i + 1))}
+                  className="p-2 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 cursor-pointer"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
+            {way2SubMode === 'image_by_image' && totalPhotos > 0 && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={way2PhotoIndex <= 0}
+                  onClick={() => setWay2PhotoIndex((i) => Math.max(0, i - 1))}
+                  className="p-2 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <span className="text-xs font-mono tabular-nums font-semibold">
+                  {isAr ? 'صورة' : 'Image'} {way2PhotoIndex + 1} / {totalPhotos}
+                </span>
+                <button
+                  type="button"
+                  disabled={way2PhotoIndex >= totalPhotos - 1}
+                  onClick={() => setWay2PhotoIndex((i) => Math.min(totalPhotos - 1, i + 1))}
+                  className="p-2 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 cursor-pointer"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {way2SubMode === 'visit_by_visit' ? (
+            way2CurrentVisit ? (
+              <PhotoAuditVisitEditor
+                visit={way2CurrentVisit}
+                photos={way2CurrentVisit.photoIds
+                  .map((pid) => photoMap.get(pid))
+                  .filter((p): p is AuditedPhoto => !!p)}
+                clients={clients}
+                isReadOnly={isReadOnly}
+                isSaving={way2CurrentVisit.saveState === 'saving'}
+                hasNext={way2VisitIndex < totalVisits - 1}
+                onChangeVisit={handleChangeVisit}
+                onChangePhotoRole={handleChangePhotoRole}
+                onChangePhotoTrap={handleChangePhotoTrap}
+                onReassignPhotoClient={handleReassignPhotoClient}
+                onDeletePhoto={(pid) => {
+                  const target = photoMap.get(pid);
+                  if (target) handleDeletePhotoWithPasscode(target);
+                }}
+                onSaveVisit={(v, advance) => handleSaveSingleVisit(v, advance, 'single_visit')}
+                onDeleteVisit={handleDeleteVisitWithPasscode}
+                onInspectPhoto={setLightboxPhoto}
+              />
+            ) : (
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 text-center text-sm text-slate-500">
+                {isAr ? 'لا توجد زيارات مجمّعة بعد. جرب عرض "صورة بصورة" لتعيين العملاء يدوياً.' : 'No grouped visits yet. Switch to Image by Image to assign clients manually.'}
+              </div>
+            )
+          ) : way2CurrentPhoto ? (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              {/* Image Preview + Actions */}
+              <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden flex flex-col">
+                <div className="relative h-72 bg-slate-950 flex items-center justify-center">
+                  <img
+                    src={way2CurrentPhoto.previewUrl}
+                    alt={way2CurrentPhoto.fileName}
+                    referrerPolicy="no-referrer"
+                    onClick={() => setLightboxPhoto(way2CurrentPhoto)}
+                    className="max-h-full max-w-full object-contain cursor-pointer"
+                  />
+                </div>
+                <div className="p-4 space-y-2 text-xs border-t border-slate-200 dark:border-slate-800">
+                  <div className="font-bold text-slate-900 dark:text-white truncate">{way2CurrentPhoto.fileName}</div>
+                  <div className="flex flex-wrap items-center gap-2 text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                    <span>{way2CurrentPhoto.fileSizeLabel}</span>
+                    <span>·</span>
+                    <span>{way2CurrentPhoto.cameraModel}</span>
+                    <span>·</span>
+                    <span>{way2CurrentPhoto.timestampSource.toUpperCase()}</span>
+                  </div>
+                  <div className="flex items-center gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => downloadWatermarkedImage(way2CurrentPhoto)}
+                      className="px-3 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>{isAr ? 'تنزيل بعلامة مائية' : 'Watermarked Copy'}</span>
+                    </button>
+                    {!isReadOnly && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeletePhotoWithPasscode(way2CurrentPhoto)}
+                        className="px-3 py-1.5 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-900/40 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{isAr ? 'حذف الصورة' : 'Delete Photo'}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Image EXIF + Owner Assignment Form */}
+              <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4 text-xs">
+                <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                  {isAr ? 'بيانات الصورة وتحديد المالك والخدمة' : 'Image Identification & Service Tagging'}
+                </h4>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <label className="font-semibold text-slate-700 dark:text-slate-300 block">
+                      {isAr ? 'العميل المالك للصورة' : 'Assigned Client Owner'}
+                    </label>
+                    <SearchableClientSelect
+                      clients={clients}
+                      value={way2CurrentPhoto.matchedClientId}
+                      disabled={isReadOnly}
+                      onChange={(cid) => handleReassignPhotoClient(way2CurrentPhoto.id, cid)}
+                    />
+                  </div>
+
+                  {/* Quick suggested nearest GPS branches */}
+                  {way2CurrentPhoto.topCandidates.length > 0 && (
+                    <div className="sm:col-span-2 space-y-1.5">
+                      <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">
+                        {isAr ? 'أقرب الفروع بناءً على GPS:' : 'Closest Branches by EXIF GPS:'}
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {way2CurrentPhoto.topCandidates.map((cand) => (
+                          <button
+                            key={cand.clientId}
+                            type="button"
+                            disabled={isReadOnly}
+                            onClick={() => handleReassignPhotoClient(way2CurrentPhoto.id, cand.clientId)}
+                            className={`px-2.5 py-1.5 rounded-lg text-xs border transition cursor-pointer ${
+                              way2CurrentPhoto.matchedClientId === cand.clientId
+                                ? 'bg-indigo-600 text-white border-indigo-600'
+                                : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-100'
+                            }`}
+                          >
+                            {cand.clientName} ({cand.distanceMeters}m)
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <label className="font-semibold text-slate-700 dark:text-slate-300 block">
+                      {isAr ? 'تاريخ الالتقاط / الخدمة' : 'Capture / Service Date'}
+                    </label>
+                    <input
+                      type="date"
+                      value={way2CurrentPhoto.captureDate}
+                      disabled={isReadOnly}
+                      onChange={(e) =>
+                        handleChangePhotoDateTime(way2CurrentPhoto.id, e.target.value)
+                      }
+                      className="w-full px-3 py-2 font-mono tabular-nums bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="font-semibold text-slate-700 dark:text-slate-300 block">
+                      {isAr ? 'وقت الالتقاط' : 'Capture Time'}
+                    </label>
+                    <input
+                      type="time"
+                      value={way2CurrentPhoto.time24}
+                      disabled={isReadOnly}
+                      onChange={(e) =>
+                        handleChangePhotoDateTime(
+                          way2CurrentPhoto.id,
+                          way2CurrentPhoto.captureDate,
+                          e.target.value
+                        )
+                      }
+                      className="w-full px-3 py-2 font-mono tabular-nums bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="font-semibold text-slate-700 dark:text-slate-300 block">
+                      {isAr ? 'نوع الصورة في الزيارة' : 'Photo Service Stage'}
+                    </label>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(['before', 'after', 'damage'] as PhotoServiceRole[]).map((role) => (
+                        <button
+                          key={role}
+                          type="button"
+                          disabled={isReadOnly}
+                          onClick={() => handleChangePhotoRole(way2CurrentPhoto.id, role)}
+                          className={`py-2 px-3 rounded-lg font-semibold cursor-pointer ${
+                            way2CurrentPhoto.serviceRole === role
+                              ? role === 'before'
+                                ? 'bg-amber-600 text-white'
+                                : role === 'after'
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-rose-600 text-white'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          {role === 'before'
+                            ? isAr ? 'قبل الخدمة' : 'Before'
+                            : role === 'after'
+                              ? isAr ? 'بعد الخدمة' : 'After'
+                              : isAr ? 'عطل / ضرر' : 'Damage'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="font-semibold text-slate-700 dark:text-slate-300 block">
+                      {isAr ? 'موقع GPS المستخرج' : 'Extracted GPS Coordinates'}
+                    </label>
+                    <div className="px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg font-mono tabular-nums flex items-center justify-between">
+                      <span>
+                        {way2CurrentPhoto.latitude !== null && way2CurrentPhoto.longitude !== null
+                          ? `${way2CurrentPhoto.latitude.toFixed(6)}, ${way2CurrentPhoto.longitude.toFixed(6)}`
+                          : isAr ? 'لا توجد إحداثيات GPS' : 'No GPS EXIF tag'}
+                      </span>
+                      {way2CurrentPhoto.distanceMeters !== null && (
+                        <span className={way2CurrentPhoto.gpsStatus === 'valid' ? 'text-emerald-600 font-bold' : 'text-amber-600 font-bold'}>
+                          {way2CurrentPhoto.distanceMeters}m
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-slate-800">
+                  {way2CurrentPhoto.visitClusterKey ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const vIdx = draftVisits.findIndex(
+                          (v) => v.id === way2CurrentPhoto.visitClusterKey
+                        );
+                        if (vIdx >= 0) {
+                          setWay2VisitIndex(vIdx);
+                          setWay2SubMode('visit_by_visit');
+                        }
+                      }}
+                      className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-semibold cursor-pointer"
+                    >
+                      {isAr ? 'فتح نموذج سجل هذه الزيارة' : 'Open Full Visit Service Log Form'}
+                    </button>
+                  ) : (
+                    <span className="text-amber-600 dark:text-amber-400 font-semibold">
+                      {isAr ? 'عيّن عميلاً لإنشاء سجل الزيارة' : 'Assign a client to build its Visit Service Log'}
+                    </span>
+                  )}
+
+                  {way2PhotoIndex < totalPhotos - 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setWay2PhotoIndex((i) => Math.min(totalPhotos - 1, i + 1))}
+                      className="px-3.5 py-2 bg-slate-900 dark:bg-slate-800 text-white rounded-lg font-semibold cursor-pointer flex items-center gap-1.5"
+                    >
+                      <span>{isAr ? 'الصورة التالية' : 'Next Photo'}</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 text-center text-sm text-slate-500">
+              {isAr ? 'لا توجد صور مستوردة بعد.' : 'No photos imported yet.'}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* WAY 3: UPLOAD PER CLIENT (SORTED BY DATE & TIME NEWEST FIRST)         */}
+      {/* ===================================================================== */}
+      {activeMode === 'way3_client' && (
+        <div className="space-y-4 no-print">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="relative flex-1 min-w-[220px] max-w-md">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={clientSearchTerm}
+                onChange={(e) => setClientSearchTerm(e.target.value)}
+                placeholder={isAr ? 'بحث باسم العميل أو الكود...' : 'Filter grouped clients by name or code...'}
+                className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">
+              {isAr
+                ? 'مرتبة تحت كل عميل حسب التاريخ والوقت (الأحدث أولاً)'
+                : 'Separated per client · Sorted by date & time (Newest First)'}
+            </div>
+          </div>
+
+          {clientGroups.length === 0 && unassignedPhotos.length === 0 ? (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 text-center text-sm text-slate-500">
+              {isAr ? 'استورد الصور أولاً لعرضها مجمّعة حسب كل عميل.' : 'Import photos above to group visits under each client.'}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {clientGroups.map((group) => {
+                const isOpen = expandedClients[group.clientId] !== false;
+                const pendingForClient = group.visits.filter(
+                  (v) => v.saveState !== 'saved' && v.conflictResolution !== 'skip'
+                );
+                const newestDate = group.visits[0]?.serviceDate || '';
+                const oldestDate = group.visits[group.visits.length - 1]?.serviceDate || '';
+
+                return (
+                  <div
+                    key={group.clientId}
+                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden"
+                  >
+                    {/* Client Header */}
+                    <div
+                      onClick={() =>
+                        setExpandedClients((prev) => ({ ...prev, [group.clientId]: !isOpen }))
+                      }
+                      className="px-5 py-4 bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 cursor-pointer"
+                    >
+                      <div>
+                        <h4 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                          <Building2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                          <span>{group.clientName}</span>
+                          {group.branchName && (
+                            <span className="text-xs font-medium text-slate-500">/ {group.branchName}</span>
+                          )}
+                        </h4>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums mt-0.5">
+                          <span>{group.visits.length} {isAr ? 'زيارات' : 'visits'}</span>
+                          <span>·</span>
+                          <span>{group.photos.length} {isAr ? 'صور' : 'photos'}</span>
+                          <span>·</span>
+                          <span>
+                            {newestDate === oldestDate ? newestDate : `${newestDate} → ${oldestDate}`}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div
+                        className="flex flex-wrap items-center gap-2"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {!isReadOnly && pendingForClient.length > 0 && (
+                          <button
+                            type="button"
+                            disabled={!!bulkSaveProgress?.running}
+                            onClick={() =>
+                              runBatchSave(pendingForClient, 'per_client', group.clientName)
+                            }
+                            className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                          >
+                            <Save className="w-3.5 h-3.5" />
+                            <span>
+                              {isAr
+                                ? `حفظ كل زيارات هذا العميل (${pendingForClient.length})`
+                                : `Save All for Client (${pendingForClient.length})`}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Client Visits List (Newest First) */}
+                    {isOpen && (
+                      <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                        {group.visits.map((visit) => {
+                          const visitPhotos = visit.photoIds
+                            .map((pid) => photoMap.get(pid))
+                            .filter((p): p is AuditedPhoto => !!p)
+                            .sort((a, b) =>
+                              compareDateTimeDesc(a.captureDate, a.captureTime, b.captureDate, b.captureTime)
+                            );
+                          const isVisitEditorOpen = way3ExpandedVisitId === visit.id;
+
+                          return (
+                            <div key={visit.id} className="p-4 space-y-3">
+                              <div className="flex flex-wrap items-center justify-between gap-3">
+                                <div className="space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums font-bold text-slate-900 dark:text-white">
+                                    <span>{visit.serviceDate}</span>
+                                    <span className="text-slate-400">·</span>
+                                    <span>{visit.timeIn} – {visit.timeOut}</span>
+                                    <span className="text-slate-400">·</span>
+                                    <span className="text-amber-600 dark:text-amber-400">
+                                      {visit.beforePhotoIds.length} Before
+                                    </span>
+                                    <span>/</span>
+                                    <span className="text-emerald-600 dark:text-emerald-400">
+                                      {visit.afterPhotoIds.length} After
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                    {visit.saveState === 'saved'
+                                      ? isAr ? 'محفوظ في سجل الخدمات' : 'Saved in Service Logs'
+                                      : visit.existingConflictLog
+                                        ? isAr ? 'يتعارض مع سجل محفوظ بنفس التاريخ' : 'Matches existing Service Log (conflict check)'
+                                        : isAr ? 'جاهز للمراجعة والحفظ' : 'Pending save'}
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setWay3ExpandedVisitId(isVisitEditorOpen ? null : visit.id)
+                                    }
+                                    className="px-3 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                                  >
+                                    {isVisitEditorOpen
+                                      ? isAr ? 'إخفاء التفاصيل' : 'Collapse Form'
+                                      : isAr ? 'تعديل التفاصيل' : 'Edit Visit Details'}
+                                  </button>
+
+                                  {!isReadOnly && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={visit.saveState === 'saving'}
+                                        onClick={() => handleSaveSingleVisit(visit, false, 'per_client')}
+                                        className="px-3 py-1.5 bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap"
+                                      >
+                                        {visit.saveState === 'saved'
+                                          ? isAr ? 'تحديث الزيارة' : 'Re-Save Visit'
+                                          : isAr ? 'حفظ هذه الزيارة' : 'Save Visit'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteVisitWithPasscode(visit)}
+                                        className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+                                        title={isAr ? 'حذف (برمز المرور)' : 'Delete (Passcode Required)'}
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* Sorted Newest First Thumbnail Strip */}
+                              {!isVisitEditorOpen && (
+                                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2.5">
+                                  {visitPhotos.map((p) => (
+                                    <div
+                                      key={p.id}
+                                      className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden text-[11px]"
+                                    >
+                                      <img
+                                        src={p.previewUrl}
+                                        alt={p.fileName}
+                                        onClick={() => setLightboxPhoto(p)}
+                                        className="w-full h-20 object-cover cursor-pointer"
+                                      />
+                                      <div className="p-1.5 space-y-1">
+                                        <div className="font-mono tabular-nums text-slate-700 dark:text-slate-300 flex items-center justify-between">
+                                          <span>{p.time24}</span>
+                                          <span
+                                            className={`font-bold ${
+                                              p.serviceRole === 'before'
+                                                ? 'text-amber-600'
+                                                : p.serviceRole === 'after'
+                                                  ? 'text-emerald-600'
+                                                  : 'text-rose-600'
+                                            }`}
+                                          >
+                                            {p.serviceRole.toUpperCase()}
+                                          </span>
+                                        </div>
+                                        <button
+                                          type="button"
+                                          disabled={isReadOnly}
+                                          onClick={() =>
+                                            handleChangePhotoRole(
+                                              p.id,
+                                              p.serviceRole === 'before' ? 'after' : 'before'
+                                            )
+                                          }
+                                          className="w-full py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[10px] font-semibold hover:bg-slate-100 cursor-pointer"
+                                        >
+                                          {isAr ? 'تبديل قبل/بعد' : 'Flip Before/After'}
+                                        </button>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+
+                              {isVisitEditorOpen && (
+                                <PhotoAuditVisitEditor
+                                  visit={visit}
+                                  photos={visitPhotos}
+                                  clients={clients}
+                                  isReadOnly={isReadOnly}
+                                  isSaving={visit.saveState === 'saving'}
+                                  onChangeVisit={handleChangeVisit}
+                                  onChangePhotoRole={handleChangePhotoRole}
+                                  onChangePhotoTrap={handleChangePhotoTrap}
+                                  onReassignPhotoClient={handleReassignPhotoClient}
+                                  onDeletePhoto={(pid) => {
+                                    const target = photoMap.get(pid);
+                                    if (target) handleDeletePhotoWithPasscode(target);
+                                  }}
+                                  onSaveVisit={(v) => handleSaveSingleVisit(v, false, 'per_client')}
+                                  onDeleteVisit={handleDeleteVisitWithPasscode}
+                                  onInspectPhoto={setLightboxPhoto}
+                                  onClose={() => setWay3ExpandedVisitId(null)}
+                                />
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {/* Unassigned Photos Bucket */}
+              {unassignedPhotos.length > 0 && (
+                <div className="bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-800 rounded-2xl p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-sm font-bold text-amber-800 dark:text-amber-300 flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4" />
+                      <span>
+                        {isAr
+                          ? `صور غير مطابقة لعميل (${unassignedPhotos.length})`
+                          : `Unassigned Images Needing Client Match (${unassignedPhotos.length})`}
+                      </span>
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={handleAutoPropagateSession}
+                      className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold cursor-pointer"
+                    >
+                      {isAr ? 'محاولة المطابقة الزمنية التلقائية' : 'Auto-Match by Nearby Session Time'}
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {unassignedPhotos.map((p) => (
+                      <div
+                        key={p.id}
+                        className="p-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl space-y-2 text-xs"
+                      >
+                        <div className="flex items-center gap-3">
+                          <img
+                            src={p.previewUrl}
+                            alt={p.fileName}
+                            onClick={() => setLightboxPhoto(p)}
+                            className="w-16 h-16 rounded-lg object-cover cursor-pointer shrink-0"
+                          />
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="font-semibold truncate">{p.fileName}</div>
+                            <div className="font-mono tabular-nums text-slate-500">
+                              {p.captureDate} · {p.time24}
+                            </div>
+                            <div className="text-[11px] text-amber-600">
+                              {p.gpsStatus === 'missing'
+                                ? isAr ? 'بدون GPS' : 'No GPS EXIF'
+                                : `${p.distanceMeters ?? '?'}m away`}
+                            </div>
+                          </div>
+                        </div>
+                        <SearchableClientSelect
+                          clients={clients}
+                          value={p.matchedClientId}
+                          disabled={isReadOnly}
+                          onChange={(cid) => handleReassignPhotoClient(p.id, cid)}
+                          placeholder={isAr ? 'اختر العميل لربط الصورة...' : 'Assign client owner...'}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* ERROR ANALYZER & PRE-FLIGHT DIAGNOSTICS                               */}
+      {/* ===================================================================== */}
+      {activeMode === 'error_analyzer' && (
+        <div className="space-y-4 no-print">
+          {/* Auto-Fix Toolbar */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                {isAr ? 'محلل الأخطاء والتعارضات قبل الحفظ' : 'Bulk Pre-Flight Error & Conflict Analyzer'}
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {isAr
+                  ? 'يعرض الصور غير المطابقة والسجلات المكررة وفقدان صور قبل/بعد لتقليل الأخطاء قبل الحفظ الجماعي.'
+                  : 'Inspect blocking validation errors, duplicate saved logs, missing Before/After photos, and GPS/EXIF gaps before saving.'}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleAutoPropagateSession}
+                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Wand2 className="w-3.5 h-3.5" />
+                <span>{isAr ? 'مطابقة الصور بدون GPS زمنياً' : 'Propagate Session GPS (±90m)'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleAutoSwapReversedTimes}
+                className="px-3 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+              >
+                {isAr ? 'تصحيح وقت الدخول/الخروج المعكوس' : 'Fix Reversed Time In/Out'}
+              </button>
+              {conflictCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleSetAllConflictsMode('update_existing')}
+                  className="px-3 py-1.5 border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap"
+                >
+                  {isAr ? 'دمج كل التعارضات بالسجلات الحالية' : 'Set All Conflicts -> Merge'}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {auditIssues.length === 0 ? (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 text-center space-y-2">
+              <CheckCircle2 className="w-9 h-9 text-emerald-500 mx-auto" />
+              <p className="text-sm font-bold text-slate-900 dark:text-white">
+                {isAr ? 'لا توجد أخطاء أو تعارضات حالياً!' : 'Zero Errors or Conflicts Detected!'}
+              </p>
+              <p className="text-xs text-slate-500">
+                {isAr ? 'جميع الصور والزيارات جاهزة للحفظ.' : 'All imported photos and grouped service logs pass validation checks.'}
+              </p>
+            </div>
+          ) : (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl divide-y divide-slate-200 dark:divide-slate-800">
+              {auditIssues.map((issue) => (
+                <div
+                  key={issue.id}
+                  className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                >
+                  <div className="flex items-start gap-3">
+                    {issue.severity === 'error' ? (
+                      <XCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    ) : issue.severity === 'warning' ? (
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
+                    )}
+                    <div className="space-y-0.5">
+                      <div className="font-bold text-slate-900 dark:text-white">
+                        {isAr ? issue.titleAr : issue.titleEn}
+                      </div>
+                      <p className="text-slate-600 dark:text-slate-400">
+                        {isAr ? issue.detailAr : issue.detailEn}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {issue.visitId && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingVisitId(issue.visitId!)}
+                        className="px-3 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                      >
+                        {isAr ? 'إصلاح في النموذج' : 'Fix Visit'}
+                      </button>
+                    )}
+                    {!issue.visitId && issue.photoId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const pIdx = photos.findIndex((p) => p.id === issue.photoId);
+                          if (pIdx >= 0) {
+                            setWay2PhotoIndex(pIdx);
+                            setWay2SubMode('image_by_image');
+                            setActiveMode('way2_single');
+                          }
+                        }}
+                        className="px-3 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                      >
+                        {isAr ? 'تعيين العميل للصورة' : 'Fix Image'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* LOG HISTORY AUDIT & SAVED SERVICE LOGS MANAGEMENT                     */}
+      {/* ===================================================================== */}
+      {activeMode === 'audit_history' && (
+        <div className="space-y-5 no-print">
+          {/* 1. Batch Import Sessions & Passcode Audit Trail */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3">
+              <h4 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <RefreshCw className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                <span>{isAr ? 'سجل عمليات الرفع الجماعي' : 'Bulk Upload Audit Sessions'}</span>
+              </h4>
+              {bulkSessions.length === 0 ? (
+                <p className="text-xs text-slate-500 py-4">
+                  {isAr ? 'لم يتم حفظ أي دفعات عبر تدقيق الصور في هذه الجلسة بعد.' : 'No bulk save runs recorded yet.'}
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-200 dark:divide-slate-800 max-h-72 overflow-y-auto">
+                  {bulkSessions.map((entry) => (
+                    <div key={entry.id} className="py-2.5 text-xs space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-900 dark:text-white">{entry.summary}</span>
+                        <span className="font-mono tabular-nums text-[11px] text-slate-500">
+                          {new Date(entry.timestamp).toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {entry.actorName} ({entry.actorRole}) · {entry.mode}
+                      </div>
+                      {entry.errors.length > 0 && (
+                        <div className="text-[11px] text-rose-600 dark:text-rose-400">
+                          {entry.errors.join(' | ')}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3">
+              <h4 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <ShieldAlert className="w-4 h-4 text-rose-600 dark:text-rose-400" />
+                <span>{isAr ? 'سجل التدقيق الأمني (تعديل / حذف برمز المرور)' : 'Security Action Audit (Saves, Edits & Passcode Deletes)'}</span>
+              </h4>
+              {serviceLogPasscodeAudits.length === 0 ? (
+                <p className="text-xs text-slate-500 py-4">
+                  {isAr ? 'لا توجد إجراءات مسجلة على سجلات الخدمات بعد.' : 'No service log audit records found yet.'}
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-200 dark:divide-slate-800 max-h-72 overflow-y-auto">
+                  {serviceLogPasscodeAudits.slice(0, 40).map((rec, idx) => (
+                    <div key={rec.id || idx} className="py-2.5 text-xs space-y-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-900 dark:text-white">
+                          {isAr ? rec.actionTitleAr : rec.actionTitleEn}
+                        </span>
+                        <span className="font-mono tabular-nums text-[11px] text-slate-500">
+                          {new Date(rec.timestamp).toLocaleString()}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400">{rec.changeSummary}</p>
+                      <div className="text-[11px] text-slate-500">
+                        {rec.userName} ({rec.userRole}) · {rec.verifiedPasscodeMasked}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 2. Saved Service Logs Manager (Edit / Passcode Delete) */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+            <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                  {isAr ? 'سجلات الزيارات المحفوظة (مرتبة من الأحدث)' : 'Saved Service Logs Explorer (Newest First)'}
+                </h4>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {isAr
+                    ? 'يمكن تعديل السجلات المحفوظة مباشرة، ويتطلب أي حذف التحقق من كلمة المرور.'
+                    : 'Inspect or edit saved service logs. Any delete action requires user password confirmation & audit logging.'}
+                </p>
+              </div>
+              <div className="relative w-full sm:w-72">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={savedLogSearch}
+                  onChange={(e) => setSavedLogSearch(e.target.value)}
+                  placeholder={isAr ? 'بحث باسم العميل أو التاريخ...' : 'Search client or date...'}
+                  className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 font-semibold">
+                  <tr>
+                    <th className="py-3 px-4">{isAr ? 'العميل' : 'Client'}</th>
+                    <th className="py-3 px-4">{isAr ? 'التاريخ والوقت' : 'Date & Time'}</th>
+                    <th className="py-3 px-4">{isAr ? 'الصور' : 'Media'}</th>
+                    <th className="py-3 px-4">{isAr ? 'الحالة والتوقيع' : 'Status & Sign-off'}</th>
+                    <th className="py-3 px-4 text-right">{isAr ? 'إجراءات' : 'Actions'}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {savedAuditLogs.slice(0, 80).map((log) => {
+                    const effDate = getEffectiveServiceLogDate(log);
+                    const bCount = log.beforeMedia?.length || (log.beforePicture ? 1 : 0);
+                    const aCount = log.afterMedia?.length || (log.afterPicture ? 1 : 0);
+                    return (
+                      <tr key={log.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="py-3 px-4 font-semibold text-slate-900 dark:text-white">
+                          {log.clientName}
+                        </td>
+                        <td className="py-3 px-4 font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                          {effDate} · {log.timeIn || '—'}–{log.timeOut || '—'}
+                        </td>
+                        <td className="py-3 px-4 font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                          {bCount} Before · {aCount} After
+                        </td>
+                        <td className="py-3 px-4">
+                          <span className="font-semibold">{log.status.toUpperCase()}</span>
+                          <span className="text-slate-400"> · </span>
+                          <span className="text-slate-500">
+                            {log.isSigned ? log.clientSigneeName || 'Signed' : 'Unsigned'}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          {!isReadOnly && (
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openSavedLogEditor(log)}
+                                className="px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer flex items-center gap-1"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                <span>{isAr ? 'تعديل' : 'Edit'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteSavedLogWithPasscode(log)}
+                                className="px-2.5 py-1.5 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 text-rose-700 dark:text-rose-400 rounded-lg text-xs font-semibold hover:bg-rose-100 cursor-pointer flex items-center gap-1"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>{isAr ? 'حذف' : 'Delete'}</span>
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* FULL SERVICE LOG VISIT EDITOR MODAL (From Way 1 or Error Analyzer)    */}
+      {/* ===================================================================== */}
+      {editingVisitObj && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-start justify-center p-4 overflow-y-auto no-print"
+          onClick={() => setEditingVisitId(null)}
+        >
+          <div
+            className="w-full max-w-5xl my-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <PhotoAuditVisitEditor
+              visit={editingVisitObj}
+              photos={editingVisitObj.photoIds
+                .map((pid) => photoMap.get(pid))
+                .filter((p): p is AuditedPhoto => !!p)}
+              clients={clients}
+              isReadOnly={isReadOnly}
+              isSaving={editingVisitObj.saveState === 'saving'}
+              onChangeVisit={handleChangeVisit}
+              onChangePhotoRole={handleChangePhotoRole}
+              onChangePhotoTrap={handleChangePhotoTrap}
+              onReassignPhotoClient={handleReassignPhotoClient}
+              onDeletePhoto={(pid) => {
+                const target = photoMap.get(pid);
+                if (target) handleDeletePhotoWithPasscode(target);
+              }}
+              onSaveVisit={(v) => handleSaveSingleVisit(v, false, 'all_at_once')}
+              onDeleteVisit={handleDeleteVisitWithPasscode}
+              onInspectPhoto={setLightboxPhoto}
+              onClose={() => setEditingVisitId(null)}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* SAVED LOG INLINE EDITOR MODAL (History Audit)                         */}
+      {/* ===================================================================== */}
+      {editingSavedLog && savedLogForm && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4 no-print"
+          onClick={() => {
+            setEditingSavedLog(null);
+            setSavedLogForm(null);
+          }}
+        >
+          <form
+            onSubmit={handleSaveEditedExistingLog}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4 text-xs"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <div>
+                <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                  {isAr ? 'تعديل سجل خدمة محفوظ' : 'Edit Saved Service Log'}
+                </h4>
+                <p className="text-slate-500">{editingSavedLog.clientName}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingSavedLog(null);
+                  setSavedLogForm(null);
+                }}
+                className="p-1.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div className="space-y-1">
+                <label className="font-semibold block">{isAr ? 'التاريخ' : 'Date'}</label>
+                <input
+                  type="date"
+                  value={savedLogForm.originalDate}
+                  onChange={(e) =>
+                    setSavedLogForm({ ...savedLogForm, originalDate: e.target.value })
+                  }
+                  className="w-full px-2.5 py-2 font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="font-semibold block">{isAr ? 'دخول' : 'Time In'}</label>
+                <input
+                  type="time"
+                  value={savedLogForm.timeIn}
+                  onChange={(e) =>
+                    setSavedLogForm({ ...savedLogForm, timeIn: e.target.value })
+                  }
+                  className="w-full px-2.5 py-2 font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="font-semibold block">{isAr ? 'خروج' : 'Time Out'}</label>
+                <input
+                  type="time"
+                  value={savedLogForm.timeOut}
+                  onChange={(e) =>
+                    setSavedLogForm({ ...savedLogForm, timeOut: e.target.value })
+                  }
+                  className="w-full px-2.5 py-2 font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="font-semibold block">{isAr ? 'الحالة' : 'Status'}</label>
+                <select
+                  value={savedLogForm.status}
+                  onChange={(e) =>
+                    setSavedLogForm({
+                      ...savedLogForm,
+                      status: e.target.value as 'done' | 'cancelled',
+                    })
+                  }
+                  className="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                >
+                  <option value="done">Done</option>
+                  <option value="cancelled">Cancelled</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="font-semibold block">{isAr ? 'التوقيع' : 'Sign-Off'}</label>
+                <select
+                  value={savedLogForm.isSigned ? 'signed' : 'unsigned'}
+                  onChange={(e) =>
+                    setSavedLogForm({
+                      ...savedLogForm,
+                      isSigned: e.target.value === 'signed',
+                    })
+                  }
+                  className="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                >
+                  <option value="signed">{isAr ? 'موقّع' : 'Signed'}</option>
+                  <option value="unsigned">{isAr ? 'بدون توقيع' : 'Unsigned'}</option>
+                </select>
+              </div>
+            </div>
+
+            {savedLogForm.isSigned && (
+              <div className="space-y-1">
+                <label className="font-semibold block">{isAr ? 'اسم الموقّع' : 'Client Signee Name'}</label>
+                <input
+                  type="text"
+                  value={savedLogForm.clientSigneeName}
+                  onChange={(e) =>
+                    setSavedLogForm({ ...savedLogForm, clientSigneeName: e.target.value })
+                  }
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+            )}
+
+            <div className="space-y-1">
+              <label className="font-semibold block">{isAr ? 'ملاحظات' : 'Comments'}</label>
+              <textarea
+                rows={3}
+                value={savedLogForm.comments}
+                onChange={(e) =>
+                  setSavedLogForm({ ...savedLogForm, comments: e.target.value })
+                }
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg resize-none"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingSavedLog(null);
+                  setSavedLogForm(null);
+                }}
+                className="px-4 py-2 border border-slate-200 dark:border-slate-700 rounded-lg font-semibold cursor-pointer"
+              >
+                {isAr ? 'إلغاء' : 'Cancel'}
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 bg-slate-900 dark:bg-indigo-600 text-white rounded-lg font-semibold cursor-pointer"
+              >
+                {isAr ? 'حفظ التعديلات' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* LIGHTBOX VIEWER                                                       */}
+      {/* ===================================================================== */}
+      {lightboxPhoto && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 no-print"
+          onClick={() => setLightboxPhoto(null)}
+        >
+          <div
+            className="relative max-w-4xl w-full bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between text-xs text-white">
+              <div className="font-mono tabular-nums truncate">
+                {lightboxPhoto.fileName} · {lightboxPhoto.captureDate} {lightboxPhoto.captureTime} · {lightboxPhoto.serviceRole.toUpperCase()}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => downloadWatermarkedImage(lightboxPhoto)}
+                  className="px-3 py-1 bg-indigo-600 hover:bg-indigo-500 rounded-lg font-semibold flex items-center gap-1 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'تنزيل' : 'Download'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLightboxPhoto(null)}
+                  className="p-1 text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+            <div className="bg-black flex items-center justify-center max-h-[78vh]">
+              <img
+                src={lightboxPhoto.previewUrl}
+                alt={lightboxPhoto.fileName}
+                className="max-h-[78vh] w-auto object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* PRINT REPORT VIEW (OFFICIAL MUNICIPAL PHOTO VERIFICATION)             */}
+      {/* ===================================================================== */}
+      <div className="hidden print-only p-8 bg-white text-black space-y-6">
+        <div className="flex justify-between items-center border-b-2 border-slate-900 pb-4">
+          <div className="flex items-center gap-3">
+            <WingiLogo />
+            <div>
+              <h1 className="text-xl font-black uppercase">Photo Audit & Service Log Verification Report</h1>
+              <p className="text-xs text-slate-600">Bulk GPS & EXIF Evidence Summary</p>
+            </div>
+          </div>
+          <div className="text-right text-xs font-mono">
+            <div>Generated: {new Date().toLocaleString()}</div>
+            <div>Photos: {totalPhotos} · Visits: {totalVisits}</div>
+          </div>
+        </div>
+
+        <table className="w-full text-left border-collapse text-xs">
+          <thead>
+            <tr className="border-b border-slate-300 font-bold">
+              <th className="py-2">File</th>
+              <th className="py-2">Client</th>
+              <th className="py-2">Date / Time</th>
+              <th className="py-2">Stage</th>
+              <th className="py-2">GPS Distance</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-200 font-mono">
+            {photos.map((p) => (
+              <tr key={p.id}>
+                <td className="py-1.5">{p.fileName}</td>
+                <td className="py-1.5 font-sans">{p.matchedClient?.name || 'Unassigned'}</td>
+                <td className="py-1.5">{p.captureDate} {p.time24}</td>
+                <td className="py-1.5 uppercase">{p.serviceRole}</td>
+                <td className="py-1.5">{p.distanceMeters !== null ? `${p.distanceMeters}m` : 'No GPS'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
+
+  function onDrag(e: React.DragEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.type === 'dragenter' || e.type === 'dragover') setDragActive(true);
+    else if (e.type === 'dragleave') setDragActive(false);
+  }
+
+  function onDrop(e: React.DragEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragActive(false);
+    if (e.dataTransfer.files?.length) handleFiles(e.dataTransfer.files);
+  }
 }
