@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   ArrowRight,
   Calendar,
   Camera,
@@ -11,6 +12,7 @@ import {
   Layers,
   PenTool,
   Save,
+  SkipForward,
   Trash2,
   X,
   XCircle,
@@ -19,7 +21,6 @@ import { Client } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
 import {
   AuditedPhoto,
-  ConflictResolutionMode,
   DraftServiceVisit,
   PhotoServiceRole,
   UNSIGNED_HISTORICAL_REASONS,
@@ -49,6 +50,8 @@ interface PhotoAuditVisitEditorProps {
   onReassignPhotoClient: (photoId: string, newClientId: string) => void;
   onDeletePhoto: (photoId: string) => void;
   onSaveVisit: (visit: DraftServiceVisit, advanceNext?: boolean) => void;
+  onSkipVisit: (visit: DraftServiceVisit) => void;
+  onCompareConflict?: (visit: DraftServiceVisit) => void;
   onDeleteVisit: (visit: DraftServiceVisit) => void;
   onInspectPhoto: (photo: AuditedPhoto) => void;
   onClose?: () => void;
@@ -67,6 +70,8 @@ export default function PhotoAuditVisitEditor({
   onReassignPhotoClient,
   onDeletePhoto,
   onSaveVisit,
+  onSkipVisit,
+  onCompareConflict,
   onDeleteVisit,
   onInspectPhoto,
   onClose,
@@ -360,44 +365,45 @@ export default function PhotoAuditVisitEditor({
       <div className="p-5 space-y-6">
         {/* Existing Log Conflict Banner */}
         {visit.existingConflictLog && (
-          <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/50 space-y-2.5">
+          <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/50 space-y-3">
             <div className="flex items-start gap-2.5">
               <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
               <div className="text-xs space-y-1 flex-1">
                 <p className="font-bold text-amber-900 dark:text-amber-200">
                   {isAr
-                    ? `يوجد سجل خدمة محفوظ مسبقاً لهذا العميل في ${visit.serviceDate}`
-                    : `Existing saved Service Log found for this client on ${visit.serviceDate}`}
+                    ? `يوجد سجل خدمة محفوظ مسبقاً لهذا العميل في ${visit.serviceDate} — لا يمكن حفظ سجل تدقيق الصور الجديد`
+                    : `Existing saved Service Log found for this client on ${visit.serviceDate} — New Photo Audit log cannot be saved`}
                 </p>
                 <p className="text-amber-800 dark:text-amber-300/90">
                   {isAr
-                    ? `الحالة الحالية: ${visit.existingConflictLog.status} · وقت: ${visit.existingConflictLog.timeIn || '—'} - ${visit.existingConflictLog.timeOut || '—'}`
-                    : `Existing record: status "${visit.existingConflictLog.status}" · time ${visit.existingConflictLog.timeIn || '—'}–${visit.existingConflictLog.timeOut || '—'} · ${(visit.existingConflictLog.beforeMedia?.length || 0) + (visit.existingConflictLog.afterMedia?.length || 0)} photos`}
+                    ? `السجل الموجود: الحالة "${visit.existingConflictLog.status}" · الوقت ${visit.existingConflictLog.timeIn || '—'}–${visit.existingConflictLog.timeOut || '—'} · ${(visit.existingConflictLog.beforeMedia?.length || 0) + (visit.existingConflictLog.afterMedia?.length || 0)} صور. يمكنك مقارنة وتعديل السجل القديم فقط (وبعد حفظه يتم تخطي الزيارة الجديدة وإزالة صورها تلقائياً) أو تخطي الزيارة مباشرة.`
+                    : `Existing record: status "${visit.existingConflictLog.status}" · time ${visit.existingConflictLog.timeIn || '—'}–${visit.existingConflictLog.timeOut || '—'} · ${(visit.existingConflictLog.beforeMedia?.length || 0) + (visit.existingConflictLog.afterMedia?.length || 0)} photos. Compare & edit ONLY the existing log (auto-removes this new visit afterward), or Skip to remove this visit & its photos from Photo Audit.`}
                 </p>
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2 pt-1">
-              {(
-                [
-                  { id: 'update_existing', en: 'Update & Merge Photos', ar: 'تحديث ودمج الصور بالسجل' },
-                  { id: 'create_new', en: 'Save as Extra Visit', ar: 'حفظ كزيارة إضافية مستقلة' },
-                  { id: 'skip', en: 'Skip This Visit', ar: 'تخطي هذه الزيارة' },
-                ] as { id: ConflictResolutionMode; en: string; ar: string }[]
-              ).map((opt) => (
+              {onCompareConflict && (
                 <button
-                  key={opt.id}
                   type="button"
-                  disabled={isReadOnly}
-                  onClick={() => onChangeVisit(visit.id, { conflictResolution: opt.id })}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-                    visit.conflictResolution === opt.id
-                      ? 'bg-amber-700 text-white'
-                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-amber-300 dark:border-amber-800 hover:bg-amber-100/60'
-                  }`}
+                  onClick={() => onCompareConflict(visit)}
+                  className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
                 >
-                  {isAr ? opt.ar : opt.en}
+                  <ArrowLeftRight className="w-3.5 h-3.5" />
+                  <span>
+                    {isAr ? 'مقارنة وتعديل السجل القديم فقط' : 'Compare & Edit Existing Log Only'}
+                  </span>
                 </button>
-              ))}
+              )}
+              {!isReadOnly && (
+                <button
+                  type="button"
+                  onClick={() => onSkipVisit(visit)}
+                  className="px-3.5 py-2 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-amber-300 dark:border-amber-800 hover:bg-amber-100/70 dark:hover:bg-amber-950/60 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <SkipForward className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'تخطي الزيارة وإزالة الصور' : 'Skip Visit & Remove Photos'}</span>
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -719,47 +725,81 @@ export default function PhotoAuditVisitEditor({
           )}
         </div>
 
-        {/* Save Actions Footer */}
+        {/* Save / Compare / Skip Actions Footer */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
           <div className="text-xs text-slate-500 dark:text-slate-400">
-            {visit.saveState === 'saved' && (
+            {visit.existingConflictLog ? (
+              <span className="text-amber-700 dark:text-amber-400 font-semibold flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>
+                  {isAr
+                    ? 'السجل الجديد محظور لوجود سجل مطابق — عدّل القديم أو تخطَّ الزيارة'
+                    : 'Matched existing log prevents saving new audit log — Compare & Edit Existing or Skip'}
+                </span>
+              </span>
+            ) : visit.saveState === 'saved' ? (
               <span className="text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1.5">
                 <Check className="w-4 h-4" />
                 <span>{isAr ? 'تم الحفظ في سجل الخدمات بنجاح' : 'Saved to Service Logs'}</span>
               </span>
-            )}
+            ) : null}
             {visit.saveError && (
-              <span className="text-rose-600 dark:text-rose-400 font-semibold">{visit.saveError}</span>
+              <span className="text-rose-600 dark:text-rose-400 font-semibold block mt-1">{visit.saveError}</span>
             )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={isReadOnly || isSaving}
-              onClick={() => onSaveVisit(visit, false)}
-              className="px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white rounded-lg text-xs font-semibold transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap"
-            >
-              <Save className="w-3.5 h-3.5" />
-              <span>
-                {isSaving
-                  ? isAr ? 'جاري الحفظ...' : 'Saving...'
-                  : visit.saveState === 'saved'
-                    ? isAr ? 'تحديث السجل المحفوظ' : 'Re-Save / Update Log'
-                    : isAr ? 'حفظ سجل الزيارة' : 'Save & Log Visit'}
-              </span>
-            </button>
-
-            {hasNext && (
+            {!isReadOnly && (
               <button
                 type="button"
-                disabled={isReadOnly || isSaving}
-                onClick={() => onSaveVisit(visit, true)}
-                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap"
+                disabled={isSaving}
+                onClick={() => onSkipVisit(visit)}
+                className="px-3.5 py-2 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-semibold transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap"
               >
-                <span>{isAr ? 'حفظ والانتقال للتالي' : 'Save & Next Visit'}</span>
-                <ArrowRight className="w-3.5 h-3.5" />
+                <SkipForward className="w-3.5 h-3.5" />
+                <span>{isAr ? 'تخطي الزيارة وإزالة الصور' : 'Skip Visit'}</span>
               </button>
+            )}
+
+            {visit.existingConflictLog ? (
+              onCompareConflict && (
+                <button
+                  type="button"
+                  onClick={() => onCompareConflict(visit)}
+                  className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'مقارنة وتعديل السجل القديم فقط' : 'Compare & Edit Existing Log'}</span>
+                </button>
+              )
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={isReadOnly || isSaving}
+                  onClick={() => onSaveVisit(visit, false)}
+                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white rounded-lg text-xs font-semibold transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>
+                    {isSaving
+                      ? isAr ? 'جاري الحفظ...' : 'Saving...'
+                      : isAr ? 'حفظ الزيارة وإزالتها من التدقيق' : 'Save Visit'}
+                  </span>
+                </button>
+
+                {hasNext && (
+                  <button
+                    type="button"
+                    disabled={isReadOnly || isSaving}
+                    onClick={() => onSaveVisit(visit, true)}
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <span>{isAr ? 'حفظ والانتقال للتالي' : 'Save & Next'}</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>

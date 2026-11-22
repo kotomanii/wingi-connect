@@ -10,6 +10,7 @@ import { encodeCanvasOptimized } from '../utils/imageUtils';
 import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { getCurrentHHMM, getLocalDateStr, getStopArrivalTime } from '../utils/locationUtils';
 import { stripSchedulePlaceholderComment } from '../utils/serviceLogUtils';
+import { recordStaffAction } from '../utils/staffActivityTracker';
 import SearchableClientSelect from './SearchableClientSelect';
 import {
   User,
@@ -734,6 +735,17 @@ export default function ServiceLogModal({
       } else {
         await addDoc(serviceLogsRef, logPayload);
       }
+
+      recordStaffAction(
+        currentUser,
+        logStatus === 'rescheduled'
+          ? 'Rescheduled Visit Date'
+          : docIdToSave && !docIdToSave.startsWith('synth_log_')
+            ? 'Updated Service Log'
+            : 'Saved Service Log',
+        `${logPayload.clientName} (${logPayload.rescheduledDate || targetDateStr})`,
+        logStatus === 'rescheduled' ? 'service_reschedule' : 'service_log_save'
+      );
 
       showAppToast(
         logStatus === 'rescheduled'

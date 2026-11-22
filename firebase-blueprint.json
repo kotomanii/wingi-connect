@@ -817,13 +817,25 @@
     },
     "online_presence_entry": {
       "title": "Staff Online Presence",
-      "description": "Real-time employee session heartbeat and active workspace.",
+      "description": "Real-time employee session heartbeat, session duration, opened views, and action telemetry.",
       "type": "object",
       "properties": {
         "name": { "type": "string" },
         "role": { "type": "string" },
         "status": { "type": "string", "enum": ["online", "offline", "idle"] },
         "currentActivity": { "type": "string" },
+        "currentTab": { "type": "string" },
+        "sessionStartedAt": { "type": "string", "format": "date-time" },
+        "openedScreens": {
+          "type": "array",
+          "items": { "type": "object" },
+          "description": "Recent screens/modules opened in the current session."
+        },
+        "recentActions": {
+          "type": "array",
+          "items": { "type": "object" },
+          "description": "Recent user actions with exact timestamps."
+        },
         "lastActive": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "role", "status", "lastActive"]

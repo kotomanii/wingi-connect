@@ -200,6 +200,9 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
   const [clients, setClients] = useState<any[]>([]);
   const [presenceList, setPresenceList] = useState<any[]>([]);
   const [presenceLoading, setPresenceLoading] = useState(true);
+  const [itActivityFeed, setItActivityFeed] = useState<any[]>([]);
+  const [presenceNowMs, setPresenceNowMs] = useState<number>(() => Date.now());
+  const [selectedPresenceUser, setSelectedPresenceUser] = useState<any | null>(null);
 
   // Push Broadcast forms state
   const [broadcastTitle, setBroadcastTitle] = useState('');
@@ -208,6 +211,16 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
   const [broadcastSending, setBroadcastSending] = useState(false);
   const [broadcastSuccess, setBroadcastSuccess] = useState<string | null>(null);
   const [broadcastError, setBroadcastError] = useState<string | null>(null);
+
+  // Live 1-second timer tick while viewing Live Presence so session duration ticks cleanly
+  useEffect(() => {
+    if (activeSubTab !== 'presence') return;
+    setPresenceNowMs(Date.now());
+    const timer = setInterval(() => {
+      setPresenceNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [activeSubTab]);
 
   // Subscribe to clients list
   useEffect(() => {
@@ -245,6 +258,26 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
       console.error('Error listening to presence:', err);
       setPresenceLoading(false);
     });
+    return () => unsubscribe();
+  }, []);
+
+  // Subscribe to it_activity_logs for real-time per-user opened screens & actions timeline
+  useEffect(() => {
+    const q = query(collection(db, 'it_activity_logs'));
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        const logs: any[] = [];
+        snapshot.forEach((d) => {
+          logs.push({ id: d.id, ...d.data() });
+        });
+        logs.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+        setItActivityFeed(logs.slice(0, 350));
+      },
+      (err) => {
+        console.warn('Error listening to it_activity_logs:', err);
+      }
+    );
     return () => unsubscribe();
   }, []);
 
@@ -2327,23 +2360,28 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
         </div>
       )}
 
+      {/* Push Broadcast forms state was kept above via normal state; note: verify broadcast states below are intact */}
       {/* VIEW SUB TAB C: REAL-TIME ONLINE PRESENCE & LIVE ACTIVITY MONITOR */}
       {activeSubTab === 'presence' && (
         <div className="space-y-6 animate-fade-in">
-          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
-            <div className="flex justify-between items-start">
+          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-5">
+            <div className="flex flex-wrap justify-between items-start gap-3">
               <div className="text-left">
                 <h4 className="text-xs font-black uppercase tracking-widest text-slate-800 flex items-center gap-1.5 font-mono">
                   <Activity className="w-4 h-4 text-emerald-500" />
-                  Live Platform Presence & Concurrent Workloads
+                  Live Presence, Opened Modules & Action Telemetry
                 </h4>
-                <p className="text-[10px] text-slate-400 mt-1">
-                  Track in real-time which active operators, dispatch technical service teams, and management admins are currently browsing or performing workflows on the Wingi client portal.
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Monitor every active staff & client session: what screens they opened inside the app, every recorded action with exact timestamps, and how long they have been online.
                 </p>
               </div>
-              <span className="text-[10px] bg-slate-100 border border-slate-200 px-2.5 py-1 rounded-md text-slate-500 font-mono uppercase">
-                Active Listeners: Streaming
-              </span>
+              <div className="text-[11px] font-mono tabular-nums text-slate-600">
+                <span className="font-bold text-emerald-700">
+                  {presenceList.filter((p) => p.status !== 'offline' && (presenceNowMs - new Date(p.lastActive).getTime()) / 1000 <= 180).length} Active Now
+                </span>
+                <span className="text-slate-400"> · </span>
+                <span>{presenceList.length} Tracked Sessions</span>
+              </div>
             </div>
 
             {presenceLoading ? (
@@ -2355,100 +2393,221 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
               <div className="py-20 flex flex-col items-center justify-center gap-3 bg-slate-50/20 rounded-xl">
                 <Wifi className="w-8 h-8 text-slate-300" />
                 <span className="text-xs font-black text-slate-700 uppercase tracking-wider">No Heartbeats Detected</span>
-                <span className="text-[11px] text-slate-400 max-w-xs text-center">Currently there are no active connections. Invite some team members or open the Client Portal in a separate window to watch this update in real-time!</span>
+                <span className="text-[11px] text-slate-400 max-w-xs text-center">Currently there are no active connections. Sessions appear here as users open modules or perform actions.</span>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                 {presenceList.map((presence) => {
-                  // Determine live presence based on last Active heartbeat timestamp
                   const lastActiveTime = new Date(presence.lastActive).getTime();
-                  const timeDiffSeconds = (Date.now() - lastActiveTime) / 1000;
-                  
+                  const timeDiffSeconds = Math.max(0, (presenceNowMs - lastActiveTime) / 1000);
+
                   let liveStatus: 'online' | 'idle' | 'offline' = 'offline';
                   if (presence.status !== 'offline') {
-                    if (timeDiffSeconds <= 45) {
-                      liveStatus = 'online';
-                    } else if (timeDiffSeconds <= 180) {
-                      liveStatus = 'idle';
-                    }
+                    if (timeDiffSeconds <= 45) liveStatus = 'online';
+                    else if (timeDiffSeconds <= 180) liveStatus = 'idle';
                   }
+
+                  const sessionStartIso = presence.sessionStartedAt || presence.loginAt || presence.lastActive;
+                  const sessionStartMs = new Date(sessionStartIso).getTime();
+                  const endPointMs = liveStatus === 'offline' ? lastActiveTime : presenceNowMs;
+                  const onlineDurationSecs = Math.max(0, Math.floor((endPointMs - sessionStartMs) / 1000));
+
+                  const formatDurationHMS = (totalSecs: number) => {
+                    const hrs = Math.floor(totalSecs / 3600);
+                    const mins = Math.floor((totalSecs % 3600) / 60);
+                    const secs = totalSecs % 60;
+                    if (hrs > 0) return `${hrs}h ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
+                    return `${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
+                  };
+
+                  const userActivityLogs = itActivityFeed.filter(
+                    (log) =>
+                      log.clientId === presence.id ||
+                      (presence.name && log.clientName === presence.name)
+                  );
+
+                  const openedScreens: { screenLabel: string; openedAt: string }[] = Array.isArray(presence.openedScreens) && presence.openedScreens.length > 0
+                    ? presence.openedScreens
+                    : userActivityLogs
+                        .filter((l) => l.action === 'screen_open')
+                        .slice(0, 6)
+                        .map((l) => ({
+                          screenLabel: l.actionTitle?.replace(/^Opened:\s*/i, '') || l.action,
+                          openedAt: l.timestamp,
+                        }));
+
+                  const recentActions: { action: string; details: string; timestamp: string }[] = (() => {
+                    const fromPresence = Array.isArray(presence.recentActions) ? presence.recentActions : [];
+                    const fromLogs = userActivityLogs
+                      .filter((l) => l.action !== 'screen_open')
+                      .slice(0, 12)
+                      .map((l) => ({
+                        action: l.actionTitle || l.action,
+                        details: l.actionDetails || '',
+                        timestamp: l.timestamp,
+                      }));
+                    const seen = new Set<string>();
+                    const merged = [...fromPresence, ...fromLogs].filter((item) => {
+                      const key = `${item.action}_${item.timestamp?.slice(0, 19)}`;
+                      if (seen.has(key)) return false;
+                      seen.add(key);
+                      return true;
+                    });
+                    merged.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+                    return merged.slice(0, 12);
+                  })();
 
                   const timeElapsedText = (() => {
                     if (timeDiffSeconds < 10) return 'Just now';
-                    if (timeDiffSeconds < 60) return `${Math.floor(timeDiffSeconds)} seconds ago`;
+                    if (timeDiffSeconds < 60) return `${Math.floor(timeDiffSeconds)}s ago`;
                     const mins = Math.floor(timeDiffSeconds / 60);
-                    if (mins < 60) return `${mins} minute${mins > 1 ? 's' : ''} ago`;
+                    if (mins < 60) return `${mins}m ago`;
                     const hours = Math.floor(mins / 60);
-                    if (hours < 24) return `${hours} hour${hours > 1 ? 's' : ''} ago`;
+                    if (hours < 24) return `${hours}h ago`;
                     return new Date(presence.lastActive).toLocaleDateString();
                   })();
 
                   return (
-                    <div 
-                      key={presence.id} 
-                      className={`p-5 rounded-2xl border text-left flex flex-col justify-between transition-all duration-350 shadow-xs hover:shadow-md hover:border-slate-300 bg-white ${
-                        liveStatus === 'online' ? 'border-emerald-200 bg-emerald-500/[0.01]' :
-                        liveStatus === 'idle' ? 'border-amber-200 bg-amber-500/[0.01]' :
-                        'border-slate-200 bg-slate-50/30 opacity-70'
+                    <div
+                      key={presence.id}
+                      className={`p-5 rounded-2xl border text-left flex flex-col justify-between transition-all bg-white ${
+                        liveStatus === 'online'
+                          ? 'border-emerald-200'
+                          : liveStatus === 'idle'
+                            ? 'border-amber-200'
+                            : 'border-slate-200 bg-slate-50/40 opacity-85'
                       }`}
                     >
-                      <div className="space-y-3">
-                        <div className="flex justify-between items-start">
-                          <div className="flex items-center gap-2.5">
-                            <div className={`w-8 h-8 rounded-lg flex items-center justify-center font-bold text-xs text-white shrink-0 ${
-                              presence.role === 'admin' ? 'bg-indigo-600' :
-                              presence.role === 'manager' ? 'bg-teal-600' :
-                              presence.role === 'sales' ? 'bg-cyan-600' :
-                              'bg-indigo-500'
-                            }`}>
-                              {presence.name ? presence.name.split(' ').map((n: any) => n[0]).join('') : 'OP'}
+                      <div className="space-y-3.5">
+                        {/* Top User Row */}
+                        <div className="flex justify-between items-start gap-2">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div
+                              className={`w-9 h-9 rounded-lg flex items-center justify-center font-bold text-xs text-white shrink-0 ${
+                                presence.role === 'admin' || presence.role === 'owner'
+                                  ? 'bg-indigo-600'
+                                  : presence.role === 'manager'
+                                    ? 'bg-teal-600'
+                                    : presence.role === 'client'
+                                      ? 'bg-emerald-600'
+                                      : 'bg-slate-700'
+                              }`}
+                            >
+                              {presence.name ? presence.name.split(' ').map((n: any) => n[0]).join('').slice(0, 2) : 'OP'}
                             </div>
-                            <div>
-                              <h5 className="text-xs font-black text-slate-800 line-clamp-1">{presence.name || 'Anonymous User'}</h5>
-                              <span className={`text-[8.5px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-md border ${
-                                presence.role === 'admin' ? 'bg-indigo-50 text-indigo-700 border-indigo-200' :
-                                presence.role === 'manager' ? 'bg-teal-50 text-teal-700 border-teal-150' :
-                                presence.role === 'sales' ? 'bg-cyan-50 text-cyan-700 border-cyan-200' :
-                                'bg-indigo-50 text-indigo-600 border-indigo-100'
-                              }`}>
+                            <div className="min-w-0">
+                              <h5 className="text-xs font-bold text-slate-900 truncate">{presence.name || 'User'}</h5>
+                              <div className="text-[11px] text-slate-500 font-medium capitalize">
                                 {presence.role === 'admin' ? 'Owner / Admin' : presence.role}
-                              </span>
+                              </div>
                             </div>
                           </div>
 
-                          {/* Pulsating live indicator badges */}
-                          {liveStatus === 'online' ? (
-                            <span className="flex items-center gap-1 bg-emerald-50 text-emerald-700 px-2 py-0.5 border border-emerald-200 rounded-full text-[8.5px] font-black uppercase tracking-widest font-mono">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
-                              Online
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-md border shrink-0 font-mono uppercase ${
+                              liveStatus === 'online'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : liveStatus === 'idle'
+                                  ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                  : 'bg-slate-100 text-slate-500 border-slate-200'
+                            }`}
+                          >
+                            {liveStatus}
+                          </span>
+                        </div>
+
+                        {/* Session Online Duration & Opened Screen */}
+                        <div className="grid grid-cols-2 gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                          <div>
+                            <span className="text-[10px] font-semibold text-slate-500 block">Online Duration</span>
+                            <span className="font-mono tabular-nums font-bold text-slate-900">
+                              {formatDurationHMS(onlineDurationSecs)}
                             </span>
-                          ) : liveStatus === 'idle' ? (
-                            <span className="flex items-center gap-1 bg-amber-50 text-amber-700 px-2 py-0.5 border border-amber-200 rounded-full text-[8.5px] font-black uppercase tracking-widest font-mono">
-                              <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                              Idle
+                            <span className="text-[10px] text-slate-500 font-mono block">
+                              Since {new Date(sessionStartIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                             </span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-semibold text-slate-500 block">Currently Opened</span>
+                            <span className="font-semibold text-indigo-700 block truncate" title={presence.currentTab || presence.currentActivity}>
+                              {liveStatus === 'offline' ? 'Disconnected' : presence.currentTab || presence.currentActivity || 'Dashboard'}
+                            </span>
+                            <span className="text-[10px] text-slate-500 font-mono block">Seen {timeElapsedText}</span>
+                          </div>
+                        </div>
+
+                        {/* Recently Opened Screens */}
+                        <div className="space-y-1">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                            Opened Inside App ({openedScreens.length})
+                          </span>
+                          {openedScreens.length === 0 ? (
+                            <p className="text-[11px] text-slate-400">
+                              {presence.currentActivity || 'No screen navigation logged yet'}
+                            </p>
                           ) : (
-                            <span className="flex items-center gap-1 bg-slate-100 text-slate-400 px-2 py-0.5 border border-slate-300 rounded-full text-[8.5px] font-bold uppercase tracking-widest font-mono">
-                              Offline
-                            </span>
+                            <div className="space-y-1 max-h-24 overflow-y-auto pr-1">
+                              {openedScreens.slice(0, 4).map((sc, idx) => (
+                                <div key={idx} className="flex items-center justify-between gap-2 text-[11px]">
+                                  <span className="text-slate-700 font-medium truncate">{sc.screenLabel}</span>
+                                  <span className="font-mono tabular-nums text-[10px] text-slate-500 shrink-0">
+                                    {new Date(sc.openedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
                           )}
                         </div>
 
-                        {/* Current action description */}
-                        <div className="bg-slate-50 border border-slate-200 p-3 rounded-xl space-y-1">
-                          <span className="block text-[8px] font-black uppercase tracking-wider text-slate-400 font-mono">Concurrent Workflow:</span>
-                          <p className="text-[11px] font-semibold text-slate-700 leading-relaxed truncate">
-                            {liveStatus === 'offline' ? 'No active operation' : (presence.currentActivity || 'Browsing Dashboard')}
-                          </p>
+                        {/* Actions Done & Exact Timestamps */}
+                        <div className="space-y-1 pt-2 border-t border-slate-100">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                            Actions Done ({recentActions.length})
+                          </span>
+                          {recentActions.length === 0 ? (
+                            <p className="text-[11px] text-slate-400">No actions recorded yet in this session</p>
+                          ) : (
+                            <div className="space-y-1 max-h-28 overflow-y-auto pr-1">
+                              {recentActions.slice(0, 4).map((act, idx) => (
+                                <div key={idx} className="text-[11px] flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <span className="font-semibold text-slate-800 block truncate">{act.action}</span>
+                                    {act.details && (
+                                      <span className="text-[10px] text-slate-500 block truncate">{act.details}</span>
+                                    )}
+                                  </div>
+                                  <span className="font-mono tabular-nums text-[10px] text-slate-500 shrink-0">
+                                    {new Date(act.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       </div>
 
-                      <div className="flex justify-between items-center pt-3 border-t border-slate-100 mt-4 text-[9px] text-slate-400 font-mono">
-                        <span>Active heartbeat</span>
-                        <span className="font-bold text-slate-600 flex items-center gap-1">
-                          <Clock className="w-3 h-3 text-slate-400" />
-                          {timeElapsedText}
+                      <div className="pt-3 border-t border-slate-100 mt-4 flex items-center justify-between">
+                        <span className="text-[10px] font-mono text-slate-400">
+                          Last active: {new Date(presence.lastActive).toLocaleTimeString()}
                         </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedPresenceUser({
+                              presence,
+                              liveStatus,
+                              onlineDurationText: formatDurationHMS(onlineDurationSecs),
+                              sessionStartIso,
+                              openedScreens,
+                              recentActions,
+                              userActivityLogs,
+                            })
+                          }
+                          className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[11px] font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap"
+                        >
+                          <Eye className="w-3 h-3" />
+                          <span>Full Timeline</span>
+                        </button>
                       </div>
                     </div>
                   );
@@ -2456,6 +2615,83 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
               </div>
             )}
           </div>
+
+          {/* Full Live Presence User Activity Modal */}
+          {selectedPresenceUser && (
+            <div
+              className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+              onClick={() => setSelectedPresenceUser(null)}
+            >
+              <div
+                className="bg-white rounded-2xl border border-slate-200 max-w-3xl w-full max-h-[85vh] overflow-hidden flex flex-col"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-900">
+                      {selectedPresenceUser.presence.name} · Session & Activity Timeline
+                    </h4>
+                    <div className="text-xs font-mono tabular-nums text-slate-500 mt-0.5">
+                      Online Duration: {selectedPresenceUser.onlineDurationText} · Started{' '}
+                      {new Date(selectedPresenceUser.sessionStartIso).toLocaleString()}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPresenceUser(null)}
+                    className="p-1.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="p-5 overflow-y-auto grid grid-cols-1 md:grid-cols-2 gap-5 text-xs">
+                  <div className="space-y-2.5">
+                    <h5 className="font-bold text-slate-800 uppercase tracking-wider text-[11px] border-b border-slate-200 pb-1.5">
+                      Screens Opened Inside App ({selectedPresenceUser.openedScreens.length})
+                    </h5>
+                    {selectedPresenceUser.openedScreens.length === 0 ? (
+                      <p className="text-slate-400">No screen opens recorded.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {selectedPresenceUser.openedScreens.map((s: any, idx: number) => (
+                          <div key={idx} className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between gap-2">
+                            <span className="font-semibold text-slate-800">{s.screenLabel}</span>
+                            <span className="font-mono tabular-nums text-[11px] text-slate-500 shrink-0">
+                              {new Date(s.openedAt).toLocaleTimeString()}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-2.5">
+                    <h5 className="font-bold text-slate-800 uppercase tracking-wider text-[11px] border-b border-slate-200 pb-1.5">
+                      Actions Performed & Exact Times ({selectedPresenceUser.recentActions.length})
+                    </h5>
+                    {selectedPresenceUser.recentActions.length === 0 ? (
+                      <p className="text-slate-400">No actions logged yet.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {selectedPresenceUser.recentActions.map((a: any, idx: number) => (
+                          <div key={idx} className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg space-y-0.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-slate-900">{a.action}</span>
+                              <span className="font-mono tabular-nums text-[11px] text-slate-500 shrink-0">
+                                {new Date(a.timestamp).toLocaleTimeString()}
+                              </span>
+                            </div>
+                            {a.details && <p className="text-[11px] text-slate-600">{a.details}</p>}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

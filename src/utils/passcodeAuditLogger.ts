@@ -1,6 +1,7 @@
 import { db, collection, addDoc, onSnapshot, getDocs, getDoc, doc, query, where, handleFirestoreError, OperationType } from '../firebase';
 import { UserProfile } from '../types';
 import { getCanonicalEmail, isOwnerEmail } from './userPrivacy';
+import { recordStaffAction } from './staffActivityTracker';
 import {
   verifySecret,
   BOOTSTRAP_OWNER_PASSWORD_HASH,
@@ -228,6 +229,14 @@ export async function logPasscodeAction(audit: Omit<PasscodeActionAudit, 'timest
 
   // 1. Immediately cache locally
   saveLocalAuditRecord(payloadToSave);
+
+  // Also push to real-time staff presence telemetry if an acting user is present
+  recordStaffAction(
+    { id: audit.userId, name: audit.userName, role: audit.userRole, email: audit.userEmail },
+    audit.actionTitleEn || audit.actionType,
+    audit.changeSummary || audit.entityLabel || '',
+    audit.actionType.toLowerCase()
+  ).catch(() => {});
 
   // 2. Persist to Firestore immutable collection
   try {

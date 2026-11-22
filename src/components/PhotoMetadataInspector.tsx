@@ -30,10 +30,14 @@ import {
   CheckSquare,
   Square,
   RefreshCw,
+  ArrowLeftRight,
+  SkipForward,
+  Loader2,
 } from 'lucide-react';
 import WingiLogo from './WingiLogo';
 import SearchableClientSelect from './SearchableClientSelect';
 import PhotoAuditVisitEditor from './PhotoAuditVisitEditor';
+import PhotoAuditCompareModal from './PhotoAuditCompareModal';
 import {
   analyzeBatchErrors,
   AuditedPhoto,
@@ -52,10 +56,10 @@ import {
 import { getEffectiveServiceLogDate, isSavedAndLoggedVisit } from '../utils/serviceLogUtils';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 import {
-  logPasscodeAction,
   PasscodeActionAudit,
   subscribePasscodeActions,
 } from '../utils/passcodeAuditLogger';
+import { recordStaffAction } from '../utils/staffActivityTracker';
 import { showAppToast } from '../utils/appToast';
 import { hasExactClientCoordinates, calculateDistanceKm } from '../utils/locationUtils';
 
@@ -103,16 +107,26 @@ export default function PhotoMetadataInspector({
   const [dragActive, setDragActive] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
 
+  // Real-time session counters & progress telemetry
+  const [totalImagesProcessedCount, setTotalImagesProcessedCount] = useState(0);
+  const [imagesLoggedToHistoryCount, setImagesLoggedToHistoryCount] = useState(0);
+  const [visitsLoggedToHistoryCount, setVisitsLoggedToHistoryCount] = useState(0);
+  const [visitsSkippedCount, setVisitsSkippedCount] = useState(0);
+  const [comparingVisitId, setComparingVisitId] = useState<string | null>(null);
+
   // Batch Save Progress
   const [bulkSaveProgress, setBulkSaveProgress] = useState<{
     running: boolean;
-    done: number;
-    total: number;
+    doneVisits: number;
+    totalVisits: number;
+    doneImages: number;
+    totalImages: number;
+    loggedImages: number;
     label: string;
   } | null>(null);
 
   // Way 1 filters & editing modal/drawer
-  const [way1Filter, setWay1Filter] = useState<'all' | 'ready' | 'issues' | 'conflicts' | 'saved'>('all');
+  const [way1Filter, setWay1Filter] = useState<'all' | 'ready' | 'issues' | 'conflicts'>('all');
   const [editingVisitId, setEditingVisitId] = useState<string | null>(null);
 
   // Way 2 steppers (Image-by-Image OR Visit-by-Visit)
@@ -249,6 +263,7 @@ export default function PhotoMetadataInspector({
       );
       parsedBatch.push(...chunkResults);
       setImportProgress({ done: Math.min(i + CHUNK_SIZE, imageFiles.length), total: imageFiles.length });
+      setTotalImagesProcessedCount((prev) => prev + slice.length);
       // Yield to browser paint loop for responsiveness on 100+ photos
       await new Promise((r) => setTimeout(r, 0));
     }
@@ -272,6 +287,12 @@ export default function PhotoMetadataInspector({
 
     setIsProcessing(false);
     setImportProgress(null);
+
+    void recordStaffAction(
+      actor,
+      'Photo Audit Bulk Import',
+      `Imported & scanned ${parsedBatch.length} photos into ${nextDrafts.length} visits`
+    );
 
     showAppToast(
       isAr
@@ -459,9 +480,37 @@ export default function PhotoMetadataInspector({
     setPhotos([]);
     setDraftVisits([]);
     setEditingVisitId(null);
+    setComparingVisitId(null);
+    setWay3ExpandedVisitId(null);
     setWay2VisitIndex(0);
     setWay2PhotoIndex(0);
     showAppToast(isAr ? 'تم مسح قائمة التدقيق وتسجيل العملية.' : 'Photo Audit workspace cleared & audited.', 'info');
+  };
+
+  // Remove a saved or skipped visit & its staged photos cleanly from Photo Audit
+  const removeVisitFromQueue = (
+    visit: DraftServiceVisit,
+    currentPhotos: AuditedPhoto[],
+    currentDrafts: DraftServiceVisit[]
+  ) => {
+    const toRemove = new Set(visit.photoIds);
+    currentPhotos.forEach((p) => {
+      if (toRemove.has(p.id)) URL.revokeObjectURL(p.previewUrl);
+    });
+    const remainingPhotos = currentPhotos.filter((p) => !toRemove.has(p.id));
+    const remainingDrafts = currentDrafts.filter((d) => d.id !== visit.id);
+    const { photosWithRoles, draftVisits: nextDrafts } = buildVisitClustersAndAssignRoles(
+      remainingPhotos,
+      clients,
+      serviceLogs,
+      remainingDrafts
+    );
+    setPhotos(photosWithRoles);
+    setDraftVisits(nextDrafts);
+    if (editingVisitId === visit.id) setEditingVisitId(null);
+    if (comparingVisitId === visit.id) setComparingVisitId(null);
+    if (way3ExpandedVisitId === visit.id) setWay3ExpandedVisitId(null);
+    return { photosWithRoles, nextDrafts };
   };
 
   const handleChangeVisit = (visitId: string, patch: Partial<DraftServiceVisit>) => {
@@ -489,13 +538,96 @@ export default function PhotoMetadataInspector({
     return set;
   }, [auditIssues]);
 
-  // Save a single DraftServiceVisit
+  // Case 2: Skip logging a visit — deletes the photos & draft log from Photo Audit (keeps matched old log untouched)
+  const handleSkipVisit = (
+    visit: DraftServiceVisit,
+    mode: BulkAuditSessionEntry['mode'] = 'single_visit'
+  ) => {
+    if (isReadOnly) return;
+    removeVisitFromQueue(visit, photos, draftVisits);
+    setVisitsSkippedCount((c) => c + 1);
+
+    recordBulkSessionEntry({
+      mode,
+      clientId: visit.clientId,
+      clientName: visit.clientName,
+      serviceDate: visit.serviceDate,
+      totalProcessed: 1,
+      savedCount: 0,
+      updatedCount: 0,
+      skippedCount: 1,
+      failedCount: 0,
+      summary: `Skipped ${visit.clientName} (${visit.serviceDate}) — removed ${visit.photoIds.length} photo(s) from Photo Audit`,
+      errors: [],
+    });
+
+    void recordStaffAction(
+      actor,
+      'Photo Audit Visit Skipped',
+      `Skipped & removed ${visit.clientName} (${visit.serviceDate}, ${visit.photoIds.length} photos)`
+    );
+
+    showAppToast(
+      isAr
+        ? `تم تخطي الزيارة وإزالة ${visit.photoIds.length} صورة من تدقيق الصور.`
+        : `Visit skipped — removed draft log & ${visit.photoIds.length} photo(s) from Photo Audit.`,
+      'info'
+    );
+  };
+
+  // Case 1B: Existing log edited & saved inside Compare modal -> auto-skip & remove new photo audit visit & its photos
+  const handleExistingSavedAndSkipNew = (visit: DraftServiceVisit) => {
+    removeVisitFromQueue(visit, photos, draftVisits);
+    setVisitsSkippedCount((c) => c + 1);
+
+    recordBulkSessionEntry({
+      mode: 'log_edit',
+      clientId: visit.clientId,
+      clientName: visit.clientName,
+      serviceDate: visit.serviceDate,
+      totalProcessed: 1,
+      savedCount: 0,
+      updatedCount: 1,
+      skippedCount: 1,
+      failedCount: 0,
+      summary: `Edited existing log for ${visit.clientName} (${visit.serviceDate}) & removed new Photo Audit visit (${visit.photoIds.length} photos)`,
+      errors: [],
+    });
+
+    void recordStaffAction(
+      actor,
+      'Updated Existing Log Only',
+      `Edited old log for ${visit.clientName} (${visit.serviceDate}); new Photo Audit visit removed`
+    );
+
+    showAppToast(
+      isAr
+        ? 'تم حفظ تعديلات السجل القديم وإزالة الزيارة الجديدة وصورها تلقائياً.'
+        : 'Existing log updated! New Photo Audit visit & its photos were automatically skipped and removed.',
+      'success'
+    );
+  };
+
+  // Case 1A: Save a single DraftServiceVisit (only allowed when NO matching existing log exists!)
   const handleSaveSingleVisit = async (
     visit: DraftServiceVisit,
     advanceNext = false,
     mode: BulkAuditSessionEntry['mode'] = 'single_visit'
   ) => {
     if (isReadOnly) return;
+
+    // Strict conflict rule: if matching existing service log exists, NEVER save Photo Audit log
+    if (visit.existingConflictLog) {
+      setComparingVisitId(visit.id);
+      showAppToast(
+        isAr
+          ? 'يوجد سجل خدمة محفوظ مسبقاً — لا يمكن حفظ سجل تدقيق الصور الجديد. يمكنك مقارنة وتعديل السجل القديم فقط أو تخطي الزيارة.'
+          : 'Matching existing service log found — new Photo Audit log cannot be saved. Compare & edit the existing log only or Skip.',
+        'warning'
+      );
+      return;
+    }
+
     if (visit.status === 'done' && visit.isSigned && !visit.clientSigneeName.trim()) {
       showAppToast(
         isAr
@@ -510,11 +642,10 @@ export default function PhotoMetadataInspector({
 
     try {
       const res = await saveDraftVisitToFirestore(visit, photoMap, clients, actor);
-      handleChangeVisit(visit.id, {
-        saveState: res.action === 'skipped' ? 'skipped' : 'saved',
-        savedLogId: res.docId,
-        lastSavedAt: new Date().toISOString(),
-      });
+      const loggedCount = res.loggedImageCount ?? visit.photoIds.length;
+
+      setImagesLoggedToHistoryCount((c) => c + loggedCount);
+      setVisitsLoggedToHistoryCount((c) => c + 1);
 
       recordBulkSessionEntry({
         mode,
@@ -522,25 +653,32 @@ export default function PhotoMetadataInspector({
         clientName: visit.clientName,
         serviceDate: visit.serviceDate,
         totalProcessed: 1,
-        savedCount: res.action === 'created' ? 1 : 0,
-        updatedCount: res.action === 'updated' ? 1 : 0,
-        skippedCount: res.action === 'skipped' ? 1 : 0,
+        savedCount: 1,
+        updatedCount: 0,
+        skippedCount: 0,
         failedCount: 0,
-        summary: `${visit.clientName} (${visit.serviceDate}): ${res.action}`,
+        summary: `Saved ${visit.clientName} (${visit.serviceDate}) with ${loggedCount} photos & removed from Photo Audit`,
         errors: [],
       });
 
-      showAppToast(
-        res.action === 'skipped'
-          ? isAr ? 'تم تخطي الزيارة حسب اختيارك.' : 'Visit skipped per conflict setting.'
-          : isAr
-            ? `تم حفظ سجل ${visit.clientName} (${visit.serviceDate}) بنجاح!`
-            : `Saved Service Log for ${visit.clientName} (${visit.serviceDate})!`,
-        res.action === 'skipped' ? 'info' : 'success'
+      void recordStaffAction(
+        actor,
+        'Photo Audit Visit Saved',
+        `Saved ${visit.clientName} (${visit.serviceDate}, ${loggedCount} photos)`
       );
 
-      if (advanceNext && way2VisitIndex < draftVisits.length - 1) {
-        setWay2VisitIndex((idx) => Math.min(idx + 1, draftVisits.length - 1));
+      // Immediately remove saved visit & its photos from Photo Audit
+      removeVisitFromQueue(visit, photos, draftVisits);
+
+      showAppToast(
+        isAr
+          ? `تم حفظ سجل ${visit.clientName} (${visit.serviceDate}) وإزالته من قائمة تدقيق الصور!`
+          : `Saved Service Log for ${visit.clientName} (${visit.serviceDate}) & removed from Photo Audit!`,
+        'success'
+      );
+
+      if (advanceNext && way2VisitIndex >= Math.max(0, draftVisits.length - 1)) {
+        setWay2VisitIndex((idx) => Math.max(0, idx - 1));
       }
     } catch (err: any) {
       const msg = err?.message || 'Failed to save service log';
@@ -562,7 +700,7 @@ export default function PhotoMetadataInspector({
     }
   };
 
-  // Batch save multiple visits (Way 1 All OR Way 3 Per Client)
+  // Batch save multiple visits (Way 1 All OR Way 3 Per Client) — NEVER saves visits that match an existing log
   const runBatchSave = async (
     targets: DraftServiceVisit[],
     mode: 'all_at_once' | 'per_client',
@@ -570,8 +708,21 @@ export default function PhotoMetadataInspector({
   ) => {
     if (isReadOnly || targets.length === 0) return;
 
+    const safeTargets = targets.filter((v) => !v.existingConflictLog);
+    const conflictSkipped = targets.length - safeTargets.length;
+
+    if (safeTargets.length === 0) {
+      showAppToast(
+        isAr
+          ? 'جميع الزيارات المحددة تتعارض مع سجلات موجودة ولا يمكن حفظها تلقائياً — استخدم المقارنة والتعديل أو التخطي.'
+          : 'All selected visits match existing service logs and cannot be saved directly — use Compare & Edit Existing or Skip.',
+        'warning'
+      );
+      return;
+    }
+
     // Validate before batch run
-    const invalidTargets = targets.filter(
+    const invalidTargets = safeTargets.filter(
       (v) =>
         !v.clientId ||
         !/^\d{4}-\d{2}-\d{2}$/.test(v.serviceDate) ||
@@ -588,33 +739,42 @@ export default function PhotoMetadataInspector({
       return;
     }
 
+    const totalImagesInBatch = safeTargets.reduce((sum, v) => sum + v.photoIds.length, 0);
     setBulkSaveProgress({
       running: true,
-      done: 0,
-      total: targets.length,
+      doneVisits: 0,
+      totalVisits: safeTargets.length,
+      doneImages: 0,
+      totalImages: totalImagesInBatch,
+      loggedImages: 0,
       label: clientLabel || (isAr ? 'الدفعة الكاملة' : 'All Selected Visits'),
     });
 
     let savedCount = 0;
-    let updatedCount = 0;
-    let skippedCount = 0;
     let failedCount = 0;
+    let processedImages = 0;
+    let loggedImagesInBatch = 0;
     const errorMessages: string[] = [];
 
-    for (let i = 0; i < targets.length; i++) {
-      const visit = targets[i];
+    let workingPhotos = [...photos];
+    let workingDrafts = [...draftVisits];
+
+    for (let i = 0; i < safeTargets.length; i++) {
+      const visit = safeTargets[i];
       handleChangeVisit(visit.id, { saveState: 'saving', saveError: undefined });
+      processedImages += visit.photoIds.length;
       try {
         const res = await saveDraftVisitToFirestore(visit, photoMap, clients, actor);
-        if (res.action === 'created') savedCount += 1;
-        else if (res.action === 'updated') updatedCount += 1;
-        else skippedCount += 1;
+        const loggedCount = res.loggedImageCount ?? visit.photoIds.length;
+        savedCount += 1;
+        loggedImagesInBatch += loggedCount;
 
-        handleChangeVisit(visit.id, {
-          saveState: res.action === 'skipped' ? 'skipped' : 'saved',
-          savedLogId: res.docId,
-          lastSavedAt: new Date().toISOString(),
-        });
+        setImagesLoggedToHistoryCount((c) => c + loggedCount);
+        setVisitsLoggedToHistoryCount((c) => c + 1);
+
+        const nextState = removeVisitFromQueue(visit, workingPhotos, workingDrafts);
+        workingPhotos = nextState.photosWithRoles;
+        workingDrafts = nextState.nextDrafts;
       } catch (err: any) {
         failedCount += 1;
         const msg = `${visit.clientName} (${visit.serviceDate}): ${err?.message || 'Save failed'}`;
@@ -623,8 +783,11 @@ export default function PhotoMetadataInspector({
       }
       setBulkSaveProgress({
         running: true,
-        done: i + 1,
-        total: targets.length,
+        doneVisits: i + 1,
+        totalVisits: safeTargets.length,
+        doneImages: processedImages,
+        totalImages: totalImagesInBatch,
+        loggedImages: loggedImagesInBatch,
         label: visit.clientName,
       });
     }
@@ -632,22 +795,28 @@ export default function PhotoMetadataInspector({
     recordBulkSessionEntry({
       mode,
       clientName: clientLabel,
-      totalProcessed: targets.length,
+      totalProcessed: safeTargets.length,
       savedCount,
-      updatedCount,
-      skippedCount,
+      updatedCount: 0,
+      skippedCount: conflictSkipped,
       failedCount,
-      summary: `${clientLabel || 'Bulk Batch'}: ${savedCount} created, ${updatedCount} merged, ${skippedCount} skipped, ${failedCount} failed`,
+      summary: `${clientLabel || 'Bulk Batch'}: ${savedCount} saved (${loggedImagesInBatch} images logged & removed), ${conflictSkipped} held due to existing log conflicts, ${failedCount} failed`,
       errors: errorMessages,
     });
+
+    void recordStaffAction(
+      actor,
+      'Photo Audit Batch Upload',
+      `Logged ${savedCount} visits (${loggedImagesInBatch} images) in ${mode}`
+    );
 
     setBulkSaveProgress(null);
 
     showAppToast(
       isAr
-        ? `اكتمل الحفظ: ${savedCount} جديد · ${updatedCount} محدث · ${skippedCount} متخطى · ${failedCount} فشل`
-        : `Batch complete: ${savedCount} created · ${updatedCount} merged · ${skippedCount} skipped · ${failedCount} failed`,
-      failedCount > 0 ? 'warning' : 'success'
+        ? `اكتمل الحفظ: ${savedCount} زيارة (${loggedImagesInBatch} صورة) مسجلة ومزالة من التدقيق${conflictSkipped > 0 ? ` · ${conflictSkipped} تعارض يحتاج مقارنة` : ''}${failedCount > 0 ? ` · ${failedCount} فشل` : ''}`
+        : `Batch complete: ${savedCount} visit(s) & ${loggedImagesInBatch} image(s) logged and removed from Photo Audit${conflictSkipped > 0 ? ` · ${conflictSkipped} conflict(s) excluded` : ''}${failedCount > 0 ? ` · ${failedCount} failed` : ''}`,
+      failedCount > 0 || conflictSkipped > 0 ? 'warning' : 'success'
     );
   };
 
@@ -687,19 +856,47 @@ export default function PhotoMetadataInspector({
     );
   };
 
-  const handleSetAllConflictsMode = (mode: 'update_existing' | 'create_new' | 'skip') => {
-    let changed = 0;
-    setDraftVisits((prev) =>
-      prev.map((v) => {
-        if (v.existingConflictLog) {
-          changed += 1;
-          return { ...v, conflictResolution: mode };
-        }
-        return v;
-      })
+  const handleSkipAllConflicts = () => {
+    if (isReadOnly) return;
+    const conflicting = draftVisits.filter((v) => !!v.existingConflictLog);
+    if (conflicting.length === 0) return;
+
+    const toRemovePhotos = new Set<string>();
+    const toRemoveVisits = new Set<string>();
+    conflicting.forEach((v) => {
+      toRemoveVisits.add(v.id);
+      v.photoIds.forEach((pid) => toRemovePhotos.add(pid));
+    });
+
+    photos.forEach((p) => {
+      if (toRemovePhotos.has(p.id)) URL.revokeObjectURL(p.previewUrl);
+    });
+    const remainingPhotos = photos.filter((p) => !toRemovePhotos.has(p.id));
+    const remainingDrafts = draftVisits.filter((d) => !toRemoveVisits.has(d.id));
+    recomputeClusters(remainingPhotos, remainingDrafts);
+    setVisitsSkippedCount((c) => c + conflicting.length);
+
+    recordBulkSessionEntry({
+      mode: 'all_at_once',
+      totalProcessed: conflicting.length,
+      savedCount: 0,
+      updatedCount: 0,
+      skippedCount: conflicting.length,
+      failedCount: 0,
+      summary: `Skipped all ${conflicting.length} conflicting visit(s) & removed ${toRemovePhotos.size} staged photos`,
+      errors: [],
+    });
+
+    void recordStaffAction(
+      actor,
+      'Skipped Photo Audit Conflicts',
+      `Skipped ${conflicting.length} conflicting visits & removed ${toRemovePhotos.size} photos`
     );
+
     showAppToast(
-      isAr ? `تم تطبيق القرار على ${changed} تعارض.` : `Applied resolution "${mode}" to ${changed} conflicting visit(s).`,
+      isAr
+        ? `تم تخطي ${conflicting.length} زيارة متعارضة وإزالة ${toRemovePhotos.size} صورة (مع الإبقاء على السجلات القديمة).`
+        : `Skipped ${conflicting.length} conflicting visit(s) & removed ${toRemovePhotos.size} photo(s) from Photo Audit.`,
       'info'
     );
   };
@@ -761,13 +958,12 @@ export default function PhotoMetadataInspector({
   // Way 1 Filtered list
   const filteredWay1Visits = useMemo(() => {
     return draftVisits.filter((v) => {
-      if (way1Filter === 'saved') return v.saveState === 'saved';
       if (way1Filter === 'conflicts') return !!v.existingConflictLog;
       if (way1Filter === 'issues') {
         return auditIssues.some((iss) => iss.visitId === v.id);
       }
       if (way1Filter === 'ready') {
-        return v.saveState !== 'saved' && !blockingErrorVisitIds.has(v.id);
+        return !v.existingConflictLog && !blockingErrorVisitIds.has(v.id);
       }
       return true;
     });
@@ -776,9 +972,9 @@ export default function PhotoMetadataInspector({
   const selectedReadyVisits = useMemo(
     () =>
       draftVisits.filter(
-        (v) => v.selectedForBulk && v.saveState !== 'saved' && v.conflictResolution !== 'skip'
+        (v) => v.selectedForBulk && !v.existingConflictLog && !blockingErrorVisitIds.has(v.id)
       ),
-    [draftVisits]
+    [draftVisits, blockingErrorVisitIds]
   );
 
   // Way 3 Per-Client Grouping (strictly sorted Newest First per client!)
@@ -968,12 +1164,12 @@ export default function PhotoMetadataInspector({
   // Summary metrics
   const totalPhotos = photos.length;
   const totalVisits = draftVisits.length;
-  const savedVisitsCount = draftVisits.filter((v) => v.saveState === 'saved').length;
   const errorCount = auditIssues.filter((i) => i.severity === 'error').length;
   const warningCount = auditIssues.filter((i) => i.severity === 'warning').length;
-  const conflictCount = draftVisits.filter((v) => !!v.existingConflictLog && v.saveState !== 'saved').length;
+  const conflictCount = draftVisits.filter((v) => !!v.existingConflictLog).length;
 
   const editingVisitObj = editingVisitId ? draftVisits.find((v) => v.id === editingVisitId) || null : null;
+  const comparingVisitObj = comparingVisitId ? draftVisits.find((v) => v.id === comparingVisitId) || null : null;
   const way2CurrentVisit = draftVisits[way2VisitIndex] || null;
   const way2CurrentPhoto = photos[way2PhotoIndex] || null;
 
@@ -1049,27 +1245,31 @@ export default function PhotoMetadataInspector({
         {/* Clean Unboxed Tabular Summary Bar */}
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 pt-3 border-t border-slate-200 dark:border-slate-800 text-xs">
           <div>
-            <span className="text-slate-500 dark:text-slate-400 block">{isAr ? 'الصور المستوردة' : 'Imported Photos'}</span>
-            <span className="text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white">{totalPhotos}</span>
+            <span className="text-slate-500 dark:text-slate-400 block">{isAr ? 'صور تمت معالجتها' : 'Images Processed'}</span>
+            <span className="text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white">{totalImagesProcessedCount}</span>
           </div>
           <div>
-            <span className="text-slate-500 dark:text-slate-400 block">{isAr ? 'الزيارات المكتشفة' : 'Detected Visits'}</span>
-            <span className="text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white">{totalVisits}</span>
-          </div>
-          <div>
-            <span className="text-slate-500 dark:text-slate-400 block">{isAr ? 'العملاء المطابقون' : 'Matched Clients'}</span>
-            <span className="text-lg font-bold font-mono tabular-nums text-indigo-600 dark:text-indigo-400">{clientGroups.length}</span>
-          </div>
-          <div>
-            <span className="text-slate-500 dark:text-slate-400 block">{isAr ? 'التنبيهات والتعارضات' : 'Issues & Conflicts'}</span>
-            <span className={`text-lg font-bold font-mono tabular-nums ${errorCount + warningCount > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-900 dark:text-white'}`}>
-              {errorCount} err · {warningCount} warn
+            <span className="text-slate-500 dark:text-slate-400 block">{isAr ? 'قيد التدقيق حالياً' : 'Staged in Queue'}</span>
+            <span className="text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+              {totalPhotos} img · {totalVisits} vis
             </span>
           </div>
           <div>
-            <span className="text-slate-500 dark:text-slate-400 block">{isAr ? 'السجلات المحفوظة' : 'Saved This Batch'}</span>
+            <span className="text-slate-500 dark:text-slate-400 block">{isAr ? 'مسجلة في السجلات' : 'Logged to History'}</span>
             <span className="text-lg font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
-              {savedVisitsCount} / {totalVisits}
+              {imagesLoggedToHistoryCount} img ({visitsLoggedToHistoryCount} vis)
+            </span>
+          </div>
+          <div>
+            <span className="text-slate-500 dark:text-slate-400 block">{isAr ? 'تعارضات وأخطاء' : 'Conflicts & Errors'}</span>
+            <span className={`text-lg font-bold font-mono tabular-nums ${conflictCount + errorCount > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-900 dark:text-white'}`}>
+              {conflictCount} conf · {errorCount} err
+            </span>
+          </div>
+          <div>
+            <span className="text-slate-500 dark:text-slate-400 block">{isAr ? 'تم تخطيها وإزالتها' : 'Skipped & Removed'}</span>
+            <span className="text-lg font-bold font-mono tabular-nums text-indigo-600 dark:text-indigo-400">
+              {visitsSkippedCount} vis
             </span>
           </div>
         </div>
@@ -1161,23 +1361,91 @@ export default function PhotoMetadataInspector({
         </div>
       </div>
 
-      {/* Live Batch Progress Bar */}
-      {bulkSaveProgress && bulkSaveProgress.running && (
-        <div className="bg-slate-900 text-white rounded-xl p-4 space-y-2 no-print">
-          <div className="flex items-center justify-between text-xs font-semibold">
-            <span>
-              {isAr ? `جاري حفظ السجلات: ${bulkSaveProgress.label}` : `Saving Service Logs: ${bulkSaveProgress.label}`}
-            </span>
-            <span className="font-mono tabular-nums">
-              {bulkSaveProgress.done} / {bulkSaveProgress.total}
-            </span>
-          </div>
-          <div className="h-2 bg-slate-700 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-emerald-500 transition-all duration-200"
-              style={{ width: `${Math.round((bulkSaveProgress.done / Math.max(1, bulkSaveProgress.total)) * 100)}%` }}
-            />
-          </div>
+      {/* Real-Time Bulk Upload Progress Bar & Live Status Indicator */}
+      {(isProcessing || bulkSaveProgress?.running || totalImagesProcessedCount > 0) && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-2.5 no-print">
+          {isProcessing && importProgress ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
+                <span className="flex items-center gap-2 text-indigo-700 dark:text-indigo-300">
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  <span>
+                    {isAr
+                      ? `جاري فحص واستخراج بيانات الصور (${importProgress.done} / ${importProgress.total})...`
+                      : `Scanning EXIF, GPS & Matching Owners (${importProgress.done} / ${importProgress.total} images)...`}
+                  </span>
+                </span>
+                <span className="font-mono tabular-nums text-slate-900 dark:text-white font-bold">
+                  {Math.round((importProgress.done / Math.max(1, importProgress.total)) * 100)}%
+                </span>
+              </div>
+              <div className="h-2.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-indigo-600 transition-all duration-150"
+                  style={{ width: `${Math.round((importProgress.done / Math.max(1, importProgress.total)) * 100)}%` }}
+                />
+              </div>
+            </>
+          ) : bulkSaveProgress && bulkSaveProgress.running ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
+                <span className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300">
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  <span>
+                    {isAr
+                      ? `جاري رفع وحفظ السجلات: ${bulkSaveProgress.label}`
+                      : `Logging Service Visits & Photos: ${bulkSaveProgress.label}`}
+                  </span>
+                </span>
+                <span className="font-mono tabular-nums text-slate-900 dark:text-white font-bold">
+                  {bulkSaveProgress.doneVisits} / {bulkSaveProgress.totalVisits} {isAr ? 'زيارة' : 'visits'} ·{' '}
+                  {bulkSaveProgress.loggedImages} / {bulkSaveProgress.totalImages} {isAr ? 'صورة' : 'images'} (
+                  {Math.round((bulkSaveProgress.doneVisits / Math.max(1, bulkSaveProgress.totalVisits)) * 100)}%)
+                </span>
+              </div>
+              <div className="h-2.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-emerald-600 transition-all duration-200"
+                  style={{ width: `${Math.round((bulkSaveProgress.doneVisits / Math.max(1, bulkSaveProgress.totalVisits)) * 100)}%` }}
+                />
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-200">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>
+                    {isAr
+                      ? `حالة الرفع الجماعي: تمت معالجة ${totalImagesProcessedCount} صورة · تم تسجيل ${imagesLoggedToHistoryCount} صورة (${visitsLoggedToHistoryCount} زيارة) في سجل الخدمات`
+                      : `Bulk Upload Status: ${totalImagesProcessedCount} image(s) processed · ${imagesLoggedToHistoryCount} image(s) (${visitsLoggedToHistoryCount} visit(s)) logged to Service History`}
+                  </span>
+                </div>
+                <span className="font-mono tabular-nums font-bold text-slate-700 dark:text-slate-300">
+                  {totalImagesProcessedCount > 0
+                    ? `${Math.round(((imagesLoggedToHistoryCount) / Math.max(1, totalImagesProcessedCount)) * 100)}% ${isAr ? 'مسجّل' : 'logged'}`
+                    : '0%'}
+                </span>
+              </div>
+              <div className="h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-emerald-600 transition-all duration-300"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.round((imagesLoggedToHistoryCount / Math.max(1, totalImagesProcessedCount)) * 100)
+                    )}%`,
+                  }}
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                <span>Processed: {totalImagesProcessedCount} images</span>
+                <span>Logged: {imagesLoggedToHistoryCount} images / {visitsLoggedToHistoryCount} visits</span>
+                <span>Remaining in Queue: {totalPhotos} images / {totalVisits} visits</span>
+                {visitsSkippedCount > 0 && <span>Skipped & Removed: {visitsSkippedCount} visits</span>}
+              </div>
+            </>
+          )}
         </div>
       )}
 
@@ -1263,10 +1531,9 @@ export default function PhotoMetadataInspector({
                   {(
                     [
                       { id: 'all', en: `All (${totalVisits})`, ar: `الكل (${totalVisits})` },
-                      { id: 'ready', en: 'Ready', ar: 'جاهز' },
+                      { id: 'ready', en: 'Ready to Save', ar: 'جاهز للحفظ' },
                       { id: 'issues', en: `Issues (${auditIssues.length})`, ar: `تنبيهات` },
-                      { id: 'conflicts', en: `Duplicates (${conflictCount})`, ar: `مكرر (${conflictCount})` },
-                      { id: 'saved', en: `Saved (${savedVisitsCount})`, ar: `محفوظ (${savedVisitsCount})` },
+                      { id: 'conflicts', en: `Existing Log Match (${conflictCount})`, ar: `مطابق لسجل قديم (${conflictCount})` },
                     ] as const
                   ).map((f) => (
                     <button
@@ -1288,16 +1555,20 @@ export default function PhotoMetadataInspector({
                   <button
                     type="button"
                     onClick={() => {
-                      const allSelected = draftVisits.every((v) => v.selectedForBulk);
+                      const nonConflicting = draftVisits.filter((v) => !v.existingConflictLog);
+                      const allSelected = nonConflicting.length > 0 && nonConflicting.every((v) => v.selectedForBulk);
                       setDraftVisits((prev) =>
-                        prev.map((v) => ({ ...v, selectedForBulk: !allSelected }))
+                        prev.map((v) => ({
+                          ...v,
+                          selectedForBulk: v.existingConflictLog ? false : !allSelected,
+                        }))
                       );
                     }}
                     className="px-3 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
                   >
-                    {draftVisits.every((v) => v.selectedForBulk)
-                      ? isAr ? 'إلغاء تحديد الكل' : 'Deselect All'
-                      : isAr ? 'تحديد الكل' : 'Select All'}
+                    {draftVisits.some((v) => !v.existingConflictLog && !v.selectedForBulk)
+                      ? isAr ? 'تحديد كل الزيارات الجاهزة' : 'Select Ready Visits'
+                      : isAr ? 'إلغاء تحديد الكل' : 'Deselect All'}
                   </button>
 
                   {!isReadOnly && (
@@ -1310,8 +1581,8 @@ export default function PhotoMetadataInspector({
                       <Save className="w-3.5 h-3.5" />
                       <span>
                         {isAr
-                          ? `حفظ كل الزيارات المحددة (${selectedReadyVisits.length})`
-                          : `Save All Selected Visits (${selectedReadyVisits.length})`}
+                          ? `حفظ كل الزيارات الجاهزة (${selectedReadyVisits.length})`
+                          : `Save All Ready Visits (${selectedReadyVisits.length})`}
                       </span>
                     </button>
                   )}
@@ -1347,12 +1618,20 @@ export default function PhotoMetadataInspector({
                             <td className="py-3 px-3 align-top">
                               <button
                                 type="button"
+                                disabled={!!visit.existingConflictLog}
+                                title={
+                                  visit.existingConflictLog
+                                    ? isAr
+                                      ? 'لا يمكن الحفظ الجماعي لوجود سجل قديم مطابق'
+                                      : 'Cannot batch-save while matching existing log exists'
+                                    : undefined
+                                }
                                 onClick={() =>
                                   handleChangeVisit(visit.id, { selectedForBulk: !visit.selectedForBulk })
                                 }
-                                className="p-1 text-slate-600 dark:text-slate-300 cursor-pointer"
+                                className="p-1 text-slate-600 dark:text-slate-300 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
                               >
-                                {visit.selectedForBulk ? (
+                                {visit.selectedForBulk && !visit.existingConflictLog ? (
                                   <CheckSquare className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                                 ) : (
                                   <Square className="w-4 h-4" />
@@ -1393,11 +1672,11 @@ export default function PhotoMetadataInspector({
                               <input
                                 type="date"
                                 value={visit.serviceDate}
-                                disabled={isReadOnly || visit.saveState === 'saved'}
+                                disabled={isReadOnly || !!visit.existingConflictLog}
                                 onChange={(e) =>
                                   handleChangeVisit(visit.id, { serviceDate: e.target.value })
                                 }
-                                className="px-2 py-1 text-xs font-mono tabular-nums bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-md"
+                                className="px-2 py-1 text-xs font-mono tabular-nums bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-md disabled:opacity-60"
                               />
                             </td>
 
@@ -1406,21 +1685,21 @@ export default function PhotoMetadataInspector({
                                 <input
                                   type="time"
                                   value={visit.timeIn}
-                                  disabled={isReadOnly || visit.saveState === 'saved'}
+                                  disabled={isReadOnly || !!visit.existingConflictLog}
                                   onChange={(e) =>
                                     handleChangeVisit(visit.id, { timeIn: e.target.value })
                                   }
-                                  className="px-1.5 py-1 text-xs bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-md"
+                                  className="px-1.5 py-1 text-xs bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-md disabled:opacity-60"
                                 />
                                 <span>–</span>
                                 <input
                                   type="time"
                                   value={visit.timeOut}
-                                  disabled={isReadOnly || visit.saveState === 'saved'}
+                                  disabled={isReadOnly || !!visit.existingConflictLog}
                                   onChange={(e) =>
                                     handleChangeVisit(visit.id, { timeOut: e.target.value })
                                   }
-                                  className="px-1.5 py-1 text-xs bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-md"
+                                  className="px-1.5 py-1 text-xs bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-md disabled:opacity-60"
                                 />
                               </div>
                             </td>
@@ -1451,11 +1730,16 @@ export default function PhotoMetadataInspector({
                             </td>
 
                             <td className="py-3 px-3 align-top space-y-1">
-                              {visit.saveState === 'saved' ? (
-                                <span className="text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-1">
-                                  <CheckCircle2 className="w-3.5 h-3.5" />
-                                  <span>{isAr ? 'تم الحفظ' : 'Saved'}</span>
-                                </span>
+                              {visit.existingConflictLog ? (
+                                <div className="space-y-1">
+                                  <span className="text-amber-700 dark:text-amber-400 font-bold flex items-center gap-1">
+                                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                    <span>{isAr ? 'يوجد سجل مطابق — الحفظ الجديد محظور' : 'Existing Log Match — New Save Blocked'}</span>
+                                  </span>
+                                  <span className="text-[11px] text-slate-500 dark:text-slate-400 block font-mono tabular-nums">
+                                    Old: {visit.existingConflictLog.status} · {visit.existingConflictLog.timeIn || '—'}–{visit.existingConflictLog.timeOut || '—'}
+                                  </span>
+                                </div>
                               ) : visit.saveState === 'error' ? (
                                 <span className="text-rose-600 dark:text-rose-400 font-semibold">
                                   {visit.saveError || 'Error'}
@@ -1473,50 +1757,50 @@ export default function PhotoMetadataInspector({
                               ) : (
                                 <span className="text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1">
                                   <CheckCircle2 className="w-3.5 h-3.5" />
-                                  <span>{isAr ? 'جاهز للحفظ' : 'Ready'}</span>
+                                  <span>{isAr ? 'جاهز للحفظ' : 'Ready to Save'}</span>
                                 </span>
-                              )}
-
-                              {visit.existingConflictLog && visit.saveState !== 'saved' && (
-                                <select
-                                  value={visit.conflictResolution}
-                                  disabled={isReadOnly}
-                                  onChange={(e) =>
-                                    handleChangeVisit(visit.id, {
-                                      conflictResolution: e.target.value as any,
-                                    })
-                                  }
-                                  className="block w-full px-1.5 py-1 text-[11px] bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded text-amber-900 dark:text-amber-200"
-                                >
-                                  <option value="update_existing">{isAr ? 'دمج مع السجل الموجود' : 'Merge into existing'}</option>
-                                  <option value="create_new">{isAr ? 'حفظ كزيارة إضافية' : 'Save extra visit'}</option>
-                                  <option value="skip">{isAr ? 'تخطي' : 'Skip'}</option>
-                                </select>
                               )}
                             </td>
 
                             <td className="py-3 px-3 align-top text-right">
-                              <div className="flex items-center justify-end gap-1.5">
+                              <div className="flex flex-wrap items-center justify-end gap-1.5">
                                 <button
                                   type="button"
                                   onClick={() => setEditingVisitId(visit.id)}
                                   className="px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap"
                                 >
-                                  {isAr ? 'تعديل النموذج' : 'Edit Form'}
+                                  {isAr ? 'عرض النموذج' : 'Open Form'}
                                 </button>
                                 {!isReadOnly && (
                                   <>
+                                    {visit.existingConflictLog ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => setComparingVisitId(visit.id)}
+                                        className="px-2.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold cursor-pointer flex items-center gap-1 whitespace-nowrap"
+                                      >
+                                        <ArrowLeftRight className="w-3 h-3" />
+                                        <span>{isAr ? 'مقارنة وتعديل القديم' : 'Compare & Edit Existing'}</span>
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        disabled={visit.saveState === 'saving'}
+                                        onClick={() => handleSaveSingleVisit(visit, false, 'all_at_once')}
+                                        className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold cursor-pointer disabled:opacity-50 flex items-center gap-1 whitespace-nowrap"
+                                      >
+                                        <Save className="w-3 h-3" />
+                                        <span>{visit.saveState === 'saving' ? '...' : isAr ? 'حفظ' : 'Save'}</span>
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       disabled={visit.saveState === 'saving'}
-                                      onClick={() => handleSaveSingleVisit(visit, false, 'all_at_once')}
-                                      className="px-2.5 py-1.5 bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                                      onClick={() => handleSkipVisit(visit, 'all_at_once')}
+                                      className="px-2.5 py-1.5 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-semibold cursor-pointer flex items-center gap-1 whitespace-nowrap"
                                     >
-                                      {visit.saveState === 'saving'
-                                        ? '...'
-                                        : visit.saveState === 'saved'
-                                          ? isAr ? 'تحديث' : 'Update'
-                                          : isAr ? 'حفظ' : 'Save'}
+                                      <SkipForward className="w-3 h-3" />
+                                      <span>{isAr ? 'تخطي' : 'Skip'}</span>
                                     </button>
                                     <button
                                       type="button"
@@ -1643,6 +1927,8 @@ export default function PhotoMetadataInspector({
                   if (target) handleDeletePhotoWithPasscode(target);
                 }}
                 onSaveVisit={(v, advance) => handleSaveSingleVisit(v, advance, 'single_visit')}
+                onSkipVisit={(v) => handleSkipVisit(v, 'single_visit')}
+                onCompareConflict={(v) => setComparingVisitId(v.id)}
                 onDeleteVisit={handleDeleteVisitWithPasscode}
                 onInspectPhoto={setLightboxPhoto}
               />
@@ -1901,7 +2187,7 @@ export default function PhotoMetadataInspector({
               {clientGroups.map((group) => {
                 const isOpen = expandedClients[group.clientId] !== false;
                 const pendingForClient = group.visits.filter(
-                  (v) => v.saveState !== 'saved' && v.conflictResolution !== 'skip'
+                  (v) => !v.existingConflictLog
                 );
                 const newestDate = group.visits[0]?.serviceDate || '';
                 const oldestDate = group.visits[group.visits.length - 1]?.serviceDate || '';
@@ -1991,11 +2277,13 @@ export default function PhotoMetadataInspector({
                                     </span>
                                   </div>
                                   <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                                    {visit.saveState === 'saved'
-                                      ? isAr ? 'محفوظ في سجل الخدمات' : 'Saved in Service Logs'
-                                      : visit.existingConflictLog
-                                        ? isAr ? 'يتعارض مع سجل محفوظ بنفس التاريخ' : 'Matches existing Service Log (conflict check)'
-                                        : isAr ? 'جاهز للمراجعة والحفظ' : 'Pending save'}
+                                    {visit.existingConflictLog
+                                      ? isAr
+                                        ? 'يوجد سجل محفوظ مطابق — لا يمكن حفظ السجل الجديد (قارن وعدّل القديم أو تخطَّ الزيارة)'
+                                        : 'Matches existing Service Log — New save blocked (Compare & Edit Existing or Skip)'
+                                      : isAr
+                                        ? 'جاهز للمراجعة والحفظ'
+                                        : 'Pending review & save'}
                                   </div>
                                 </div>
 
@@ -2013,26 +2301,14 @@ export default function PhotoMetadataInspector({
                                   </button>
 
                                   {!isReadOnly && (
-                                    <>
-                                      <button
-                                        type="button"
-                                        disabled={visit.saveState === 'saving'}
-                                        onClick={() => handleSaveSingleVisit(visit, false, 'per_client')}
-                                        className="px-3 py-1.5 bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap"
-                                      >
-                                        {visit.saveState === 'saved'
-                                          ? isAr ? 'تحديث الزيارة' : 'Re-Save Visit'
-                                          : isAr ? 'حفظ هذه الزيارة' : 'Save Visit'}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleDeleteVisitWithPasscode(visit)}
-                                        className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
-                                        title={isAr ? 'حذف (برمز المرور)' : 'Delete (Passcode Required)'}
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                      </button>
-                                    </>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteVisitWithPasscode(visit)}
+                                      className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+                                      title={isAr ? 'حذف (برمز المرور)' : 'Delete (Passcode Required)'}
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
                                   )}
                                 </div>
                               </div>
@@ -2101,10 +2377,51 @@ export default function PhotoMetadataInspector({
                                     if (target) handleDeletePhotoWithPasscode(target);
                                   }}
                                   onSaveVisit={(v) => handleSaveSingleVisit(v, false, 'per_client')}
+                                  onSkipVisit={(v) => handleSkipVisit(v, 'per_client')}
+                                  onCompareConflict={(v) => setComparingVisitId(v.id)}
                                   onDeleteVisit={handleDeleteVisitWithPasscode}
                                   onInspectPhoto={setLightboxPhoto}
                                   onClose={() => setWay3ExpandedVisitId(null)}
                                 />
+                              )}
+
+                              {/* Bottom Save / Compare / Skip Bar Directly Under Each Visit */}
+                              {!isVisitEditorOpen && !isReadOnly && (
+                                <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/70">
+                                  <button
+                                    type="button"
+                                    disabled={visit.saveState === 'saving'}
+                                    onClick={() => handleSkipVisit(visit, 'per_client')}
+                                    className="px-3 py-1.5 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-semibold cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                                  >
+                                    <SkipForward className="w-3.5 h-3.5" />
+                                    <span>{isAr ? 'تخطي الزيارة وإزالة الصور' : 'Skip Visit'}</span>
+                                  </button>
+                                  {visit.existingConflictLog ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => setComparingVisitId(visit.id)}
+                                      className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                                    >
+                                      <ArrowLeftRight className="w-3.5 h-3.5" />
+                                      <span>{isAr ? 'مقارنة وتعديل السجل القديم فقط' : 'Compare & Edit Existing Log Only'}</span>
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={visit.saveState === 'saving'}
+                                      onClick={() => handleSaveSingleVisit(visit, false, 'per_client')}
+                                      className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold cursor-pointer disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap"
+                                    >
+                                      <Save className="w-3.5 h-3.5" />
+                                      <span>
+                                        {visit.saveState === 'saving'
+                                          ? isAr ? 'جاري الحفظ...' : 'Saving...'
+                                          : isAr ? 'حفظ الزيارة وإزالتها من التدقيق' : 'Save Visit'}
+                                      </span>
+                                    </button>
+                                  )}
+                                </div>
                               )}
                             </div>
                           );
@@ -2212,13 +2529,14 @@ export default function PhotoMetadataInspector({
               >
                 {isAr ? 'تصحيح وقت الدخول/الخروج المعكوس' : 'Fix Reversed Time In/Out'}
               </button>
-              {conflictCount > 0 && (
+              {conflictCount > 0 && !isReadOnly && (
                 <button
                   type="button"
-                  onClick={() => handleSetAllConflictsMode('update_existing')}
-                  className="px-3 py-1.5 border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  onClick={handleSkipAllConflicts}
+                  className="px-3 py-1.5 border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap flex items-center gap-1.5"
                 >
-                  {isAr ? 'دمج كل التعارضات بالسجلات الحالية' : 'Set All Conflicts -> Merge'}
+                  <SkipForward className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'تخطي كل التعارضات وإزالة الصور الجديدة' : 'Skip All Conflicts (Remove New Photos)'}</span>
                 </button>
               )}
             </div>
@@ -2259,8 +2577,32 @@ export default function PhotoMetadataInspector({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    {issue.visitId && (
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {issue.code === 'EXISTING_LOG_CONFLICT' && issue.visitId && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setComparingVisitId(issue.visitId!)}
+                          className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold cursor-pointer whitespace-nowrap flex items-center gap-1"
+                        >
+                          <ArrowLeftRight className="w-3 h-3" />
+                          <span>{isAr ? 'مقارنة وتعديل القديم' : 'Compare & Edit Existing'}</span>
+                        </button>
+                        {!isReadOnly && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const targetVisit = draftVisits.find((v) => v.id === issue.visitId);
+                              if (targetVisit) handleSkipVisit(targetVisit, 'all_at_once');
+                            }}
+                            className="px-3 py-1.5 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg font-semibold cursor-pointer whitespace-nowrap"
+                          >
+                            {isAr ? 'تخطي وإزالة الصور' : 'Skip & Remove'}
+                          </button>
+                        )}
+                      </>
+                    )}
+                    {issue.code !== 'EXISTING_LOG_CONFLICT' && issue.visitId && (
                       <button
                         type="button"
                         onClick={() => setEditingVisitId(issue.visitId!)}
@@ -2485,12 +2827,36 @@ export default function PhotoMetadataInspector({
                 if (target) handleDeletePhotoWithPasscode(target);
               }}
               onSaveVisit={(v) => handleSaveSingleVisit(v, false, 'all_at_once')}
+              onSkipVisit={(v) => handleSkipVisit(v, 'all_at_once')}
+              onCompareConflict={(v) => setComparingVisitId(v.id)}
               onDeleteVisit={handleDeleteVisitWithPasscode}
               onInspectPhoto={setLightboxPhoto}
               onClose={() => setEditingVisitId(null)}
             />
           </div>
         </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* COMPARE & EDIT EXISTING SERVICE LOG ONLY MODAL                        */}
+      {/* ===================================================================== */}
+      {comparingVisitObj && comparingVisitObj.existingConflictLog && (
+        <PhotoAuditCompareModal
+          visit={comparingVisitObj}
+          photos={comparingVisitObj.photoIds
+            .map((pid) => photoMap.get(pid))
+            .filter((p): p is AuditedPhoto => !!p)
+            .sort((a, b) =>
+              compareDateTimeDesc(a.captureDate, a.captureTime, b.captureDate, b.captureTime)
+            )}
+          existingLog={comparingVisitObj.existingConflictLog}
+          currentUser={actor}
+          isReadOnly={isReadOnly}
+          onClose={() => setComparingVisitId(null)}
+          onExistingSavedAndSkipNew={handleExistingSavedAndSkipNew}
+          onSkipNewVisit={(v) => handleSkipVisit(v, 'all_at_once')}
+          onInspectPhoto={setLightboxPhoto}
+        />
       )}
 
       {/* ===================================================================== */}

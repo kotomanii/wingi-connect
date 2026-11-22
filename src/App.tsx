@@ -19,6 +19,13 @@ import OfflineIndicator from './components/OfflineIndicator';
 import { cleanContractTerms } from './utils/contractUtils';
 import { useLanguage } from './utils/LanguageContext';
 import {
+  getStaffSessionState,
+  recordStaffAction,
+  recordStaffScreenOpen,
+  resetStaffSessionTelemetry,
+  formatTabLabel,
+} from './utils/staffActivityTracker';
+import {
   SyncDiagnosticDetail,
   clearLastDiagnosticError,
   getFirestoreSyncSnapshot,
@@ -1283,7 +1290,7 @@ export default function App() {
 
   // Safe persistent cloud storage with no auto-purges on republish
 
-  // Real-time back-office presence updates
+  // Real-time back-office presence heartbeat & session tracking
   useEffect(() => {
     if (!isAuthenticated || !currentUser || !currentUser.id) return;
 
@@ -1291,11 +1298,17 @@ export default function App() {
 
     const updatePresence = async (statusValue: 'online' | 'offline') => {
       try {
+        const sessionState = getStaffSessionState(currentUser.id);
+        const label = formatTabLabel(activeMainTab);
         await setDoc(presenceRef, {
           name: currentUser.name,
           role: currentUser.role,
           lastActive: new Date().toISOString(),
-          currentActivity: statusValue === 'offline' ? 'Offline' : `Navigating: ${activeMainTab.toUpperCase().replace('_', ' ')}`,
+          sessionStartedAt: sessionState.sessionStartedAt,
+          currentTab: label.slice(0, 120),
+          openedScreens: sessionState.openedScreens,
+          recentActions: sessionState.recentActions,
+          currentActivity: statusValue === 'offline' ? 'Offline' : `Opened: ${label}`,
           status: statusValue
         }, { merge: true });
       } catch (err) {
@@ -1304,20 +1317,22 @@ export default function App() {
       }
     };
 
-    // Update immediately on mount / tab change
     updatePresence('online');
-
-    // Run heartbeat every 20 seconds
     const interval = setInterval(() => {
       updatePresence('online');
     }, 20000);
 
     return () => {
       clearInterval(interval);
-      // Mark as offline on unmount/tab leave/sign-out
       updatePresence('offline');
     };
-  }, [isAuthenticated, currentUser, activeMainTab]);
+  }, [isAuthenticated, currentUser?.id]);
+
+  // Track every opened screen/tab in real time
+  useEffect(() => {
+    if (!isAuthenticated || !currentUser || !currentUser.id) return;
+    recordStaffScreenOpen(currentUser, activeMainTab);
+  }, [isAuthenticated, currentUser?.id, activeMainTab]);
 
   // Dynamically resolve the IT Desk employee tab permissions profile for currentUser
   const currentUserPermissionsProfile = useMemo((): EmployeeTabPermissionsProfile | null => {
@@ -1918,6 +1933,12 @@ export default function App() {
           createdAt: new Date().toISOString(),
         });
       }
+      recordStaffAction(
+        currentUser,
+        selectedClient ? 'Updated Client Profile' : 'Created New Client',
+        cleanedData.name || clientId,
+        selectedClient ? 'client_update' : 'client_create'
+      );
       setSelectedClient(null);
       setShowForm(false);
     } catch (err) {
@@ -1984,13 +2005,19 @@ export default function App() {
   };
 
   const handleSignInSuccess = (profile: UserProfile) => {
+    resetStaffSessionTelemetry(profile.id);
     setCurrentUser(profile);
     setIsAuthenticated(true);
     localStorage.setItem('wingi_current_user', JSON.stringify(profile));
     localStorage.setItem('wingi_authenticated', 'true');
+    recordStaffAction(profile, 'Signed In', `${profile.name} (${profile.role}) logged in`, 'login');
   };
 
   const handleSignOut = () => {
+    if (currentUser) {
+      recordStaffAction(currentUser, 'Signed Out', `${currentUser.name} ended session`, 'logout');
+      resetStaffSessionTelemetry(currentUser.id);
+    }
     setIsAuthenticated(false);
     localStorage.removeItem('wingi_authenticated');
     firebaseSignOut(auth).catch(() => {});

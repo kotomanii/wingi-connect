@@ -339,11 +339,15 @@ service cloud.firestore {
     function isValidOnlinePresence(data) {
       return data is map
         && data.keys().hasAll(['name', 'role', 'status', 'lastActive'])
-        && data.keys().hasOnly(['name', 'role', 'status', 'currentActivity', 'lastActive'])
+        && data.keys().hasOnly(['name', 'role', 'status', 'currentActivity', 'currentTab', 'sessionStartedAt', 'openedScreens', 'recentActions', 'lastActive'])
         && isReqStr(data, 'name', 1, 200)
         && isReqStr(data, 'role', 1, 40)
         && data.status in ['online', 'offline', 'idle']
         && isOptStr(data, 'currentActivity', 300)
+        && isOptStr(data, 'currentTab', 120)
+        && isOptStr(data, 'sessionStartedAt', 64)
+        && isOptList(data, 'openedScreens', 30)
+        && isOptList(data, 'recentActions', 30)
         && isReqStr(data, 'lastActive', 4, 64);
     }
 

@@ -27,7 +27,7 @@ export type PhotoMatchSource =
   | 'manual'
   | 'unmatched';
 export type TimestampSource = 'exif' | 'filename' | 'file_system' | 'manual';
-export type ConflictResolutionMode = 'update_existing' | 'create_new' | 'skip';
+export type ConflictResolutionMode = 'compare_existing' | 'skip';
 
 export interface CandidateClientMatch {
   clientId: string;
@@ -767,10 +767,12 @@ export function buildVisitClustersAndAssignRoles(
         notifyManagement: prev ? prev.notifyManagement : damageIds.length > 0,
         notifyClient: prev ? prev.notifyClient : false,
         existingConflictLog: conflictingLog,
-        conflictResolution:
-          prev?.conflictResolution ||
-          (conflictingLog ? 'update_existing' : 'create_new'),
-        selectedForBulk: prev ? prev.selectedForBulk : true,
+        conflictResolution: conflictingLog
+          ? prev?.conflictResolution === 'skip'
+            ? 'skip'
+            : 'compare_existing'
+          : 'skip',
+        selectedForBulk: prev ? prev.selectedForBulk : !conflictingLog,
         saveState: prev?.saveState === 'saved' ? 'saved' : 'pending',
         savedLogId: prev?.savedLogId,
         lastSavedAt: prev?.lastSavedAt,
@@ -954,18 +956,12 @@ export function analyzeBatchErrors(
         clientId: v.clientId,
         clientName: v.clientName,
         serviceDate: v.serviceDate,
-        titleEn: `Existing Log Found: ${v.clientName} (${v.serviceDate})`,
-        titleAr: `يوجد سجل سابق مسجل: ${v.clientName} (${v.serviceDate})`,
-        detailEn: `A logged visit already exists (${v.existingConflictLog.status}, ${
+        titleEn: `Existing Log Conflict: ${v.clientName} (${v.serviceDate})`,
+        titleAr: `تعارض مع سجل محفوظ: ${v.clientName} (${v.serviceDate})`,
+        detailEn: `A saved log already exists (${v.existingConflictLog.status}, ${
           (v.existingConflictLog.beforeMedia?.length || 0) + (v.existingConflictLog.afterMedia?.length || 0)
-        } photos). Action set to "${
-          v.conflictResolution === 'update_existing'
-            ? 'Update & Merge Photos'
-            : v.conflictResolution === 'create_new'
-              ? 'Save as Separate Visit'
-              : 'Skip'
-        }".`,
-        detailAr: `يوجد سجل خدمة محفوظ مسبقاً في نفس التاريخ. الإجراء المحدد حالياً: ${v.conflictResolution}.`,
+        } photos). New Photo Audit log cannot be saved—either Compare & Edit Existing Log or Skip this visit.`,
+        detailAr: `يوجد سجل محفوظ مسبقاً في نفس التاريخ. لا يمكن حفظ السجل الجديد — يمكنك مقارنة وتعديل السجل القديم فقط أو تخطي هذه الزيارة.`,
       });
     }
 
@@ -1102,9 +1098,12 @@ export async function saveDraftVisitToFirestore(
   photoMap: Map<string, AuditedPhoto>,
   clients: Client[],
   currentUser?: Partial<UserProfile> | null
-): Promise<{ action: 'created' | 'updated' | 'skipped'; docId?: string }> {
-  if (visit.existingConflictLog && visit.conflictResolution === 'skip') {
-    return { action: 'skipped' };
+): Promise<{ action: 'created' | 'skipped'; docId?: string; loggedImageCount: number }> {
+  // Strict rule: if an existing matching service log exists, the new photo-audit log can NEVER be saved.
+  if (visit.existingConflictLog) {
+    throw new Error(
+      `Matching existing service log found for ${visit.clientName} (${visit.serviceDate}). New photo audit log cannot be saved—use Compare & Edit Existing or Skip.`
+    );
   }
 
   const client = clients.find((c) => c.id === visit.clientId) || null;
@@ -1123,7 +1122,6 @@ export async function saveDraftVisitToFirestore(
 
   const totalCount = beforePhotos.length + afterPhotos.length + damagePhotos.length;
 
-  // Choose compression preset based on photo volume so payload easily fits Firestore's 1MB limit
   const presets =
     totalCount <= 4
       ? [
@@ -1141,9 +1139,6 @@ export async function saveDraftVisitToFirestore(
           ];
 
   let finalPayload: Omit<ServiceLog, 'id'> | null = null;
-  const shouldMergeExisting =
-    Boolean(visit.existingConflictLog?.id) && visit.conflictResolution === 'update_existing';
-  const existingLog = shouldMergeExisting ? visit.existingConflictLog : undefined;
 
   for (const preset of presets) {
     const beforeEncoded = await Promise.all(
@@ -1156,42 +1151,28 @@ export async function saveDraftVisitToFirestore(
       damagePhotos.map((p) => compressAndWatermarkPhoto(p, client, preset.maxDim, preset.quality))
     );
 
-    const existingBefore = existingLog?.beforeMedia || (existingLog?.beforePicture ? [existingLog.beforePicture] : []);
-    const existingAfter = existingLog?.afterMedia || (existingLog?.afterPicture ? [existingLog.afterPicture] : []);
-    const existingDamage = existingLog?.damagePhotos || [];
+    const mergedBefore = beforeEncoded.map((b) => b.dataUrl).slice(0, 30);
+    const mergedAfter = afterEncoded.map((a) => a.dataUrl).slice(0, 30);
+    const mergedDamage = damageEncoded.map((d) => d.dataUrl).slice(0, 30);
 
-    const mergedBefore = [
-      ...existingBefore,
-      ...beforeEncoded.map((b) => b.dataUrl),
-    ].slice(0, 30);
-    const mergedAfter = [
-      ...existingAfter,
-      ...afterEncoded.map((a) => a.dataUrl),
-    ].slice(0, 30);
-    const mergedDamage = [
-      ...existingDamage,
-      ...damageEncoded.map((d) => d.dataUrl),
-    ].slice(0, 30);
-
-    const mergedBeforeMeta = buildAlignedMediaMeta(mergedBefore, [
-      ...(existingLog?.beforeMediaMeta || []),
-      ...beforeEncoded.map((b) => b.meta),
-    ]).slice(0, 30);
-    const mergedAfterMeta = buildAlignedMediaMeta(mergedAfter, [
-      ...(existingLog?.afterMediaMeta || []),
-      ...afterEncoded.map((a) => a.meta),
-    ]).slice(0, 30);
-    const mergedDamageMeta = buildAlignedMediaMeta(mergedDamage, [
-      ...(existingLog?.damageMediaMeta || []),
-      ...damageEncoded.map((d) => d.meta),
-    ]).slice(0, 30);
+    const mergedBeforeMeta = buildAlignedMediaMeta(
+      mergedBefore,
+      beforeEncoded.map((b) => b.meta)
+    ).slice(0, 30);
+    const mergedAfterMeta = buildAlignedMediaMeta(
+      mergedAfter,
+      afterEncoded.map((a) => a.meta)
+    ).slice(0, 30);
+    const mergedDamageMeta = buildAlignedMediaMeta(
+      mergedDamage,
+      damageEncoded.map((d) => d.meta)
+    ).slice(0, 30);
 
     const candidatePayload: Omit<ServiceLog, 'id'> = {
       clientId: visit.clientId,
       clientName: client?.name || visit.clientName,
       ...(client?.location ? { locationName: client.location.slice(0, 400) } : {}),
-      originalDate: existingLog?.originalDate || visit.serviceDate,
-      ...(existingLog?.rescheduledDate ? { rescheduledDate: existingLog.rescheduledDate } : {}),
+      originalDate: visit.serviceDate,
       status: visit.status as ServiceLogStatus,
       comments: visit.comments.trim().slice(0, 10000),
       updatedAt: new Date().toISOString(),
@@ -1259,22 +1240,12 @@ export async function saveDraftVisitToFirestore(
     );
   }
 
-  let savedDocId = '';
-  let action: 'created' | 'updated' = 'created';
-
-  if (existingLog?.id && !existingLog.id.startsWith('synth_log_')) {
-    await updateDoc(doc(db, 'service_logs', existingLog.id), finalPayload as any);
-    savedDocId = existingLog.id;
-    action = 'updated';
-  } else {
-    const docRef = await addDoc(collection(db, 'service_logs'), finalPayload);
-    savedDocId = docRef.id;
-    action = 'created';
-  }
+  const docRef = await addDoc(collection(db, 'service_logs'), finalPayload);
+  const savedDocId = docRef.id;
 
   // Update client's mostRecentVisit if newer
   if (visit.status === 'done' && client?.id) {
-    const executedDate = finalPayload.rescheduledDate || finalPayload.originalDate;
+    const executedDate = finalPayload.originalDate;
     const currentRecent = client.mostRecentVisit || '';
     if (!currentRecent || executedDate > currentRecent) {
       await updateDoc(doc(db, 'clients', client.id), {
@@ -1283,17 +1254,10 @@ export async function saveDraftVisitToFirestore(
     }
   }
 
-  // Record audit trail
   await logPasscodeAction({
-    actionType: action === 'updated' ? 'SERVICE_LOG_EDIT' : 'BULK_PHOTO_AUDIT_SAVE',
-    actionTitleEn:
-      action === 'updated'
-        ? 'Updated Service Log via Photo Audit'
-        : 'Saved Historical Service Log via Photo Audit',
-    actionTitleAr:
-      action === 'updated'
-        ? 'تحديث سجل خدمة عبر تدقيق الصور'
-        : 'حفظ سجل خدمة تاريخي عبر تدقيق الصور',
+    actionType: 'BULK_PHOTO_AUDIT_SAVE',
+    actionTitleEn: 'Saved Historical Service Log via Photo Audit',
+    actionTitleAr: 'حفظ سجل خدمة تاريخي عبر تدقيق الصور',
     entityType: 'service_log',
     entityId: savedDocId || visit.id,
     entityLabel: `${finalPayload.clientName} (${finalPayload.originalDate})`,
@@ -1302,7 +1266,7 @@ export async function saveDraftVisitToFirestore(
     userRole: currentUser?.role || 'operator',
     userEmail: currentUser?.email || '',
     verifiedPasscodeMasked: 'Audit Session',
-    changeSummary: `${action === 'updated' ? 'Merged/updated' : 'Logged'} ${visit.serviceDate} (${visit.timeIn}-${visit.timeOut}) with ${beforePhotos.length} before & ${afterPhotos.length} after photos`,
+    changeSummary: `Logged ${visit.serviceDate} (${visit.timeIn}-${visit.timeOut}) with ${beforePhotos.length} before & ${afterPhotos.length} after photos`,
     afterSnapshot: {
       clientId: finalPayload.clientId,
       clientName: finalPayload.clientName,
@@ -1315,7 +1279,7 @@ export async function saveDraftVisitToFirestore(
     },
   });
 
-  return { action, docId: savedDocId };
+  return { action: 'created', docId: savedDocId, loggedImageCount: totalCount };
 }
 
 export async function updateExistingServiceLogInFirestore(
