@@ -30,6 +30,7 @@ export const TAB_DISPLAY_LABELS: Record<string, string> = {
   trip: 'Field Trip Routes',
   logistics: 'Off Days & Logistics',
   archive: 'Compliance Archive & Certificates',
+  email_backup: 'Email Backup & Disaster Recovery',
   photo_audit: 'GPS Photo Audit & Bulk Uploader',
   accounting: 'Billing & Invoicing',
   income_split: 'Income Split Ledger',

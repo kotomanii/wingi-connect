@@ -7,6 +7,7 @@ import {
   History,
   Key,
   Layers,
+  Mail,
   MessageSquare,
   Navigation,
   Route,
@@ -101,6 +102,16 @@ export const OPERATIONS_HUB_MODULES: HubModuleMeta[] = [
     icon: History,
     color: 'text-slate-600 bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800',
     description: 'Municipality compliance certificates, logs, and historical signed receipts.',
+  },
+  {
+    id: 'email_backup',
+    label: 'Email Backup & Recovery',
+    labelAr: 'النسخ الاحتياطي للبريد والاستعادة',
+    category: 'Operations & Compliance',
+    categoryAr: 'العمليات والامتثال',
+    icon: Mail,
+    color: 'text-indigo-600 bg-indigo-50 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800',
+    description: 'Archive PDF invoices, compliance certificates, photos, and full DB JSON recovery snapshots to personal email.',
   },
 
   // Category 2: Business & Resources
@@ -240,7 +251,7 @@ export const getRoleDefaultPermission = (tabId: string, role: string): 'unlocked
     return normRole === 'owner' ? 'unlocked' : 'locked';
   }
 
-  if (tabId === 'reports_vat_export') {
+  if (tabId === 'reports_vat_export' || tabId === 'email_backup') {
     return ['owner', 'admin'].includes(normRole) ? 'unlocked' : 'locked';
   }
 

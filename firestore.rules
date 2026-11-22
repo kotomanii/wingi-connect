@@ -634,6 +634,38 @@ service cloud.firestore {
         && data.totalScansCount is number && data.totalScansCount >= 0 && data.totalScansCount <= 100000000;
     }
 
+    function isValidEmailArchiveRecord(data) {
+      return data is map
+        && data.keys().size() >= 7 && data.keys().size() <= 16
+        && data.keys().hasAll(['recordId', 'recordType', 'monthKey', 'stateHash', 'recipientEmail', 'transport', 'archivedAt'])
+        && isReqStr(data, 'recordId', 1, 180)
+        && data.recordType in ['invoice', 'service_log', 'full_snapshot']
+        && isOptStr(data, 'clientId', 180)
+        && isOptStr(data, 'clientName', 300)
+        && isReqStr(data, 'monthKey', 1, 24)
+        && isReqStr(data, 'stateHash', 1, 250)
+        && isReqStr(data, 'recipientEmail', 3, 254)
+        && data.transport in ['gmail_oauth', 'smtp']
+        && isOptStr(data, 'messageId', 300)
+        && isOptNum(data, 'pdfCount')
+        && isOptNum(data, 'imageCount')
+        && isReqStr(data, 'archivedAt', 4, 64)
+        && isOptStr(data, 'archivedBy', 200);
+    }
+
+    function isValidEmailArchiveSetting(data) {
+      return data is map
+        && data.keys().size() >= 2 && data.keys().size() <= 12
+        && data.keys().hasAll(['recipientEmail', 'updatedAt'])
+        && isReqStr(data, 'recipientEmail', 3, 254)
+        && isOptBool(data, 'autoArchiveSmtpNewVisits')
+        && isOptBool(data, 'autoArchiveSmtpInvoices')
+        && isOptStr(data, 'lastFullSnapshotAt', 64)
+        && isOptStr(data, 'lastFullSnapshotBy', 200)
+        && isReqStr(data, 'updatedAt', 4, 64)
+        && isOptStr(data, 'updatedBy', 200);
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
@@ -891,6 +923,20 @@ service cloud.firestore {
       allow list: if isBoundedListQuery();
       allow create, update: if isValidId(clientId) && isValidClientTelemetry(incoming());
       allow delete: if isValidId(clientId);
+    }
+
+    match /email_archive_records/{recordId} {
+      allow get: if isValidId(recordId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(recordId) && isValidEmailArchiveRecord(incoming());
+      allow delete: if isValidId(recordId);
+    }
+
+    match /email_archive_settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(settingId) && isValidEmailArchiveSetting(incoming());
+      allow delete: if false;
     }
 
     // Connection probe only

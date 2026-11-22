@@ -435,7 +435,7 @@ export default function App() {
     }
     return true;
   });
-  const [activeMainTab, setActiveMainTab] = useState<'contracts' | 'client_cards' | 'schedules' | 'logistics' | 'trip' | 'accounting' | 'income_split' | 'owner_payment_schedule' | 'it_desk' | 'profile_settings' | 'expenses' | 'whatsapp' | 'archive' | 'photo_audit' | 'sales_desk' | 'templates' | 'route_schedule_ops' | 'team_chat' | 'messages'>('contracts');
+  const [activeMainTab, setActiveMainTab] = useState<'contracts' | 'client_cards' | 'schedules' | 'logistics' | 'trip' | 'accounting' | 'income_split' | 'owner_payment_schedule' | 'it_desk' | 'profile_settings' | 'expenses' | 'whatsapp' | 'archive' | 'photo_audit' | 'email_backup' | 'sales_desk' | 'templates' | 'route_schedule_ops' | 'team_chat' | 'messages'>('contracts');
   const [isFloatingChatOpen, setIsFloatingChatOpen] = useState<boolean>(false);
   const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
   const [isOpsNavOpen, setIsOpsNavOpen] = useState<boolean>(false);
@@ -3482,7 +3482,7 @@ export default function App() {
               </div>
             )}
 
-            {/* 3. Compliance Archive & GPS Photo Audit Hub */}
+            {/* 3. Compliance Archive, GPS Photo Audit & Email Backup Hub */}
             {activeWorkspace === 'archive' && (
               <ComplianceHub
                 clients={clients}
@@ -3492,10 +3492,11 @@ export default function App() {
                 userRole={currentUser.role}
                 canExportReports={isTabAllowed('reports_vat_export')}
                 activeSubTab={activeSubTab as ComplianceSubTab}
-                onSubTabChange={(sub) => setActiveMainTab(sub === 'archive' ? 'archive' : 'photo_audit')}
+                onSubTabChange={(sub) => setActiveMainTab(sub)}
                 allowedSubTabs={{
                   archive: isTabAllowed('archive'),
                   photoAudit: isTabAllowed('photo_audit'),
+                  emailBackup: isTabAllowed('email_backup'),
                 }}
               />
             )}

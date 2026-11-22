@@ -44,6 +44,10 @@ export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 export { signInWithPopup, firebaseSignOut, onAuthStateChanged };
 
+const FIRESTORE_DATABASE_ID =
+  (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
+  'ai-studio-d29c93eb-a8c2-4315-a34b-bc94b700b1b5';
+
 let firestoreInstance: any;
 try {
   // Enable native IndexedDB persistent cache (stores full-res photos locally for delta-only cloud sync)
@@ -54,14 +58,14 @@ try {
       tabManager: persistentMultipleTabManager(),
       cacheSizeBytes: CACHE_SIZE_UNLIMITED,
     }),
-  }, firebaseConfig.firestoreDatabaseId);
+  }, FIRESTORE_DATABASE_ID);
 } catch (_) {
   try {
     firestoreInstance = initializeFirestore(app, {
       experimentalAutoDetectLongPolling: true,
-    }, firebaseConfig.firestoreDatabaseId);
+    }, FIRESTORE_DATABASE_ID);
   } catch (__) {
-    firestoreInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+    firestoreInstance = getFirestore(app, FIRESTORE_DATABASE_ID);
   }
 }
 

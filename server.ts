@@ -6,17 +6,35 @@ import { GoogleGenAI, Type } from "@google/genai";
 import webpush from "web-push";
 import fs from "fs";
 import { initializeApp as initClientApp, getApps as getClientApps } from "firebase/app";
-import { 
-  getFirestore as getClientFirestore, 
+import {
+  getFirestore as getClientFirestore,
   setLogLevel as setClientLogLevel,
-  collection as getClientCollection, 
-  query as getClientQuery, 
-  where as getClientWhere, 
-  getDocs as getClientDocs, 
-  doc as getClientDoc, 
-  deleteDoc as getClientDeleteDoc, 
-  onSnapshot as getClientOnSnapshot 
+  collection as getClientCollection,
+  query as getClientQuery,
+  where as getClientWhere,
+  getDocs as getClientDocs,
+  getDoc as getClientGetDoc,
+  setDoc as getClientSetDoc,
+  doc as getClientDoc,
+  deleteDoc as getClientDeleteDoc,
+  onSnapshot as getClientOnSnapshot
 } from "firebase/firestore";
+import nodemailer from "nodemailer";
+import { buildCertificatePdfBuffer, buildInvoicePdfBuffer } from "./src/utils/archivePdfGenerators";
+import {
+  buildArchiveEmailHtml,
+  computeInvoiceStateHash,
+  computeServiceLogStateHash,
+  dataUrlToUint8Array,
+  extractLogImageDescriptors,
+  resolveBillingMonthKey,
+  resolveServiceLogMonthKey,
+  sanitizeEmailHeader,
+  splitAttachmentsIntoEmailParts,
+  type EmailAttachmentPayload,
+} from "./src/utils/emailArchiveEngine";
+import { getEffectiveServiceLogDate, isSavedAndLoggedVisit } from "./src/utils/serviceLogUtils";
+import { formatInvoiceRef } from "./src/utils/invoiceUtils";
 
 // Suppress transient connection retry warnings in Node.js runtime
 try {
@@ -35,7 +53,8 @@ function getClientDb(): any {
       const firebaseConfig = JSON.parse(fs.readFileSync(configPath, "utf-8"));
       
       const app = initClientApp(firebaseConfig);
-      dbClientInstance = getClientFirestore(app, firebaseConfig.firestoreDatabaseId);
+      const dbId = firebaseConfig.firestoreDatabaseId || "ai-studio-d29c93eb-a8c2-4315-a34b-bc94b700b1b5";
+      dbClientInstance = getClientFirestore(app, dbId);
       console.log("[Firebase Client] Firestore instance initialized successfully.");
     } catch (error) {
       console.error("[Firebase Client] Initialization failed:", error);
@@ -111,8 +130,8 @@ async function startServer() {
   const httpServer = http.createServer(app);
   const PORT = 3000;
 
-  // Enable JSON request body parsing with high limit for images
-  app.use(express.json({ limit: '20mb' }));
+  // Enable JSON request body parsing with high limit for images and PDF archive batches
+  app.use(express.json({ limit: '35mb' }));
 
   // CORS support for wingico.com, subdomains, Cloud Run previews, and local dev
   const extraAllowedOrigins = (process.env.ALLOWED_ORIGIN || '')
@@ -1960,6 +1979,105 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
     }
   });
 
+  // ---------------------------------------------------------------------------
+  // Email Archive & Disaster Recovery SMTP Relay
+  // ---------------------------------------------------------------------------
+  function getSmtpConfig() {
+    const user = (process.env.SMTP_USER || '').trim();
+    const pass = (process.env.SMTP_PASS || '').trim();
+    const host = (process.env.SMTP_HOST || 'smtp.gmail.com').trim();
+    const port = Number(process.env.SMTP_PORT || 465);
+    const defaultRecipient = sanitizeEmailHeader(
+      process.env.ARCHIVE_RECIPIENT_EMAIL || user || 'itzjustahmed@gmail.com'
+    );
+    const configured = Boolean(user && pass && host);
+    return { configured, host, port, user, pass, defaultRecipient };
+  }
+
+  function createSmtpTransporter() {
+    const cfg = getSmtpConfig();
+    if (!cfg.configured) return null;
+    return {
+      cfg,
+      transporter: nodemailer.createTransport({
+        host: cfg.host,
+        port: cfg.port,
+        secure: cfg.port === 465,
+        auth: {
+          user: cfg.user,
+          pass: cfg.pass,
+        },
+      }),
+    };
+  }
+
+  function maskEmail(email: string): string {
+    const parts = email.split('@');
+    if (parts.length !== 2) return '';
+    const local = parts[0];
+    const shown = local.length <= 2 ? local[0] || '' : local.slice(0, 2);
+    return `${shown}***@${parts[1]}`;
+  }
+
+  app.get('/api/email-archive/status', (req, res) => {
+    const cfg = getSmtpConfig();
+    res.json({
+      smtpConfigured: cfg.configured,
+      smtpHost: cfg.configured ? cfg.host : null,
+      smtpPort: cfg.configured ? cfg.port : null,
+      fromEmailMasked: cfg.configured ? maskEmail(cfg.user) : null,
+      defaultRecipient: cfg.defaultRecipient,
+    });
+  });
+
+  app.post('/api/email-archive/send-smtp', async (req, res) => {
+    try {
+      const smtp = createSmtpTransporter();
+      if (!smtp) {
+        return res.status(503).json({
+          ok: false,
+          error: 'Server SMTP is not configured. Add SMTP_USER and SMTP_PASS (Gmail App Password) to environment secrets, or use In-App Gmail OAuth.',
+        });
+      }
+
+      const to = sanitizeEmailHeader(req.body?.to || smtp.cfg.defaultRecipient);
+      if (!to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+        return res.status(400).json({ ok: false, error: 'Valid recipient email address is required.' });
+      }
+
+      const subject = sanitizeEmailHeader(req.body?.subject || 'Wingi Connect Archive');
+      const htmlBody = typeof req.body?.htmlBody === 'string' ? req.body.htmlBody : '<p>Wingi Archive Attachment</p>';
+      const rawAttachments = Array.isArray(req.body?.attachments) ? req.body.attachments : [];
+
+      const attachments = rawAttachments
+        .filter((a: any) => a && typeof a.filename === 'string' && typeof a.contentBase64 === 'string')
+        .map((a: any) => ({
+          filename: String(a.filename).replace(/[\r\n\0"/\\:*?<>|]/g, '_'),
+          content: Buffer.from(a.contentBase64, 'base64'),
+          contentType: typeof a.mimeType === 'string' ? sanitizeEmailHeader(a.mimeType) : 'application/octet-stream',
+        }));
+
+      const info = await smtp.transporter.sendMail({
+        from: `"Wingi Connect Archive" <${smtp.cfg.user}>`,
+        to,
+        subject,
+        html: htmlBody,
+        attachments,
+      });
+
+      return res.json({
+        ok: true,
+        messageId: info.messageId || `smtp_${Date.now()}`,
+      });
+    } catch (err: any) {
+      console.error('[SMTP Send] Error:', err?.message || err);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || 'Failed to dispatch email via SMTP.',
+      });
+    }
+  });
+
   // Vite integration
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
@@ -2140,7 +2258,253 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
         });
       }, (err: any) => console.warn('[Push Sync] service_requests listener error:', err?.message));
 
-      // 4. Completed Service Logs Watcher (service_logs -> notify client when service & certificate are ready)
+      // Keep lightweight client lookup & email archive settings cached for unattended 24/7 SMTP archiving
+      const clientsCache = new Map<string, any>();
+      const clientsColl = getClientCollection(dbClient, "clients");
+      getClientOnSnapshot(clientsColl, (snap: any) => {
+        clientsCache.clear();
+        snap.forEach((d: any) => {
+          clientsCache.set(d.id, { id: d.id, ...d.data() });
+        });
+      }, (err: any) => console.warn('[Archive Watch] clients listener error:', err?.message));
+
+      let archiveSettingsCache = {
+        recipientEmail: (process.env.ARCHIVE_RECIPIENT_EMAIL || process.env.SMTP_USER || 'itzjustahmed@gmail.com').trim(),
+        autoArchiveSmtpNewVisits: true,
+        autoArchiveSmtpInvoices: true,
+      };
+      getClientOnSnapshot(getClientDoc(dbClient, "email_archive_settings", "default"), (snap: any) => {
+        if (snap.exists && snap.exists()) {
+          const data = snap.data() || {};
+          archiveSettingsCache = {
+            recipientEmail: (data.recipientEmail || archiveSettingsCache.recipientEmail).trim(),
+            autoArchiveSmtpNewVisits: data.autoArchiveSmtpNewVisits !== false,
+            autoArchiveSmtpInvoices: data.autoArchiveSmtpInvoices !== false,
+          };
+        }
+      }, () => {});
+
+      const smtpInFlightKeys = new Set<string>();
+
+      async function autoArchiveServiceLogSmtp(logId: string, logData: any) {
+        if (!archiveSettingsCache.autoArchiveSmtpNewVisits) return;
+        const smtp = createSmtpTransporter();
+        if (!smtp) return;
+        const logObj = { id: logId, ...logData };
+        if (!isSavedAndLoggedVisit(logObj)) return;
+
+        const currHash = computeServiceLogStateHash(logObj);
+        const dedupKey = `log_${logId}_${currHash}`;
+        if (smtpInFlightKeys.has(dedupKey)) return;
+        smtpInFlightKeys.add(dedupKey);
+
+        try {
+          const archiveDocRef = getClientDoc(dbClient, "email_archive_records", `log_${logId}`);
+          const existingSnap = await getClientGetDoc(archiveDocRef);
+          if (existingSnap.exists() && existingSnap.data()?.stateHash === currHash) {
+            return;
+          }
+
+          const client = clientsCache.get(logObj.clientId) || null;
+          const clientName = client?.name || logObj.clientName || 'Client Facility';
+          const monthKey = resolveServiceLogMonthKey(logObj);
+          const effDate = getEffectiveServiceLogDate(logObj);
+
+          const cert = buildCertificatePdfBuffer(logObj, client);
+          const attachments: EmailAttachmentPayload[] = [];
+          const manifestObj = {
+            schemaVersion: 'wingi-month-manifest-v1',
+            exportedAt: new Date().toISOString(),
+            monthKey,
+            clientId: logObj.clientId,
+            clientName,
+            collections: {
+              clients: client ? [client] : [],
+              billing_records: [],
+              service_logs: [logObj],
+            },
+          };
+          attachments.push({
+            filename: `wingi_recovery_visit_${logId.slice(-6)}_${effDate}.json`,
+            mimeType: 'application/json',
+            data: new TextEncoder().encode(JSON.stringify(manifestObj, null, 2)),
+            category: 'recovery_json',
+          });
+          attachments.push({
+            filename: cert.filename,
+            mimeType: 'application/pdf',
+            data: cert.uint8,
+            category: 'certificate_pdf',
+          });
+
+          const imgDescriptors = extractLogImageDescriptors(logObj);
+          let imgCount = 0;
+          for (const desc of imgDescriptors) {
+            const bytes = dataUrlToUint8Array(desc.dataUrl);
+            if (!bytes || bytes.length === 0) continue;
+            attachments.push({
+              filename: `${effDate}_${desc.label}_${String(desc.index).padStart(2, '0')}.${desc.ext}`,
+              mimeType: desc.mimeType,
+              data: bytes,
+              category: 'photo',
+            });
+            imgCount++;
+          }
+
+          const parts = splitAttachmentsIntoEmailParts(attachments);
+          const to = sanitizeEmailHeader(archiveSettingsCache.recipientEmail || smtp.cfg.defaultRecipient);
+          let lastMessageId = '';
+
+          for (let i = 0; i < parts.length; i++) {
+            const partSuffix = parts.length > 1 ? ` (Part ${i + 1}/${parts.length})` : '';
+            const html = buildArchiveEmailHtml({
+              clientName,
+              clientUniqueCode: client?.clientUniqueCode,
+              monthKey,
+              partNumber: i + 1,
+              totalParts: parts.length,
+              invoices: [],
+              logs: [logObj],
+              partAttachments: parts[i],
+            });
+            const info = await smtp.transporter.sendMail({
+              from: `"Wingi Connect Archive" <${smtp.cfg.user}>`,
+              to,
+              subject: sanitizeEmailHeader(`[Wingi Archive] ${clientName} — ${monthKey} Visit ${effDate}${partSuffix}`),
+              html,
+              attachments: parts[i].map((att) => ({
+                filename: att.filename,
+                content: Buffer.from(att.data),
+                contentType: att.mimeType,
+              })),
+            });
+            lastMessageId = info.messageId || `smtp_${Date.now()}`;
+          }
+
+          await getClientSetDoc(archiveDocRef, {
+            recordId: `log_${logId}`,
+            recordType: 'service_log',
+            clientId: logObj.clientId || '',
+            clientName,
+            monthKey,
+            stateHash: currHash,
+            recipientEmail: to,
+            transport: 'smtp',
+            messageId: lastMessageId,
+            pdfCount: 1,
+            imageCount: imgCount,
+            archivedAt: new Date().toISOString(),
+            archivedBy: 'SMTP Auto-Archive',
+          });
+          console.log(`[SMTP Archive] Auto-archived service visit ${logId} (${clientName}) -> ${to}`);
+        } catch (err: any) {
+          console.warn(`[SMTP Archive] Failed auto-archiving visit ${logId}:`, err?.message || err);
+        } finally {
+          smtpInFlightKeys.delete(dedupKey);
+        }
+      }
+
+      async function autoArchiveBillingInvoiceSmtp(billId: string, billData: any) {
+        if (!archiveSettingsCache.autoArchiveSmtpInvoices) return;
+        const smtp = createSmtpTransporter();
+        if (!smtp) return;
+        const billObj = { id: billId, ...billData };
+
+        const currHash = computeInvoiceStateHash(billObj);
+        const dedupKey = `inv_${billId}_${currHash}`;
+        if (smtpInFlightKeys.has(dedupKey)) return;
+        smtpInFlightKeys.add(dedupKey);
+
+        try {
+          const archiveDocRef = getClientDoc(dbClient, "email_archive_records", `inv_${billId}`);
+          const existingSnap = await getClientGetDoc(archiveDocRef);
+          if (existingSnap.exists() && existingSnap.data()?.stateHash === currHash) {
+            return;
+          }
+
+          const client = billObj.clientId ? clientsCache.get(billObj.clientId) || null : null;
+          const clientName = client?.name || billObj.clientName || 'Client';
+          const monthKey = resolveBillingMonthKey(billObj);
+          const invRef = formatInvoiceRef(billObj);
+
+          const invPdf = buildInvoicePdfBuffer(billObj, client);
+          const manifestObj = {
+            schemaVersion: 'wingi-month-manifest-v1',
+            exportedAt: new Date().toISOString(),
+            monthKey,
+            clientId: billObj.clientId || '',
+            clientName,
+            collections: {
+              clients: client ? [client] : [],
+              billing_records: [billObj],
+              service_logs: [],
+            },
+          };
+
+          const attachments: EmailAttachmentPayload[] = [
+            {
+              filename: `wingi_recovery_invoice_WNG-${invRef}.json`,
+              mimeType: 'application/json',
+              data: new TextEncoder().encode(JSON.stringify(manifestObj, null, 2)),
+              category: 'recovery_json',
+            },
+            {
+              filename: invPdf.filename,
+              mimeType: 'application/pdf',
+              data: invPdf.uint8,
+              category: 'invoice_pdf',
+            },
+          ];
+
+          const to = sanitizeEmailHeader(archiveSettingsCache.recipientEmail || smtp.cfg.defaultRecipient);
+          const statusUpper = String(billObj.status || 'unpaid').toUpperCase();
+          const html = buildArchiveEmailHtml({
+            clientName,
+            clientUniqueCode: client?.clientUniqueCode,
+            monthKey,
+            partNumber: 1,
+            totalParts: 1,
+            invoices: [billObj],
+            logs: [],
+            partAttachments: attachments,
+          });
+
+          const info = await smtp.transporter.sendMail({
+            from: `"Wingi Connect Archive" <${smtp.cfg.user}>`,
+            to,
+            subject: sanitizeEmailHeader(`[Wingi Archive] ${clientName} — ${monthKey} Invoice WNG-${invRef} (${statusUpper})`),
+            html,
+            attachments: attachments.map((att) => ({
+              filename: att.filename,
+              content: Buffer.from(att.data),
+              contentType: att.mimeType,
+            })),
+          });
+
+          await getClientSetDoc(archiveDocRef, {
+            recordId: `inv_${billId}`,
+            recordType: 'invoice',
+            clientId: billObj.clientId || '',
+            clientName,
+            monthKey,
+            stateHash: currHash,
+            recipientEmail: to,
+            transport: 'smtp',
+            messageId: info.messageId || `smtp_${Date.now()}`,
+            pdfCount: 1,
+            imageCount: 0,
+            archivedAt: new Date().toISOString(),
+            archivedBy: 'SMTP Auto-Archive',
+          });
+          console.log(`[SMTP Archive] Auto-archived invoice WNG-${invRef} (${statusUpper}) -> ${to}`);
+        } catch (err: any) {
+          console.warn(`[SMTP Archive] Failed auto-archiving invoice ${billId}:`, err?.message || err);
+        } finally {
+          smtpInFlightKeys.delete(dedupKey);
+        }
+      }
+
+      // 4. Completed Service Logs Watcher (service_logs -> notify client & auto-archive via SMTP if configured)
       const logsColl = getClientCollection(dbClient, "service_logs");
       let isLogsInitial = true;
       getClientOnSnapshot(logsColl, (snapshot: any) => {
@@ -2149,8 +2513,8 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
           return;
         }
         snapshot.docChanges().forEach((change: any) => {
+          const logData = change.doc.data();
           if (change.type === "added") {
-            const logData = change.doc.data();
             if (logData.status === 'done' && logData.clientId && !logData.isSynthesized) {
               broadcastPushNotification({
                 title: `📜 Cleaning Completed & Certificate Ready`,
@@ -2163,6 +2527,9 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
                 allowWhatsAppFallback: true
               }).catch(e => console.error('[Push Sync] Client service log push error:', e));
             }
+          }
+          if (change.type === "added" || change.type === "modified") {
+            autoArchiveServiceLogSmtp(change.doc.id, logData).catch(() => {});
           }
         });
       }, (err: any) => console.warn('[Push Sync] service_logs listener error:', err?.message));
@@ -2196,7 +2563,7 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
         });
       }, (err: any) => console.warn('[Push Sync] broadcasts listener error:', err?.message));
 
-      // 6. Billing Records Watcher (billing_records)
+      // 6. Billing Records Watcher (billing_records -> push notify + SMTP invoice archive on create or settlement update)
       const billColl = getClientCollection(dbClient, "billing_records");
       let isBillInitial = true;
       getClientOnSnapshot(billColl, (snapshot: any) => {
@@ -2205,8 +2572,8 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
           return;
         }
         snapshot.docChanges().forEach((change: any) => {
+          const bill = change.doc.data();
           if (change.type === "added") {
-            const bill = change.doc.data();
             const billedAmount = bill.amountDue ?? bill.totalAmount ?? bill.amount ?? 0;
             console.log(`[Push Sync] New billing record detected: ${bill.clientName} (${billedAmount} AED)`);
             broadcastPushNotification({
@@ -2219,6 +2586,9 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
               tag: `bill-${change.doc.id}`,
               allowWhatsAppFallback: true
             }).catch(e => console.error('[Push Sync] Billing push error:', e));
+          }
+          if (change.type === "added" || change.type === "modified") {
+            autoArchiveBillingInvoiceSmtp(change.doc.id, bill).catch(() => {});
           }
         });
       }, (err: any) => console.warn('[Push Sync] billing_records listener error:', err?.message));

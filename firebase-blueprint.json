@@ -973,6 +973,42 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["clientId", "clientName", "totalScansCount"]
+    },
+    "email_archive_record": {
+      "title": "Email Archive Sync Record",
+      "description": "Deduplication and state-hash registry for archived PDF invoices, PDF compliance certificates, service photos, and DB snapshots.",
+      "type": "object",
+      "properties": {
+        "recordId": { "type": "string", "maxLength": 180 },
+        "recordType": { "type": "string", "enum": ["invoice", "service_log", "full_snapshot"] },
+        "clientId": { "type": "string", "maxLength": 180 },
+        "clientName": { "type": "string", "maxLength": 300 },
+        "monthKey": { "type": "string", "maxLength": 24 },
+        "stateHash": { "type": "string", "maxLength": 250 },
+        "recipientEmail": { "type": "string", "maxLength": 254 },
+        "transport": { "type": "string", "enum": ["gmail_oauth", "smtp"] },
+        "messageId": { "type": "string", "maxLength": 300 },
+        "pdfCount": { "type": "number" },
+        "imageCount": { "type": "number" },
+        "archivedAt": { "type": "string", "format": "date-time" },
+        "archivedBy": { "type": "string", "maxLength": 200 }
+      },
+      "required": ["recordId", "recordType", "monthKey", "stateHash", "recipientEmail", "transport", "archivedAt"]
+    },
+    "email_archive_setting": {
+      "title": "Email Archive & Backup Settings",
+      "description": "Shared recipient configuration and background SMTP auto-archive switches.",
+      "type": "object",
+      "properties": {
+        "recipientEmail": { "type": "string", "maxLength": 254 },
+        "autoArchiveSmtpNewVisits": { "type": "boolean" },
+        "autoArchiveSmtpInvoices": { "type": "boolean" },
+        "lastFullSnapshotAt": { "type": "string", "format": "date-time" },
+        "lastFullSnapshotBy": { "type": "string", "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 200 }
+      },
+      "required": ["recipientEmail", "updatedAt"]
     }
   },
   "firestore": {
@@ -1119,6 +1155,14 @@
     "/client_telemetry/{clientId}": {
       "schema": "client_telemetry_entry",
       "description": "Aggregated QR certificate verification counters per client."
+    },
+    "/email_archive_records/{recordId}": {
+      "schema": "email_archive_record",
+      "description": "Sync status registry preventing duplicate email archiving of invoices, certificates, and photos."
+    },
+    "/email_archive_settings/{settingId}": {
+      "schema": "email_archive_setting",
+      "description": "Shared email archive target address and SMTP automation preferences."
     }
   }
 }
