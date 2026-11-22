@@ -23,6 +23,7 @@ import {
   onSnapshot as originalOnSnapshot,
   doc as originalDoc,
   getDocFromServer as originalGetDocFromServer,
+  getDocsFromServer as originalGetDocsFromServer,
   enableNetwork as originalEnableNetwork
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
@@ -49,9 +50,11 @@ export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 export { signInWithPopup, firebaseSignOut, onAuthStateChanged };
 
-const FIRESTORE_DATABASE_ID =
+export const ACTIVE_FIREBASE_PROJECT_ID = firebaseConfig.projectId || '';
+export const ACTIVE_FIRESTORE_DATABASE_ID =
   (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
   'ai-studio-d29c93eb-a8c2-4315-a34b-bc94b700b1b5';
+const FIRESTORE_DATABASE_ID = ACTIVE_FIRESTORE_DATABASE_ID;
 
 const navConnection =
   typeof navigator !== 'undefined'
@@ -802,6 +805,27 @@ export async function getDocs(queryRef: any) {
       },
       empty: currentData.length === 0
     };
+  }
+}
+
+export async function getDocsFromServer(queryRef: any) {
+  const path = queryRef.path || queryRef.parent?.path || queryRef._query?.path?.segments?.[0] || String(queryRef);
+  if (isFallbackActive()) {
+    return getDocs(queryRef);
+  }
+  try {
+    const snap = await originalGetDocsFromServer(queryRef);
+    recordCollectionSyncSuccess(path, snap.size ?? snap.docs?.length ?? 0, false);
+    markCloudReachable();
+    return snap;
+  } catch (err: any) {
+    const classified = classifyFirestoreError(err);
+    if (classified.category === 'network') {
+      // Fall back to cache-enabled getDocs if server is momentarily unreachable on cellular handoff
+      return getDocs(queryRef);
+    }
+    recordFirestoreSyncError(err, OperationType.LIST, path);
+    throw err;
   }
 }
 

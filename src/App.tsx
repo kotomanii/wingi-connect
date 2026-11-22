@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo, Suspense } from 'react';
 import { lazyWithRetry } from './utils/lazyWithRetry';
-import { db, auth, onAuthStateChanged, firebaseSignOut, testFirestoreConnection, reconnectFirestoreNetwork, collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, getDocFromServer, setDoc, getDocs, query, orderBy, limit, handleFirestoreError, OperationType } from './firebase';
+import { db, auth, onAuthStateChanged, firebaseSignOut, testFirestoreConnection, reconnectFirestoreNetwork, collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, getDocFromServer, getDocsFromServer, ACTIVE_FIREBASE_PROJECT_ID, setDoc, getDocs, query, orderBy, limit, handleFirestoreError, OperationType } from './firebase';
 import { Client, OffDay, ServiceLog, BillingRecord } from './types';
 import {
   isAppOnlineNow,
@@ -59,7 +59,7 @@ import {
   getNotificationPermission
 } from './utils/pushNotifications';
 import PasswordDeleteConfirmModal from './components/PasswordDeleteConfirmModal';
-import { AppToastDetail } from './utils/appToast';
+import { AppToastDetail, showAppToast } from './utils/appToast';
 import {
   getAllFastClients,
   saveAllFastClients,
@@ -979,21 +979,31 @@ export default function App() {
 
     // --- AUTHENTICATED EMPLOYEE / OPERATIONS PORTAL SYNC ---
     let isCancelled = false;
+    let hasCachedFastClients = false;
+    let hasCachedFastLogs = false;
+    let hasCachedFastBills = false;
+    let sawNonEmptyCloudClients = false;
+    let sawNonEmptyCloudLogs = false;
+    let sawNonEmptyCloudBills = false;
+
     // Instant IndexedDB hydration (<50ms) so employees see cached clients, bills, and full HD photos immediately
-    Promise.all([
+    const fastHydrationPromise = Promise.all([
       getAllFastClients().catch(() => []),
       getAllFastServiceLogs().catch(() => []),
       getAllFastBillingRecords().catch(() => []),
     ]).then(([fastClients, fastLogs, fastBills]) => {
       if (isCancelled) return;
       if (fastClients.length > 0) {
+        hasCachedFastClients = true;
         setClients((prev) => (prev.length === 0 ? fastClients : prev));
         setIsLoading(false);
       }
       if (fastLogs.length > 0) {
+        hasCachedFastLogs = true;
         setServiceLogs((prev) => (prev.length === 0 ? fastLogs : prev));
       }
       if (fastBills.length > 0) {
+        hasCachedFastBills = true;
         setBillingRecords((prev) => (prev.length === 0 ? fastBills : prev));
       }
     });
@@ -1011,7 +1021,9 @@ export default function App() {
 
     unsubscribeClients = onSnapshot(
       clientsCollection,
-      (snapshot) => {
+      async (snapshot) => {
+        await fastHydrationPromise;
+        if (isCancelled) return;
         const clientData: Client[] = [];
         snapshot.forEach((docSnap) => {
           const data = docSnap.data() as Omit<Client, 'id'>;
@@ -1023,10 +1035,15 @@ export default function App() {
             ...data,
           });
         });
-        setClients(clientData);
+        if (clientData.length > 0) {
+          sawNonEmptyCloudClients = true;
+          setClients(clientData);
+          scheduleIdleWrite(() => saveAllFastClients(clientData));
+        } else if (!hasCachedFastClients || sawNonEmptyCloudClients) {
+          setClients(clientData);
+        }
         setIsLoading(false);
         setConnectionStatus('connected');
-        scheduleIdleWrite(() => saveAllFastClients(clientData));
       },
       (error) => {
         console.error('Firestore subscription error:', error);
@@ -1082,7 +1099,9 @@ export default function App() {
     const logsCollection = collection(db, 'service_logs');
     unsubscribeLogs = onSnapshot(
       logsCollection,
-      (snapshot) => {
+      async (snapshot) => {
+        await fastHydrationPromise;
+        if (isCancelled) return;
         const logData: ServiceLog[] = [];
         snapshot.forEach((docSnap) => {
           logData.push({
@@ -1092,8 +1111,13 @@ export default function App() {
         });
         // Full high-resolution photos stay cached natively in IndexedDB;
         // avoid blocking the main thread with synchronous multi-MB localStorage JSON stringification.
-        setServiceLogs(logData);
-        scheduleIdleWrite(() => saveAllFastServiceLogs(logData));
+        if (logData.length > 0) {
+          sawNonEmptyCloudLogs = true;
+          setServiceLogs(logData);
+          scheduleIdleWrite(() => saveAllFastServiceLogs(logData));
+        } else if (!hasCachedFastLogs || sawNonEmptyCloudLogs) {
+          setServiceLogs(logData);
+        }
       },
       (error) => {
         console.error('Firestore subscription error (service_logs):', error);
@@ -1106,7 +1130,9 @@ export default function App() {
     const billingCollection = collection(db, 'billing_records');
     unsubscribeBilling = onSnapshot(
       billingCollection,
-      (snapshot) => {
+      async (snapshot) => {
+        await fastHydrationPromise;
+        if (isCancelled) return;
         const billingData: BillingRecord[] = [];
         snapshot.forEach((docSnap) => {
           billingData.push({
@@ -1114,8 +1140,13 @@ export default function App() {
             ...(docSnap.data() as Omit<BillingRecord, 'id'>),
           });
         });
-        setBillingRecords(billingData);
-        scheduleIdleWrite(() => saveAllFastBillingRecords(billingData));
+        if (billingData.length > 0) {
+          sawNonEmptyCloudBills = true;
+          setBillingRecords(billingData);
+          scheduleIdleWrite(() => saveAllFastBillingRecords(billingData));
+        } else if (!hasCachedFastBills || sawNonEmptyCloudBills) {
+          setBillingRecords(billingData);
+        }
       },
       (error) => {
         console.error('Firestore subscription error (billing_records):', error);
@@ -2081,20 +2112,12 @@ export default function App() {
 
       await syncQueuedData();
 
-      // Force clear legacy lightweight caches (full high-res data stays in Firestore IndexedDB cache)
-      try {
-        localStorage.removeItem('wingi_cached_service_logs');
-        localStorage.removeItem('wingi_cached_clients');
-        localStorage.removeItem('wingi_cached_offdays');
-        localStorage.removeItem('wingi_cached_billing_records');
-      } catch (_) {}
-
-      // Force fetch fresh data from cloud server for all collections
+      // Force fetch fresh data directly from cloud server for all core collections
       const [clientsSnap, logsSnap, offDaysSnap, billingSnap] = await Promise.all([
-        getDocs(collection(db, 'clients')),
-        getDocs(collection(db, 'service_logs')),
-        getDocs(collection(db, 'off_days')),
-        getDocs(collection(db, 'billing_records'))
+        getDocsFromServer(collection(db, 'clients')),
+        getDocsFromServer(collection(db, 'service_logs')),
+        getDocsFromServer(collection(db, 'off_days')),
+        getDocsFromServer(collection(db, 'billing_records'))
       ]);
 
       const clientData: Client[] = [];
@@ -2105,35 +2128,78 @@ export default function App() {
         }
         clientData.push({ id: docSnap.id, ...data });
       });
-      setClients(clientData);
-      try {
-        localStorage.setItem('wingi_cached_clients', JSON.stringify(clientData));
-      } catch (_) {}
 
       const logData: ServiceLog[] = [];
       logsSnap.forEach((docSnap) => {
         logData.push({ id: docSnap.id, ...(docSnap.data() as Omit<ServiceLog, 'id'>) });
       });
 
-      setServiceLogs(logData);
-
       const offDayData: OffDay[] = [];
       offDaysSnap.forEach((docSnap) => {
         offDayData.push({ id: docSnap.id, ...(docSnap.data() as Omit<OffDay, 'id'>) });
       });
-      setOffDays(offDayData);
-      try {
-        localStorage.setItem('wingi_cached_offdays', JSON.stringify(offDayData));
-      } catch (_) {}
 
       const billingData: BillingRecord[] = [];
       billingSnap.forEach((docSnap) => {
         billingData.push({ id: docSnap.id, ...(docSnap.data() as Omit<BillingRecord, 'id'>) });
       });
-      setBillingRecords(billingData);
-      try {
-        localStorage.setItem('wingi_cached_billing_records', JSON.stringify(billingData));
-      } catch (_) {}
+
+      // Protect locally cached device records if the connected cloud database currently contains 0 records
+      const [fastClients, fastLogs, fastBills] = await Promise.all([
+        getAllFastClients().catch(() => []),
+        getAllFastServiceLogs().catch(() => []),
+        getAllFastBillingRecords().catch(() => []),
+      ]);
+      const cloudIsEmptyButLocalHasData =
+        clientData.length === 0 &&
+        logData.length === 0 &&
+        billingData.length === 0 &&
+        (fastClients.length > 0 || fastLogs.length > 0 || fastBills.length > 0);
+
+      if (cloudIsEmptyButLocalHasData) {
+        if (clients.length === 0 && fastClients.length > 0) setClients(fastClients);
+        if (serviceLogs.length === 0 && fastLogs.length > 0) setServiceLogs(fastLogs);
+        if (billingRecords.length === 0 && fastBills.length > 0) setBillingRecords(fastBills);
+        showAppToast(
+          language === 'ar'
+            ? `السحابة (${ACTIVE_FIREBASE_PROJECT_ID}) فارغة حالياً — تم الحفاظ على ${fastClients.length} عميل من ذاكرة هذا الجهاز.`
+            : `Cloud project (${ACTIVE_FIREBASE_PROJECT_ID}) has 0 records — preserved ${fastClients.length} cached clients on this device.`,
+          'warning',
+          language === 'ar' ? 'نتيجة المزامنة' : 'Cloud Sync Notice'
+        );
+      } else {
+        setClients(clientData);
+        setServiceLogs(logData);
+        setOffDays(offDayData);
+        setBillingRecords(billingData);
+
+        if (clientData.length > 0) void saveAllFastClients(clientData);
+        if (logData.length > 0) void saveAllFastServiceLogs(logData);
+        if (billingData.length > 0) void saveAllFastBillingRecords(billingData);
+        try {
+          if (clientData.length > 0) localStorage.setItem('wingi_cached_clients', JSON.stringify(clientData));
+          if (offDayData.length > 0) localStorage.setItem('wingi_cached_offdays', JSON.stringify(offDayData));
+          if (billingData.length > 0) localStorage.setItem('wingi_cached_billing_records', JSON.stringify(billingData));
+        } catch (_) {}
+
+        if (clientData.length === 0 && logData.length === 0 && billingData.length === 0) {
+          showAppToast(
+            language === 'ar'
+              ? `متصل بالسحابة (${ACTIVE_FIREBASE_PROJECT_ID}) ولكن قاعدة البيانات تحتوي على 0 سجلات حالياً.`
+              : `Connected to Cloud (${ACTIVE_FIREBASE_PROJECT_ID}): 0 clients, 0 visits, 0 invoices found in this database.`,
+            'info',
+            language === 'ar' ? 'اكتملت المزامنة' : 'Cloud Sync Complete'
+          );
+        } else {
+          showAppToast(
+            language === 'ar'
+              ? `تمت المزامنة: ${clientData.length} عميل، ${logData.length} زيارة، ${billingData.length} فاتورة.`
+              : `Synced from Cloud: ${clientData.length} clients, ${logData.length} visits, ${billingData.length} invoices.`,
+            'success',
+            language === 'ar' ? 'اكتملت المزامنة' : 'Cloud Synced'
+          );
+        }
+      }
 
       const latestSnap = getFirestoreSyncSnapshot();
       if (!latestSnap.lastError && conn.ok) {
@@ -2142,8 +2208,15 @@ export default function App() {
       }
 
       window.dispatchEvent(new Event('wingi_force_refresh'));
-    } catch (err) {
+    } catch (err: any) {
       console.error('Manual sync failed:', err);
+      showAppToast(
+        language === 'ar'
+          ? `تعذر إكمال المزامنة السحابية: ${err?.message || 'تحقق من الشبكة أو صلاحيات قاعدة البيانات'}`
+          : `Cloud sync could not complete: ${err?.message || 'Check network or database access'}`,
+        'error',
+        language === 'ar' ? 'فشل المزامنة' : 'Sync Error'
+      );
     } finally {
       setTimeout(() => {
         setIsSyncing(false);
