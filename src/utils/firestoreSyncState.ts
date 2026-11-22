@@ -1,3 +1,5 @@
+import { isAppOnlineNow } from './networkConnectivity';
+
 export type SyncErrorCategory =
   | 'permission'
   | 'unauthenticated'
@@ -66,6 +68,18 @@ export function classifyFirestoreError(err: any): {
     msgLower.includes('setitem') ||
     (msgLower.includes('quotaexceeded') && !code.includes('resource-exhausted'));
 
+  if (
+    msgLower.includes('api has not been used') ||
+    msgLower.includes('firestore.googleapis.com')
+  ) {
+    return {
+      category: 'config',
+      code: code || 'api-disabled',
+      message: rawMessage,
+      isNetworkIssue: false,
+    };
+  }
+
   if (code === 'permission-denied' || msgLower.includes('missing or insufficient permissions') || msgLower.includes('permission denied')) {
     return {
       category: 'permission',
@@ -106,8 +120,8 @@ export function classifyFirestoreError(err: any): {
   }
 
   if (
-    msgLower.includes('project') && (msgLower.includes('not found') || msgLower.includes('invalid')) ||
-    msgLower.includes('database') && msgLower.includes('not found') ||
+    (msgLower.includes('project') && (msgLower.includes('not found') || msgLower.includes('invalid'))) ||
+    (msgLower.includes('database') && msgLower.includes('not found')) ||
     code === 'not-found'
   ) {
     return {
@@ -119,7 +133,7 @@ export function classifyFirestoreError(err: any): {
   }
 
   const isOffline =
-    (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+    !isAppOnlineNow() ||
     code === 'unavailable' ||
     msgLower.includes('could not reach cloud firestore backend') ||
     msgLower.includes('the client is offline') ||
@@ -212,7 +226,7 @@ export function recordFirestoreSyncError(
 }
 
 export function reportUnconfirmedServerCache(path: string, docCount: number) {
-  const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+  const isOnline = isAppOnlineNow();
   const rootPath = (path || '').split('/')[0] || path;
   const archiveRelated =
     rootPath === 'service_logs' ||

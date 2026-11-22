@@ -1,22 +1,20 @@
 import { useState, useEffect } from 'react';
+import {
+  isAppOnlineNow,
+  probeConnectivity,
+  subscribeConnectivity,
+} from './networkConnectivity';
 
 export function useOnlineStatus() {
-  const [isOnline, setIsOnline] = useState(() =>
-    typeof navigator !== 'undefined' ? navigator.onLine : true
-  );
+  const [isOnline, setIsOnline] = useState<boolean>(() => isAppOnlineNow());
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
-
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
+    setIsOnline(isAppOnlineNow());
+    const unsub = subscribeConnectivity((online) => {
+      setIsOnline(online);
+    });
+    void probeConnectivity(false);
+    return unsub;
   }, []);
 
   return isOnline;

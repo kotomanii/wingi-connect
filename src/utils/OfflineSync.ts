@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { db, collection, addDoc, updateDoc, doc, query, where, getDocs } from '../firebase';
 import { ConsumableExpense, ServiceLog } from '../types';
+import { isAppOnlineNow, subscribeConnectivity } from './networkConnectivity';
 
 export interface QueuedServiceLog {
   id?: string; // local temporary id
@@ -166,7 +167,7 @@ export async function syncOfflineQueueToFirestore(): Promise<{ syncedCount: numb
   const queue = getOfflineQueuedVisits();
   if (queue.length === 0) return { syncedCount: 0, errors: [] };
 
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+  if (!isAppOnlineNow()) {
     return { syncedCount: 0, errors: ['Device currently offline'] };
   }
 
@@ -209,7 +210,7 @@ export const syncQueuedData = async (
     errors: [] as string[]
   };
 
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+  if (!isAppOnlineNow()) {
     return result;
   }
 
@@ -312,9 +313,7 @@ export function getTotalPendingOfflineCount(): number {
  * React hook providing reactive online status, offline queue counts, and background sync triggers
  */
 export function useOfflineSync() {
-  const [isOnline, setIsOnline] = useState<boolean>(() => {
-    return typeof navigator !== 'undefined' ? navigator.onLine : true;
-  });
+  const [isOnline, setIsOnline] = useState<boolean>(() => isAppOnlineNow());
   const [pendingCount, setPendingCount] = useState<number>(() => getTotalPendingOfflineCount());
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [lastSyncNotice, setLastSyncNotice] = useState<string | null>(null);
@@ -342,14 +341,12 @@ export function useOfflineSync() {
   }, [isSyncing]);
 
   useEffect(() => {
-    const handleOnline = () => {
-      setIsOnline(true);
-      performSync();
-    };
-
-    const handleOffline = () => {
-      setIsOnline(false);
-    };
+    const unsubConn = subscribeConnectivity((onlineNow) => {
+      setIsOnline(onlineNow);
+      if (onlineNow && getTotalPendingOfflineCount() > 0) {
+        performSync();
+      }
+    });
 
     const handleQueueChange = () => {
       setPendingCount(getTotalPendingOfflineCount());
@@ -364,25 +361,22 @@ export function useOfflineSync() {
       }
     };
 
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
     window.addEventListener('wingi_offline_queue_changed', handleQueueChange);
     window.addEventListener('wingi_queue_updated', handleQueueChange);
     window.addEventListener('wingi_offline_synced', handleSyncedEvent);
 
-    if (typeof navigator !== 'undefined' && navigator.onLine && getTotalPendingOfflineCount() > 0) {
+    if (isAppOnlineNow() && getTotalPendingOfflineCount() > 0) {
       performSync();
     }
 
     const interval = setInterval(() => {
-      if (typeof navigator !== 'undefined' && navigator.onLine && getTotalPendingOfflineCount() > 0) {
+      if (isAppOnlineNow() && getTotalPendingOfflineCount() > 0) {
         performSync();
       }
     }, 30000);
 
     return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
+      unsubConn();
       window.removeEventListener('wingi_offline_queue_changed', handleQueueChange);
       window.removeEventListener('wingi_queue_updated', handleQueueChange);
       window.removeEventListener('wingi_offline_synced', handleSyncedEvent);
@@ -393,7 +387,7 @@ export function useOfflineSync() {
   const queueVisit = useCallback((logData: Omit<ServiceLog, 'id'>) => {
     const item = enqueueOfflineVisit(logData);
     setPendingCount(getTotalPendingOfflineCount());
-    if (typeof navigator !== 'undefined' && navigator.onLine) {
+    if (isAppOnlineNow()) {
       performSync();
     }
     return item;
@@ -409,17 +403,19 @@ export function useOfflineSync() {
   };
 }
 
-// Automatic background synchronization as soon as connection is restored
+// Automatic background synchronization as soon as connection is restored (including Wi-Fi <-> Cellular handoffs)
 if (typeof window !== 'undefined') {
-  window.addEventListener('online', () => {
-    console.log('[OfflineSync] Internet connection restored. Auto-synchronizing queued field technician visits...');
-    syncQueuedData();
+  subscribeConnectivity((onlineNow) => {
+    if (onlineNow && getTotalPendingOfflineCount() > 0) {
+      console.log('[OfflineSync] Internet connection verified. Auto-synchronizing queued records...');
+      void syncQueuedData();
+    }
   });
 
   setInterval(() => {
-    if (typeof navigator !== 'undefined' && navigator.onLine) {
+    if (isAppOnlineNow()) {
       if (getTotalPendingOfflineCount() > 0) {
-        syncQueuedData();
+        void syncQueuedData();
       }
     }
   }, 30000);

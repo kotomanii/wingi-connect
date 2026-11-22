@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { encodeCanvasOptimized } from '../utils/imageUtils';
+import { isAppOnlineNow } from '../utils/networkConnectivity';
 import { 
   Plus, 
   Search, 
@@ -1173,8 +1174,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
 
     const expensePayload = rawPayload as ConsumableExpense;
 
-    const isOfflineSetting = localStorage.getItem('wingi_setting_offline') === 'true';
-    const currentlyOnline = navigator.onLine && !isOfflineSetting;
+    const currentlyOnline = isAppOnlineNow();
 
     if (!currentlyOnline) {
       // Offline mode: queue the consumable expense

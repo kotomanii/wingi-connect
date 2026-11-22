@@ -22,7 +22,8 @@ import {
   getDoc as originalGetDoc,
   onSnapshot as originalOnSnapshot,
   doc as originalDoc,
-  getDocFromServer as originalGetDocFromServer
+  getDocFromServer as originalGetDocFromServer,
+  enableNetwork as originalEnableNetwork
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import { Client, OffDay, ServiceLog, BillingRecord, UserProfile } from './types';
@@ -32,6 +33,10 @@ import {
   recordFirestoreSyncError,
   SyncDiagnosticDetail,
 } from './utils/firestoreSyncState';
+import {
+  ensureConnectivityListeners,
+  markCloudReachable,
+} from './utils/networkConnectivity';
 
 // Suppress transient connection retry warnings in console
 try {
@@ -48,12 +53,25 @@ const FIRESTORE_DATABASE_ID =
   (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
   'ai-studio-d29c93eb-a8c2-4315-a34b-bc94b700b1b5';
 
+const navConnection =
+  typeof navigator !== 'undefined'
+    ? (navigator as any).connection || (navigator as any).mozConnection || (navigator as any).webkitConnection
+    : null;
+const isMobileOrCellularClient =
+  Boolean(navConnection && (navConnection.type === 'cellular' || navConnection.saveData)) ||
+  (typeof navigator !== 'undefined' &&
+    /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent));
+
+const transportConfig = isMobileOrCellularClient
+  ? { experimentalForceLongPolling: true }
+  : { experimentalAutoDetectLongPolling: true };
+
 let firestoreInstance: any;
 try {
-  // Enable native IndexedDB persistent cache (stores full-res photos locally for delta-only cloud sync)
-  // and auto-detect streaming vs long-polling so initial syncs don't stall on serialized HTTP polling.
+  // Enable native IndexedDB persistent cache (stores full-res photos locally for delta-only cloud sync).
+  // Force HTTPS long-polling on mobile/cellular networks where carrier CGNAT/proxies stall WebChannel streams.
   firestoreInstance = initializeFirestore(app, {
-    experimentalAutoDetectLongPolling: true,
+    ...transportConfig,
     localCache: persistentLocalCache({
       tabManager: persistentMultipleTabManager(),
       cacheSizeBytes: CACHE_SIZE_UNLIMITED,
@@ -62,7 +80,7 @@ try {
 } catch (_) {
   try {
     firestoreInstance = initializeFirestore(app, {
-      experimentalAutoDetectLongPolling: true,
+      ...transportConfig,
     }, FIRESTORE_DATABASE_ID);
   } catch (__) {
     firestoreInstance = getFirestore(app, FIRESTORE_DATABASE_ID);
@@ -70,6 +88,22 @@ try {
 }
 
 export const db = firestoreInstance;
+
+// Start cellular-safe connectivity monitoring immediately
+ensureConnectivityListeners();
+
+export async function reconnectFirestoreNetwork(): Promise<void> {
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.removeItem('wingi_offline_fallback');
+    } catch (_) {}
+  }
+  try {
+    await originalEnableNetwork(db);
+  } catch (_) {
+    // Ignore transient network re-enable errors
+  }
+}
 
 // Clear wingi_quota_exceeded on page load to attempt real Firestore connection.
 // If Firestore quota is actually exceeded, it will trigger the error again and re-set it.
@@ -159,17 +193,30 @@ export async function testFirestoreConnection(): Promise<{
   ok: boolean;
   diagnostic?: SyncDiagnosticDetail;
 }> {
-  try {
-    await originalGetDocFromServer(originalDoc(db, 'test', 'connection'));
-    recordCollectionSyncSuccess('test/connection', 1, false);
-    return { ok: true };
-  } catch (error: any) {
-    const diagnostic = recordFirestoreSyncError(error, OperationType.GET, 'test/connection');
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      if (attempt === 1) {
+        await reconnectFirestoreNetwork();
+      }
+      await originalGetDocFromServer(originalDoc(db, 'test', 'connection'));
+      recordCollectionSyncSuccess('test/connection', 1, false);
+      markCloudReachable();
+      return { ok: true };
+    } catch (error: any) {
+      const classified = classifyFirestoreError(error);
+      if (attempt === 0 && classified.category === 'network') {
+        // On cellular connections, retry once after resetting network transport
+        await new Promise((r) => setTimeout(r, 1200));
+        continue;
+      }
+      const diagnostic = recordFirestoreSyncError(error, OperationType.GET, 'test/connection');
+      if (error instanceof Error && error.message.includes('the client is offline')) {
+        console.warn('Firestore server probe delayed on current network:', error.message);
+      }
+      return { ok: false, diagnostic };
     }
-    return { ok: false, diagnostic };
   }
+  return { ok: false };
 }
 
 export function isGenuineFirestoreQuotaError(err: any): boolean {
@@ -501,7 +548,9 @@ export async function addDoc(collectionRef: any, data: any) {
   }
 
   try {
-    return await originalAddDoc(collectionRef, data);
+    const res = await originalAddDoc(collectionRef, data);
+    markCloudReachable();
+    return res;
   } catch (err: any) {
     const diag = recordFirestoreSyncError(err, OperationType.CREATE, path);
     if (diag.category === 'quota') {
@@ -539,7 +588,9 @@ export async function updateDoc(docRef: any, data: any) {
   }
 
   try {
-    return await originalUpdateDoc(docRef, data);
+    const res = await originalUpdateDoc(docRef, data);
+    markCloudReachable();
+    return res;
   } catch (err: any) {
     const diag = recordFirestoreSyncError(err, OperationType.UPDATE, `${path}/${docId}`);
     if (diag.category === 'quota') {
@@ -620,7 +671,9 @@ export async function setDoc(docRef: any, data: any, options?: any) {
   }
 
   try {
-    return await originalSetDoc(docRef, data, options);
+    const res = await originalSetDoc(docRef, data, options);
+    markCloudReachable();
+    return res;
   } catch (err: any) {
     const diag = recordFirestoreSyncError(err, OperationType.WRITE, `${path}/${docId}`);
     if (diag.category === 'quota') {
@@ -715,7 +768,11 @@ export async function getDocs(queryRef: any) {
 
   try {
     const snap = await originalGetDocs(queryRef);
-    recordCollectionSyncSuccess(path, snap.size ?? snap.docs?.length ?? 0, Boolean(snap.metadata?.fromCache));
+    const fromCache = Boolean(snap.metadata?.fromCache);
+    recordCollectionSyncSuccess(path, snap.size ?? snap.docs?.length ?? 0, fromCache);
+    if (!fromCache) {
+      markCloudReachable();
+    }
     return snap;
   } catch (err: any) {
     const diag = recordFirestoreSyncError(err, OperationType.LIST, path);
@@ -766,6 +823,9 @@ export function onSnapshot(ref: any, callback: any, errorCallback?: any) {
       }
 
       const fromCache = Boolean(snapshot?.metadata?.fromCache);
+      if (!fromCache) {
+        markCloudReachable();
+      }
 
       // Check if snapshot is a QuerySnapshot or DocumentSnapshot
       if (snapshot && typeof snapshot.forEach === 'function') {

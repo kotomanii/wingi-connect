@@ -3,6 +3,7 @@ import ExifReader from 'exifreader';
 import { db, collection, addDoc, updateDoc, doc, query, where, getDocs, deleteDoc } from '../firebase';
 import { Client, ServiceLog, ServiceLogStatus, VisitMediaMeta, UserProfile } from '../types';
 import { getQueuedServiceLogs, saveQueuedServiceLogs, QueuedServiceLog } from '../utils/OfflineSync';
+import { isAppOnlineNow } from '../utils/networkConnectivity';
 import { getClientTrapCount, getTrapDisplayLabel, getTrapShortBadge, buildAlignedMediaMeta } from '../utils/trapUtils';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 import { showAppToast } from '../utils/appToast';
@@ -695,8 +696,7 @@ export default function ServiceLogModal({
         logPayload.damageMediaMeta = [];
       }
 
-      const isOfflineSetting = localStorage.getItem('wingi_setting_offline') === 'true';
-      const currentlyOnline = navigator.onLine && !isOfflineSetting;
+      const currentlyOnline = isAppOnlineNow();
 
       if (!currentlyOnline) {
         const queued = getQueuedServiceLogs();

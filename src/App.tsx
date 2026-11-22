@@ -1,7 +1,12 @@
 import React, { useState, useEffect, useRef, useMemo, Suspense } from 'react';
 import { lazyWithRetry } from './utils/lazyWithRetry';
-import { db, auth, onAuthStateChanged, firebaseSignOut, testFirestoreConnection, collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, getDocFromServer, setDoc, getDocs, query, orderBy, limit, handleFirestoreError, OperationType } from './firebase';
+import { db, auth, onAuthStateChanged, firebaseSignOut, testFirestoreConnection, reconnectFirestoreNetwork, collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, getDocFromServer, setDoc, getDocs, query, orderBy, limit, handleFirestoreError, OperationType } from './firebase';
 import { Client, OffDay, ServiceLog, BillingRecord } from './types';
+import {
+  isAppOnlineNow,
+  probeConnectivity,
+  subscribeConnectivity,
+} from './utils/networkConnectivity';
 
 import type { ClientsSubTab } from './components/ClientsWorkspace';
 import type { ComplianceSubTab } from './components/ComplianceHub';
@@ -27,6 +32,7 @@ import {
 } from './utils/staffActivityTracker';
 import {
   SyncDiagnosticDetail,
+  classifyFirestoreError,
   clearLastDiagnosticError,
   getFirestoreSyncSnapshot,
 } from './utils/firestoreSyncState';
@@ -533,10 +539,7 @@ export default function App() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [connectionStatus, setConnectionStatus] = useState<'connected' | 'checking' | 'failed'>('checking');
-  const [isOnline, setIsOnline] = useState<boolean>(() => {
-    const isOfflineSetting = localStorage.getItem('wingi_setting_offline') === 'true';
-    return navigator.onLine && !isOfflineSetting;
-  });
+  const [isOnline, setIsOnline] = useState<boolean>(() => isAppOnlineNow());
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
 
   // Update queued items count efficiently
@@ -547,22 +550,8 @@ export default function App() {
     setQueuedCount(prev => (prev === total ? prev : total));
   }, []);
 
-  // Sync effect and network status listener
+  // Sync effect and cellular-aware network status listener
   useEffect(() => {
-    const checkOnlineStatus = () => {
-      const isOfflineSetting = localStorage.getItem('wingi_setting_offline') === 'true';
-      const onlineNow = navigator.onLine && !isOfflineSetting;
-      setIsOnline(onlineNow);
-      if (onlineNow) {
-        setConnectionStatus('connected');
-        // Trigger automatic sync when online
-        triggerAutoSync();
-      } else {
-        setConnectionStatus('failed');
-      }
-      updateQueuedCount();
-    };
-
     const triggerAutoSync = async () => {
       const pendingCount = getQueuedConsumables().length + getQueuedServiceLogs().length;
       if (pendingCount === 0 || isSyncing) return;
@@ -585,20 +574,33 @@ export default function App() {
       }
     };
 
-    checkOnlineStatus();
-    updateQueuedCount();
+    const applyConnectivityState = (onlineNow: boolean) => {
+      setIsOnline(onlineNow);
+      if (onlineNow) {
+        setConnectionStatus('connected');
+        void reconnectFirestoreNetwork();
+        triggerAutoSync();
+      } else {
+        setConnectionStatus('failed');
+      }
+      updateQueuedCount();
+    };
 
-    window.addEventListener('online', checkOnlineStatus);
-    window.addEventListener('offline', checkOnlineStatus);
-    window.addEventListener('wingi_settings_updated', checkOnlineStatus);
+    applyConnectivityState(isAppOnlineNow());
+    void probeConnectivity(true).then((onlineNow) => {
+      applyConnectivityState(onlineNow);
+    });
+
+    const unsubConn = subscribeConnectivity((onlineNow) => {
+      applyConnectivityState(onlineNow);
+    });
+
     window.addEventListener('wingi_queue_updated', updateQueuedCount);
     // Fallback refresh queue count every 10 seconds
     const queueInterval = setInterval(updateQueuedCount, 10000);
 
     return () => {
-      window.removeEventListener('online', checkOnlineStatus);
-      window.removeEventListener('offline', checkOnlineStatus);
-      window.removeEventListener('wingi_settings_updated', checkOnlineStatus);
+      unsubConn();
       window.removeEventListener('wingi_queue_updated', updateQueuedCount);
       clearInterval(queueInterval);
     };
@@ -928,7 +930,7 @@ export default function App() {
     if (isClientOrPublicMode) {
       setIsLoading(false);
       setProfilesLoading(false);
-      setConnectionStatus(navigator.onLine ? 'connected' : 'failed');
+      setConnectionStatus(isAppOnlineNow() ? 'connected' : 'failed');
       return;
     }
 
@@ -1029,8 +1031,21 @@ export default function App() {
       (error) => {
         console.error('Firestore subscription error:', error);
         setIsLoading(false);
+        const classified = classifyFirestoreError(error);
         if (localStorage.getItem('wingi_quota_exceeded') === 'true') {
           setConnectionStatus('connected');
+        } else if (classified.category === 'network') {
+          void probeConnectivity(true).then((onlineNow) => {
+            if (onlineNow) {
+              setConnectionStatus('connected');
+              void reconnectFirestoreNetwork();
+            } else {
+              setConnectionStatus('failed');
+            }
+          });
+          try {
+            handleFirestoreError(error, OperationType.GET, 'clients');
+          } catch (e) {}
         } else {
           setConnectionStatus('failed');
           try {
@@ -2010,6 +2025,14 @@ export default function App() {
     setIsAuthenticated(true);
     localStorage.setItem('wingi_current_user', JSON.stringify(profile));
     localStorage.setItem('wingi_authenticated', 'true');
+    localStorage.removeItem('wingi_offline_fallback');
+    void probeConnectivity(true).then((onlineNow) => {
+      if (onlineNow) {
+        setIsOnline(true);
+        setConnectionStatus('connected');
+      }
+    });
+    void reconnectFirestoreNetwork();
     recordStaffAction(profile, 'Signed In', `${profile.name} (${profile.role}) logged in`, 'login');
   };
 
@@ -2025,7 +2048,18 @@ export default function App() {
 
   const handleManualSync = async () => {
     const isOfflineSetting = localStorage.getItem('wingi_setting_offline') === 'true';
-    if (!navigator.onLine || isOfflineSetting) {
+    if (isOfflineSetting) {
+      showCustomAlert(
+        language === 'ar' ? 'الوضع غير المتصل مفعل' : 'Offline Mode Setting Enabled',
+        language === 'ar'
+          ? 'يرجى إيقاف تشغيل خيار الوضع غير المتصل من الإعدادات قبل المزامنة.'
+          : 'Please disable simulated Offline Mode in Profile Settings before synchronizing.'
+      );
+      return;
+    }
+
+    const onlineNow = await probeConnectivity(true);
+    if (!onlineNow) {
       showCustomAlert(
         language === 'ar' ? 'أنت غير متصل بالإنترنت' : 'You are currently offline',
         language === 'ar'
@@ -2035,8 +2069,11 @@ export default function App() {
       return;
     }
 
+    setIsOnline(true);
+    setConnectionStatus('connected');
     setIsSyncing(true);
     try {
+      await reconnectFirestoreNetwork();
       const conn = await testFirestoreConnection();
       if (!conn.ok && conn.diagnostic) {
         setSyncAlertDiagnostic(conn.diagnostic);
