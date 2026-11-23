@@ -43,6 +43,7 @@ import {
   AuditedPhoto,
   BulkAuditSessionEntry,
   buildVisitClustersAndAssignRoles,
+  classifyExistingDayLogs,
   compareDateTimeDesc,
   deleteSavedServiceLogDoc,
   DraftServiceVisit,
@@ -515,7 +516,22 @@ export default function PhotoMetadataInspector({
 
   const handleChangeVisit = (visitId: string, patch: Partial<DraftServiceVisit>) => {
     setDraftVisits((prev) =>
-      prev.map((v) => (v.id === visitId ? { ...v, ...patch, saveError: undefined } : v))
+      prev.map((v) => {
+        if (v.id !== visitId) return v;
+        const nextVisit: DraftServiceVisit = { ...v, ...patch, saveError: undefined };
+        if ('clientId' in patch || 'serviceDate' in patch) {
+          const { doneLog, scheduledLogs } = classifyExistingDayLogs(
+            nextVisit.clientId,
+            nextVisit.serviceDate,
+            serviceLogs
+          );
+          nextVisit.existingConflictLog = doneLog;
+          nextVisit.existingScheduledLog = !doneLog ? scheduledLogs[0] : undefined;
+          nextVisit.conflictResolution = doneLog ? 'compare_existing' : 'skip';
+          if (doneLog) nextVisit.selectedForBulk = false;
+        }
+        return nextVisit;
+      })
     );
   };
 
@@ -641,8 +657,9 @@ export default function PhotoMetadataInspector({
     handleChangeVisit(visit.id, { saveState: 'saving', saveError: undefined });
 
     try {
-      const res = await saveDraftVisitToFirestore(visit, photoMap, clients, actor);
+      const res = await saveDraftVisitToFirestore(visit, photoMap, clients, actor, serviceLogs);
       const loggedCount = res.loggedImageCount ?? visit.photoIds.length;
+      const wasOverwritten = res.action === 'overwritten';
 
       setImagesLoggedToHistoryCount((c) => c + loggedCount);
       setVisitsLoggedToHistoryCount((c) => c + 1);
@@ -653,27 +670,35 @@ export default function PhotoMetadataInspector({
         clientName: visit.clientName,
         serviceDate: visit.serviceDate,
         totalProcessed: 1,
-        savedCount: 1,
-        updatedCount: 0,
+        savedCount: wasOverwritten ? 0 : 1,
+        updatedCount: wasOverwritten ? 1 : 0,
         skippedCount: 0,
         failedCount: 0,
-        summary: `Saved ${visit.clientName} (${visit.serviceDate}) with ${loggedCount} photos & removed from Photo Audit`,
+        summary: wasOverwritten
+          ? `Overwrote empty scheduled slot -> ${visit.status.toUpperCase()} for ${visit.clientName} (${visit.serviceDate}) with ${loggedCount} photos & removed from Photo Audit`
+          : `Saved ${visit.clientName} (${visit.serviceDate}) with ${loggedCount} photos & removed from Photo Audit`,
         errors: [],
       });
 
       void recordStaffAction(
         actor,
-        'Photo Audit Visit Saved',
-        `Saved ${visit.clientName} (${visit.serviceDate}, ${loggedCount} photos)`
+        wasOverwritten ? 'Photo Audit Overwrote Scheduled Slot' : 'Photo Audit Visit Saved',
+        wasOverwritten
+          ? `Overwrote scheduled slot -> ${visit.status} for ${visit.clientName} (${visit.serviceDate}, ${loggedCount} photos)`
+          : `Saved ${visit.clientName} (${visit.serviceDate}, ${loggedCount} photos)`
       );
 
       // Immediately remove saved visit & its photos from Photo Audit
       removeVisitFromQueue(visit, photos, draftVisits);
 
       showAppToast(
-        isAr
-          ? `تم حفظ سجل ${visit.clientName} (${visit.serviceDate}) وإزالته من قائمة تدقيق الصور!`
-          : `Saved Service Log for ${visit.clientName} (${visit.serviceDate}) & removed from Photo Audit!`,
+        wasOverwritten
+          ? isAr
+            ? `تم استبدال السجل المجدول الفارغ وتحويله إلى منجز للعميل ${visit.clientName} (${visit.serviceDate})!`
+            : `Overwrote scheduled slot -> ${visit.status.toUpperCase()} for ${visit.clientName} (${visit.serviceDate}) & removed from Photo Audit!`
+          : isAr
+            ? `تم حفظ سجل ${visit.clientName} (${visit.serviceDate}) وإزالته من قائمة تدقيق الصور!`
+            : `Saved Service Log for ${visit.clientName} (${visit.serviceDate}) & removed from Photo Audit!`,
         'success'
       );
 
@@ -751,6 +776,7 @@ export default function PhotoMetadataInspector({
     });
 
     let savedCount = 0;
+    let overwrittenCount = 0;
     let failedCount = 0;
     let processedImages = 0;
     let loggedImagesInBatch = 0;
@@ -764,9 +790,13 @@ export default function PhotoMetadataInspector({
       handleChangeVisit(visit.id, { saveState: 'saving', saveError: undefined });
       processedImages += visit.photoIds.length;
       try {
-        const res = await saveDraftVisitToFirestore(visit, photoMap, clients, actor);
+        const res = await saveDraftVisitToFirestore(visit, photoMap, clients, actor, serviceLogs);
         const loggedCount = res.loggedImageCount ?? visit.photoIds.length;
-        savedCount += 1;
+        if (res.action === 'overwritten') {
+          overwrittenCount += 1;
+        } else {
+          savedCount += 1;
+        }
         loggedImagesInBatch += loggedCount;
 
         setImagesLoggedToHistoryCount((c) => c + loggedCount);
@@ -792,30 +822,32 @@ export default function PhotoMetadataInspector({
       });
     }
 
+    const totalLoggedVisits = savedCount + overwrittenCount;
+
     recordBulkSessionEntry({
       mode,
       clientName: clientLabel,
       totalProcessed: safeTargets.length,
       savedCount,
-      updatedCount: 0,
+      updatedCount: overwrittenCount,
       skippedCount: conflictSkipped,
       failedCount,
-      summary: `${clientLabel || 'Bulk Batch'}: ${savedCount} saved (${loggedImagesInBatch} images logged & removed), ${conflictSkipped} held due to existing log conflicts, ${failedCount} failed`,
+      summary: `${clientLabel || 'Bulk Batch'}: ${savedCount} new + ${overwrittenCount} overwritten scheduled -> done (${loggedImagesInBatch} images logged & removed), ${conflictSkipped} held due to marked-done log conflicts, ${failedCount} failed`,
       errors: errorMessages,
     });
 
     void recordStaffAction(
       actor,
       'Photo Audit Batch Upload',
-      `Logged ${savedCount} visits (${loggedImagesInBatch} images) in ${mode}`
+      `Logged ${totalLoggedVisits} visits (${savedCount} new, ${overwrittenCount} overwritten scheduled, ${loggedImagesInBatch} images) in ${mode}`
     );
 
     setBulkSaveProgress(null);
 
     showAppToast(
       isAr
-        ? `اكتمل الحفظ: ${savedCount} زيارة (${loggedImagesInBatch} صورة) مسجلة ومزالة من التدقيق${conflictSkipped > 0 ? ` · ${conflictSkipped} تعارض يحتاج مقارنة` : ''}${failedCount > 0 ? ` · ${failedCount} فشل` : ''}`
-        : `Batch complete: ${savedCount} visit(s) & ${loggedImagesInBatch} image(s) logged and removed from Photo Audit${conflictSkipped > 0 ? ` · ${conflictSkipped} conflict(s) excluded` : ''}${failedCount > 0 ? ` · ${failedCount} failed` : ''}`,
+        ? `اكتمل الحفظ: ${totalLoggedVisits} زيارة (${overwrittenCount} استبدال لموعد مجدول · ${loggedImagesInBatch} صورة) مسجلة ومزالة من التدقيق${conflictSkipped > 0 ? ` · ${conflictSkipped} سجل منجز لا يمكن استبداله` : ''}${failedCount > 0 ? ` · ${failedCount} فشل` : ''}`
+        : `Batch complete: ${totalLoggedVisits} visit(s) (${overwrittenCount} scheduled overwritten -> done, ${loggedImagesInBatch} images logged)${conflictSkipped > 0 ? ` · ${conflictSkipped} done conflict(s) blocked` : ''}${failedCount > 0 ? ` · ${failedCount} failed` : ''}`,
       failedCount > 0 || conflictSkipped > 0 ? 'warning' : 'success'
     );
   };
@@ -1734,7 +1766,7 @@ export default function PhotoMetadataInspector({
                                 <div className="space-y-1">
                                   <span className="text-amber-700 dark:text-amber-400 font-bold flex items-center gap-1">
                                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                                    <span>{isAr ? 'يوجد سجل مطابق — الحفظ الجديد محظور' : 'Existing Log Match — New Save Blocked'}</span>
+                                    <span>{isAr ? 'سجل منجز مسبقاً — يمنع الاستبدال' : 'Done Log Exists — Overwrite Blocked'}</span>
                                   </span>
                                   <span className="text-[11px] text-slate-500 dark:text-slate-400 block font-mono tabular-nums">
                                     Old: {visit.existingConflictLog.status} · {visit.existingConflictLog.timeIn || '—'}–{visit.existingConflictLog.timeOut || '—'}
@@ -1749,6 +1781,18 @@ export default function PhotoMetadataInspector({
                                   <XCircle className="w-3.5 h-3.5" />
                                   <span>{isAr ? 'خطأ يمنع الحفظ' : 'Blocking Error'}</span>
                                 </span>
+                              ) : visit.existingScheduledLog ? (
+                                <div className="space-y-0.5">
+                                  <span className="text-indigo-600 dark:text-indigo-400 font-semibold flex items-center gap-1">
+                                    <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                                    <span>{isAr ? 'سيستبدل الموعد الفارغ ← منجز' : 'Will Overwrite Scheduled -> Done'}</span>
+                                  </span>
+                                  {visitIssues.length > 0 && (
+                                    <span className="text-[11px] text-amber-600 dark:text-amber-400 block">
+                                      {visitIssues.length} {isAr ? 'تنبيه' : 'Notice(s)'}
+                                    </span>
+                                  )}
+                                </div>
                               ) : visitIssues.length > 0 ? (
                                 <span className="text-amber-600 dark:text-amber-400 font-semibold flex items-center gap-1">
                                   <AlertTriangle className="w-3.5 h-3.5" />
@@ -1790,7 +1834,13 @@ export default function PhotoMetadataInspector({
                                         className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold cursor-pointer disabled:opacity-50 flex items-center gap-1 whitespace-nowrap"
                                       >
                                         <Save className="w-3 h-3" />
-                                        <span>{visit.saveState === 'saving' ? '...' : isAr ? 'حفظ' : 'Save'}</span>
+                                        <span>
+                                          {visit.saveState === 'saving'
+                                            ? '...'
+                                            : visit.existingScheduledLog
+                                              ? isAr ? 'استبدال وحفظ' : 'Overwrite -> Done'
+                                              : isAr ? 'حفظ' : 'Save'}
+                                        </span>
                                       </button>
                                     )}
                                     <button
@@ -2279,11 +2329,15 @@ export default function PhotoMetadataInspector({
                                   <div className="text-[11px] text-slate-500 dark:text-slate-400">
                                     {visit.existingConflictLog
                                       ? isAr
-                                        ? 'يوجد سجل محفوظ مطابق — لا يمكن حفظ السجل الجديد (قارن وعدّل القديم أو تخطَّ الزيارة)'
-                                        : 'Matches existing Service Log — New save blocked (Compare & Edit Existing or Skip)'
-                                      : isAr
-                                        ? 'جاهز للمراجعة والحفظ'
-                                        : 'Pending review & save'}
+                                        ? 'يوجد سجل منجز مسبقاً — لا يمكن استبداله (قارن وعدّل القديم أو تخطَّ الزيارة)'
+                                        : 'Done Service Log already exists — Cannot overwrite (Compare & Edit Existing or Skip)'
+                                      : visit.existingScheduledLog
+                                        ? isAr
+                                          ? 'يوجد موعد مجدول فارغ في هذا اليوم — عند الحفظ سيتم استبداله وتحويله إلى منجز'
+                                          : 'Empty scheduled slot found on this day — Saving will overwrite it to Done'
+                                        : isAr
+                                          ? 'جاهز للمراجعة والحفظ'
+                                          : 'Pending review & save'}
                                   </div>
                                 </div>
 
@@ -2417,7 +2471,9 @@ export default function PhotoMetadataInspector({
                                       <span>
                                         {visit.saveState === 'saving'
                                           ? isAr ? 'جاري الحفظ...' : 'Saving...'
-                                          : isAr ? 'حفظ الزيارة وإزالتها من التدقيق' : 'Save Visit'}
+                                          : visit.existingScheduledLog
+                                            ? isAr ? 'استبدال الموعد وحفظ كمنجز' : 'Overwrite Scheduled -> Save'
+                                            : isAr ? 'حفظ الزيارة وإزالتها من التدقيق' : 'Save Visit'}
                                       </span>
                                     </button>
                                   )}

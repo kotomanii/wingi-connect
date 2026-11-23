@@ -88,3 +88,23 @@ export function isSavedAndLoggedVisit(log: ServiceLog | null | undefined): boole
 
   return false;
 }
+
+/**
+ * Determines whether a Firestore `service_logs` record is already marked as done/completed.
+ * Bulk Photo Audit must never overwrite a log that is already marked done.
+ */
+export function isMarkedDoneServiceLog(log: ServiceLog | null | undefined): boolean {
+  if (!log || log.isSynthesized) return false;
+  if (typeof log.id === 'string' && log.id.startsWith('synth_log_')) return false;
+
+  const status = (log.status || '').toString().trim().toLowerCase();
+  return (
+    status === 'done' ||
+    status === 'completed' ||
+    status === 'signed' ||
+    status === 'verified' ||
+    status === 'finished' ||
+    Boolean((log as any).isCompleted)
+  );
+}
+

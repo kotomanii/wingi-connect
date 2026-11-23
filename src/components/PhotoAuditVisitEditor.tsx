@@ -11,6 +11,7 @@ import {
   FileText,
   Layers,
   PenTool,
+  RefreshCw,
   Save,
   SkipForward,
   Trash2,
@@ -363,21 +364,21 @@ export default function PhotoAuditVisitEditor({
       </div>
 
       <div className="p-5 space-y-6">
-        {/* Existing Log Conflict Banner */}
-        {visit.existingConflictLog && (
+        {/* Existing Done Log Conflict Banner (Never Overwritten) */}
+        {visit.existingConflictLog ? (
           <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/50 space-y-3">
             <div className="flex items-start gap-2.5">
               <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
               <div className="text-xs space-y-1 flex-1">
                 <p className="font-bold text-amber-900 dark:text-amber-200">
                   {isAr
-                    ? `يوجد سجل خدمة محفوظ مسبقاً لهذا العميل في ${visit.serviceDate} — لا يمكن حفظ سجل تدقيق الصور الجديد`
-                    : `Existing saved Service Log found for this client on ${visit.serviceDate} — New Photo Audit log cannot be saved`}
+                    ? `يوجد سجل خدمة منجز مسبقاً لهذا العميل في ${visit.serviceDate} — لا يمكن استبداله`
+                    : `Existing DONE Service Log found on ${visit.serviceDate} — Cannot Overwrite`}
                 </p>
                 <p className="text-amber-800 dark:text-amber-300/90">
                   {isAr
-                    ? `السجل الموجود: الحالة "${visit.existingConflictLog.status}" · الوقت ${visit.existingConflictLog.timeIn || '—'}–${visit.existingConflictLog.timeOut || '—'} · ${(visit.existingConflictLog.beforeMedia?.length || 0) + (visit.existingConflictLog.afterMedia?.length || 0)} صور. يمكنك مقارنة وتعديل السجل القديم فقط (وبعد حفظه يتم تخطي الزيارة الجديدة وإزالة صورها تلقائياً) أو تخطي الزيارة مباشرة.`
-                    : `Existing record: status "${visit.existingConflictLog.status}" · time ${visit.existingConflictLog.timeIn || '—'}–${visit.existingConflictLog.timeOut || '—'} · ${(visit.existingConflictLog.beforeMedia?.length || 0) + (visit.existingConflictLog.afterMedia?.length || 0)} photos. Compare & edit ONLY the existing log (auto-removes this new visit afterward), or Skip to remove this visit & its photos from Photo Audit.`}
+                    ? `السجل الموجود: الحالة "${visit.existingConflictLog.status}" · الوقت ${visit.existingConflictLog.timeIn || '—'}–${visit.existingConflictLog.timeOut || '—'} · ${(visit.existingConflictLog.beforeMedia?.length || 0) + (visit.existingConflictLog.afterMedia?.length || 0)} صور. السجلات المنجزة لا يتم استبدالها — يمكنك مقارنة وتعديل السجل القديم فقط أو تخطي الزيارة.`
+                    : `Existing record: status "${visit.existingConflictLog.status}" · time ${visit.existingConflictLog.timeIn || '—'}–${visit.existingConflictLog.timeOut || '—'} · ${(visit.existingConflictLog.beforeMedia?.length || 0) + (visit.existingConflictLog.afterMedia?.length || 0)} photos. Marked-done logs are protected from overwrite—Compare & Edit Existing or Skip this visit.`}
                 </p>
               </div>
             </div>
@@ -406,7 +407,23 @@ export default function PhotoAuditVisitEditor({
               )}
             </div>
           </div>
-        )}
+        ) : visit.existingScheduledLog ? (
+          <div className="p-3.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/25 border border-indigo-200 dark:border-indigo-800/50 flex items-start gap-2.5 text-xs">
+            <RefreshCw className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="font-bold text-indigo-900 dark:text-indigo-200">
+                {isAr
+                  ? `سيتم استبدال السجل المجدول الفارغ (${visit.existingScheduledLog.status}) وتحديثه إلى "${visit.status === 'done' ? 'منجز' : 'ملغى'}"`
+                  : `Empty Scheduled Log (${visit.existingScheduledLog.status}) Will Be Overwritten -> ${visit.status.toUpperCase()}`}
+              </p>
+              <p className="text-indigo-800 dark:text-indigo-300/90">
+                {isAr
+                  ? `يوجد موعد مجدول غير مكتمل في ${visit.serviceDate}. عند الحفظ سيتم استبداله مباشرة بهذه الزيارة لمنع وجود سجلين في نفس اليوم.`
+                  : `An uncompleted scheduled entry exists on ${visit.serviceDate}. Saving overwrites that record in-place so you never get two logs on the same day.`}
+              </p>
+            </div>
+          </div>
+        ) : null}
 
         {/* Primary Visit Metadata Fields */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
@@ -733,8 +750,17 @@ export default function PhotoAuditVisitEditor({
                 <AlertTriangle className="w-4 h-4 shrink-0" />
                 <span>
                   {isAr
-                    ? 'السجل الجديد محظور لوجود سجل مطابق — عدّل القديم أو تخطَّ الزيارة'
-                    : 'Matched existing log prevents saving new audit log — Compare & Edit Existing or Skip'}
+                    ? 'يوجد سجل منجز مسبقاً — يمنع الاستبدال (عدّل القديم أو تخطَّ الزيارة)'
+                    : 'Done log already exists — Cannot overwrite (Compare & Edit Existing or Skip)'}
+                </span>
+              </span>
+            ) : visit.existingScheduledLog ? (
+              <span className="text-indigo-600 dark:text-indigo-400 font-semibold flex items-center gap-1.5">
+                <RefreshCw className="w-4 h-4 shrink-0" />
+                <span>
+                  {isAr
+                    ? 'سيتم استبدال السجل المجدول الفارغ وتحويله إلى منجز'
+                    : 'Will overwrite empty scheduled slot -> Done'}
                 </span>
               </span>
             ) : visit.saveState === 'saved' ? (
@@ -784,7 +810,9 @@ export default function PhotoAuditVisitEditor({
                   <span>
                     {isSaving
                       ? isAr ? 'جاري الحفظ...' : 'Saving...'
-                      : isAr ? 'حفظ الزيارة وإزالتها من التدقيق' : 'Save Visit'}
+                      : visit.existingScheduledLog
+                        ? isAr ? 'استبدال الموعد وحفظ كمنجز' : 'Overwrite Scheduled -> Save'
+                        : isAr ? 'حفظ الزيارة وإزالتها من التدقيق' : 'Save Visit'}
                   </span>
                 </button>
 
