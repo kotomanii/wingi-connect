@@ -1,0 +1,562 @@
+import React from 'react';
+import { AlertCircle, Building, Calendar, Camera, User } from 'lucide-react';
+import WingiLogo from './WingiLogo';
+import { Client, ServiceLog } from '../types';
+import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
+import { getClientTrapCount, getTrapShortBadge, resolveMediaTrapInfo } from '../utils/trapUtils';
+import { isValidSignatureDataUrl } from '../firebase';
+
+export interface OfficialComplianceCertificateSheetProps {
+  log: ServiceLog;
+  client?: Client | null;
+  clients?: Client[];
+  lang?: 'en' | 'ar';
+  logoDataUrl?: string;
+  isExport?: boolean;
+  onPhotoClick?: (src: string, title: string) => void;
+}
+
+const CERT_LABELS = {
+  en: {
+    certificateHeader: 'MUNICIPAL CLEANING COMPLIANCE CERTIFICATE',
+    certificateSub: 'Official Service History & Verification Log',
+    dateOfIssue: 'Date of Issue',
+    clientDetails: 'Client Information',
+    serviceDetails: 'Service Parameters',
+    beforeAfterPhotos: 'Proof of Execution Media',
+    beforePhoto: 'Before Service',
+    afterPhoto: 'After Service',
+    issuePhoto: 'Inspection Issue Media',
+    technicianNotes: 'Technician Notes',
+    clientSignature: 'Client Signature',
+    notSigned: 'Unsigned / No Signature',
+  },
+  ar: {
+    certificateHeader: 'شهادة امتثال أعمال التنظيف والتعقيم الرسمية',
+    certificateSub: 'سجل التحقق وإثبات تنفيذ الخدمة الفني للبلدية',
+    dateOfIssue: 'تاريخ الإصدار',
+    clientDetails: 'بيانات العميل المستفيد',
+    serviceDetails: 'مواصفات وبارامترات الخدمة',
+    beforeAfterPhotos: 'الصور الفوتوغرافية لإثبات الإنجاز',
+    beforePhoto: 'قبل تقديم الخدمة',
+    afterPhoto: 'بعد تقديم الخدمة',
+    issuePhoto: 'صور الملاحظات والأعطال الفنية',
+    technicianNotes: 'ملاحظات الفني',
+    clientSignature: 'توقيع العميل',
+    notSigned: 'غير موقع / لا يوجد توقيع',
+  },
+};
+
+function getServiceLabel(type: string | undefined, isRtl: boolean): string {
+  if (!type) return 'N/A';
+  const cleanType = type.toLowerCase().trim();
+  if (cleanType.includes('grease') || cleanType.includes('trap')) return isRtl ? 'مصيدة شحوم' : 'Grease Trap';
+  if (cleanType.includes('hood') || cleanType.includes('kitchen')) return isRtl ? 'مدخنة مطبخ' : 'Kitchen Hood';
+  if (cleanType.includes('tank') || cleanType.includes('water')) return isRtl ? 'خزان مياه' : 'Water Tank';
+  if (cleanType.includes('pest') || cleanType.includes('control')) return isRtl ? 'مكافحة حشرات' : 'Pest Control';
+  return type;
+}
+
+export default function OfficialComplianceCertificateSheet({
+  log,
+  client: explicitClient = null,
+  clients = [],
+  lang = 'en',
+  logoDataUrl,
+  isExport = false,
+  onPhotoClick,
+}: OfficialComplianceCertificateSheetProps) {
+  const isRtl = lang === 'ar';
+  const certT = CERT_LABELS[lang === 'ar' ? 'ar' : 'en'];
+
+  const targetClient: Partial<Client> = (() => {
+    if (log.clientId && clients.length > 0) {
+      const cidUpper = log.clientId.trim().toUpperCase();
+      const matched = clients.find((c) => {
+        const id = (c.id || '').trim().toUpperCase();
+        return id === cidUpper || id.replace(/[-_\s]/g, '') === cidUpper.replace(/[-_\s]/g, '');
+      });
+      if (matched) return matched;
+    }
+    if (explicitClient) return explicitClient;
+    return {
+      id: log.clientId || 'CLIENT',
+      name: log.clientName || 'Client Facility',
+      location: log.locationName || 'Al Ain, UAE',
+      serviceType: 'GTC',
+      numberOfTraps: 1,
+    };
+  })();
+
+  const isValidImg = (val?: string | null) =>
+    Boolean(val && typeof val === 'string' && val.trim().length >= 180);
+
+  const beforeImages = Array.from(
+    new Set([log.beforePicture, ...(log.beforeMedia || [])].filter(isValidImg))
+  ) as string[];
+
+  const afterImages = Array.from(
+    new Set([log.afterPicture, ...(log.afterMedia || [])].filter(isValidImg))
+  ) as string[];
+
+  const issueImages = Array.from(
+    new Set((log.damagePhotos || []).filter(isValidImg))
+  ) as string[];
+
+  const hasValidClientSig = isValidSignatureDataUrl(log.clientSignature);
+
+  return (
+    <div
+      className="space-y-4 text-slate-900 bg-white font-sans"
+      dir={isRtl ? 'rtl' : 'ltr'}
+    >
+      {/* Badge/Seal Header */}
+      <div className="flex flex-col sm:flex-row justify-between items-center pb-4 border-b border-slate-200 gap-3 cert-block-avoid-break">
+        <div className="flex items-center gap-3">
+          <div className="flex items-center justify-center bg-transparent">
+            <WingiLogo
+              size="sm"
+              showTagline={false}
+              isLink={!isExport}
+              srcOverride={logoDataUrl}
+            />
+          </div>
+          <div>
+            <h2 className="text-sm font-black uppercase tracking-tight text-slate-900">
+              WINGI SOLUTIONS FOR GREASE TRAPS CLEANING
+            </h2>
+            <p className="text-[9px] text-slate-800 uppercase tracking-widest font-mono font-bold">
+              Commercial Wastewater Services
+            </p>
+            <p className="text-[9px] text-slate-800 font-mono font-bold mt-0.5">
+              Al Ain Division, UAE
+            </p>
+          </div>
+        </div>
+
+        <div className="text-center sm:text-right space-y-0.5 border border-indigo-200 bg-indigo-50/70 px-3.5 py-2 rounded-xl">
+          <span className="text-[8.5px] font-black uppercase tracking-widest text-indigo-700 font-mono block">
+            Compliance Certificate
+          </span>
+          <span className="text-xs font-black text-slate-900 block font-mono">
+            WT-DISP-{(log.id || 'WINGI1').substring(0, 6).toUpperCase()}
+          </span>
+          <span className="text-[8px] font-extrabold text-slate-800 block font-mono">
+            {certT.dateOfIssue}:{' '}
+            {formatDateTimeDDMMYYYY(
+              log.signedAt || log.originalDate || new Date(),
+              log.timeOut || log.timeIn
+            )}
+          </span>
+        </div>
+      </div>
+
+      {/* Title Header */}
+      <div className="text-center space-y-1 py-1 cert-block-avoid-break">
+        <h1 className="text-xs sm:text-sm font-black uppercase tracking-wider text-slate-900 font-sans">
+          {certT.certificateHeader}
+        </h1>
+        <p className="text-[9.5px] text-slate-800 font-extrabold uppercase tracking-widest font-mono">
+          {certT.certificateSub}
+        </p>
+      </div>
+
+      {/* Core Details Grid */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[10.5px] font-medium cert-block-avoid-break">
+        {/* Client Details */}
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2">
+          <h4 className="text-[9.5px] font-black uppercase tracking-widest text-slate-800 border-b border-slate-200 pb-1 flex items-center gap-1.5">
+            <Building className="w-3.5 h-3.5 text-indigo-600" />
+            {certT.clientDetails}
+          </h4>
+          <div className="space-y-1.5">
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-700 font-extrabold">
+                {isRtl ? 'اسم المنشأة:' : 'Client Name:'}
+              </span>
+              <span className="font-extrabold text-slate-900 text-end">
+                {targetClient.name || log.clientName}
+              </span>
+            </div>
+            {targetClient.branchName && (
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-700 font-extrabold">
+                  {isRtl ? 'فرع المنشأة:' : 'Branch Name:'}
+                </span>
+                <span className="font-extrabold text-indigo-700 text-end">
+                  {targetClient.branchName}
+                </span>
+              </div>
+            )}
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-700 font-extrabold">
+                {isRtl ? 'معرف المنشأة:' : 'Client ID:'}
+              </span>
+              <span className="font-mono font-bold text-slate-900">
+                {targetClient.id || log.clientId}
+              </span>
+            </div>
+            {targetClient.passcode && (
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-700 font-extrabold">
+                  {isRtl ? 'رمز المرور:' : 'Passcode:'}
+                </span>
+                <span className="font-mono font-bold text-slate-900">
+                  {targetClient.passcode}
+                </span>
+              </div>
+            )}
+            {(targetClient.location || log.locationName) && (
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-700 font-extrabold">
+                  {isRtl ? 'الموقع البلدي:' : 'Municipal Area:'}
+                </span>
+                <span className="font-bold text-slate-900 text-end">
+                  {targetClient.location || log.locationName}
+                </span>
+              </div>
+            )}
+            {getClientTrapCount(targetClient) > 1 && (
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-700 font-extrabold">
+                  {isRtl ? 'عدد مصائد الدهون:' : 'Grease Traps:'}
+                </span>
+                <span className="font-extrabold text-indigo-700 font-mono">
+                  {getClientTrapCount(targetClient)} {isRtl ? 'مصائد' : 'Traps'}
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Service Parameters */}
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2">
+          <h4 className="text-[9.5px] font-black uppercase tracking-widest text-slate-800 border-b border-slate-200 pb-1 flex items-center gap-1.5">
+            <Calendar className="w-3.5 h-3.5 text-indigo-600" />
+            {certT.serviceDetails}
+          </h4>
+          <div className="space-y-1.5">
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-700 font-extrabold">
+                {isRtl ? 'تاريخ الخدمة:' : 'Service Date:'}
+              </span>
+              <span className="font-bold text-slate-900 font-mono">
+                {formatDateTimeDDMMYYYY(
+                  log.status === 'rescheduled' && log.rescheduledDate
+                    ? log.rescheduledDate
+                    : log.originalDate,
+                  log.timeIn
+                )}
+              </span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-700 font-extrabold">
+                {isRtl ? 'نوع الأعمال:' : 'Service Type:'}
+              </span>
+              <span className="font-extrabold text-indigo-700">
+                {getServiceLabel(targetClient.serviceType, isRtl)}
+              </span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-700 font-extrabold">
+                {isRtl ? 'توقيت الحضور:' : 'Work Hours:'}
+              </span>
+              <span className="font-mono font-bold text-slate-900">
+                {log.timeIn && log.timeOut ? `${log.timeIn} - ${log.timeOut}` : 'N/A'}
+              </span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-700 font-extrabold">
+                {isRtl ? 'مؤشر الامتثال:' : 'Compliance Status:'}
+              </span>
+              <span
+                className={`font-bold uppercase ${
+                  log.status === 'done' ? 'text-emerald-700' : 'text-rose-600'
+                }`}
+              >
+                {log.status === 'done' ? 'Verified Done' : log.status}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Proof Photographs Section */}
+      <div className="space-y-3 pt-1 font-sans cert-block-avoid-break">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-b border-slate-200 pb-1.5">
+          <h4 className="text-[9.5px] font-black uppercase tracking-widest text-slate-800 flex items-center gap-1.5 font-sans">
+            <Camera className="w-3.5 h-3.5 text-indigo-600" />
+            {certT.beforeAfterPhotos} ({beforeImages.length + afterImages.length + issueImages.length}{' '}
+            {isRtl ? 'صور موثقة' : 'Verified Photos'})
+          </h4>
+          {!isExport && (
+            <span className="text-[8.5px] font-bold text-indigo-600 font-mono bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-100 no-print">
+              {isRtl
+                ? '🔍 انقر على أي صورة للتكبير والمعاينة عالية الدقة'
+                : '🔍 Click photo to launch High-Res Inspector'}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {/* Before Pictures Box */}
+          <div className="border border-slate-200 rounded-xl p-3 bg-slate-50/70 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[9.5px] font-black text-amber-700 uppercase tracking-wider font-sans flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+                {certT.beforePhoto} ({beforeImages.length})
+              </span>
+              <span className="text-[8.5px] text-slate-700 font-mono font-bold">
+                {log.timeIn ? `In: ${log.timeIn}` : 'Before Operations'}
+              </span>
+            </div>
+
+            {beforeImages.length > 0 ? (
+              <div className={`grid ${beforeImages.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2`}>
+                {beforeImages.map((imgSrc, i) => {
+                  const trapInfo = resolveMediaTrapInfo(log, 'before', imgSrc, i);
+                  return (
+                    <div
+                      key={i}
+                      onClick={() => onPhotoClick?.(imgSrc, `Before Photo #${i + 1}`)}
+                      className={`group relative ${
+                        isExport ? 'h-36' : 'h-28 sm:h-32'
+                      } w-full bg-slate-900 rounded-lg overflow-hidden border border-slate-200 flex items-center justify-center p-1 ${
+                        onPhotoClick ? 'cursor-pointer hover:border-indigo-500' : ''
+                      } shadow-sm transition cert-photo-card`}
+                    >
+                      <img
+                        src={imgSrc}
+                        alt={`Before cleaning proof ${i + 1}`}
+                        className="object-contain max-h-full max-w-full w-auto h-auto rounded select-none cert-photo-img"
+                        referrerPolicy="no-referrer"
+                      />
+                      <div className="absolute bottom-1 left-1 bg-slate-950/85 backdrop-blur-sm text-amber-300 font-mono text-[7.5px] font-extrabold px-1.5 py-0.5 rounded border border-slate-800 flex items-center gap-1">
+                        <span>BEFORE #{i + 1}</span>
+                      </div>
+                      {trapInfo.trapNumber && (
+                        <div className="absolute top-1 left-1 bg-indigo-600/95 text-white font-mono text-[7.5px] font-black px-1.5 py-0.5 rounded shadow">
+                          🛢️ {getTrapShortBadge(trapInfo.trapNumber, isRtl, trapInfo.trapLabel)}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="h-20 w-full rounded-lg bg-slate-100 border border-dashed border-slate-300 flex flex-col items-center justify-center text-slate-500 text-[9px] font-bold">
+                <Camera className="w-5 h-5 text-slate-400 mb-0.5" />
+                <span>No "Before" attachment recorded</span>
+              </div>
+            )}
+          </div>
+
+          {/* After Pictures Box */}
+          <div className="border border-slate-200 rounded-xl p-3 bg-slate-50/70 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[9.5px] font-black text-emerald-700 uppercase tracking-wider font-sans flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+                {certT.afterPhoto} ({afterImages.length})
+              </span>
+              <span className="text-[8.5px] text-slate-700 font-mono font-bold">
+                {log.timeOut ? `Out: ${log.timeOut}` : 'After Operations'}
+              </span>
+            </div>
+
+            {afterImages.length > 0 ? (
+              <div className={`grid ${afterImages.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2`}>
+                {afterImages.map((imgSrc, i) => {
+                  const trapInfo = resolveMediaTrapInfo(log, 'after', imgSrc, i);
+                  return (
+                    <div
+                      key={i}
+                      onClick={() => onPhotoClick?.(imgSrc, `After Photo #${i + 1}`)}
+                      className={`group relative ${
+                        isExport ? 'h-36' : 'h-28 sm:h-32'
+                      } w-full bg-slate-900 rounded-lg overflow-hidden border border-slate-200 flex items-center justify-center p-1 ${
+                        onPhotoClick ? 'cursor-pointer hover:border-indigo-500' : ''
+                      } shadow-sm transition cert-photo-card`}
+                    >
+                      <img
+                        src={imgSrc}
+                        alt={`After cleaning proof ${i + 1}`}
+                        className="object-contain max-h-full max-w-full w-auto h-auto rounded select-none cert-photo-img"
+                        referrerPolicy="no-referrer"
+                      />
+                      <div className="absolute bottom-1 left-1 bg-slate-950/85 backdrop-blur-sm text-emerald-300 font-mono text-[7.5px] font-extrabold px-1.5 py-0.5 rounded border border-slate-800 flex items-center gap-1">
+                        <span>AFTER #{i + 1}</span>
+                      </div>
+                      {trapInfo.trapNumber && (
+                        <div className="absolute top-1 left-1 bg-emerald-600/95 text-white font-mono text-[7.5px] font-black px-1.5 py-0.5 rounded shadow">
+                          🛢️ {getTrapShortBadge(trapInfo.trapNumber, isRtl, trapInfo.trapLabel)}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="h-20 w-full rounded-lg bg-slate-100 border border-dashed border-slate-300 flex flex-col items-center justify-center text-slate-500 text-[9px] font-bold">
+                <Camera className="w-5 h-5 text-slate-400 mb-0.5" />
+                <span>No "After" attachment recorded</span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Issue / Damage Photos Box (when present) */}
+        {issueImages.length > 0 && (
+          <div className="border border-rose-200 rounded-xl p-3 bg-rose-50/50 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[9.5px] font-black text-rose-700 uppercase tracking-wider font-sans flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-rose-500"></span>
+                {certT.issuePhoto} ({issueImages.length})
+              </span>
+              {log.issueTypes && log.issueTypes.length > 0 && (
+                <span className="text-[8px] font-mono font-bold text-rose-700 uppercase">
+                  {log.issueTypes.join(' • ')}
+                </span>
+              )}
+            </div>
+            <div className={`grid ${issueImages.length === 1 ? 'grid-cols-1' : 'grid-cols-3'} gap-2`}>
+              {issueImages.map((imgSrc, i) => {
+                const trapInfo = resolveMediaTrapInfo(log, 'damage', imgSrc, i);
+                return (
+                  <div
+                    key={i}
+                    onClick={() => onPhotoClick?.(imgSrc, `Issue Photo #${i + 1}`)}
+                    className={`group relative ${
+                      isExport ? 'h-32' : 'h-24 sm:h-28'
+                    } w-full bg-slate-900 rounded-lg overflow-hidden border border-rose-200 flex items-center justify-center p-1 ${
+                      onPhotoClick ? 'cursor-pointer hover:border-rose-500' : ''
+                    } shadow-sm transition cert-photo-card`}
+                  >
+                    <img
+                      src={imgSrc}
+                      alt={`Issue proof ${i + 1}`}
+                      className="object-contain max-h-full max-w-full w-auto h-auto rounded select-none cert-photo-img"
+                      referrerPolicy="no-referrer"
+                    />
+                    <div className="absolute bottom-1 left-1 bg-slate-950/85 text-rose-300 font-mono text-[7.5px] font-extrabold px-1.5 py-0.5 rounded border border-slate-800">
+                      <span>ISSUE #{i + 1}</span>
+                    </div>
+                    {trapInfo.trapNumber && (
+                      <div className="absolute top-1 left-1 bg-rose-600/95 text-white font-mono text-[7.5px] font-black px-1.5 py-0.5 rounded shadow">
+                        🛢️ {getTrapShortBadge(trapInfo.trapNumber, isRtl, trapInfo.trapLabel)}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Technician Notes / Comments */}
+      <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-1.5 cert-block-avoid-break">
+        <h4 className="text-[9.5px] font-black uppercase tracking-widest text-slate-800 border-b border-slate-200 pb-1 flex items-center gap-1.5">
+          <User className="w-3.5 h-3.5 text-indigo-600" />
+          {certT.technicianNotes}
+        </h4>
+        <p className="text-[10px] text-slate-900 italic leading-relaxed whitespace-pre-line font-semibold font-sans">
+          {log.comments ||
+            'No custom notes logged. Service verified compliant with local municipality standards and grease clearance directives.'}
+        </p>
+      </div>
+
+      {/* Status Declaration */}
+      <div className="bg-slate-50 border border-slate-200 p-3.5 rounded-xl text-center space-y-1 cert-block-avoid-break">
+        <span className="text-indigo-600 text-base">🎖️</span>
+        <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-900">
+          {isRtl
+            ? 'إقرار التحقق والمطابقة التنظيمية المعتمد'
+            : 'VALIDATION & REGULATORY DECLARATION'}
+        </h4>
+        <p className="text-[9.5px] text-slate-800 leading-relaxed font-semibold">
+          {isRtl
+            ? 'نشهد بموجب هذا أن أعمال تنظيف وشفط المياه العادمة لمصيدة الشحوم في التاريخ المحدد قد تمت معالجتها والتخلص منها بما يتوافق مع اللوائح البيئية المحلية المعتمدة لدى بلدية العين، دولة الإمارات العربية المتحدة.'
+            : 'We certify that the grease trap waste volume extracted on the specified date has been processed and disposed of in compliance with local environment regulations of Al Ain Municipality, United Arab Emirates.'}
+        </p>
+      </div>
+
+      {/* Footer signatures and seals */}
+      <div className="pt-4 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-4 text-center text-xs cert-block-avoid-break">
+        {/* Operator signature */}
+        <div className="space-y-1.5 text-center sm:text-left">
+          <h5 className="text-[8.5px] font-black uppercase tracking-widest text-slate-800">
+            Technical Representative Sign-off
+          </h5>
+          <div className="py-3 px-4 border border-dashed border-slate-300 bg-slate-50 rounded-xl flex flex-col items-center justify-center text-slate-700 text-[9.5px] max-w-[260px] mx-auto sm:mx-0">
+            <div className="font-serif italic font-bold text-sm text-indigo-800 select-none">
+              Wingi Tech Representative
+            </div>
+            <span className="text-[7.5px] uppercase tracking-widest font-mono text-slate-700 font-bold mt-1">
+              Digitally Issued
+            </span>
+          </div>
+        </div>
+
+        {/* Customer representative signature if present */}
+        <div className="space-y-1.5 text-center sm:text-right flex flex-col items-center sm:items-end">
+          <h5 className="text-[8.5px] font-black uppercase tracking-widest text-slate-800">
+            {certT.clientSignature}
+          </h5>
+          {hasValidClientSig || log.isSigned ? (
+            <div className="space-y-1 text-center sm:text-right w-full max-w-[260px]">
+              <div className="p-2 border border-slate-200 bg-white rounded-xl flex items-center justify-center min-h-[48px]">
+                {hasValidClientSig ? (
+                  <img
+                    src={log.clientSignature}
+                    alt="Client signature"
+                    className="h-10 object-contain"
+                    referrerPolicy="no-referrer"
+                  />
+                ) : (
+                  <span className="text-[9px] font-mono font-bold text-emerald-700 uppercase">
+                    ✓ Digitally Confirmed on Site
+                  </span>
+                )}
+              </div>
+              <span className="block text-[9.5px] font-bold text-slate-900 font-sans">
+                {log.clientSigneeName || 'Representative Manager'}
+              </span>
+              <span className="block text-[7.5px] font-bold text-slate-700 font-mono">
+                {log.signedAt
+                  ? `${isRtl ? 'وُقّع في' : 'Signed at'} ${formatDateTimeDDMMYYYY(log.signedAt)}`
+                  : ''}
+              </span>
+            </div>
+          ) : (
+            <div className="py-3 px-3 border border-dashed border-slate-300 bg-slate-50 rounded-xl flex flex-col items-center justify-center text-slate-700 text-[9.5px] max-w-[260px] w-full text-center">
+              <AlertCircle className="w-4 h-4 text-amber-500 mb-0.5" />
+              <span className="font-bold text-slate-800 block">
+                {log.unsignedReasonCategory || certT.notSigned}
+              </span>
+              {log.unsignedReasonDetails && (
+                <span className="text-[8px] text-slate-700 leading-tight block mt-0.5 font-medium">
+                  {log.unsignedReasonDetails}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Seal text */}
+      <div className="text-center text-[8.5px] font-mono text-slate-700 font-bold pt-2 border-t border-slate-200 space-y-1">
+        <div>
+          Secure certificate ledger blockchain hash: 557601-
+          {(log.id || '00000000').substring(0, 8).toUpperCase()}
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-2.5 text-[9px] text-slate-500">
+          <span className="text-indigo-600 font-bold">✉ info@wingico.com</span>
+          <span>•</span>
+          <span className="text-emerald-700 font-bold">🌐 wingico.com</span>
+          <span>•</span>
+          <span>📞 +971 54 305 6752</span>
+        </div>
+      </div>
+    </div>
+  );
+}

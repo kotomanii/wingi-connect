@@ -10,9 +10,10 @@ interface WingiLogoProps {
   onClick?: (e: React.MouseEvent<HTMLElement>) => void;
   href?: string;
   isLink?: boolean;
+  srcOverride?: string;
 }
 
-export default function WingiLogo({ className = '', size = 'md', showTagline = true, imgStyle, onClick, href = '/', isLink = true }: WingiLogoProps) {
+export default function WingiLogo({ className = '', size = 'md', showTagline = true, imgStyle, onClick, href = '/', isLink = true, srcOverride }: WingiLogoProps) {
   // Dimension mappings for different placements
   const iconDimensions = {
     xs: { width: '34px', height: '34px' },
@@ -60,7 +61,7 @@ export default function WingiLogo({ className = '', size = 'md', showTagline = t
       style={size === 'header' ? undefined : { width: dim.width, height: dim.height }}
     >
       <img
-        src={TRANSPARENT_WINGI_LOGO}
+        src={srcOverride || TRANSPARENT_WINGI_LOGO}
         alt="Wingi Connect Logo"
         className="w-full h-full object-contain bg-transparent select-none drop-shadow-[0_1px_3px_rgba(15,23,42,0.16)] dark:brightness-125 dark:contrast-110 dark:drop-shadow-[0_0_8px_rgba(255,255,255,0.48)]"
         referrerPolicy="no-referrer"

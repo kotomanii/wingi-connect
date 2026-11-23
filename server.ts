@@ -64,6 +64,27 @@ function getClientDb(): any {
   return dbClientInstance;
 }
 
+let cachedServerLogoDataUrl: string | undefined;
+function getServerWingiLogoDataUrl(): string | undefined {
+  if (cachedServerLogoDataUrl) return cachedServerLogoDataUrl;
+  const candidates = [
+    path.join(process.cwd(), "public", "assets", "aistudio", "regenerated_image_1784377830483-removebg-preview_6ac093be.png"),
+    path.join(process.cwd(), "public", "pwa-192x192.png"),
+  ];
+  for (const p of candidates) {
+    try {
+      if (fs.existsSync(p)) {
+        const b64 = fs.readFileSync(p).toString("base64");
+        if (b64) {
+          cachedServerLogoDataUrl = `data:image/png;base64,${b64}`;
+          return cachedServerLogoDataUrl;
+        }
+      }
+    } catch (_) {}
+  }
+  return undefined;
+}
+
 // Persist / load VAPID keys for Web Push stability (Env vars take priority for GitHub-synced / containerized hosts)
 let vapidKeys: { publicKey: string, privateKey: string };
 const keysPath = path.join(process.cwd(), "vapid-keys.json");
@@ -2313,7 +2334,7 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
           const monthKey = resolveServiceLogMonthKey(logObj);
           const effDate = getEffectiveServiceLogDate(logObj);
 
-          const cert = buildCertificatePdfBuffer(logObj, client);
+          const cert = buildCertificatePdfBuffer(logObj, client, getServerWingiLogoDataUrl());
           const attachments: EmailAttachmentPayload[] = [];
           const manifestObj = {
             schemaVersion: 'wingi-month-manifest-v1',
@@ -2430,7 +2451,7 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
           const monthKey = resolveBillingMonthKey(billObj);
           const invRef = formatInvoiceRef(billObj);
 
-          const invPdf = buildInvoicePdfBuffer(billObj, client);
+          const invPdf = buildInvoicePdfBuffer(billObj, client, getServerWingiLogoDataUrl());
           const manifestObj = {
             schemaVersion: 'wingi-month-manifest-v1',
             exportedAt: new Date().toISOString(),

@@ -8,14 +8,16 @@
 import { ServiceLog, Client, BillingRecord } from '../types';
 
 const DB_NAME = 'wingi_portal_fast_db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_LOGS = 'service_logs';
 const STORE_CLIENTS = 'clients';
 const STORE_BILLS = 'billing_records';
 const STORE_META = 'metadata';
+const STORE_OFFLINE_QUEUE = 'offline_queue';
 
 // In-Memory Hot Cache (0ms synchronous access for instant first-frame render)
 const hotLogsCache = new Map<string, ServiceLog[]>();
+const hotLogsByIdCache = new Map<string, ServiceLog>();
 const hotClientCache = new Map<string, Client>();
 const hotBillsCache = new Map<string, BillingRecord[]>();
 
@@ -48,11 +50,18 @@ function openDB(): Promise<IDBDatabase> {
           if (!db.objectStoreNames.contains(STORE_META)) {
             db.createObjectStore(STORE_META, { keyPath: 'key' });
           }
+          if (!db.objectStoreNames.contains(STORE_OFFLINE_QUEUE)) {
+            db.createObjectStore(STORE_OFFLINE_QUEUE, { keyPath: 'key' });
+          }
         };
 
         req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
+        req.onerror = () => {
+          dbPromise = null;
+          reject(req.error);
+        };
       } catch (err) {
+        dbPromise = null;
         reject(err);
       }
     });
@@ -157,6 +166,7 @@ export async function saveFastClientLogs(clientId: string, logs: ServiceLog[]): 
       if (log.id) {
         // Guarantee clientId is associated with this record
         const record = { ...log, clientId: log.clientId || cleanId };
+        hotLogsByIdCache.set(log.id, record);
         store.put(record);
       }
     });
@@ -319,6 +329,9 @@ export async function getAllFastServiceLogs(): Promise<ServiceLog[]> {
 
 export async function saveAllFastServiceLogs(logs: ServiceLog[]): Promise<void> {
   if (!Array.isArray(logs) || logs.length === 0) return;
+  logs.forEach((log) => {
+    if (log?.id) hotLogsByIdCache.set(log.id, log);
+  });
   return replaceAllInStore(STORE_LOGS, logs);
 }
 
@@ -330,4 +343,127 @@ export async function saveAllFastBillingRecords(records: BillingRecord[]): Promi
   if (!Array.isArray(records) || records.length === 0) return;
   return replaceAllInStore(STORE_BILLS, records);
 }
+
+export function isRealDataImageUrl(val?: string | null): boolean {
+  if (!val || typeof val !== 'string') return false;
+  const trimmed = val.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('data:image/')) {
+    return trimmed.length >= 180; // Exclude 1x1 transparent stub pixel
+  }
+  return trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('/');
+}
+
+function countLogMedia(log?: Partial<ServiceLog> | null): number {
+  if (!log) return 0;
+  let count = 0;
+  if (Array.isArray(log.beforeMedia)) count += log.beforeMedia.filter(isRealDataImageUrl).length;
+  if (Array.isArray(log.afterMedia)) count += log.afterMedia.filter(isRealDataImageUrl).length;
+  if (Array.isArray(log.damagePhotos)) count += log.damagePhotos.filter(isRealDataImageUrl).length;
+  if (isRealDataImageUrl(log.beforePicture)) count += 1;
+  if (isRealDataImageUrl(log.afterPicture)) count += 1;
+  return count;
+}
+
+/**
+ * Merges incoming logs (e.g., from localStorage fallback or partial sync) with cached
+ * IndexedDB/in-memory full-resolution photos and signatures so media is never accidentally lost.
+ */
+export function mergeLogWithPreservedMedia(incoming: ServiceLog, cached?: ServiceLog): ServiceLog {
+  if (!cached) return incoming;
+  const merged: ServiceLog = { ...incoming };
+
+  if ((!merged.beforeMedia || merged.beforeMedia.filter(isRealDataImageUrl).length === 0) && cached.beforeMedia && cached.beforeMedia.length > 0) {
+    merged.beforeMedia = cached.beforeMedia;
+    if (!merged.beforeMediaMeta?.length && cached.beforeMediaMeta?.length) {
+      merged.beforeMediaMeta = cached.beforeMediaMeta;
+    }
+  }
+  if ((!merged.afterMedia || merged.afterMedia.filter(isRealDataImageUrl).length === 0) && cached.afterMedia && cached.afterMedia.length > 0) {
+    merged.afterMedia = cached.afterMedia;
+    if (!merged.afterMediaMeta?.length && cached.afterMediaMeta?.length) {
+      merged.afterMediaMeta = cached.afterMediaMeta;
+    }
+  }
+  if ((!merged.damagePhotos || merged.damagePhotos.filter(isRealDataImageUrl).length === 0) && cached.damagePhotos && cached.damagePhotos.length > 0) {
+    merged.damagePhotos = cached.damagePhotos;
+    if (!merged.damageMediaMeta?.length && cached.damageMediaMeta?.length) {
+      merged.damageMediaMeta = cached.damageMediaMeta;
+    }
+  }
+  if (!isRealDataImageUrl(merged.beforePicture) && isRealDataImageUrl(cached.beforePicture)) {
+    merged.beforePicture = cached.beforePicture;
+  }
+  if (!isRealDataImageUrl(merged.afterPicture) && isRealDataImageUrl(cached.afterPicture)) {
+    merged.afterPicture = cached.afterPicture;
+  }
+  if (!isRealDataImageUrl(merged.clientSignature) && isRealDataImageUrl(cached.clientSignature)) {
+    merged.clientSignature = cached.clientSignature;
+  }
+  return merged;
+}
+
+export async function mergePreserveMediaLogs(incomingLogs: ServiceLog[]): Promise<ServiceLog[]> {
+  if (!Array.isArray(incomingLogs) || incomingLogs.length === 0) return incomingLogs;
+
+  // Populate hot cache from IndexedDB once if empty
+  if (hotLogsByIdCache.size === 0) {
+    const stored = await getAllFastServiceLogs().catch(() => []);
+    for (const s of stored) {
+      if (s?.id) hotLogsByIdCache.set(s.id, s);
+    }
+  }
+
+  return incomingLogs.map((log) => {
+    if (!log?.id) return log;
+    const cached = hotLogsByIdCache.get(log.id);
+    if (!cached) {
+      if (countLogMedia(log) > 0 || isRealDataImageUrl(log.clientSignature)) {
+        hotLogsByIdCache.set(log.id, log);
+      }
+      return log;
+    }
+    const hydrated = mergeLogWithPreservedMedia(log, cached);
+    if (countLogMedia(hydrated) >= countLogMedia(cached)) {
+      hotLogsByIdCache.set(log.id, hydrated);
+    }
+    return hydrated;
+  });
+}
+
+export async function getFastOfflineQueue<T = any>(key: string): Promise<T[]> {
+  if (!key) return [];
+  try {
+    const db = await openDB();
+    return new Promise((resolve) => {
+      const tx = db.transaction(STORE_OFFLINE_QUEUE, 'readonly');
+      const store = tx.objectStore(STORE_OFFLINE_QUEUE);
+      const req = store.get(key);
+      req.onsuccess = () => {
+        const res = req.result as { key: string; items?: T[] } | undefined;
+        resolve(Array.isArray(res?.items) ? res.items : []);
+      };
+      req.onerror = () => resolve([]);
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function saveFastOfflineQueue<T = any>(key: string, items: T[]): Promise<void> {
+  if (!key || !Array.isArray(items)) return;
+  try {
+    const db = await openDB();
+    const tx = db.transaction(STORE_OFFLINE_QUEUE, 'readwrite');
+    const store = tx.objectStore(STORE_OFFLINE_QUEUE);
+    store.put({ key, items, updatedAt: Date.now() });
+    return new Promise((resolve) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // Non-fatal
+  }
+}
+
 

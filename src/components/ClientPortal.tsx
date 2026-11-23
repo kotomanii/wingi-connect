@@ -95,6 +95,7 @@ import {
   Bell
 } from 'lucide-react';
 import WingiLogo from './WingiLogo';
+import OfficialComplianceCertificateSheet from './OfficialComplianceCertificateSheet';
 import FloatingScrollButton from './FloatingScrollButton';
 import ClientNotificationBell from './ClientNotificationBell';
 import { downloadElementAsPdf, sendWhatsAppWithPdf } from '../utils/pdfGenerator';
@@ -104,7 +105,18 @@ import DocumentShareModal from './DocumentShareModal';
 import GoogleMiniMap from './GoogleMiniMap';
 import InstantQrVerificationModal from './InstantQrVerificationModal';
 import { recordClientActivity, updateClientPresenceSession, recordClientLogoutSession, recordPortalLoginAttempt } from '../utils/itAuditLogger';
-import { generatePortalToken, getPortalAccessKey, generateSecurePortalUrl, verifyClientAccessCandidate, verifyClientCredentials, matchClientIdentifier, matchClientPasscode, hashClientAuth } from '../utils/portalAuth';
+import {
+  generatePortalToken,
+  getPortalAccessKey,
+  generateSecurePortalUrl,
+  verifyClientAccessCandidate,
+  verifyClientCredentials,
+  matchClientIdentifier,
+  matchClientPasscode,
+  hashClientAuth,
+  findClosestClientMatches,
+  ClientLookupSuggestion,
+} from '../utils/portalAuth';
 import AppTourModal, { isDeviceTourRemembered } from './AppTourModal';
 import ClientChatAndAnnouncements, { ClientFloatingChatBubble } from './ClientChatAndAnnouncements';
 import DevicePushModal from './DevicePushModal';
@@ -213,9 +225,35 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
   const [activeClient, setActiveClient] = useState<Client | null>(null);
   const [isolatedBranches, setIsolatedBranches] = useState<Client[]>([]);
   const [isolatedBillingRecords, setIsolatedBillingRecords] = useState<BillingRecord[]>([]);
+  const [portalDirectoryClients, setPortalDirectoryClients] = useState<Client[]>([]);
+
+  // On foreign/fresh devices where parent app skipped downloading full company lists,
+  // load a bounded public lookup directory so smart search & foreign-device login work smoothly.
+  useEffect(() => {
+    if (clients && clients.length > 0) return;
+    let cancelled = false;
+    getDocs(query(collection(db, 'clients'), limit(1500)))
+      .then((snap) => {
+        if (cancelled) return;
+        const list: Client[] = [];
+        snap.forEach((d) => list.push({ id: d.id, ...(d.data() as Omit<Client, 'id'>) }));
+        if (list.length > 0) {
+          setPortalDirectoryClients(list);
+        }
+      })
+      .catch((err) => {
+        console.warn('Portal directory lookup warning (non-fatal):', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [clients?.length]);
 
   const effectiveClients = React.useMemo(() => {
     const map = new Map<string, Client>();
+    portalDirectoryClients.forEach((c) => {
+      if (c?.id) map.set(c.id, c);
+    });
     (clients || []).forEach((c) => {
       if (c?.id) map.set(c.id, c);
     });
@@ -226,7 +264,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
       map.set(activeClient.id, activeClient);
     }
     return Array.from(map.values());
-  }, [clients, isolatedBranches, activeClient]);
+  }, [clients, portalDirectoryClients, isolatedBranches, activeClient]);
 
   const effectiveBillingRecords = React.useMemo(() => {
     const map = new Map<string, BillingRecord>();
@@ -314,12 +352,10 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
   const [portalAuthError, setPortalAuthError] = useState<string | null>(null);
   const [portalAuthSuccess, setPortalAuthSuccess] = useState<string | null>(null);
 
-  // Live matching facility lookup as the user types phone, name (EN/AR), or ID
-  const matchingLoginCandidates = React.useMemo(() => {
+  // Live smart matching facility lookup (supports spaceless input, reordered/transposed letters, Arabic, phone, ID)
+  const matchingLoginCandidates: ClientLookupSuggestion[] = React.useMemo(() => {
     const raw = clientIdentifierInput.trim();
-    if (!raw || raw.length < 3 || selectedLoginCandidate) return [];
-    const digits = raw.replace(/\D/g, '');
-    if (/^\d+$/.test(raw) && digits.length < 4) return [];
+    if (!raw || selectedLoginCandidate) return [];
 
     let pool = effectiveClients || [];
     if (pool.length === 0 && typeof window !== 'undefined') {
@@ -331,7 +367,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
         }
       } catch (_) {}
     }
-    return pool.filter((c) => matchClientIdentifier(raw, c)).slice(0, 4);
+    return findClosestClientMatches(raw, pool, 6);
   }, [clientIdentifierInput, effectiveClients, selectedLoginCandidate]);
 
   // Service Request state
@@ -1201,11 +1237,15 @@ const contractChunkCache = new Map<string, string>();
         } catch (_) {}
       }
 
-      let authResult = verifyClientCredentials(rawIdentifier, rawPasscode, clientListToSearch);
+      let authResult: { isValid: boolean; matchedClient?: Client; errorReason?: 'CLIENT_NOT_FOUND' | 'INCORRECT_PASSCODE' | 'EMPTY_INPUT' } = selectedLoginCandidate
+        ? (matchClientPasscode(rawPasscode, selectedLoginCandidate)
+            ? { isValid: true, matchedClient: selectedLoginCandidate }
+            : { isValid: false, errorReason: 'INCORRECT_PASSCODE' })
+        : verifyClientCredentials(rawIdentifier, rawPasscode, clientListToSearch);
       let targetClient: Client | null = authResult.matchedClient || null;
 
       // Direct Firestore isolated lookup if client list in memory was empty or missing target
-      if (!targetClient) {
+      if (!targetClient && !selectedLoginCandidate) {
         try {
           const cleanId = rawIdentifier.trim();
           const [doc1, doc2] = await Promise.all([
@@ -1249,11 +1289,12 @@ const contractChunkCache = new Map<string, string>();
             }
           }
 
-          // On-demand fallback query ONLY at login time if identifier is a partial name or non-exact phone format
+          // On-demand fallback query ONLY at login time if identifier is a partial, spaceless, or fuzzy name
           if (!fetchedClient && !authResult.errorReason) {
-            const allSnap = await getDocs(query(collection(db, 'clients'), limit(500)));
+            const allSnap = await getDocs(query(collection(db, 'clients'), limit(1500)));
             const allList: Client[] = [];
             allSnap.forEach((d) => allList.push({ id: d.id, ...(d.data() as Omit<Client, 'id'>) }));
+            if (allList.length > 0) setPortalDirectoryClients(allList);
             const fallbackVerify = verifyClientCredentials(rawIdentifier, rawPasscode, allList);
             if (fallbackVerify.matchedClient) {
               fetchedClient = fallbackVerify.matchedClient;
@@ -1829,17 +1870,28 @@ const contractChunkCache = new Map<string, string>();
         } catch (e) {}
       }
       
-      const rawNum = activeCid.replace(/^CL[-_\s]*/i, '').replace(/[-_\s]/g, '');
-      const possibleIds = Array.from(new Set([
-        activeCid,
-        activeCid.toLowerCase(),
-        activeCid.toUpperCase(),
-        activeCid.replace(/[-_\s]/g, ''),
-        rawNum,
-        `CL_${rawNum}`,
-        `CL-${rawNum}`,
-        `CL${rawNum}`
-      ].filter(Boolean))) as string[];
+      const buildVariantsForId = (cid: string) => {
+        const clean = (cid || '').trim();
+        if (!clean) return [];
+        const rawN = clean.replace(/^CL[-_\s]*/i, '').replace(/[-_\s]/g, '');
+        return [
+          clean,
+          clean.toLowerCase(),
+          clean.toUpperCase(),
+          clean.replace(/[-_\s]/g, ''),
+          rawN,
+          rawN ? `CL_${rawN}` : '',
+          rawN ? `CL-${rawN}` : '',
+          rawN ? `CL${rawN}` : '',
+        ].filter(Boolean);
+      };
+
+      const idSeedList =
+        activeClient.isFranchise && showAllBranchesLogs && franchiseBranchIds.length > 0
+          ? franchiseBranchIds
+          : [activeCid];
+
+      const possibleIds = Array.from(new Set(idSeedList.flatMap(buildVariantsForId))) as string[];
 
       const logsCol = collection(db, 'service_logs');
       const unsubscribers: (() => void)[] = [];
@@ -1857,35 +1909,25 @@ const contractChunkCache = new Map<string, string>();
         }
       }
 
-      // Fast initial query via getDocs to prevent 3-5 minute cold start waiting
-      const inQuery = query(logsCol, where('clientId', 'in', possibleIds.slice(0, 10)));
-      getDocs(inQuery).then((snapshot) => {
-        if (isCancelled) return;
-        snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as Omit<ServiceLog, 'id'>;
-          const logItem = { id: docSnap.id, ...data };
-          if (isLogForActiveClient(logItem)) {
-            resultMap.set(docSnap.id, logItem);
-          }
-        });
-        if (resultMap.size > 0) {
-          const list = Array.from(resultMap.values());
-          setRealtimePortalLogs(list);
-          setIsSyncingLogs(false);
-          // Persist to both IndexedDB and memory hot-cache
-          saveFastClientLogs(activeCid, list);
-          try {
-            localStorage.setItem(`wingi_cached_service_logs_${activeCid}`, JSON.stringify(list));
-          } catch (e) {}
-        }
-      }).catch((e) => {
-        console.warn('Initial fast getDocs error (non-fatal):', e);
-      });
+      const publishLogs = () => {
+        const list = Array.from(resultMap.values());
+        setRealtimePortalLogs(list);
+        setIsSyncingLogs(false);
+        saveFastClientLogs(activeCid, list);
+        try {
+          localStorage.setItem(`wingi_cached_service_logs_${activeCid}`, JSON.stringify(list));
+        } catch (e) {}
+      };
 
-      // Batch 1: Query by clientId using 'in' operator exclusively for active client possible IDs
-      const unsubIn = onSnapshot(
-        inQuery,
-        (snapshot) => {
+      // Chunk possibleIds into batches of 10 (Firestore 'in' limit) so all ID formats & franchise branches load
+      const idChunks: string[][] = [];
+      for (let i = 0; i < possibleIds.length; i += 10) {
+        idChunks.push(possibleIds.slice(i, i + 10));
+      }
+
+      idChunks.forEach((chunkIds) => {
+        const inQuery = query(logsCol, where('clientId', 'in', chunkIds));
+        getDocs(inQuery).then((snapshot) => {
           if (isCancelled) return;
           snapshot.forEach((docSnap) => {
             const data = docSnap.data() as Omit<ServiceLog, 'id'>;
@@ -1894,24 +1936,37 @@ const contractChunkCache = new Map<string, string>();
               resultMap.set(docSnap.id, logItem);
             }
           });
-          const list = Array.from(resultMap.values());
-          setRealtimePortalLogs(list);
-          setIsSyncingLogs(false);
-          saveFastClientLogs(activeCid, list);
-          try {
-            localStorage.setItem(`wingi_cached_service_logs_${activeCid}`, JSON.stringify(list));
-          } catch (e) {}
-        },
-        (err) => {
-          console.warn('Firestore service_logs in-query error:', err);
-          setIsSyncingLogs(false);
-        }
-      );
-      unsubscribers.push(unsubIn);
+          if (resultMap.size > 0) publishLogs();
+        }).catch((e) => {
+          console.warn('Initial fast getDocs error (non-fatal):', e);
+        });
 
-      // Batch 2: Query by clientName if available
-      const targetName = activeClient.branchName || activeClient.name;
-      if (targetName) {
+        const unsubIn = onSnapshot(
+          inQuery,
+          (snapshot) => {
+            if (isCancelled) return;
+            snapshot.forEach((docSnap) => {
+              const data = docSnap.data() as Omit<ServiceLog, 'id'>;
+              const logItem = { id: docSnap.id, ...data };
+              if (isLogForActiveClient(logItem)) {
+                resultMap.set(docSnap.id, logItem);
+              }
+            });
+            publishLogs();
+          },
+          (err) => {
+            console.warn('Firestore service_logs in-query error:', err);
+            setIsSyncingLogs(false);
+          }
+        );
+        unsubscribers.push(unsubIn);
+      });
+
+      // Batch 2: Query by both client.name and client.branchName so logs stored by name sync immediately
+      const candidateNames = Array.from(
+        new Set([activeClient.name, activeClient.branchName, activeClient.nameAr].map((n) => (n || '').trim()).filter(Boolean))
+      );
+      candidateNames.forEach((targetName) => {
         const nameQuery = query(logsCol, where('clientName', '==', targetName));
         const unsubName = onSnapshot(
           nameQuery,
@@ -1924,20 +1979,14 @@ const contractChunkCache = new Map<string, string>();
                 resultMap.set(docSnap.id, logItem);
               }
             });
-            const list = Array.from(resultMap.values());
-            setRealtimePortalLogs(list);
-            setIsSyncingLogs(false);
-            saveFastClientLogs(activeCid, list);
-            try {
-              localStorage.setItem(`wingi_cached_service_logs_${activeCid}`, JSON.stringify(list));
-            } catch (e) {}
+            publishLogs();
           },
           (err) => {
             console.warn('Firestore service_logs name-query error:', err);
           }
         );
         unsubscribers.push(unsubName);
-      }
+      });
 
       // Safety timeout to guarantee loader resolves even if Firestore takes time
       const timer = setTimeout(() => {
@@ -2277,40 +2326,64 @@ const contractChunkCache = new Map<string, string>();
     window.open(`https://wa.me/?text=${encoded}`, '_blank');
   };
 
-  // Real-time client portal presence updates
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+
+  // Real-time client portal presence updates (debounced on tab switches, 60s heartbeat)
   useEffect(() => {
     if (!activeClient || !activeClient.id) return;
 
     const presenceRef = doc(db, 'online_presence', activeClient.id);
+    let isDisposed = false;
 
     const updatePresence = async (statusValue: 'online' | 'offline') => {
+      if (isDisposed && statusValue === 'online') return;
+      if (statusValue === 'online' && (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+      if (statusValue === 'online' && typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       try {
         await setDoc(presenceRef, {
           name: activeClient.name,
           role: 'client',
           lastActive: new Date().toISOString(),
-          currentActivity: statusValue === 'offline' ? 'Offline' : `Tab: ${activeTab.toUpperCase()}`,
+          currentActivity: statusValue === 'offline' ? 'Offline' : `Tab: ${String(activeTabRef.current || 'overview').toUpperCase()}`,
           status: statusValue
         }, { merge: true });
       } catch (err) {
-        console.error('Failed to update client presence:', err);
-        handleFirestoreError(err, OperationType.WRITE, `online_presence/${activeClient.id}`);
+        console.warn('Failed to update client presence:', err);
       }
     };
 
-    // Update immediately on mount / tab change
-    updatePresence('online');
+    const initTimer = setTimeout(() => {
+      void updatePresence('online');
+    }, 600);
 
-    // Run heartbeat every 20 seconds
     const interval = setInterval(() => {
-      updatePresence('online');
-    }, 20000);
+      void updatePresence('online');
+    }, 60000);
 
     return () => {
+      isDisposed = true;
+      clearTimeout(initTimer);
       clearInterval(interval);
-      // Mark as offline on unmount/tab leave/sign-out
-      updatePresence('offline');
+      void updatePresence('offline');
     };
+  }, [activeClient?.id]);
+
+  // Debounced activity label update on tab switch without resetting online status
+  useEffect(() => {
+    if (!activeClient || !activeClient.id) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const presenceRef = doc(db, 'online_presence', activeClient.id);
+    const timer = setTimeout(() => {
+      void setDoc(presenceRef, {
+        name: activeClient.name,
+        role: 'client',
+        lastActive: new Date().toISOString(),
+        currentActivity: `Tab: ${String(activeTab || 'overview').toUpperCase()}`,
+        status: 'online'
+      }, { merge: true }).catch(() => {});
+    }, 800);
+    return () => clearTimeout(timer);
   }, [activeClient?.id, activeTab]);
 
   const selectClient = (client: Client) => {
@@ -3333,27 +3406,39 @@ const contractChunkCache = new Map<string, string>();
                     </div>
                   )}
 
-                  {/* Live Matching Restaurant Suggestions */}
+                  {/* Live Smart Matching Restaurant Suggestions (Spaceless & Fuzzy Letter Order) */}
                   {matchingLoginCandidates.length > 0 && (
-                    <div className="border border-slate-200 dark:border-slate-700 rounded-2xl overflow-hidden divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-800/90 shadow-md">
-                      {matchingLoginCandidates.map((cand) => (
+                    <div className="border border-slate-200 dark:border-slate-700 rounded-2xl overflow-hidden divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-800/95 shadow-lg">
+                      <div className="px-3.5 py-2 bg-slate-50 dark:bg-slate-900/80 text-[11px] font-bold text-slate-500 dark:text-slate-400 flex items-center justify-between">
+                        <span>{language === 'ar' ? 'أقرب المطاعم والمنشآت المطابقة' : 'Closest Matching Facilities'}</span>
+                        <span>{matchingLoginCandidates.length}</span>
+                      </div>
+                      {matchingLoginCandidates.map(({ client: cand, matchType }) => (
                         <button
                           key={cand.id}
                           type="button"
                           onClick={() => {
                             setSelectedLoginCandidate(cand);
-                            setClientIdentifierInput(cand.id || cand.name);
+                            setClientIdentifierInput(cand.name || cand.id);
                             setPortalAuthError(null);
                             setTimeout(() => pinBoxRefs.current[0]?.focus(), 50);
                           }}
                           className="w-full px-4 py-3 text-start hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition flex items-center justify-between gap-3 cursor-pointer min-h-[48px]"
                         >
                           <div className="min-w-0">
-                            <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                              {language === 'ar' && cand.nameAr ? cand.nameAr : cand.name}
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                                {language === 'ar' && cand.nameAr ? cand.nameAr : cand.name}
+                                {cand.branchName ? ` (${cand.branchName})` : ''}
+                              </span>
+                              {matchType !== 'exact' && matchType !== 'id' && matchType !== 'phone' && (
+                                <span className="shrink-0 px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold">
+                                  {language === 'ar' ? 'أقرب تطابق' : 'Closest match'}
+                                </span>
+                              )}
                             </div>
                             <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                              {cand.location} · {cand.phone}
+                              {cand.location} · {cand.phone} · ID: {cand.id}
                             </div>
                           </div>
                           <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
@@ -3761,7 +3846,7 @@ const contractChunkCache = new Map<string, string>();
               const isMoreGroup = ['billing', 'messages', 'overview', 'account', 'feedback', 'report', 'ai_assistant'].includes(activeTab);
               const navItems = [
                 { id: 'home' as const, shortLabel: language === 'ar' ? 'الرئيسية' : 'Home', label: language === 'ar' ? 'الرئيسية' : 'Home', icon: Home, active: activeTab === 'home' },
-                { id: 'certificates' as const, shortLabel: language === 'ar' ? 'الشهادات' : 'Certs', label: language === 'ar' ? 'الشهادات' : 'Certificates', icon: Award, active: activeTab === 'certificates' || activeTab === 'services', tour: 'client-tab-certificates' },
+                { id: 'certificates' as const, shortLabel: language === 'ar' ? 'السجلات' : 'Logs', label: language === 'ar' ? 'السجلات والشهادات' : 'Service Logs & Certs', icon: Award, active: activeTab === 'certificates' || activeTab === 'services', badge: sortedLogs.length > 0 ? sortedLogs.length : undefined, tour: 'client-tab-certificates' },
                 { id: 'schedules' as const, shortLabel: language === 'ar' ? 'الزيارات' : 'Visits', label: language === 'ar' ? 'الزيارات' : 'Visits', icon: Calendar, active: activeTab === 'schedules', tour: 'client-tab-schedules' },
                 { id: 'request' as const, shortLabel: language === 'ar' ? 'طلب' : 'Request', label: language === 'ar' ? 'طلب خدمة' : 'Request', icon: PlusCircle, active: activeTab === 'request', tour: 'client-tab-request' },
                 { id: 'billing' as const, shortLabel: language === 'ar' ? 'المزيد' : 'More', label: language === 'ar' ? 'الفواتير والمزيد' : 'Bills & More', icon: CreditCard, active: isMoreGroup, badge: outstandingInvoicesCount > 0 ? outstandingInvoicesCount : undefined, tour: 'client-tab-billing' }
@@ -3907,26 +3992,34 @@ const contractChunkCache = new Map<string, string>();
 
                     {/* 4 Big Primary Action Cards */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      {/* Card 1: Municipality Certificates & Inspector QR */}
+                      {/* Card 1: Service Logs, Municipality Certificates & Inspector QR */}
                       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-sm flex flex-col justify-between gap-5">
                         <div className="space-y-2">
                           <div className="w-12 h-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
                             <Award className="w-6 h-6" />
                           </div>
                           <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
-                            {language === 'ar' ? 'شهادات البلدية ورمز QR' : 'Municipality Certificates'}
+                            {language === 'ar' ? 'سجلات الزيارات والشهادات' : 'Service Logs & Certificates'}
                           </h3>
                           <p className="text-sm text-slate-600 dark:text-slate-400 tabular-nums">
                             {mostRecentLog
                               ? language === 'ar'
-                                ? `${clientLogs.length} شهادة جاهزة · آخر تنظيف ${mostRecentLog.originalDate}`
-                                : `${clientLogs.length} certificate(s) ready · Last clean ${mostRecentLog.originalDate}`
+                                ? `${sortedLogs.length} سجل زيارة وشهادة جاهزة · آخر تنظيف ${getEffectiveServiceLogDate(mostRecentLog) || mostRecentLog.originalDate}`
+                                : `${sortedLogs.length} service log(s) & certificate(s) · Last clean ${getEffectiveServiceLogDate(mostRecentLog) || mostRecentLog.originalDate}`
                               : language === 'ar'
-                                ? 'افتح لعرض أحدث شهادة وإبراز رمز QR للمفتش'
-                                : 'Open your latest certificate or show QR code to a health inspector'}
+                                ? 'عرض سجلات التنظيف والصور أو إبراز رمز QR للمفتش'
+                                : 'View service logs, before/after photos & certificates or show QR to inspector'}
                           </p>
                         </div>
                         <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('certificates')}
+                            className="flex-1 min-h-[44px] px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                          >
+                            <FileText className="w-4 h-4 shrink-0" />
+                            <span>{language === 'ar' ? `سجلات الخدمة (${sortedLogs.length})` : `Service Logs (${sortedLogs.length})`}</span>
+                          </button>
                           <button
                             type="button"
                             onClick={() => setShowInstantQrModal(true)}
@@ -3934,14 +4027,6 @@ const contractChunkCache = new Map<string, string>();
                           >
                             <QrCode className="w-4 h-4" />
                             <span>{language === 'ar' ? 'رمز QR للمفتش' : 'Inspector QR'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setActiveTab('certificates')}
-                            className="flex-1 min-h-[44px] px-4 py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
-                          >
-                            <span>{language === 'ar' ? 'كل الشهادات' : 'All Certificates'}</span>
-                            <ArrowRight className={`w-3.5 h-3.5 ${isRtl ? 'rotate-180' : ''}`} />
                           </button>
                         </div>
                       </div>
@@ -4761,25 +4846,27 @@ const contractChunkCache = new Map<string, string>();
                       <div className={`${
                         seniorMode 
                           ? 'bg-amber-50 dark:bg-[#23201C] border-2 border-amber-500 shadow-md' 
-                          : 'bg-gradient-to-r from-indigo-950/20 via-slate-900/40 to-indigo-950/10 border-2 border-indigo-500/40'
+                          : 'bg-slate-900 border-2 border-indigo-500/40 text-white'
                       } p-6 rounded-3xl space-y-4 shadow-xl relative overflow-hidden`}>
-                        <div className={`absolute top-0 right-0 ${seniorMode ? 'bg-amber-600' : 'bg-indigo-505 bg-indigo-500'} text-white text-[9px] font-black uppercase tracking-widest px-4 py-2 rounded-bl-2xl font-mono flex items-center gap-1 whitespace-nowrap`}>
+                        <div className={`absolute top-0 right-0 ${seniorMode ? 'bg-amber-600' : 'bg-indigo-500'} text-white text-[9px] font-black uppercase tracking-widest px-4 py-2 rounded-bl-2xl font-mono flex items-center gap-1 whitespace-nowrap`}>
                           <Sparkles className="w-3.5 h-3.5 text-white" />
-                          Most Recent Compliance Service
+                          {language === 'ar' ? 'أحدث سجل خدمة معتمد' : 'Latest Executed Service Log'}
                         </div>
 
                         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pt-2">
                           <div className="space-y-1">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className={labelClass}>CURRENT COMPLIANCE STATUS: ACTIVE & CERTIFIED</span>
+                              <span className="text-[10px] font-black uppercase tracking-widest text-indigo-300 font-mono">
+                                {language === 'ar' ? 'سجل خدمة مكتمل ومعتمد' : 'SERVICE LOG & COMPLIANCE STATUS'}
+                              </span>
                               {activeClient.isFranchise && (
                                 <span className={`inline-block ${seniorMode ? 'bg-amber-200 border-2 border-amber-400 text-amber-950' : 'bg-cyan-950/90 text-cyan-400 border border-cyan-800/50'} text-[9px] font-extrabold uppercase px-2 py-0.5 rounded font-mono`}>
                                   Branch: {branchNameForBill(mostRecentLog.clientId || '')}
                                 </span>
                               )}
                             </div>
-                            <h3 className={fontScaleClass('text-lg font-black tracking-tight', 'text-2xl font-black tracking-tight text-amber-950 dark:text-amber-300')}>WT-LOG-{mostRecentLog.id?.substring(0, 6).toUpperCase()}</h3>
-                            <p className={textMutedClass}>Executed on: <strong className={seniorMode ? 'text-amber-900 dark:text-amber-400' : 'text-white'}>{mostRecentLog.originalDate}</strong> at <strong className={seniorMode ? 'text-amber-950 dark:text-amber-300' : 'text-white'}>{mostRecentLog.timeIn || '08:30'}</strong>.</p>
+                            <h3 className={fontScaleClass('text-lg font-black tracking-tight text-white', 'text-2xl font-black tracking-tight text-amber-950 dark:text-amber-300')}>WT-LOG-{mostRecentLog.id?.substring(0, 6).toUpperCase()}</h3>
+                            <p className="text-xs text-slate-300">Executed on: <strong className="text-white">{getEffectiveServiceLogDate(mostRecentLog) || mostRecentLog.originalDate}</strong> at <strong className="text-white">{mostRecentLog.timeIn || '08:30'}</strong>.</p>
                           </div>
 
                           <div className="flex flex-wrap items-center gap-2.5">
@@ -4825,16 +4912,16 @@ const contractChunkCache = new Map<string, string>();
                       </div>
                     )}
 
-                    {/* Certificates Archive Section */}
+                    {/* Service Logs & Certificates Archive Section */}
                     <div className="space-y-3 pt-4">
-                      <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-3 ${seniorMode ? 'border-amber-300' : 'border-slate-200'}`}>
+                      <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-3 ${seniorMode ? 'border-amber-300' : 'border-slate-200 dark:border-slate-800'}`}>
                         <div>
                           <h4 className={labelClass}>
-                            Compliance Records Archive
+                            {language === 'ar' ? 'أرشيف سجلات الزيارات وشهادات البلدية' : 'Service Logs & Compliance Certificates Archive'}
                           </h4>
                           <span className={textMutedClass + ' flex items-center gap-1.5'}>
                             {isSyncingLogs && <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600 dark:text-indigo-400 shrink-0" />}
-                            {pastLogs.length} Total Logs
+                            {pastLogs.length} {language === 'ar' ? 'سجل خدمة مكتمل' : 'Total Service Logs'}
                           </span>
                         </div>
 
@@ -6642,7 +6729,7 @@ const contractChunkCache = new Map<string, string>();
           <div className="grid grid-cols-5 h-16">
             {[
               { id: 'home' as const, label: language === 'ar' ? 'الرئيسية' : 'Home', icon: Home, active: activeTab === 'home' },
-              { id: 'certificates' as const, label: language === 'ar' ? 'الشهادات' : 'Certs', icon: Award, active: activeTab === 'certificates' || activeTab === 'services' },
+              { id: 'certificates' as const, label: language === 'ar' ? 'السجلات' : 'Logs', icon: Award, active: activeTab === 'certificates' || activeTab === 'services', badge: sortedLogs.length > 0 ? sortedLogs.length : undefined },
               { id: 'schedules' as const, label: language === 'ar' ? 'الزيارات' : 'Visits', icon: Calendar, active: activeTab === 'schedules' },
               { id: 'request' as const, label: language === 'ar' ? 'طلب' : 'Request', icon: PlusCircle, active: activeTab === 'request' },
               {
@@ -7090,353 +7177,13 @@ const contractChunkCache = new Map<string, string>();
 
             {/* Certificate Print-Ready Container */}
             <div id="certificate-print-area" className="flex-1 overflow-y-auto p-6 space-y-4 print:p-0 print:space-y-3 print:overflow-visible text-slate-900 bg-white text-left font-sans">
-              
-              {/* Badge/Seal */}
-              <div className="flex flex-col sm:flex-row justify-between items-center pb-4 border-b border-slate-200 gap-3 cert-block-avoid-break">
-                <div className="flex items-center gap-3">
-                  <div className="flex items-center justify-center bg-transparent">
-                    <WingiLogo size="sm" showTagline={false} />
-                  </div>
-                  <div>
-                    <h2 className="text-sm font-black uppercase tracking-tight text-slate-900">WINGI SOLUTIONS FOR GREASE TRAPS CLEANING</h2>
-                    <p className="text-[9px] text-slate-800 uppercase tracking-widest font-mono font-bold">Commercial Wastewater Services</p>
-                    <p className="text-[9px] text-slate-800 font-mono font-bold mt-0.5">Al Ain Division, UAE</p>
-                  </div>
-                </div>
-
-                <div className="text-center sm:text-right space-y-0.5 border border-indigo-200 bg-indigo-50/70 px-3.5 py-2 rounded-xl">
-                  <span className="text-[8.5px] font-black uppercase tracking-widest text-indigo-700 font-mono block">Compliance Certificate</span>
-                  <span className="text-xs font-black text-slate-900 block font-mono">
-                    WT-DISP-{selectedCertificateLog.id?.substring(0, 6).toUpperCase()}
-                  </span>
-                  <span className="text-[8px] font-extrabold text-slate-800 block font-mono">
-                    {certT.dateOfIssue}: {formatDateTimeDDMMYYYY(selectedCertificateLog.signedAt || selectedCertificateLog.originalDate || new Date(), selectedCertificateLog.timeOut || selectedCertificateLog.timeIn)}
-                  </span>
-                </div>
-              </div>
-
-              {/* Title Header */}
-              <div className="text-center space-y-1 py-1 cert-block-avoid-break">
-                <h1 className="text-xs sm:text-sm font-black uppercase tracking-wider text-slate-900 font-sans">
-                  {certT.certificateHeader}
-                </h1>
-                <p className="text-[9.5px] text-slate-800 font-extrabold uppercase tracking-widest font-mono">
-                  {certT.certificateSub}
-                </p>
-              </div>
-
-              {/* Core Details Grid */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[10.5px] font-medium cert-block-avoid-break">
-                
-                {/* Client Details */}
-                {(() => {
-                  const targetCertClient = (() => {
-                    if (selectedCertificateLog?.clientId) {
-                      const cidUpper = (selectedCertificateLog.clientId || '').trim().toUpperCase();
-                      const matched = effectiveClients.find(c => {
-                        const id = (c.id || '').trim().toUpperCase();
-                        return id === cidUpper || id.replace(/[-_\s]/g, '') === cidUpper.replace(/[-_\s]/g, '');
-                      });
-                      if (matched) return matched;
-                    }
-                    return activeClient;
-                  })();
-
-                  return (
-                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2">
-                      <h4 className="text-[9.5px] font-black uppercase tracking-widest text-slate-800 border-b border-slate-200 pb-1 flex items-center gap-1.5">
-                        <Building className="w-3.5 h-3.5 text-indigo-600" />
-                        {certT.clientDetails}
-                      </h4>
-                      <div className="space-y-1.5">
-                        <div className="flex justify-between">
-                          <span className="text-slate-700 font-extrabold">{isRtl ? 'اسم المنشأة:' : 'Client Name:'}</span>
-                          <span className="font-extrabold text-slate-900">{targetCertClient.name}</span>
-                        </div>
-                        {targetCertClient.branchName && (
-                          <div className="flex justify-between">
-                            <span className="text-slate-700 font-extrabold">{isRtl ? 'فرع المنشأة:' : 'Branch Name:'}</span>
-                            <span className="font-extrabold text-indigo-700">{targetCertClient.branchName}</span>
-                          </div>
-                        )}
-                        <div className="flex justify-between">
-                          <span className="text-slate-700 font-extrabold">{isRtl ? 'معرف المنشأة:' : 'Client ID:'}</span>
-                          <span className="font-mono font-bold text-slate-900">{targetCertClient.id}</span>
-                        </div>
-                        {targetCertClient.passcode && (
-                          <div className="flex justify-between">
-                            <span className="text-slate-700 font-extrabold">{isRtl ? 'رمز المرور:' : 'Passcode:'}</span>
-                            <span className="font-mono font-bold text-slate-900">{targetCertClient.passcode}</span>
-                          </div>
-                        )}
-                        {targetCertClient.location && (
-                          <div className="flex justify-between">
-                            <span className="text-slate-700 font-extrabold">{isRtl ? 'الموقع البلدي:' : 'Municipal Area:'}</span>
-                            <span className="font-bold text-slate-900">{targetCertClient.location}</span>
-                          </div>
-                        )}
-                        {getClientTrapCount(targetCertClient) > 1 && (
-                          <div className="flex justify-between">
-                            <span className="text-slate-700 font-extrabold">{isRtl ? 'عدد مصائد الدهون:' : 'Grease Traps:'}</span>
-                            <span className="font-extrabold text-indigo-700 font-mono">
-                              {getClientTrapCount(targetCertClient)} {isRtl ? 'مصائد' : 'Traps'}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                {/* Service Parameters */}
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2">
-                  <h4 className="text-[9.5px] font-black uppercase tracking-widest text-slate-800 border-b border-slate-200 pb-1 flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5 text-indigo-600" />
-                    {certT.serviceDetails}
-                  </h4>
-                  <div className="space-y-1.5">
-                    <div className="flex justify-between">
-                      <span className="text-slate-700 font-extrabold">{isRtl ? 'تاريخ الخدمة:' : 'Service Date:'}</span>
-                      <span className="font-bold text-slate-900 font-mono">
-                        {formatDateTimeDDMMYYYY(selectedCertificateLog.originalDate, selectedCertificateLog.timeIn)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-700 font-extrabold">{isRtl ? 'نوع الأعمال:' : 'Service Type:'}</span>
-                      <span className="font-extrabold text-indigo-700">{getServiceLabel(activeClient.serviceType)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-700 font-extrabold">{isRtl ? 'توقيت الحضور:' : 'Work Hours:'}</span>
-                      <span className="font-mono font-bold text-slate-900">
-                        {selectedCertificateLog.timeIn && selectedCertificateLog.timeOut ? `${selectedCertificateLog.timeIn} - ${selectedCertificateLog.timeOut}` : 'N/A'}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-700 font-extrabold">{isRtl ? 'مؤشر الامتثال:' : 'Compliance Status:'}</span>
-                      <span className={`font-bold uppercase ${selectedCertificateLog.status === 'done' ? 'text-emerald-700' : 'text-rose-600'}`}>
-                        {selectedCertificateLog.status === 'done' ? 'Verified Done' : selectedCertificateLog.status}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Proof Photographs Section */}
-              {(() => {
-                const beforeImages = Array.from(new Set([
-                  selectedCertificateLog.beforePicture,
-                  ...(selectedCertificateLog.beforeMedia || [])
-                ].filter(Boolean))) as string[];
-
-                const afterImages = Array.from(new Set([
-                  selectedCertificateLog.afterPicture,
-                  ...(selectedCertificateLog.afterMedia || [])
-                ].filter(Boolean))) as string[];
-
-                return (
-                  <div className="space-y-3 pt-1 font-sans cert-block-avoid-break">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-b border-slate-200 pb-1.5">
-                      <h4 className="text-[9.5px] font-black uppercase tracking-widest text-slate-800 flex items-center gap-1.5 font-sans">
-                        <Camera className="w-3.5 h-3.5 text-indigo-600" />
-                        {certT.beforeAfterPhotos} ({beforeImages.length + afterImages.length} {isRtl ? 'صور موثقة' : 'Verified Photos'})
-                      </h4>
-                      <span className="text-[8.5px] font-bold text-indigo-600 font-mono bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-100 no-print">
-                        {isRtl ? '🔍 انقر على أي صورة للتكبير والمعاينة عالية الدقة' : '🔍 Click photo to launch High-Res Inspector'}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      {/* Before Pictures Box */}
-                      <div className="border border-slate-200 rounded-xl p-3 bg-slate-50/70 space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[9.5px] font-black text-amber-700 uppercase tracking-wider font-sans flex items-center gap-1.5">
-                            <span className="w-2 h-2 rounded-full bg-amber-500"></span>
-                            {certT.beforePhoto} ({beforeImages.length})
-                          </span>
-                          <span className="text-[8.5px] text-slate-700 font-mono font-bold">
-                            {selectedCertificateLog.timeIn ? `In: ${selectedCertificateLog.timeIn}` : 'Before Operations'}
-                          </span>
-                        </div>
-
-                        {beforeImages.length > 0 ? (
-                          <div className={`grid ${beforeImages.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2`}>
-                            {beforeImages.map((imgSrc, i) => {
-                              const trapInfo = resolveMediaTrapInfo(selectedCertificateLog, 'before', imgSrc, i);
-                              return (
-                                <div 
-                                  key={i} 
-                                  onClick={() => openPhotoGallery(selectedCertificateLog, imgSrc, `Before Photo #${i + 1}`)}
-                                  className="group relative h-28 sm:h-32 w-full bg-slate-900 rounded-lg overflow-hidden border border-slate-200 flex items-center justify-center p-1 cursor-pointer shadow-sm hover:border-indigo-500 transition cert-photo-card"
-                                >
-                                  <img
-                                    src={imgSrc}
-                                    alt={`Before cleaning proof ${i + 1}`}
-                                    className="object-contain max-h-full max-w-full w-auto h-auto rounded select-none cert-photo-img"
-                                    referrerPolicy="no-referrer"
-                                  />
-                                  <div className="absolute bottom-1 left-1 bg-slate-950/85 backdrop-blur-sm text-amber-300 font-mono text-[7.5px] font-extrabold px-1.5 py-0.5 rounded border border-slate-800 flex items-center gap-1">
-                                    <span>BEFORE #{i + 1}</span>
-                                  </div>
-                                  {trapInfo.trapNumber && (
-                                    <div className="absolute top-1 left-1 bg-indigo-600/95 text-white font-mono text-[7.5px] font-black px-1.5 py-0.5 rounded shadow">
-                                      🛢️ {getTrapShortBadge(trapInfo.trapNumber, isRtl, trapInfo.trapLabel)}
-                                    </div>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        ) : (
-                          <div className="h-20 w-full rounded-lg bg-slate-100 border border-dashed border-slate-300 flex flex-col items-center justify-center text-slate-500 text-[9px] font-bold">
-                            <Camera className="w-5 h-5 text-slate-400 mb-0.5" />
-                            <span>No "Before" attachment recorded</span>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* After Pictures Box */}
-                      <div className="border border-slate-200 rounded-xl p-3 bg-slate-50/70 space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[9.5px] font-black text-emerald-700 uppercase tracking-wider font-sans flex items-center gap-1.5">
-                            <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                            {certT.afterPhoto} ({afterImages.length})
-                          </span>
-                          <span className="text-[8.5px] text-slate-700 font-mono font-bold">
-                            {selectedCertificateLog.timeOut ? `Out: ${selectedCertificateLog.timeOut}` : 'After Operations'}
-                          </span>
-                        </div>
-
-                        {afterImages.length > 0 ? (
-                          <div className={`grid ${afterImages.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2`}>
-                            {afterImages.map((imgSrc, i) => {
-                              const trapInfo = resolveMediaTrapInfo(selectedCertificateLog, 'after', imgSrc, i);
-                              return (
-                                <div 
-                                  key={i} 
-                                  onClick={() => openPhotoGallery(selectedCertificateLog, imgSrc, `After Photo #${i + 1}`)}
-                                  className="group relative h-28 sm:h-32 w-full bg-slate-900 rounded-lg overflow-hidden border border-slate-200 flex items-center justify-center p-1 cursor-pointer shadow-sm hover:border-indigo-500 transition cert-photo-card"
-                                >
-                                  <img
-                                    src={imgSrc}
-                                    alt={`After cleaning proof ${i + 1}`}
-                                    className="object-contain max-h-full max-w-full w-auto h-auto rounded select-none cert-photo-img"
-                                    referrerPolicy="no-referrer"
-                                  />
-                                  <div className="absolute bottom-1 left-1 bg-slate-950/85 backdrop-blur-sm text-emerald-300 font-mono text-[7.5px] font-extrabold px-1.5 py-0.5 rounded border border-slate-800 flex items-center gap-1">
-                                    <span>AFTER #{i + 1}</span>
-                                  </div>
-                                  {trapInfo.trapNumber && (
-                                    <div className="absolute top-1 left-1 bg-emerald-600/95 text-white font-mono text-[7.5px] font-black px-1.5 py-0.5 rounded shadow">
-                                      🛢️ {getTrapShortBadge(trapInfo.trapNumber, isRtl, trapInfo.trapLabel)}
-                                    </div>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        ) : (
-                          <div className="h-20 w-full rounded-lg bg-slate-100 border border-dashed border-slate-300 flex flex-col items-center justify-center text-slate-500 text-[9px] font-bold">
-                            <Camera className="w-5 h-5 text-slate-400 mb-0.5" />
-                            <span>No "After" attachment recorded</span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* Technician Notes / Comments */}
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-1.5 cert-block-avoid-break">
-                <h4 className="text-[9.5px] font-black uppercase tracking-widest text-slate-800 border-b border-slate-200 pb-1 flex items-center gap-1.5">
-                  <User className="w-3.5 h-3.5 text-indigo-600" />
-                  {certT.technicianNotes}
-                </h4>
-                <p className="text-[10px] text-slate-900 italic leading-relaxed whitespace-pre-line font-semibold font-sans">
-                  {selectedCertificateLog.comments || 'No custom notes logged. Service verified compliant with local municipality standards and grease clearance directives.'}
-                </p>
-              </div>
-
-              {/* Status Declaration */}
-              <div className="bg-slate-50 border border-slate-200 p-3.5 rounded-xl text-center space-y-1 cert-block-avoid-break">
-                <span className="text-indigo-600 text-base">🎖️</span>
-                <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-900">
-                  {isRtl ? 'إقرار التحقق والمطابقة التنظيمية المعتمد' : 'VALIDATION & REGULATORY DECLARATION'}
-                </h4>
-                <p className="text-[9.5px] text-slate-800 leading-relaxed font-semibold">
-                  {isRtl 
-                    ? 'نشهد بموجب هذا أن أعمال تنظيف وشفط المياه العادمة لمصيدة الشحوم في التاريخ المحدد قد تمت معالجتها والتخلص منها بما يتوافق مع اللوائح البيئية المحلية المعتمدة لدى بلدية العين، دولة الإمارات العربية المتحدة.' 
-                    : 'We certify that the grease trap waste volume extracted on the specified date has been processed and disposed of in compliance with local environment regulations of Al Ain Municipality, United Arab Emirates.'}
-                </p>
-              </div>
-
-              {/* Footer signatures and seals */}
-              <div className="pt-4 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-4 text-center text-xs cert-block-avoid-break">
-                
-                {/* Operator signature */}
-                <div className="space-y-1.5 text-center sm:text-left">
-                  <h5 className="text-[8.5px] font-black uppercase tracking-widest text-slate-800">
-                    Technical Representative Sign-off
-                  </h5>
-                  <div className="py-3 px-4 border border-dashed border-slate-300 bg-slate-50 rounded-xl flex flex-col items-center justify-center text-slate-700 text-[9.5px] max-w-[260px] mx-auto sm:mx-0">
-                    <div className="font-serif italic font-bold text-sm text-indigo-800 select-none">
-                      Wingi Tech Representative
-                    </div>
-                    <span className="text-[7.5px] uppercase tracking-widest font-mono text-slate-700 font-bold mt-1">
-                      Digitally Issued
-                    </span>
-                  </div>
-                </div>
-
-                {/* Customer representative signature if present */}
-                <div className="space-y-1.5 text-center sm:text-right flex flex-col items-center sm:items-end">
-                  <h5 className="text-[8.5px] font-black uppercase tracking-widest text-slate-800">
-                    {certT.clientSignature}
-                  </h5>
-                  {selectedCertificateLog.clientSignature || selectedCertificateLog.isSigned ? (
-                    <div className="space-y-1 text-center sm:text-right w-full max-w-[260px]">
-                      <div className="p-2 border border-slate-200 bg-white rounded-xl flex items-center justify-center">
-                        <img
-                          src={selectedCertificateLog.clientSignature || 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='}
-                          alt="Client signature"
-                          className="h-10 object-contain"
-                          referrerPolicy="no-referrer"
-                        />
-                      </div>
-                      <span className="block text-[9.5px] font-bold text-slate-900 font-sans">
-                        {selectedCertificateLog.clientSigneeName || 'Representative Manager'}
-                      </span>
-                      <span className="block text-[7.5px] font-bold text-slate-700 font-mono">
-                        {selectedCertificateLog.signedAt ? `${isRtl ? 'وُقّع في' : 'Signed at'} ${formatDateTimeDDMMYYYY(selectedCertificateLog.signedAt)}` : ''}
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="py-3 px-3 border border-dashed border-slate-300 bg-slate-50 rounded-xl flex flex-col items-center justify-center text-slate-700 text-[9.5px] max-w-[260px] w-full text-center">
-                      <AlertCircle className="w-4 h-4 text-amber-500 mb-0.5" />
-                      <span className="font-bold text-slate-800 block">
-                        {selectedCertificateLog.unsignedReasonCategory || certT.notSigned}
-                      </span>
-                      {selectedCertificateLog.unsignedReasonDetails && (
-                        <span className="text-[8px] text-slate-700 leading-tight block mt-0.5 font-medium">
-                          {selectedCertificateLog.unsignedReasonDetails}
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Seal text */}
-              <div className="text-center text-[8.5px] font-mono text-slate-700 font-bold pt-2 border-t border-slate-200 space-y-1">
-                <div>Secure certificate ledger blockchain hash: 557601-{selectedCertificateLog.id?.substring(0,8).toUpperCase()}</div>
-                <div className="flex flex-wrap items-center justify-center gap-2.5 text-[9px] text-slate-500">
-                  <span className="text-indigo-600 font-bold">✉ info@wingico.com</span>
-                  <span>•</span>
-                  <span className="text-emerald-700 font-bold">🌐 wingico.com</span>
-                  <span>•</span>
-                  <span>📞 +971 54 305 6752</span>
-                </div>
-              </div>
+              <OfficialComplianceCertificateSheet
+                log={selectedCertificateLog}
+                client={activeClient}
+                clients={effectiveClients}
+                lang={language === 'ar' ? 'ar' : 'en'}
+                onPhotoClick={(imgSrc, title) => openPhotoGallery(selectedCertificateLog, imgSrc, title)}
+              />
             </div>
 
             {/* Modal Bottom Close Bar (no-print) */}

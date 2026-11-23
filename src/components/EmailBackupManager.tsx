@@ -34,7 +34,6 @@ import { formatInvoiceRef } from '../utils/invoiceUtils';
 import { getEffectiveServiceLogDate } from '../utils/serviceLogUtils';
 import {
   buildArchiveEmailHtml,
-  buildAttachmentsForBundle,
   buildClientMonthArchiveGroups,
   buildRfc2822MultipartMime,
   ClientMonthBundle,
@@ -48,6 +47,8 @@ import {
   splitAttachmentsIntoEmailParts,
   uint8ArrayToBase64,
 } from '../utils/emailArchiveEngine';
+import { buildExactAttachmentsForBundle } from '../utils/exactDocumentPdfRenderer';
+import { mergePreserveMediaLogs } from '../utils/portalFastStorage';
 import {
   connectGmailAccount,
   clearGmailAccessToken,
@@ -55,10 +56,12 @@ import {
   subscribeGmailAuthState,
 } from '../utils/gmailOAuth';
 import {
+  collectLocalDeviceCacheRecords,
   executeDatabaseRestore,
   exportFullSystemSnapshot,
   ParsedRecoveryPayload,
   parseRecoveryJsonPayload,
+  uploadLocalDeviceCacheToCloud,
 } from '../utils/disasterRecovery';
 
 interface EmailBackupManagerProps {
@@ -87,6 +90,11 @@ type ConfirmDispatchPayload =
       kind: 'snapshot';
       title: string;
       includeMedia: boolean;
+    }
+  | {
+      kind: 'enable_auto_sync';
+      title: string;
+      pendingCount: number;
     };
 
 function formatMb(bytes: number): string {
@@ -139,6 +147,7 @@ export default function EmailBackupManager({
 
   // Auth & Dispatch Confirmation State
   const [isConnectingGmail, setIsConnectingGmail] = useState(false);
+  const [gmailAutoSyncEnabled, setGmailAutoSyncEnabled] = useState(false);
   const [confirmPayload, setConfirmPayload] = useState<ConfirmDispatchPayload | null>(null);
   const [statusBanner, setStatusBanner] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
 
@@ -162,6 +171,8 @@ export default function EmailBackupManager({
   });
   const pauseRef = useRef(false);
   const cancelRef = useRef(false);
+  const syncLockRef = useRef(false);
+  const autoRetryCooldownUntilRef = useRef(0);
 
   // Disaster Recovery & Restore Modal State
   const [showDrModal, setShowDrModal] = useState(false);
@@ -177,9 +188,21 @@ export default function EmailBackupManager({
   const [restoreBusy, setRestoreBusy] = useState(false);
   const [restoreProgressText, setRestoreProgressText] = useState('');
   const [restoreResultText, setRestoreResultText] = useState<string | null>(null);
+  const [localCacheCounts, setLocalCacheCounts] = useState<{
+    clients: number;
+    service_logs: number;
+    billing_records: number;
+    off_days: number;
+  } | null>(null);
+  const [isScanningLocalCache, setIsScanningLocalCache] = useState(false);
 
   useEffect(() => {
-    const unsubGmail = subscribeGmailAuthState(setGmailState);
+    const unsubGmail = subscribeGmailAuthState((nextState) => {
+      setGmailState(nextState);
+      if (!nextState.connected || !nextState.accessToken) {
+        setGmailAutoSyncEnabled(false);
+      }
+    });
     return () => unsubGmail();
   }, []);
 
@@ -226,10 +249,25 @@ export default function EmailBackupManager({
     };
   }, []);
 
+  const [hydratedServiceLogs, setHydratedServiceLogs] = useState<ServiceLog[]>(serviceLogs);
+
+  useEffect(() => {
+    let cancelled = false;
+    setHydratedServiceLogs(serviceLogs);
+    mergePreserveMediaLogs(serviceLogs)
+      .then((merged) => {
+        if (!cancelled) setHydratedServiceLogs(merged);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [serviceLogs]);
+
   // Build Client + Month bundles
   const allBundles = useMemo(
-    () => buildClientMonthArchiveGroups(clients, serviceLogs, billingRecords, archiveRecords),
-    [clients, serviceLogs, billingRecords, archiveRecords]
+    () => buildClientMonthArchiveGroups(clients, hydratedServiceLogs, billingRecords, archiveRecords),
+    [clients, hydratedServiceLogs, billingRecords, archiveRecords]
   );
 
   const distinctMonths = useMemo(() => {
@@ -290,6 +328,11 @@ export default function EmailBackupManager({
 
   const pendingBundlesList = useMemo(
     () => allBundles.filter((b) => b.syncStatus !== 'archived'),
+    [allBundles]
+  );
+
+  const archivedBundlesList = useMemo(
+    () => allBundles.filter((b) => b.syncStatus === 'archived'),
     [allBundles]
   );
 
@@ -388,10 +431,242 @@ export default function EmailBackupManager({
     return result.id || `gmail_${Date.now()}`;
   }
 
+  async function runBundleSyncBatch(
+    queue: ClientMonthBundle[],
+    onlyUnsynced: boolean,
+    activeChannel: 'gmail_oauth' | 'smtp',
+    options?: { isAuto?: boolean }
+  ) {
+    if (syncLockRef.current || queue.length === 0) return;
+    syncLockRef.current = true;
+
+    const to = sanitizeEmailHeader(recipientDraft || settings.recipientEmail || 'itzjustahmed@gmail.com');
+    pauseRef.current = false;
+    cancelRef.current = false;
+
+    setBatchState({
+      active: true,
+      paused: false,
+      currentLabel: options?.isAuto ? 'Auto-Sync starting...' : 'Initializing archive packager...',
+      completedBundles: 0,
+      totalBundles: queue.length,
+      emailsSent: 0,
+      errors: [],
+    });
+
+    let completedBundles = 0;
+    let emailsSent = 0;
+    const errors: string[] = [];
+    let authFailed = false;
+
+    try {
+      for (const bundle of queue) {
+        if (cancelRef.current) break;
+
+        while (pauseRef.current && !cancelRef.current) {
+          await new Promise((r) => setTimeout(r, 300));
+        }
+        if (cancelRef.current) break;
+
+        setBatchState((prev) => ({
+          ...prev,
+          currentLabel: `${bundle.clientName} (${bundle.monthKey})`,
+        }));
+
+        try {
+          const built = await buildExactAttachmentsForBundle(bundle, {
+            onlyUnsynced,
+            onProgress: (detail) => setBatchState((prev) => ({ ...prev, currentLabel: detail })),
+          });
+          const hasRealDocs = built.invoiceCount > 0 || built.certificateCount > 0;
+          if (!hasRealDocs) {
+            completedBundles++;
+            setBatchState((prev) => ({ ...prev, completedBundles }));
+            continue;
+          }
+
+          const parts = splitAttachmentsIntoEmailParts(built.attachments);
+          const syncedInvoices = onlyUnsynced
+            ? bundle.invoices.filter(
+                (inv) =>
+                  inv.id &&
+                  (bundle.pendingInvoiceIds.includes(inv.id) || bundle.updatedInvoiceIds.includes(inv.id))
+              )
+            : bundle.invoices;
+
+          const syncedLogs = onlyUnsynced
+            ? bundle.logs.filter((log) => log.id && bundle.pendingLogIds.includes(log.id))
+            : bundle.logs;
+
+          let lastMessageId = '';
+          for (let p = 0; p < parts.length; p++) {
+            if (cancelRef.current) break;
+            const partSuffix = parts.length > 1 ? ` — Part ${p + 1}/${parts.length}` : '';
+            const subject = `[Wingi Archive] ${bundle.clientName} — ${bundle.monthKey} (${built.invoiceCount} Inv, ${built.certificateCount} Cert, ${built.imageCount} Img)${partSuffix}`;
+            const htmlBody = buildArchiveEmailHtml({
+              clientName: bundle.clientName,
+              clientUniqueCode: bundle.clientUniqueCode,
+              monthKey: bundle.monthKey,
+              partNumber: p + 1,
+              totalParts: parts.length,
+              invoices: syncedInvoices,
+              logs: syncedLogs,
+              partAttachments: parts[p],
+            });
+
+            lastMessageId = await dispatchSingleEmailPart({
+              to,
+              subject,
+              htmlBody,
+              attachments: parts[p],
+              channel: activeChannel,
+            });
+            emailsSent++;
+            setBatchState((prev) => ({ ...prev, emailsSent }));
+
+            if (activeChannel === 'gmail_oauth') {
+              await new Promise((r) => setTimeout(r, 350));
+            }
+          }
+
+          const nowIso = new Date().toISOString();
+          for (const inv of syncedInvoices) {
+            if (!inv.id) continue;
+            await setDoc(doc(db, 'email_archive_records', `inv_${inv.id}`), {
+              recordId: `inv_${inv.id}`,
+              recordType: 'invoice',
+              clientId: bundle.clientId,
+              clientName: bundle.clientName,
+              monthKey: bundle.monthKey,
+              stateHash: computeInvoiceStateHash(inv),
+              recipientEmail: to,
+              transport: activeChannel,
+              messageId: lastMessageId,
+              pdfCount: 1,
+              imageCount: 0,
+              archivedAt: nowIso,
+              archivedBy: currentUser?.name || gmailState.email || 'Admin',
+            });
+          }
+
+          for (const log of syncedLogs) {
+            if (!log.id) continue;
+            const imgCount = built.attachments.filter(
+              (a) => a.category === 'photo' && a.sourceRecordId === `log_${log.id}`
+            ).length;
+            await setDoc(doc(db, 'email_archive_records', `log_${log.id}`), {
+              recordId: `log_${log.id}`,
+              recordType: 'service_log',
+              clientId: bundle.clientId,
+              clientName: bundle.clientName,
+              monthKey: bundle.monthKey,
+              stateHash: computeServiceLogStateHash(log),
+              recipientEmail: to,
+              transport: activeChannel,
+              messageId: lastMessageId,
+              pdfCount: 1,
+              imageCount: imgCount,
+              archivedAt: nowIso,
+              archivedBy: currentUser?.name || gmailState.email || 'Admin',
+            });
+          }
+        } catch (err: any) {
+          const rawMsg = String(err?.message || 'Send failed');
+          const msg = `${bundle.clientName} (${bundle.monthKey}): ${rawMsg}`;
+          errors.push(msg);
+          setBatchState((prev) => ({ ...prev, errors: [...prev.errors, msg] }));
+          if (/401|expired|reconnect|unauthorized|invalid credentials/i.test(rawMsg)) {
+            authFailed = true;
+            break;
+          }
+        }
+
+        completedBundles++;
+        setBatchState((prev) => ({ ...prev, completedBundles }));
+      }
+    } finally {
+      syncLockRef.current = false;
+      setBatchState((prev) => ({
+        ...prev,
+        active: false,
+        paused: false,
+        currentLabel: cancelRef.current ? 'Stopped by user' : 'Archive sync finished',
+      }));
+    }
+
+    if (authFailed) {
+      setGmailAutoSyncEnabled(false);
+      clearGmailAccessToken();
+      setStatusBanner({
+        type: 'error',
+        text: 'Gmail session expired (~55 min limit). Auto-Sync paused — click "Sign in with Google" to reconnect.',
+      });
+      return;
+    }
+
+    if (cancelRef.current && options?.isAuto) {
+      setGmailAutoSyncEnabled(false);
+    }
+
+    if (errors.length === 0) {
+      setStatusBanner({
+        type: 'success',
+        text: cancelRef.current
+          ? `Stopped cleanly after ${emailsSent} email(s). Completed bundles are saved.`
+          : options?.isAuto
+          ? `Auto-Sync complete: sent ${emailsSent} email(s) across ${completedBundles} bundle(s) to ${to}. Watching for new records.`
+          : `Successfully sent ${emailsSent} email(s) across ${completedBundles} client-month bundle(s) to ${to}.`,
+      });
+    } else {
+      autoRetryCooldownUntilRef.current = Date.now() + 20_000;
+      setStatusBanner({
+        type: 'error',
+        text: `Sent ${emailsSent} email(s), with ${errors.length} error(s). Check batch error details below.`,
+      });
+    }
+  }
+
+  useEffect(() => {
+    if (!gmailAutoSyncEnabled) return;
+    if (!gmailState.connected || !gmailState.accessToken) return;
+    if (batchState.active || syncLockRef.current) return;
+    if (pendingBundlesList.length === 0) return;
+
+    const waitMs = Math.max(1500, autoRetryCooldownUntilRef.current - Date.now());
+    const timer = window.setTimeout(() => {
+      if (!syncLockRef.current && gmailAutoSyncEnabled && gmailState.connected && gmailState.accessToken) {
+        void runBundleSyncBatch(pendingBundlesList, true, 'gmail_oauth', { isAuto: true });
+      }
+    }, waitMs);
+
+    return () => window.clearTimeout(timer);
+  }, [gmailAutoSyncEnabled, gmailState.connected, gmailState.accessToken, batchState.active, pendingBundlesList]);
+
   const executeConfirmedDispatch = async () => {
     if (!confirmPayload) return;
     const payload = confirmPayload;
     setConfirmPayload(null);
+
+    if (payload.kind === 'enable_auto_sync') {
+      if (!gmailState.connected || !gmailState.accessToken) {
+        setStatusBanner({
+          type: 'error',
+          text: 'Connect your Google Account first before enabling In-App Gmail Auto-Sync.',
+        });
+        return;
+      }
+      setPreferredChannel('gmail_oauth');
+      autoRetryCooldownUntilRef.current = 0;
+      setGmailAutoSyncEnabled(true);
+      setStatusBanner({
+        type: 'info',
+        text:
+          payload.pendingCount > 0
+            ? `In-App Auto-Sync enabled — syncing ${payload.pendingCount} pending bundle(s) and watching for new records.`
+            : 'In-App Auto-Sync enabled — watching for newly completed visits and invoices while this tab stays open.',
+      });
+      return;
+    }
 
     const activeChannel =
       preferredChannel === 'smtp' && smtpStatus.smtpConfigured
@@ -488,163 +763,7 @@ export default function EmailBackupManager({
     }
 
     // Case 2: Client+Month Backfill or Single Bundle Sync
-    pauseRef.current = false;
-    cancelRef.current = false;
-
-    const queue = payload.bundles;
-    setBatchState({
-      active: true,
-      paused: false,
-      currentLabel: 'Initializing archive packager...',
-      completedBundles: 0,
-      totalBundles: queue.length,
-      emailsSent: 0,
-      errors: [],
-    });
-
-    let completedBundles = 0;
-    let emailsSent = 0;
-    const errors: string[] = [];
-
-    for (const bundle of queue) {
-      if (cancelRef.current) break;
-
-      while (pauseRef.current && !cancelRef.current) {
-        await new Promise((r) => setTimeout(r, 300));
-      }
-      if (cancelRef.current) break;
-
-      setBatchState((prev) => ({
-        ...prev,
-        currentLabel: `${bundle.clientName} (${bundle.monthKey})`,
-      }));
-
-      try {
-        const built = buildAttachmentsForBundle(bundle, { onlyUnsynced: payload.onlyUnsynced });
-        const hasRealDocs = built.invoiceCount > 0 || built.certificateCount > 0;
-        if (!hasRealDocs) {
-          completedBundles++;
-          setBatchState((prev) => ({ ...prev, completedBundles }));
-          continue;
-        }
-
-        const parts = splitAttachmentsIntoEmailParts(built.attachments);
-        const syncedInvoices = payload.onlyUnsynced
-          ? bundle.invoices.filter(
-              (inv) =>
-                inv.id &&
-                (bundle.pendingInvoiceIds.includes(inv.id) || bundle.updatedInvoiceIds.includes(inv.id))
-            )
-          : bundle.invoices;
-
-        const syncedLogs = payload.onlyUnsynced
-          ? bundle.logs.filter((log) => log.id && bundle.pendingLogIds.includes(log.id))
-          : bundle.logs;
-
-        let lastMessageId = '';
-        for (let p = 0; p < parts.length; p++) {
-          if (cancelRef.current) break;
-          const partSuffix = parts.length > 1 ? ` — Part ${p + 1}/${parts.length}` : '';
-          const subject = `[Wingi Archive] ${bundle.clientName} — ${bundle.monthKey} (${built.invoiceCount} Inv, ${built.certificateCount} Cert, ${built.imageCount} Img)${partSuffix}`;
-          const htmlBody = buildArchiveEmailHtml({
-            clientName: bundle.clientName,
-            clientUniqueCode: bundle.clientUniqueCode,
-            monthKey: bundle.monthKey,
-            partNumber: p + 1,
-            totalParts: parts.length,
-            invoices: syncedInvoices,
-            logs: syncedLogs,
-            partAttachments: parts[p],
-          });
-
-          lastMessageId = await dispatchSingleEmailPart({
-            to,
-            subject,
-            htmlBody,
-            attachments: parts[p],
-            channel: activeChannel,
-          });
-          emailsSent++;
-          setBatchState((prev) => ({ ...prev, emailsSent }));
-
-          // Polite throttle for Gmail API
-          if (activeChannel === 'gmail_oauth') {
-            await new Promise((r) => setTimeout(r, 350));
-          }
-        }
-
-        // Persist Firestore deduplication records immediately after each Client+Month succeeds
-        const nowIso = new Date().toISOString();
-        for (const inv of syncedInvoices) {
-          if (!inv.id) continue;
-          await setDoc(doc(db, 'email_archive_records', `inv_${inv.id}`), {
-            recordId: `inv_${inv.id}`,
-            recordType: 'invoice',
-            clientId: bundle.clientId,
-            clientName: bundle.clientName,
-            monthKey: bundle.monthKey,
-            stateHash: computeInvoiceStateHash(inv),
-            recipientEmail: to,
-            transport: activeChannel,
-            messageId: lastMessageId,
-            pdfCount: 1,
-            imageCount: 0,
-            archivedAt: nowIso,
-            archivedBy: currentUser?.name || gmailState.email || 'Admin',
-          });
-        }
-
-        for (const log of syncedLogs) {
-          if (!log.id) continue;
-          const imgCount = built.attachments.filter(
-            (a) => a.category === 'photo' && a.sourceRecordId === `log_${log.id}`
-          ).length;
-          await setDoc(doc(db, 'email_archive_records', `log_${log.id}`), {
-            recordId: `log_${log.id}`,
-            recordType: 'service_log',
-            clientId: bundle.clientId,
-            clientName: bundle.clientName,
-            monthKey: bundle.monthKey,
-            stateHash: computeServiceLogStateHash(log),
-            recipientEmail: to,
-            transport: activeChannel,
-            messageId: lastMessageId,
-            pdfCount: 1,
-            imageCount: imgCount,
-            archivedAt: nowIso,
-            archivedBy: currentUser?.name || gmailState.email || 'Admin',
-          });
-        }
-      } catch (err: any) {
-        const msg = `${bundle.clientName} (${bundle.monthKey}): ${err?.message || 'Send failed'}`;
-        errors.push(msg);
-        setBatchState((prev) => ({ ...prev, errors: [...prev.errors, msg] }));
-      }
-
-      completedBundles++;
-      setBatchState((prev) => ({ ...prev, completedBundles }));
-    }
-
-    setBatchState((prev) => ({
-      ...prev,
-      active: false,
-      paused: false,
-      currentLabel: cancelRef.current ? 'Stopped by user' : 'Archive sync finished',
-    }));
-
-    if (errors.length === 0) {
-      setStatusBanner({
-        type: 'success',
-        text: cancelRef.current
-          ? `Stopped cleanly after ${emailsSent} email(s). Completed bundles are saved.`
-          : `Successfully sent ${emailsSent} email(s) across ${completedBundles} client-month bundle(s) to ${to}.`,
-      });
-    } else {
-      setStatusBanner({
-        type: 'error',
-        text: `Sent ${emailsSent} email(s), with ${errors.length} error(s). Check batch error details below.`,
-      });
-    }
+    await runBundleSyncBatch(payload.bundles, payload.onlyUnsynced, activeChannel);
   };
 
   const handleDownloadSnapshotDirect = async () => {
@@ -766,6 +885,25 @@ export default function EmailBackupManager({
               <span>{isAr ? 'نسخ احتياطي / استعادة قاعدة البيانات' : 'DB Snapshot & Restore'}</span>
             </button>
 
+            {archivedBundlesList.length > 0 && (
+              <button
+                type="button"
+                disabled={batchState.active || !activeChannelReady}
+                onClick={() =>
+                  setConfirmPayload({
+                    kind: 'bundles',
+                    title: `Resend All Archived Bundles (${archivedBundlesList.length}) with Official Layouts`,
+                    bundles: archivedBundlesList,
+                    onlyUnsynced: false,
+                  })
+                }
+                className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-45 disabled:cursor-not-allowed text-slate-800 dark:text-slate-100 text-xs font-bold flex items-center gap-2 transition cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                <span>{isAr ? `إعادة إرسال المؤرشف (${archivedBundlesList.length})` : `Resend Archived (${archivedBundlesList.length})`}</span>
+              </button>
+            )}
+
             <button
               type="button"
               disabled={batchState.active || pendingBundlesList.length === 0 || !activeChannelReady}
@@ -820,8 +958,8 @@ export default function EmailBackupManager({
             </div>
           </div>
 
-          {/* Column B: In-App Gmail OAuth Connection (Official Sign-In with Google Style) */}
-          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
+          {/* Column B: In-App Gmail OAuth Connection + Auto-Sync While Open */}
+          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 In-App Gmail Sync
@@ -836,44 +974,95 @@ export default function EmailBackupManager({
             </div>
 
             {gmailState.connected ? (
-              <div className="flex items-center justify-between gap-2 pt-0.5">
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{gmailState.email}</div>
+              <div className="space-y-2.5 pt-0.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{gmailState.email}</div>
+                    <button
+                      type="button"
+                      onClick={() => setPreferredChannel('gmail_oauth')}
+                      className={`mt-0.5 text-[11px] font-bold cursor-pointer ${
+                        preferredChannel === 'gmail_oauth'
+                          ? 'text-indigo-600 dark:text-indigo-400 underline'
+                          : 'text-slate-500 hover:text-slate-700'
+                      }`}
+                    >
+                      {preferredChannel === 'gmail_oauth' ? 'Active Delivery Channel' : 'Use Gmail for Batch Sync'}
+                    </button>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setPreferredChannel('gmail_oauth')}
-                    className={`mt-1 text-[11px] font-bold cursor-pointer ${
-                      preferredChannel === 'gmail_oauth'
-                        ? 'text-indigo-600 dark:text-indigo-400 underline'
-                        : 'text-slate-500 hover:text-slate-700'
-                    }`}
+                    onClick={clearGmailAccessToken}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                   >
-                    {preferredChannel === 'gmail_oauth' ? 'Active Delivery Channel' : 'Use Gmail for Batch Sync'}
+                    Disconnect
                   </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={clearGmailAccessToken}
-                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                >
-                  Disconnect
-                </button>
+
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                      {gmailAutoSyncEnabled ? (
+                        <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+                          <RefreshCw className={`w-3 h-3 ${batchState.active ? 'animate-spin' : ''}`} />
+                          Auto-Sync Armed (While Tab Open)
+                        </span>
+                      ) : (
+                        <span>Auto-Sync While Tab Open</span>
+                      )}
+                    </div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
+                      {gmailAutoSyncEnabled
+                        ? 'Watches & sends pending/new visits & invoices (~55m session)'
+                        : 'Automatically sends pending & new records while open'}
+                    </div>
+                  </div>
+                  {gmailAutoSyncEnabled ? (
+                    <button
+                      type="button"
+                      onClick={() => setGmailAutoSyncEnabled(false)}
+                      className="px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-[11px] font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-100 cursor-pointer shrink-0"
+                    >
+                      Turn Off
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={batchState.active}
+                      onClick={() =>
+                        setConfirmPayload({
+                          kind: 'enable_auto_sync',
+                          title: 'Enable Automatic Gmail Sync While Open',
+                          pendingCount: pendingBundlesList.length,
+                        })
+                      }
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 disabled:opacity-45 text-white text-[11px] font-bold cursor-pointer shrink-0"
+                    >
+                      Enable Auto
+                    </button>
+                  )}
+                </div>
               </div>
             ) : (
-              <button
-                type="button"
-                disabled={isConnectingGmail}
-                onClick={handleConnectGmail}
-                className="w-full flex items-center justify-center gap-2.5 px-3.5 py-2 rounded-lg bg-white hover:bg-slate-50 border border-[#747775] text-[#1f1f1f] text-xs font-semibold shadow-2xs transition cursor-pointer"
-              >
-                <svg className="w-4 h-4 shrink-0" viewBox="0 0 48 48">
-                  <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
-                  <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
-                  <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
-                  <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
-                </svg>
-                <span>{isConnectingGmail ? 'Connecting...' : 'Sign in with Google'}</span>
-              </button>
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  disabled={isConnectingGmail}
+                  onClick={handleConnectGmail}
+                  className="w-full flex items-center justify-center gap-2.5 px-3.5 py-2 rounded-lg bg-white hover:bg-slate-50 border border-[#747775] text-[#1f1f1f] text-xs font-semibold shadow-2xs transition cursor-pointer"
+                >
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 48 48">
+                    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                    <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+                    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+                  </svg>
+                  <span>{isConnectingGmail ? 'Connecting...' : 'Sign in with Google'}</span>
+                </button>
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                  Connect Gmail to enable one-click sync &amp; Auto-Sync While Open.
+                </div>
+              </div>
             )}
           </div>
 
@@ -893,7 +1082,7 @@ export default function EmailBackupManager({
                   onClick={() => setShowSmtpGuide((v) => !v)}
                   className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
                 >
-                  {showSmtpGuide ? 'Hide Setup' : 'Optional Setup Info'}
+                  {showSmtpGuide ? 'Hide Setup' : '24/7 Setup Info'}
                 </button>
               )}
             </div>
@@ -928,11 +1117,14 @@ export default function EmailBackupManager({
               <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
                 {showSmtpGuide ? (
                   <span>
-                    Set <code className="font-mono text-slate-700 dark:text-slate-200">SMTP_USER</code> and a Google App Password in{' '}
-                    <code className="font-mono text-slate-700 dark:text-slate-200">SMTP_PASS</code> inside Server Secrets to enable unattended 24/7 background archiving.
+                    For 24/7 background auto-sync even when your browser is closed, add{' '}
+                    <code className="font-mono text-slate-700 dark:text-slate-200">SMTP_USER</code> and a Google App Password in{' '}
+                    <code className="font-mono text-slate-700 dark:text-slate-200">SMTP_PASS</code> inside Server Secrets.
                   </span>
                 ) : (
-                  <span>Optional server relay not set — use Sign in with Google on the left for instant backfill and sync.</span>
+                  <span>
+                    Not configured. Use <strong>Enable Auto</strong> on Gmail Sync for live auto-sync while open, or configure Server SMTP for 24/7 closed-browser sync.
+                  </span>
                 )}
               </div>
             )}
@@ -1326,7 +1518,9 @@ export default function EmailBackupManager({
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full p-5 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="text-base font-extrabold text-slate-900 dark:text-white">Confirm Email Dispatch</h3>
+                <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                  {confirmPayload.kind === 'enable_auto_sync' ? 'Confirm Auto-Sync Activation' : 'Confirm Email Dispatch'}
+                </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{confirmPayload.title}</p>
               </div>
               <button type="button" onClick={() => setConfirmPayload(null)} className="text-slate-400 hover:text-slate-600 cursor-pointer">
@@ -1344,7 +1538,11 @@ export default function EmailBackupManager({
               <div className="flex justify-between">
                 <span className="text-slate-500">Delivery Channel:</span>
                 <span className="font-bold text-indigo-600 dark:text-indigo-400">
-                  {preferredChannel === 'smtp' && smtpStatus.smtpConfigured ? 'Server SMTP Relay' : `Gmail API (${gmailState.email || 'Connected'})`}
+                  {confirmPayload.kind === 'enable_auto_sync'
+                    ? `Gmail API (${gmailState.email || 'Connected'})`
+                    : preferredChannel === 'smtp' && smtpStatus.smtpConfigured
+                    ? 'Server SMTP Relay'
+                    : `Gmail API (${gmailState.email || 'Connected'})`}
                 </span>
               </div>
 
@@ -1377,6 +1575,12 @@ export default function EmailBackupManager({
                     <span className="font-bold">{confirmPayload.bundles.length}</span>
                   </div>
                 </>
+              ) : confirmPayload.kind === 'enable_auto_sync' ? (
+                <div className="space-y-1.5 text-[11px] text-slate-600 dark:text-slate-300">
+                  <div>
+                    <strong>{confirmPayload.pendingCount} pending bundle(s)</strong> will sync automatically right away, and any newly completed visits, invoices, or paid status updates will auto-email while this tab remains connected (~55 min Google session).
+                  </div>
+                </div>
               ) : (
                 <div className="text-[11px] text-slate-600 dark:text-slate-300">
                   This will compile a full disaster-recovery JSON snapshot across all Wingi collections and email it to your archive inbox.
@@ -1397,7 +1601,8 @@ export default function EmailBackupManager({
                 onClick={executeConfirmedDispatch}
                 className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 text-white text-xs font-extrabold cursor-pointer flex items-center gap-1.5"
               >
-                <Send className="w-3.5 h-3.5" /> Confirm & Send
+                <Send className="w-3.5 h-3.5" />{' '}
+                {confirmPayload.kind === 'enable_auto_sync' ? 'Confirm & Enable Auto-Sync' : 'Confirm & Send'}
               </button>
             </div>
           </div>
@@ -1498,6 +1703,78 @@ export default function EmailBackupManager({
               </div>
             ) : (
               <div className="space-y-4">
+                <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-extrabold text-slate-900 dark:text-white">
+                        Recover from This Device&apos;s Cached Records
+                      </div>
+                      <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                        Scan IndexedDB / local browser storage on this device and upload preserved records to Cloud Firestore.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isScanningLocalCache || restoreBusy}
+                      onClick={async () => {
+                        setIsScanningLocalCache(true);
+                        try {
+                          const bundle = await collectLocalDeviceCacheRecords({
+                            clients,
+                            serviceLogs,
+                            billingRecords,
+                          });
+                          setLocalCacheCounts({
+                            clients: bundle.clients.length,
+                            service_logs: bundle.service_logs.length,
+                            billing_records: bundle.billing_records.length,
+                            off_days: bundle.off_days.length,
+                          });
+                        } finally {
+                          setIsScanningLocalCache(false);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 font-bold text-slate-800 dark:text-slate-100 hover:bg-amber-100/60 cursor-pointer"
+                    >
+                      {isScanningLocalCache ? 'Scanning...' : 'Scan This Device Cache'}
+                    </button>
+                  </div>
+                  {localCacheCounts && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-amber-200/80 dark:border-amber-800/60">
+                      <span className="font-mono text-[11px] text-slate-800 dark:text-slate-200">
+                        Found: {localCacheCounts.clients} clients &bull; {localCacheCounts.service_logs} visits &bull; {localCacheCounts.billing_records} invoices
+                      </span>
+                      <button
+                        type="button"
+                        disabled={restoreBusy || localCacheCounts.clients + localCacheCounts.service_logs + localCacheCounts.billing_records + localCacheCounts.off_days === 0}
+                        onClick={async () => {
+                          setRestoreBusy(true);
+                          setRestoreParseError(null);
+                          setRestoreResultText(null);
+                          try {
+                            const res = await uploadLocalDeviceCacheToCloud({
+                              inMemoryState: { clients, serviceLogs, billingRecords },
+                              mode: 'merge_missing',
+                              onProgress: (label) => setRestoreProgressText(label),
+                            });
+                            setRestoreResultText(
+                              `Uploaded ${res.uploadedCount} cached records to Cloud (${res.skippedExistingCount} already existed, ${res.failedCount} failed${res.sampleErrors[0] ? `: ${res.sampleErrors[0]}` : ''}).`
+                            );
+                          } catch (err: any) {
+                            setRestoreParseError(err?.message || 'Failed uploading local cache.');
+                          } finally {
+                            setRestoreBusy(false);
+                            setRestoreProgressText('');
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-45 text-white font-extrabold flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Upload className="w-3.5 h-3.5" /> Upload Cached Records to Cloud
+                      </button>
+                    </div>
+                  )}
+                </div>
+
                 <label className="block p-4 rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-indigo-500 text-center cursor-pointer transition">
                   <Upload className="w-5 h-5 mx-auto text-slate-400 mb-1" />
                   <div className="text-xs font-bold text-slate-800 dark:text-slate-200">

@@ -1,6 +1,21 @@
 import { db, collection, addDoc, doc, setDoc } from '../firebase';
 import { UserProfile } from '../types';
 import { detectDeviceInfo } from './itAuditLogger';
+import { isAppOnlineNow } from './networkConnectivity';
+
+const presenceWriteChains = new Map<string, Promise<void>>();
+function enqueuePresenceWrite(actorId: string, writer: () => Promise<void>): Promise<void> {
+  if (!isAppOnlineNow()) return Promise.resolve();
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return Promise.resolve();
+  const prev = presenceWriteChains.get(actorId) || Promise.resolve();
+  const next = prev
+    .catch(() => {})
+    .then(async () => {
+      await writer();
+    });
+  presenceWriteChains.set(actorId, next);
+  return next;
+}
 
 export interface OpenedScreenEntry {
   tabId: string;
@@ -154,20 +169,22 @@ export async function recordStaffScreenOpen(
   saveStaffSessionState(actor.id, nextState);
 
   try {
-    await setDoc(
-      doc(db, 'online_presence', actor.id),
-      {
-        name: actor.name || 'Staff Member',
-        role: actor.role || 'operator',
-        status: 'online',
-        currentTab: label.slice(0, 120),
-        currentActivity: `Opened: ${label}`.slice(0, 280),
-        sessionStartedAt: nextState.sessionStartedAt,
-        openedScreens: nextScreens,
-        recentActions: nextState.recentActions,
-        lastActive: now,
-      },
-      { merge: true }
+    await enqueuePresenceWrite(actor.id, () =>
+      setDoc(
+        doc(db, 'online_presence', actor.id!),
+        {
+          name: actor.name || 'Staff Member',
+          role: actor.role || 'operator',
+          status: 'online',
+          currentTab: label.slice(0, 120),
+          currentActivity: `Opened: ${label}`.slice(0, 280),
+          sessionStartedAt: nextState.sessionStartedAt,
+          openedScreens: nextScreens,
+          recentActions: nextState.recentActions,
+          lastActive: now,
+        },
+        { merge: true }
+      )
     );
   } catch (err) {
     console.warn('Presence screen-open sync failed:', err);
@@ -222,19 +239,21 @@ export async function recordStaffAction(
   saveStaffSessionState(actor.id, nextState);
 
   try {
-    await setDoc(
-      doc(db, 'online_presence', actor.id),
-      {
-        name: actor.name || 'Staff Member',
-        role: actor.role || 'operator',
-        status: 'online',
-        currentActivity: `${actionTitle}${actionDetails ? `: ${actionDetails}` : ''}`.slice(0, 280),
-        sessionStartedAt: nextState.sessionStartedAt,
-        openedScreens: nextState.openedScreens,
-        recentActions: nextActions,
-        lastActive: now,
-      },
-      { merge: true }
+    await enqueuePresenceWrite(actor.id, () =>
+      setDoc(
+        doc(db, 'online_presence', actor.id!),
+        {
+          name: actor.name || 'Staff Member',
+          role: actor.role || 'operator',
+          status: 'online',
+          currentActivity: `${actionTitle}${actionDetails ? `: ${actionDetails}` : ''}`.slice(0, 280),
+          sessionStartedAt: nextState.sessionStartedAt,
+          openedScreens: nextState.openedScreens,
+          recentActions: nextActions,
+          lastActive: now,
+        },
+        { merge: true }
+      )
     );
   } catch (err) {
     console.warn('Presence action sync failed:', err);

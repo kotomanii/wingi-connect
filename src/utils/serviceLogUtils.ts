@@ -62,7 +62,14 @@ export function isSavedAndLoggedVisit(log: ServiceLog | null | undefined): boole
   }
 
   // Completed / done visits are always logged visits
-  if (status === 'done' || status === 'completed') {
+  if (
+    status === 'done' ||
+    status === 'completed' ||
+    status === 'signed' ||
+    status === 'verified' ||
+    status === 'finished' ||
+    Boolean((log as any).isCompleted)
+  ) {
     return true;
   }
 

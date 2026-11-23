@@ -1275,20 +1275,36 @@ export default function ServiceLogModal({
                                     </div>
                                   );
                                 })}
-                                <label className="border-2 border-dashed border-slate-300 dark:border-slate-600 hover:border-amber-500 rounded-lg p-2 bg-white dark:bg-slate-900 flex flex-col items-center justify-center text-center transition cursor-pointer aspect-video">
-                                  <Upload className="w-4 h-4 text-slate-400" />
-                                  <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300 mt-1">
-                                    {isAr ? 'رفع قبل' : 'Add Before'}
-                                  </span>
-                                  <input
-                                    type="file"
-                                    accept="image/*,video/*"
-                                    capture="environment"
-                                    multiple
-                                    onChange={(e) => handleMediaUpload(e, 'before')}
-                                    className="hidden"
-                                  />
-                                </label>
+                                <div className="border-2 border-dashed border-slate-300 dark:border-slate-600 rounded-lg p-1.5 bg-white dark:bg-slate-900 flex items-center justify-center gap-1.5 aspect-video">
+                                  <label className="flex-1 h-full rounded-md hover:bg-amber-50 dark:hover:bg-amber-950/40 flex flex-col items-center justify-center text-center transition cursor-pointer px-1">
+                                    <Upload className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                                    <span className="text-[10px] font-bold text-slate-700 dark:text-slate-200 mt-0.5 leading-tight">
+                                      {isAr ? 'المعرض' : 'Gallery'}
+                                    </span>
+                                    <input
+                                      type="file"
+                                      accept="image/*,video/*"
+                                      multiple
+                                      onChange={(e) => handleMediaUpload(e, 'before')}
+                                      className="hidden"
+                                    />
+                                  </label>
+                                  <div className="w-px h-2/3 bg-slate-200 dark:bg-slate-700" />
+                                  <label className="flex-1 h-full rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 flex flex-col items-center justify-center text-center transition cursor-pointer px-1">
+                                    <Camera className="w-4 h-4 text-slate-500 dark:text-slate-300" />
+                                    <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300 mt-0.5 leading-tight">
+                                      {isAr ? 'كاميرا' : 'Camera'}
+                                    </span>
+                                    <input
+                                      type="file"
+                                      accept="image/*,video/*"
+                                      capture="environment"
+                                      multiple
+                                      onChange={(e) => handleMediaUpload(e, 'before')}
+                                      className="hidden"
+                                    />
+                                  </label>
+                                </div>
                               </div>
                             </div>
 
@@ -1361,20 +1377,36 @@ export default function ServiceLogModal({
                                     </div>
                                   );
                                 })}
-                                <label className="border-2 border-dashed border-slate-300 dark:border-slate-600 hover:border-emerald-500 rounded-lg p-2 bg-white dark:bg-slate-900 flex flex-col items-center justify-center text-center transition cursor-pointer aspect-video">
-                                  <Upload className="w-4 h-4 text-slate-400" />
-                                  <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300 mt-1">
-                                    {isAr ? 'رفع بعد' : 'Add After'}
-                                  </span>
-                                  <input
-                                    type="file"
-                                    accept="image/*,video/*"
-                                    capture="environment"
-                                    multiple
-                                    onChange={(e) => handleMediaUpload(e, 'after')}
-                                    className="hidden"
-                                  />
-                                </label>
+                                <div className="border-2 border-dashed border-slate-300 dark:border-slate-600 rounded-lg p-1.5 bg-white dark:bg-slate-900 flex items-center justify-center gap-1.5 aspect-video">
+                                  <label className="flex-1 h-full rounded-md hover:bg-emerald-50 dark:hover:bg-emerald-950/40 flex flex-col items-center justify-center text-center transition cursor-pointer px-1">
+                                    <Upload className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                                    <span className="text-[10px] font-bold text-slate-700 dark:text-slate-200 mt-0.5 leading-tight">
+                                      {isAr ? 'المعرض' : 'Gallery'}
+                                    </span>
+                                    <input
+                                      type="file"
+                                      accept="image/*,video/*"
+                                      multiple
+                                      onChange={(e) => handleMediaUpload(e, 'after')}
+                                      className="hidden"
+                                    />
+                                  </label>
+                                  <div className="w-px h-2/3 bg-slate-200 dark:bg-slate-700" />
+                                  <label className="flex-1 h-full rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 flex flex-col items-center justify-center text-center transition cursor-pointer px-1">
+                                    <Camera className="w-4 h-4 text-slate-500 dark:text-slate-300" />
+                                    <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300 mt-0.5 leading-tight">
+                                      {isAr ? 'كاميرا' : 'Camera'}
+                                    </span>
+                                    <input
+                                      type="file"
+                                      accept="image/*,video/*"
+                                      capture="environment"
+                                      multiple
+                                      onChange={(e) => handleMediaUpload(e, 'after')}
+                                      className="hidden"
+                                    />
+                                  </label>
+                                </div>
                               </div>
                             </div>
                           </div>
@@ -1670,18 +1702,35 @@ export default function ServiceLogModal({
                               type="file"
                               multiple
                               accept="image/*"
+                              onChange={(e) => handleMediaUpload(e, 'damage')}
+                              className="hidden"
+                              id="shared-damage-photos-gallery-input"
+                            />
+                            <input
+                              type="file"
+                              multiple
+                              accept="image/*"
                               capture="environment"
                               onChange={(e) => handleMediaUpload(e, 'damage')}
                               className="hidden"
                               id="shared-damage-photos-input"
                             />
-                            <label
-                              htmlFor="shared-damage-photos-input"
-                              className="inline-flex items-center gap-2 px-3 py-2 bg-white dark:bg-slate-900 border-2 border-dashed border-rose-300 rounded-xl text-xs font-bold text-rose-800 dark:text-rose-300 cursor-pointer"
-                            >
-                              <Camera className="w-4 h-4 text-rose-600" />
-                              <span>{isAr ? 'إرفاق صور العطل' : 'Add Damage Photo'} ({damageMedia.length})</span>
-                            </label>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <label
+                                htmlFor="shared-damage-photos-gallery-input"
+                                className="inline-flex items-center gap-2 px-3 py-2 bg-white dark:bg-slate-900 border-2 border-dashed border-rose-300 hover:border-rose-500 rounded-xl text-xs font-bold text-rose-800 dark:text-rose-300 cursor-pointer"
+                              >
+                                <Upload className="w-4 h-4 text-rose-600" />
+                                <span>{isAr ? 'رفع من المعرض' : 'Upload from Gallery'} ({damageMedia.length})</span>
+                              </label>
+                              <label
+                                htmlFor="shared-damage-photos-input"
+                                className="inline-flex items-center gap-2 px-3 py-2 bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-800 hover:border-rose-400 rounded-xl text-xs font-bold text-rose-700 dark:text-rose-300 cursor-pointer"
+                              >
+                                <Camera className="w-4 h-4 text-rose-600" />
+                                <span>{isAr ? 'تصوير بالكاميرا' : 'Take Photo'}</span>
+                              </label>
+                            </div>
                             {damageMedia.length > 0 && (
                               <div className="grid grid-cols-3 gap-2">
                                 {damageMedia.map((photo, pIdx) => (

@@ -93,38 +93,88 @@ function convertSingleOkColor(colorStr: string): string {
 
   if (sharedCanvasCtx) {
     try {
-      sharedCanvasCtx.fillStyle = '#000000';
+      sharedCanvasCtx.fillStyle = '#010203';
       sharedCanvasCtx.fillStyle = colorStr;
       const computed = sharedCanvasCtx.fillStyle;
-      if (computed && !computed.toLowerCase().includes('oklch') && !computed.toLowerCase().includes('oklab')) {
+      if (
+        computed &&
+        computed !== '#010203' &&
+        !computed.toLowerCase().includes('oklch') &&
+        !computed.toLowerCase().includes('oklab') &&
+        !computed.toLowerCase().includes('color-mix')
+      ) {
         return computed;
       }
     } catch (_) {}
   }
 
+  if (colorStr.toLowerCase().includes('color-mix')) {
+    return 'rgba(100, 116, 139, 0.25)';
+  }
   return okColorToRgbFallback(colorStr);
 }
 
-/**
- * Converts any oklch or oklab color string (or text containing oklch/oklab) to standard rgb/rgba/hex.
- */
-export function convertOklchToRgb(inputStr: string): string {
-  if (!inputStr || typeof inputStr !== 'string') return inputStr;
-  const okColorRegex = /(?:oklch|oklab)\s*\([^)]+\)/gi;
-  if (!okColorRegex.test(inputStr)) return inputStr;
-  return inputStr.replace(okColorRegex, (match) => convertSingleOkColor(match));
+function replaceBalancedColorMix(inputStr: string): string {
+  let out = inputStr;
+  let safety = 0;
+  while (/color-mix\s*\(/i.test(out) && safety < 200) {
+    safety++;
+    const match = /color-mix\s*\(/i.exec(out);
+    if (!match) break;
+    const startIdx = match.index;
+    let depth = 0;
+    let endIdx = -1;
+    for (let i = startIdx + match[0].length - 1; i < out.length; i++) {
+      if (out[i] === '(') depth++;
+      else if (out[i] === ')') {
+        depth--;
+        if (depth === 0) {
+          endIdx = i;
+          break;
+        }
+      }
+    }
+    if (endIdx === -1) break;
+    const expr = out.slice(startIdx, endIdx + 1);
+    const resolved = convertSingleOkColor(expr);
+    out = out.slice(0, startIdx) + resolved + out.slice(endIdx + 1);
+  }
+  return out;
 }
 
 /**
- * Creates a Proxy over a CSSStyleDeclaration that intercepts any property returning oklab or oklch
+ * Converts any oklch, oklab, or color-mix color string to standard rgb/rgba/hex.
+ */
+export function convertOklchToRgb(inputStr: string): string {
+  if (!inputStr || typeof inputStr !== 'string') return inputStr;
+  const lower = inputStr.toLowerCase();
+  if (!lower.includes('oklch') && !lower.includes('oklab') && !lower.includes('color-mix')) {
+    return inputStr;
+  }
+  const okColorRegex = /(?:oklch|oklab)\s*\([^()]+\)/gi;
+  let result = inputStr.replace(okColorRegex, (match) => convertSingleOkColor(match));
+  if (result.toLowerCase().includes('color-mix')) {
+    result = replaceBalancedColorMix(result);
+  }
+  return result;
+}
+
+/**
+ * Creates a Proxy over a CSSStyleDeclaration that intercepts any property returning oklab, oklch, or color-mix
  * and replaces it with standard RGB/RGBA so html2canvas never throws "unsupported color function".
  */
 export function createSafeComputedStyleProxy(style: CSSStyleDeclaration): CSSStyleDeclaration {
   return new Proxy(style, {
-    get(target, prop, receiver) {
-      const val = Reflect.get(target, prop, receiver);
+    get(target, prop) {
+      let val: any;
+      try {
+        val = Reflect.get(target, prop, target);
+      } catch (_) {
+        return undefined;
+      }
       if (typeof val === 'string') {
-        if (val.includes('oklab') || val.includes('oklch')) {
+        const lower = val.toLowerCase();
+        if (lower.includes('oklab') || lower.includes('oklch') || lower.includes('color-mix')) {
           return convertOklchToRgb(val);
         }
         return val;
@@ -133,8 +183,11 @@ export function createSafeComputedStyleProxy(style: CSSStyleDeclaration): CSSSty
         if (prop === 'getPropertyValue') {
           return (propertyName: string) => {
             const rawVal = target.getPropertyValue(propertyName);
-            if (typeof rawVal === 'string' && (rawVal.includes('oklab') || rawVal.includes('oklch'))) {
-              return convertOklchToRgb(rawVal);
+            if (typeof rawVal === 'string') {
+              const lower = rawVal.toLowerCase();
+              if (lower.includes('oklab') || lower.includes('oklch') || lower.includes('color-mix')) {
+                return convertOklchToRgb(rawVal);
+              }
             }
             return rawVal;
           };
@@ -146,8 +199,14 @@ export function createSafeComputedStyleProxy(style: CSSStyleDeclaration): CSSSty
   });
 }
 
+function hasUnsupportedColorFn(cssText?: string | null): boolean {
+  if (!cssText) return false;
+  const lower = cssText.toLowerCase();
+  return lower.includes('oklch') || lower.includes('oklab') || lower.includes('color-mix');
+}
+
 /**
- * Sanitizes all oklch and oklab color references in the cloned document so html2canvas
+ * Sanitizes all oklch, oklab, and color-mix color references in the cloned document so html2canvas
  * can parse stylesheets and inline styles without throwing "unsupported color function".
  */
 export function sanitizeOklchInDoc(clonedDoc: Document, elementId: string) {
@@ -163,23 +222,51 @@ export function sanitizeOklchInDoc(clonedDoc: Document, elementId: string) {
       } catch (_) {}
     }
 
-    const okColorRegex = /(?:oklch|oklab)\s*\([^)]+\)/gi;
-
-    // Helper to recursively clean CSS rules
-    const cleanCssRules = (rules: CSSRuleList) => {
+    // Helper to recursively clean CSS rules while preserving :root CSS custom properties
+    const cleanCssRules = (rules: CSSRuleList, parentContainer: CSSStyleSheet | CSSGroupingRule) => {
       for (let i = rules.length - 1; i >= 0; i--) {
         const rule = rules[i];
         try {
-          if (rule.cssText && (rule.cssText.toLowerCase().includes('oklch') || rule.cssText.toLowerCase().includes('oklab'))) {
-            if ((rule as any).cssRules) {
-              cleanCssRules((rule as any).cssRules);
-            } else {
-              (rule.parentStyleSheet as any)?.deleteRule(i);
-            }
-          } else if ((rule as any).cssRules) {
-            cleanCssRules((rule as any).cssRules);
+          const cssText = rule.cssText || '';
+          const lowerText = cssText.toLowerCase();
+
+          // Remove @supports (color: color-mix(...)) blocks; Tailwind always emits hex fallbacks before @supports
+          if (lowerText.startsWith('@supports') && lowerText.includes('color-mix')) {
+            parentContainer.deleteRule(i);
+            continue;
           }
-        } catch (_) {}
+
+          if ((rule as any).cssRules) {
+            cleanCssRules((rule as any).cssRules, rule as unknown as CSSGroupingRule);
+            continue;
+          }
+
+          if (hasUnsupportedColorFn(cssText)) {
+            const styleRule = rule as CSSStyleRule;
+            if (styleRule.style) {
+              // Convert declarations in-place (preserves :root --color-* tokens & Tailwind classes!)
+              for (let p = styleRule.style.length - 1; p >= 0; p--) {
+                const propName = styleRule.style.item(p);
+                const propVal = styleRule.style.getPropertyValue(propName);
+                if (hasUnsupportedColorFn(propVal)) {
+                  const priority = styleRule.style.getPropertyPriority(propName);
+                  const converted = convertOklchToRgb(propVal);
+                  if (!hasUnsupportedColorFn(converted)) {
+                    styleRule.style.setProperty(propName, converted, priority);
+                  } else {
+                    styleRule.style.removeProperty(propName);
+                  }
+                }
+              }
+            } else {
+              parentContainer.deleteRule(i);
+            }
+          }
+        } catch (_) {
+          try {
+            parentContainer.deleteRule(i);
+          } catch (__) {}
+        }
       }
     };
 
@@ -190,19 +277,19 @@ export function sanitizeOklchInDoc(clonedDoc: Document, elementId: string) {
         try {
           const sheet = sheets[s];
           if (sheet.cssRules) {
-            cleanCssRules(sheet.cssRules);
+            cleanCssRules(sheet.cssRules, sheet);
           }
         } catch (_) {}
       }
     } catch (_) {}
 
-    // 0.1 Remove or sanitize external stylesheet links that may contain oklab/oklch or trigger CORS
+    // 0.1 Clean or remove external stylesheet links if CORS prevents rule access
     const linkElements = clonedDoc.querySelectorAll('link[rel="stylesheet"]');
     linkElements.forEach((link) => {
       try {
         const sheet = (link as HTMLLinkElement).sheet;
         if (sheet && sheet.cssRules) {
-          cleanCssRules(sheet.cssRules);
+          cleanCssRules(sheet.cssRules, sheet);
         } else {
           link.remove();
         }
@@ -211,19 +298,21 @@ export function sanitizeOklchInDoc(clonedDoc: Document, elementId: string) {
       }
     });
 
-    // 1. Replace oklch/oklab in all <style> blocks
+    // 1. Fall back to raw <style> textContent sanitization only if CSSOM rules were inaccessible
     const styleElements = clonedDoc.querySelectorAll('style');
     styleElements.forEach((style) => {
-      if (style.textContent) {
-        if (okColorRegex.test(style.textContent)) {
-          style.textContent = style.textContent.replace(okColorRegex, (match) => {
-            return convertOklchToRgb(match);
-          });
+      try {
+        if (style.sheet && style.sheet.cssRules && style.sheet.cssRules.length > 0) {
+          return;
         }
+      } catch (_) {}
+      if (style.textContent && hasUnsupportedColorFn(style.textContent)) {
+        style.textContent = convertOklchToRgb(style.textContent);
       }
     });
 
-    // 1.5 Inject safety style override
+    // 1.5 Inject safety style override (force light mode on export capture)
+    clonedDoc.documentElement.classList.remove('dark');
     const safetyStyle = clonedDoc.createElement('style');
     safetyStyle.textContent = `
       * {
@@ -237,25 +326,39 @@ export function sanitizeOklchInDoc(clonedDoc: Document, elementId: string) {
     allElements.forEach((node) => {
       const el = node as HTMLElement;
 
-      if (el.style && el.style.cssText && (el.style.cssText.toLowerCase().includes('oklch') || el.style.cssText.toLowerCase().includes('oklab'))) {
-        el.style.cssText = el.style.cssText.replace(okColorRegex, (match) => convertOklchToRgb(match));
+      if (el.style && el.style.cssText && hasUnsupportedColorFn(el.style.cssText)) {
+        el.style.cssText = convertOklchToRgb(el.style.cssText);
       }
 
       ['fill', 'stroke', 'color', 'background-color', 'border-color'].forEach((attr) => {
         const val = el.getAttribute(attr);
-        if (val && (val.toLowerCase().includes('oklch') || val.toLowerCase().includes('oklab'))) {
-          el.setAttribute(attr, val.replace(okColorRegex, (match) => convertOklchToRgb(match)));
+        if (val && hasUnsupportedColorFn(val)) {
+          el.setAttribute(attr, convertOklchToRgb(val));
         }
       });
     });
 
-    // 3. Prepare target element for html2canvas
+    // 3. Prepare target element for html2canvas with safe RGB/RGBA computed colors
     const clonedElem = clonedDoc.getElementById(elementId);
     if (clonedElem) {
       clonedElem.style.maxHeight = 'none';
       clonedElem.style.height = 'auto';
       clonedElem.style.overflow = 'visible';
       clonedElem.style.position = 'static';
+
+      const colorProps = [
+        'backgroundColor',
+        'color',
+        'borderTopColor',
+        'borderRightColor',
+        'borderBottomColor',
+        'borderLeftColor',
+        'outlineColor',
+        'textDecorationColor',
+        'boxShadow',
+        'fill',
+        'stroke',
+      ] as const;
 
       const targetSubtree = Array.from(clonedElem.querySelectorAll('*')).concat(clonedElem);
       targetSubtree.forEach((node) => {
@@ -264,14 +367,11 @@ export function sanitizeOklchInDoc(clonedDoc: Document, elementId: string) {
           try {
             const comp = clonedDoc.defaultView ? clonedDoc.defaultView.getComputedStyle(elementNode) : null;
             if (comp) {
-              if (comp.backgroundColor && (comp.backgroundColor.includes('oklch') || comp.backgroundColor.includes('oklab'))) {
-                elementNode.style.backgroundColor = convertOklchToRgb(comp.backgroundColor);
-              }
-              if (comp.color && (comp.color.includes('oklch') || comp.color.includes('oklab'))) {
-                elementNode.style.color = convertOklchToRgb(comp.color);
-              }
-              if (comp.borderColor && (comp.borderColor.includes('oklch') || comp.borderColor.includes('oklab'))) {
-                elementNode.style.borderColor = convertOklchToRgb(comp.borderColor);
+              for (const prop of colorProps) {
+                const val = comp[prop];
+                if (typeof val === 'string' && hasUnsupportedColorFn(val)) {
+                  (elementNode.style as any)[prop] = convertOklchToRgb(val);
+                }
               }
             }
           } catch (_) {}
@@ -279,7 +379,7 @@ export function sanitizeOklchInDoc(clonedDoc: Document, elementId: string) {
       });
     }
   } catch (err) {
-    console.warn('Error sanitizing oklch/oklab colors in document:', err);
+    console.warn('Error sanitizing oklch/oklab/color-mix colors in document:', err);
   }
 }
 
@@ -315,7 +415,8 @@ export function isMobileDevice(): boolean {
  */
 export async function generateElementPdfBlob(
   elementOrId: string | HTMLElement, 
-  filename: string
+  filename: string,
+  options?: { maxPages?: number; scale?: number }
 ): Promise<{ blob: Blob; file: File; blobUrl: string } | null> {
   try {
     const element = typeof elementOrId === 'string' ? document.getElementById(elementOrId) : elementOrId;
@@ -333,7 +434,7 @@ export async function generateElementPdfBlob(
       origImages.map((img) => {
         if (img.complete && img.naturalWidth > 0) return Promise.resolve();
         return new Promise<void>((resolve) => {
-          const timeout = setTimeout(resolve, 3500);
+          const timeout = setTimeout(resolve, 4000);
           img.onload = () => { clearTimeout(timeout); resolve(); };
           img.onerror = () => { clearTimeout(timeout); resolve(); };
         });
@@ -343,6 +444,10 @@ export async function generateElementPdfBlob(
     const imageSrcMap = new Map<HTMLImageElement, string>();
     origImages.forEach((img) => {
       try {
+        if (img.src && img.src.startsWith('data:image/')) {
+          imageSrcMap.set(img, img.src);
+          return;
+        }
         if (img.naturalWidth > 0 && img.naturalHeight > 0) {
           const canvas = document.createElement('canvas');
           canvas.width = img.naturalWidth;
@@ -365,13 +470,17 @@ export async function generateElementPdfBlob(
     element.scrollTop = 0;
     element.scrollLeft = 0;
 
-    // Determine target dimensions
+    // Determine target dimensions and guard mobile/Safari 16.7MP canvas limit
     const scrollWidth = Math.max(element.scrollWidth, element.clientWidth, 800);
-    const scrollHeight = Math.max(element.scrollHeight, element.clientHeight, 1000);
+    const scrollHeight = Math.max(element.scrollHeight, element.clientHeight, 900);
+    const maxCanvasPixels = 14_000_000;
+    let requestedScale = options?.scale ?? (isSafariBrowser ? 1.5 : 2);
+    if (scrollWidth * scrollHeight * requestedScale * requestedScale > maxCanvasPixels) {
+      requestedScale = Math.max(0.85, Math.sqrt(maxCanvasPixels / (scrollWidth * scrollHeight)));
+    }
 
-    // Options for html2canvas
     const canvasOptions: Record<string, any> = {
-      scale: isSafariBrowser ? 1.5 : 2,
+      scale: requestedScale,
       useCORS: true,
       allowTaint: false,
       logging: false,
@@ -394,22 +503,23 @@ export async function generateElementPdfBlob(
           clonedDoc.body.style.backgroundColor = '#ffffff';
           clonedDoc.body.style.margin = '0';
           clonedDoc.body.style.padding = '0';
-          clonedDoc.body.style.width = '100%';
+          clonedDoc.body.style.width = `${scrollWidth}px`;
           clonedDoc.body.style.height = 'auto';
           clonedDoc.body.style.overflow = 'visible';
 
           clonedElem.style.position = 'relative';
           clonedElem.style.top = '0';
           clonedElem.style.left = '0';
-          clonedElem.style.margin = '0 auto';
+          clonedElem.style.margin = '0';
           clonedElem.style.padding = '24px';
           clonedElem.style.backgroundColor = '#ffffff';
           clonedElem.style.color = '#0f172a';
           clonedElem.style.overflow = 'visible';
           clonedElem.style.maxHeight = 'none';
           clonedElem.style.height = 'auto';
-          clonedElem.style.width = '100%';
+          clonedElem.style.width = `${scrollWidth}px`;
           clonedElem.style.boxSizing = 'border-box';
+          clonedElem.style.zIndex = '1';
           clonedElem.scrollTop = 0;
           clonedElem.scrollLeft = 0;
 
@@ -441,7 +551,6 @@ export async function generateElementPdfBlob(
           } else if (clonedImg.src && !clonedImg.src.startsWith('data:')) {
             try { clonedImg.crossOrigin = 'anonymous'; } catch (_) {}
           }
-          clonedImg.style.maxHeight = 'none';
         });
       }
     };
@@ -483,13 +592,21 @@ export async function generateElementPdfBlob(
       } catch (_) {}
     }
 
-    // Safely get image data URL
+    // Safely get image data URL (prefer JPEG when image is tall to keep email archive PDFs crisp & compact)
     let imgData: string;
+    let imgFmt: 'PNG' | 'JPEG' = 'PNG';
     try {
-      imgData = canvas.toDataURL('image/png');
+      if (options?.maxPages && options.maxPages > 2) {
+        imgData = canvas.toDataURL('image/jpeg', 0.92);
+        imgFmt = 'JPEG';
+      } else {
+        imgData = canvas.toDataURL('image/png');
+        imgFmt = 'PNG';
+      }
     } catch (dataUrlErr) {
       console.warn('canvas.toDataURL PNG failed, retrying JPEG format:', dataUrlErr);
-      imgData = canvas.toDataURL('image/jpeg', 0.95);
+      imgData = canvas.toDataURL('image/jpeg', 0.92);
+      imgFmt = 'JPEG';
     }
 
     const pdf = new jsPDF({
@@ -504,21 +621,22 @@ export async function generateElementPdfBlob(
     const originalImgWidth = pdfWidth;
     const originalImgHeight = (canvas.height * pdfWidth) / canvas.width;
 
+    const maxPages = Math.max(1, Math.min(12, options?.maxPages ?? 2));
     let targetImgWidth = originalImgWidth;
     let targetImgHeight = originalImgHeight;
 
-    // MAXIMUM 1 TO 2 PAGES CAPPING RULE
-    if (originalImgHeight <= pdfHeight * 1.15) {
+    // Fit slightly oversized single page cleanly, and cap at maxPages without squishing multi-trap certificates
+    if (originalImgHeight <= pdfHeight * 1.12) {
       const scaleFactor = pdfHeight / originalImgHeight;
       targetImgHeight = pdfHeight;
       targetImgWidth = originalImgWidth * scaleFactor;
       if (targetImgWidth > pdfWidth) {
         targetImgWidth = pdfWidth;
       }
-    } else if (originalImgHeight > pdfHeight * 2) {
-      const max2PagesHeight = pdfHeight * 2;
-      const scaleFactor = max2PagesHeight / originalImgHeight;
-      targetImgHeight = max2PagesHeight;
+    } else if (originalImgHeight > pdfHeight * maxPages) {
+      const maxAllowedHeight = pdfHeight * maxPages;
+      const scaleFactor = maxAllowedHeight / originalImgHeight;
+      targetImgHeight = maxAllowedHeight;
       targetImgWidth = originalImgWidth * scaleFactor;
       if (targetImgWidth > pdfWidth) {
         targetImgWidth = pdfWidth;
@@ -526,14 +644,13 @@ export async function generateElementPdfBlob(
     }
 
     const xOffset = (pdfWidth - targetImgWidth) / 2;
+    const totalPages = Math.max(1, Math.ceil((targetImgHeight - 2) / pdfHeight));
 
-    // Page 1
-    pdf.addImage(imgData, 'PNG', xOffset, 0, targetImgWidth, targetImgHeight);
-
-    // Page 2 (Only if document exceeds 1 page, capped at max 2 pages total)
-    if (targetImgHeight > pdfHeight + 2) {
-      pdf.addPage();
-      pdf.addImage(imgData, 'PNG', xOffset, -pdfHeight, targetImgWidth, targetImgHeight);
+    for (let pageIdx = 0; pageIdx < totalPages; pageIdx++) {
+      if (pageIdx > 0) {
+        pdf.addPage();
+      }
+      pdf.addImage(imgData, imgFmt, xOffset, -(pageIdx * pdfHeight), targetImgWidth, targetImgHeight);
     }
 
     const blob = pdf.output('blob');

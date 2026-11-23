@@ -43,13 +43,13 @@ import {
   isWorkspacePermitted,
   resolveWorkspaceTarget,
 } from './utils/workspaceConfig';
-import { Sparkles, AlertCircle, RefreshCw, ClipboardList, CreditCard, Check, Shield, ShieldAlert, User, LogOut, Settings, ArrowLeft, MessageSquare, History, Sun, Moon, Route, MoreVertical, ChevronDown, Key, Lock, Download, X, Bell } from 'lucide-react';
+import { Sparkles, AlertCircle, RefreshCw, ClipboardList, CreditCard, Check, Shield, ShieldAlert, User, LogOut, Settings, ArrowLeft, MessageSquare, History, Sun, Moon, Route, MoreVertical, ChevronDown, Key, Lock, Download, X, Bell, Upload, Database } from 'lucide-react';
 import type { ExportReportType } from './components/DataExportCenterModal';
 import { UserProfile, TabAccessGrant, EmployeeTabPermissionsProfile } from './types';
 import { OPERATIONS_HUB_MODULES, getRoleDefaultPermission } from './utils/tabPermissionsConfig';
 import EmployeeAwaitingAccessView from './components/EmployeeAwaitingAccessView';
 import AppTourModal, { isDeviceTourRemembered } from './components/AppTourModal';
-import { syncQueuedData, getQueuedConsumables, getQueuedServiceLogs } from './utils/OfflineSync';
+import { syncQueuedData, getQueuedConsumables, getQueuedServiceLogs, getTotalPendingOfflineCount } from './utils/OfflineSync';
 import {
   isPushSupported,
   subscribeDeviceToPush,
@@ -67,7 +67,13 @@ import {
   saveAllFastServiceLogs,
   getAllFastBillingRecords,
   saveAllFastBillingRecords,
+  mergePreserveMediaLogs,
 } from './utils/portalFastStorage';
+import {
+  collectLocalDeviceCacheRecords,
+  exportLocalDeviceCacheSnapshot,
+  uploadLocalDeviceCacheToCloud,
+} from './utils/disasterRecovery';
 
 const ClientsWorkspace = lazyWithRetry(() => import('./components/ClientsWorkspace'));
 const ComplianceHub = lazyWithRetry(() => import('./components/ComplianceHub'));
@@ -541,21 +547,34 @@ export default function App() {
   const [connectionStatus, setConnectionStatus] = useState<'connected' | 'checking' | 'failed'>('checking');
   const [isOnline, setIsOnline] = useState<boolean>(() => isAppOnlineNow());
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [cloudEmptyRecoverySummary, setCloudEmptyRecoverySummary] = useState<{
+    clients: number;
+    serviceLogs: number;
+    billingRecords: number;
+    offDays: number;
+  } | null>(null);
+  const [isUploadingLocalCache, setIsUploadingLocalCache] = useState<boolean>(false);
+  const [localUploadProgress, setLocalUploadProgress] = useState<string>('');
 
   // Update queued items count efficiently
   const updateQueuedCount = React.useCallback(() => {
-    const consumables = getQueuedConsumables().length;
-    const logs = getQueuedServiceLogs().length;
-    const total = consumables + logs;
+    const total = getTotalPendingOfflineCount();
     setQueuedCount(prev => (prev === total ? prev : total));
   }, []);
 
+  const isSyncingRef = React.useRef<boolean>(false);
+  const autoCloudRestoreInFlightRef = React.useRef<boolean>(false);
+  const autoCloudRestoreAttemptedRef = React.useRef<boolean>(false);
+
   // Sync effect and cellular-aware network status listener
   useEffect(() => {
+    let wasOnline = isAppOnlineNow();
+
     const triggerAutoSync = async () => {
       const pendingCount = getQueuedConsumables().length + getQueuedServiceLogs().length;
-      if (pendingCount === 0 || isSyncing) return;
+      if (pendingCount === 0 || isSyncingRef.current) return;
 
+      isSyncingRef.current = true;
       setIsSyncing(true);
       try {
         const res = await syncQueuedData();
@@ -569,16 +588,21 @@ export default function App() {
       } catch (err) {
         console.error('Auto-sync failed:', err);
       } finally {
+        isSyncingRef.current = false;
         setIsSyncing(false);
         updateQueuedCount();
       }
     };
 
     const applyConnectivityState = (onlineNow: boolean) => {
+      const recoveredFromOffline = !wasOnline && onlineNow;
+      wasOnline = onlineNow;
       setIsOnline(onlineNow);
       if (onlineNow) {
         setConnectionStatus('connected');
-        void reconnectFirestoreNetwork();
+        if (recoveredFromOffline) {
+          void reconnectFirestoreNetwork();
+        }
         triggerAutoSync();
       } else {
         setConnectionStatus('failed');
@@ -604,7 +628,7 @@ export default function App() {
       window.removeEventListener('wingi_queue_updated', updateQueuedCount);
       clearInterval(queueInterval);
     };
-  }, [isSyncing, updateQueuedCount]);
+  }, [updateQueuedCount]);
 
   // Initial splash screen loading timer (prevents unrendered flash and guarantees clean database setup)
   useEffect(() => {
@@ -1037,8 +1061,73 @@ export default function App() {
         });
         if (clientData.length > 0) {
           sawNonEmptyCloudClients = true;
+          setCloudEmptyRecoverySummary(null);
           setClients(clientData);
           scheduleIdleWrite(() => saveAllFastClients(clientData));
+        } else if (!snapshot.metadata?.fromCache && !sawNonEmptyCloudClients) {
+          void collectLocalDeviceCacheRecords().then((bundle) => {
+            if (isCancelled) return;
+            if (bundle.clients.length === 0) {
+              if (!hasCachedFastClients) setClients(clientData);
+              return;
+            }
+            setClients((prev) => (prev.length === 0 ? bundle.clients : prev));
+            setCloudEmptyRecoverySummary({
+              clients: bundle.clients.length,
+              serviceLogs: bundle.service_logs.length,
+              billingRecords: bundle.billing_records.length,
+              offDays: bundle.off_days.length,
+            });
+            if (!autoCloudRestoreAttemptedRef.current && !autoCloudRestoreInFlightRef.current) {
+              autoCloudRestoreAttemptedRef.current = true;
+              setTimeout(() => {
+                if (isCancelled || autoCloudRestoreInFlightRef.current) return;
+                autoCloudRestoreInFlightRef.current = true;
+                setIsUploadingLocalCache(true);
+                setLocalUploadProgress(
+                  language === 'ar'
+                    ? `جاري استعادة ${bundle.clients.length} عميل تلقائياً إلى السحابة...`
+                    : `Auto-restoring ${bundle.clients.length} cached clients to Cloud...`
+                );
+                void uploadLocalDeviceCacheToCloud({
+                  mode: 'merge_missing',
+                  onProgress: (label) => {
+                    if (!isCancelled) setLocalUploadProgress(label);
+                  },
+                })
+                  .then((res) => {
+                    if (isCancelled) return;
+                    setLocalUploadProgress('');
+                    if (res.uploadedCount > 0 && res.failedCount === 0) {
+                      setCloudEmptyRecoverySummary(null);
+                      showAppToast(
+                        language === 'ar'
+                          ? `تمت استعادة ${res.uploadedByCollection.clients || 0} عميل و ${res.uploadedByCollection.service_logs || 0} زيارة و ${res.uploadedByCollection.billing_records || 0} فاتورة تلقائياً إلى السحابة.`
+                          : `Auto-restored ${res.uploadedByCollection.clients || 0} clients, ${res.uploadedByCollection.service_logs || 0} visits, and ${res.uploadedByCollection.billing_records || 0} invoices to Cloud.`,
+                        'success',
+                        language === 'ar' ? 'تمت الاستعادة التلقائية' : 'Cloud Auto-Restored'
+                      );
+                    } else if (res.failedCount > 0) {
+                      showAppToast(
+                        `Auto-restore uploaded ${res.uploadedCount} records (${res.failedCount} failed${res.sampleErrors[0] ? `: ${res.sampleErrors[0]}` : ''}).`,
+                        'warning',
+                        'Cloud Restore Attention'
+                      );
+                    }
+                  })
+                  .catch((err) => {
+                    console.warn('Auto cloud cache restore skipped:', err);
+                  })
+                  .finally(() => {
+                    autoCloudRestoreInFlightRef.current = false;
+                    if (!isCancelled) {
+                      setLocalUploadProgress('');
+                      setIsUploadingLocalCache(false);
+                    }
+                  });
+              }, 900);
+            }
+          });
         } else if (!hasCachedFastClients || sawNonEmptyCloudClients) {
           setClients(clientData);
         }
@@ -1049,16 +1138,14 @@ export default function App() {
         console.error('Firestore subscription error:', error);
         setIsLoading(false);
         const classified = classifyFirestoreError(error);
-        if (localStorage.getItem('wingi_quota_exceeded') === 'true') {
+        if (
+          localStorage.getItem('wingi_quota_exceeded') === 'true' ||
+          classified.code === 'target-id-exists'
+        ) {
           setConnectionStatus('connected');
         } else if (classified.category === 'network') {
           void probeConnectivity(true).then((onlineNow) => {
-            if (onlineNow) {
-              setConnectionStatus('connected');
-              void reconnectFirestoreNetwork();
-            } else {
-              setConnectionStatus('failed');
-            }
+            setConnectionStatus(onlineNow ? 'connected' : 'failed');
           });
           try {
             handleFirestoreError(error, OperationType.GET, 'clients');
@@ -1113,8 +1200,10 @@ export default function App() {
         // avoid blocking the main thread with synchronous multi-MB localStorage JSON stringification.
         if (logData.length > 0) {
           sawNonEmptyCloudLogs = true;
-          setServiceLogs(logData);
-          scheduleIdleWrite(() => saveAllFastServiceLogs(logData));
+          const preservedLogs = await mergePreserveMediaLogs(logData);
+          if (isCancelled) return;
+          setServiceLogs(preservedLogs);
+          scheduleIdleWrite(() => saveAllFastServiceLogs(preservedLogs));
         } else if (!hasCachedFastLogs || sawNonEmptyCloudLogs) {
           setServiceLogs(logData);
         }
@@ -1341,8 +1430,13 @@ export default function App() {
     if (!isAuthenticated || !currentUser || !currentUser.id) return;
 
     const presenceRef = doc(db, 'online_presence', currentUser.id);
+    let isDisposed = false;
 
     const updatePresence = async (statusValue: 'online' | 'offline') => {
+      if (isDisposed && statusValue === 'online') return;
+      if (statusValue === 'online' && (!isAppOnlineNow() || (typeof document !== 'undefined' && document.visibilityState === 'hidden'))) {
+        return;
+      }
       try {
         const sessionState = getStaffSessionState(currentUser.id);
         const label = formatTabLabel(activeMainTab);
@@ -1358,19 +1452,25 @@ export default function App() {
           status: statusValue
         }, { merge: true });
       } catch (err) {
-        console.error('Failed to update online presence:', err);
-        handleFirestoreError(err, OperationType.WRITE, `online_presence/${currentUser.id}`);
+        console.warn('Failed to update online presence:', err);
       }
     };
 
-    updatePresence('online');
+    // Delay initial heartbeat so it does not collide with recordStaffScreenOpen on mount
+    const bootTimer = setTimeout(() => {
+      void updatePresence('online');
+    }, 1500);
     const interval = setInterval(() => {
-      updatePresence('online');
-    }, 20000);
+      void updatePresence('online');
+    }, 60000);
 
     return () => {
+      isDisposed = true;
+      clearTimeout(bootTimer);
       clearInterval(interval);
-      updatePresence('offline');
+      if (isAppOnlineNow()) {
+        void updatePresence('offline');
+      }
     };
   }, [isAuthenticated, currentUser?.id]);
 
@@ -2054,6 +2154,7 @@ export default function App() {
     resetStaffSessionTelemetry(profile.id);
     setCurrentUser(profile);
     setIsAuthenticated(true);
+    const hadOfflineFallback = localStorage.getItem('wingi_offline_fallback') === 'true';
     localStorage.setItem('wingi_current_user', JSON.stringify(profile));
     localStorage.setItem('wingi_authenticated', 'true');
     localStorage.removeItem('wingi_offline_fallback');
@@ -2063,7 +2164,9 @@ export default function App() {
         setConnectionStatus('connected');
       }
     });
-    void reconnectFirestoreNetwork();
+    if (hadOfflineFallback) {
+      void reconnectFirestoreNetwork(true);
+    }
     recordStaffAction(profile, 'Signed In', `${profile.name} (${profile.role}) logged in`, 'login');
   };
 
@@ -2102,9 +2205,9 @@ export default function App() {
 
     setIsOnline(true);
     setConnectionStatus('connected');
+    isSyncingRef.current = true;
     setIsSyncing(true);
     try {
-      await reconnectFirestoreNetwork();
       const conn = await testFirestoreConnection();
       if (!conn.ok && conn.diagnostic) {
         setSyncAlertDiagnostic(conn.diagnostic);
@@ -2112,66 +2215,147 @@ export default function App() {
 
       await syncQueuedData();
 
-      // Force fetch fresh data directly from cloud server for all core collections
-      const [clientsSnap, logsSnap, offDaysSnap, billingSnap] = await Promise.all([
-        getDocsFromServer(collection(db, 'clients')),
-        getDocsFromServer(collection(db, 'service_logs')),
-        getDocsFromServer(collection(db, 'off_days')),
-        getDocsFromServer(collection(db, 'billing_records'))
+      const withSyncTimeout = <T,>(promise: Promise<T>, label: string, ms = 15000): Promise<T> =>
+        Promise.race([
+          promise,
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s`)), ms)
+          ),
+        ]);
+
+      // Fetch core collections independently so a slow cellular stall on one does not discard the others
+      const [clientsRes, logsRes, offDaysRes, billingRes] = await Promise.allSettled([
+        withSyncTimeout(getDocsFromServer(collection(db, 'clients')), 'clients'),
+        withSyncTimeout(getDocsFromServer(collection(db, 'service_logs')), 'service_logs'),
+        withSyncTimeout(getDocsFromServer(collection(db, 'off_days')), 'off_days'),
+        withSyncTimeout(getDocsFromServer(collection(db, 'billing_records')), 'billing_records'),
       ]);
 
       const clientData: Client[] = [];
-      clientsSnap.forEach((docSnap) => {
-        const data = docSnap.data() as Omit<Client, 'id'>;
-        if (data.contractTerms) {
-          data.contractTerms = cleanContractTerms(data.contractTerms);
-        }
-        clientData.push({ id: docSnap.id, ...data });
-      });
+      if (clientsRes.status === 'fulfilled') {
+        clientsRes.value.forEach((docSnap) => {
+          const data = docSnap.data() as Omit<Client, 'id'>;
+          if (data.contractTerms) {
+            data.contractTerms = cleanContractTerms(data.contractTerms);
+          }
+          clientData.push({ id: docSnap.id, ...data });
+        });
+      }
 
-      const logData: ServiceLog[] = [];
-      logsSnap.forEach((docSnap) => {
-        logData.push({ id: docSnap.id, ...(docSnap.data() as Omit<ServiceLog, 'id'>) });
-      });
+      const rawLogData: ServiceLog[] = [];
+      if (logsRes.status === 'fulfilled') {
+        logsRes.value.forEach((docSnap) => {
+          rawLogData.push({ id: docSnap.id, ...(docSnap.data() as Omit<ServiceLog, 'id'>) });
+        });
+      }
+      const logData = rawLogData.length > 0 ? await mergePreserveMediaLogs(rawLogData) : [];
 
       const offDayData: OffDay[] = [];
-      offDaysSnap.forEach((docSnap) => {
-        offDayData.push({ id: docSnap.id, ...(docSnap.data() as Omit<OffDay, 'id'>) });
-      });
+      if (offDaysRes.status === 'fulfilled') {
+        offDaysRes.value.forEach((docSnap) => {
+          offDayData.push({ id: docSnap.id, ...(docSnap.data() as Omit<OffDay, 'id'>) });
+        });
+      }
 
       const billingData: BillingRecord[] = [];
-      billingSnap.forEach((docSnap) => {
-        billingData.push({ id: docSnap.id, ...(docSnap.data() as Omit<BillingRecord, 'id'>) });
-      });
+      if (billingRes.status === 'fulfilled') {
+        billingRes.value.forEach((docSnap) => {
+          billingData.push({ id: docSnap.id, ...(docSnap.data() as Omit<BillingRecord, 'id'>) });
+        });
+      }
 
       // Protect locally cached device records if the connected cloud database currently contains 0 records
-      const [fastClients, fastLogs, fastBills] = await Promise.all([
-        getAllFastClients().catch(() => []),
-        getAllFastServiceLogs().catch(() => []),
-        getAllFastBillingRecords().catch(() => []),
-      ]);
+      const localBundle = await collectLocalDeviceCacheRecords({
+        clients,
+        serviceLogs,
+        billingRecords,
+        offDays,
+      });
+      const cloudClientsVerifiedEmpty =
+        clientsRes.status === 'fulfilled' &&
+        (clientsRes.value as any)?.metadata?.fromCache === false &&
+        clientData.length === 0;
       const cloudIsEmptyButLocalHasData =
+        clientsRes.status === 'fulfilled' &&
+        logsRes.status === 'fulfilled' &&
+        billingRes.status === 'fulfilled' &&
         clientData.length === 0 &&
         logData.length === 0 &&
         billingData.length === 0 &&
-        (fastClients.length > 0 || fastLogs.length > 0 || fastBills.length > 0);
+        localBundle.totalCount > 0;
 
-      if (cloudIsEmptyButLocalHasData) {
-        if (clients.length === 0 && fastClients.length > 0) setClients(fastClients);
-        if (serviceLogs.length === 0 && fastLogs.length > 0) setServiceLogs(fastLogs);
-        if (billingRecords.length === 0 && fastBills.length > 0) setBillingRecords(fastBills);
-        showAppToast(
-          language === 'ar'
-            ? `السحابة (${ACTIVE_FIREBASE_PROJECT_ID}) فارغة حالياً — تم الحفاظ على ${fastClients.length} عميل من ذاكرة هذا الجهاز.`
-            : `Cloud project (${ACTIVE_FIREBASE_PROJECT_ID}) has 0 records — preserved ${fastClients.length} cached clients on this device.`,
-          'warning',
-          language === 'ar' ? 'نتيجة المزامنة' : 'Cloud Sync Notice'
-        );
+      if (cloudIsEmptyButLocalHasData || (cloudClientsVerifiedEmpty && localBundle.clients.length > 0)) {
+        if (clients.length === 0 && localBundle.clients.length > 0) setClients(localBundle.clients);
+        if (serviceLogs.length === 0 && localBundle.service_logs.length > 0) setServiceLogs(localBundle.service_logs);
+        if (billingRecords.length === 0 && localBundle.billing_records.length > 0) setBillingRecords(localBundle.billing_records);
+        if (offDays.length === 0 && localBundle.off_days.length > 0) setOffDays(localBundle.off_days);
+
+        // Automatically upload preserved device records up to Cloud Firestore when Cloud is empty
+        if (!autoCloudRestoreInFlightRef.current) {
+          autoCloudRestoreInFlightRef.current = true;
+          setIsUploadingLocalCache(true);
+          setLocalUploadProgress(
+            language === 'ar'
+              ? `جاري استعادة ${localBundle.clients.length} عميل إلى السحابة...`
+              : `Restoring ${localBundle.clients.length} cached clients to Cloud...`
+          );
+          try {
+            const res = await uploadLocalDeviceCacheToCloud({
+              inMemoryState: { clients, serviceLogs, billingRecords, offDays },
+              mode: 'merge_missing',
+              onProgress: (label) => setLocalUploadProgress(label),
+            });
+            setLocalUploadProgress('');
+            if (res.uploadedCount > 0 && res.failedCount === 0) {
+              setCloudEmptyRecoverySummary(null);
+              showAppToast(
+                language === 'ar'
+                  ? `تمت استعادة ${res.uploadedByCollection.clients || 0} عميل و ${res.uploadedByCollection.service_logs || 0} زيارة و ${res.uploadedByCollection.billing_records || 0} فاتورة إلى السحابة (${ACTIVE_FIREBASE_PROJECT_ID}).`
+                  : `Restored ${res.uploadedByCollection.clients || 0} clients, ${res.uploadedByCollection.service_logs || 0} visits, and ${res.uploadedByCollection.billing_records || 0} invoices to Cloud (${ACTIVE_FIREBASE_PROJECT_ID}).`,
+                'success',
+                language === 'ar' ? 'تمت استعادة السجل السحابي' : 'Cloud Records Restored'
+              );
+            } else {
+              setCloudEmptyRecoverySummary({
+                clients: localBundle.clients.length,
+                serviceLogs: localBundle.service_logs.length,
+                billingRecords: localBundle.billing_records.length,
+                offDays: localBundle.off_days.length,
+              });
+              showAppToast(
+                res.uploadedCount > 0
+                  ? `Restored ${res.uploadedCount} records (${res.failedCount} failed${res.sampleErrors[0] ? `: ${res.sampleErrors[0]}` : ''}).`
+                  : `Cloud (${ACTIVE_FIREBASE_PROJECT_ID}) has 0 records — preserved ${localBundle.clients.length} clients locally (${res.sampleErrors[0] || 'retry upload above'}).`,
+                'warning',
+                language === 'ar' ? 'نتيجة المزامنة' : 'Cloud Restore Notice'
+              );
+            }
+          } catch (uploadErr: any) {
+            setLocalUploadProgress('');
+            setCloudEmptyRecoverySummary({
+              clients: localBundle.clients.length,
+              serviceLogs: localBundle.service_logs.length,
+              billingRecords: localBundle.billing_records.length,
+              offDays: localBundle.off_days.length,
+            });
+            showAppToast(
+              uploadErr?.message || `Preserved ${localBundle.clients.length} cached clients locally.`,
+              'warning',
+              language === 'ar' ? 'نتيجة المزامنة' : 'Cloud Sync Notice'
+            );
+          } finally {
+            autoCloudRestoreInFlightRef.current = false;
+            setIsUploadingLocalCache(false);
+          }
+        }
       } else {
-        setClients(clientData);
-        setServiceLogs(logData);
-        setOffDays(offDayData);
-        setBillingRecords(billingData);
+        if (clientData.length > 0) {
+          setCloudEmptyRecoverySummary(null);
+        }
+        if (clientsRes.status === 'fulfilled') setClients(clientData);
+        if (logsRes.status === 'fulfilled') setServiceLogs(logData);
+        if (offDaysRes.status === 'fulfilled') setOffDays(offDayData);
+        if (billingRes.status === 'fulfilled') setBillingRecords(billingData);
 
         if (clientData.length > 0) void saveAllFastClients(clientData);
         if (logData.length > 0) void saveAllFastServiceLogs(logData);
@@ -2182,7 +2366,16 @@ export default function App() {
           if (billingData.length > 0) localStorage.setItem('wingi_cached_billing_records', JSON.stringify(billingData));
         } catch (_) {}
 
-        if (clientData.length === 0 && logData.length === 0 && billingData.length === 0) {
+        const failedCount = [clientsRes, logsRes, offDaysRes, billingRes].filter((r) => r.status === 'rejected').length;
+        if (failedCount > 0) {
+          showAppToast(
+            language === 'ar'
+              ? `اكتملت المزامنة الجزئية: ${clientData.length} عميل، ${logData.length} زيارة، ${billingData.length} فاتورة (${failedCount} تعذر على الشبكة).`
+              : `Partial Sync: ${clientData.length} clients, ${logData.length} visits, ${billingData.length} invoices (${failedCount} timed out).`,
+            'warning',
+            language === 'ar' ? 'مزامنة جزئية' : 'Partial Cloud Sync'
+          );
+        } else if (clientData.length === 0 && logData.length === 0 && billingData.length === 0) {
           showAppToast(
             language === 'ar'
               ? `متصل بالسحابة (${ACTIVE_FIREBASE_PROJECT_ID}) ولكن قاعدة البيانات تحتوي على 0 سجلات حالياً.`
@@ -2219,19 +2412,23 @@ export default function App() {
       );
     } finally {
       setTimeout(() => {
+        isSyncingRef.current = false;
         setIsSyncing(false);
         updateQueuedCount();
       }, 600);
     }
   };
 
+  const handleManualSyncRef = useRef(handleManualSync);
+  handleManualSyncRef.current = handleManualSync;
+
   useEffect(() => {
     const onRequestManualSync = () => {
-      handleManualSync();
+      void handleManualSyncRef.current();
     };
     window.addEventListener('wingi_request_manual_sync', onRequestManualSync);
     return () => window.removeEventListener('wingi_request_manual_sync', onRequestManualSync);
-  });
+  }, []);
 
   const globalSyncAndOfflineOverlays = (
     <>
@@ -2885,6 +3082,125 @@ export default function App() {
       {/* Main Employee Workspace Layout */}
       <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 py-6 space-y-6 flex flex-col items-center">
         <div className="w-full space-y-6">
+        {/* Local Cache -> Cloud Database Recovery Banner (shown when cloud DB has 0 clients while device has cached records) */}
+        {cloudEmptyRecoverySummary && cloudEmptyRecoverySummary.clients > 0 && (
+          <div className="no-print bg-amber-50 dark:bg-amber-950/35 border border-amber-300 dark:border-amber-800 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-xl bg-amber-500 text-white shrink-0">
+                <Database className="w-4 h-4" />
+              </div>
+              <div className="space-y-1 text-start">
+                <p className="text-xs font-extrabold text-slate-900 dark:text-white">
+                  {language === 'ar'
+                    ? `قاعدة البيانات السحابية (${ACTIVE_FIREBASE_PROJECT_ID}) فارغة (0 سجل) — يوجد ${cloudEmptyRecoverySummary.clients} عميل محفوظ في ذاكرة هذا الجهاز`
+                    : `Cloud Database (${ACTIVE_FIREBASE_PROJECT_ID}) has 0 records — ${cloudEmptyRecoverySummary.clients} cached clients found on this device`}
+                </p>
+                <p className="text-[11px] text-slate-700 dark:text-slate-300 leading-relaxed">
+                  {language === 'ar'
+                    ? `تُظهر هذه الصفحة البيانات المحفوظة محلياً في متصفح هذا الجهاز (${cloudEmptyRecoverySummary.clients} عميل، ${cloudEmptyRecoverySummary.serviceLogs} زيارة، ${cloudEmptyRecoverySummary.billingRecords} فاتورة). يمكنك رفعها الآن إلى السحابة لمزامنتها مع جميع الأجهزة أو تحميل نسخة احتياطية.`
+                    : `Your old records (${cloudEmptyRecoverySummary.clients} clients, ${cloudEmptyRecoverySummary.serviceLogs} visits, ${cloudEmptyRecoverySummary.billingRecords} invoices) are currently stored in this device's local cache because the connected Firebase database is empty. Upload them to Cloud Firestore or download a JSON backup.`}
+                </p>
+                {localUploadProgress && (
+                  <p className="text-[11px] font-mono font-bold text-indigo-700 dark:text-indigo-300">
+                    {localUploadProgress}
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0 self-end lg:self-center">
+              <button
+                type="button"
+                disabled={isUploadingLocalCache}
+                onClick={async () => {
+                  try {
+                    const snap = await exportLocalDeviceCacheSnapshot({
+                      exportedBy: currentUser?.name || currentUser?.email || 'Admin',
+                      inMemoryState: { clients, serviceLogs, billingRecords, offDays },
+                    });
+                    const blob = new Blob([JSON.stringify(snap, null, 2)], { type: 'application/json' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `wingi_device_cache_backup_${new Date().toISOString().slice(0, 10)}.json`;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    URL.revokeObjectURL(url);
+                    showAppToast(
+                      language === 'ar'
+                        ? `تم تحميل نسخة احتياطية لـ ${snap.counts.clients} عميل.`
+                        : `Downloaded backup of ${snap.counts.clients} cached clients.`,
+                      'success',
+                      language === 'ar' ? 'تم التحميل' : 'Backup Downloaded'
+                    );
+                  } catch (err: any) {
+                    showAppToast(err?.message || 'Backup export failed', 'error', 'Backup Error');
+                  }
+                }}
+                className="px-3 py-1.5 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-amber-300 dark:border-amber-700 text-slate-800 dark:text-slate-100 rounded-xl text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{language === 'ar' ? 'تحميل نسخة JSON' : 'Download Backup (.json)'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={isUploadingLocalCache}
+                onClick={async () => {
+                  setIsUploadingLocalCache(true);
+                  setLocalUploadProgress(language === 'ar' ? 'جاري فحص السجلات المحلية...' : 'Preparing cached device records...');
+                  try {
+                    const res = await uploadLocalDeviceCacheToCloud({
+                      inMemoryState: { clients, serviceLogs, billingRecords, offDays },
+                      mode: 'merge_missing',
+                      onProgress: (label) => setLocalUploadProgress(label),
+                    });
+                    setLocalUploadProgress('');
+                    if (res.uploadedCount > 0 && res.failedCount === 0) {
+                      setCloudEmptyRecoverySummary(null);
+                      showAppToast(
+                        language === 'ar'
+                          ? `تم رفع ${res.uploadedByCollection.clients || 0} عميل و ${res.uploadedByCollection.service_logs || 0} زيارة و ${res.uploadedByCollection.billing_records || 0} فاتورة إلى السحابة بنجاح!`
+                          : `Uploaded ${res.uploadedByCollection.clients || 0} clients, ${res.uploadedByCollection.service_logs || 0} visits, and ${res.uploadedByCollection.billing_records || 0} invoices to Cloud!`,
+                        'success',
+                        language === 'ar' ? 'اكتملت الاستعادة السحابية' : 'Cloud Restored'
+                      );
+                      await handleManualSync();
+                    } else if (res.uploadedCount > 0) {
+                      showAppToast(
+                        `Uploaded ${res.uploadedCount} records (${res.failedCount} failed: ${res.sampleErrors[0] || 'check rules'})`,
+                        'warning',
+                        'Partial Cloud Upload'
+                      );
+                      await handleManualSync();
+                    } else {
+                      showAppToast(
+                        res.sampleErrors[0] || 'No new records needed upload.',
+                        res.failedCount > 0 ? 'error' : 'info',
+                        res.failedCount > 0 ? 'Upload Blocked' : 'Upload Complete'
+                      );
+                    }
+                  } catch (err: any) {
+                    setLocalUploadProgress('');
+                    showAppToast(err?.message || 'Failed uploading cached data', 'error', 'Upload Failed');
+                  } finally {
+                    setIsUploadingLocalCache(false);
+                  }
+                }}
+                className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white rounded-xl text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer shadow-xs"
+              >
+                {isUploadingLocalCache ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                <span>{language === 'ar' ? 'رفع البيانات المحلية إلى السحابة' : 'Upload Local Cache to Cloud'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCloudEmptyRecoverySummary(null)}
+                className="px-2 py-1.5 text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/40 rounded-lg text-[11px] font-bold cursor-pointer"
+              >
+                {language === 'ar' ? 'إخفاء' : 'Dismiss'}
+              </button>
+            </div>
+          </div>
+        )}
         {/* 1-Tap Browser Notification Opt-In Banner (No Home Screen Install Required on Android/Desktop) */}
         {!isStaffPushSubscribed &&
           !dismissedStaffPushBanner &&

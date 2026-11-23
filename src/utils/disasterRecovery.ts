@@ -1,5 +1,21 @@
-import { db, collection, doc, getDocs, setDoc } from '../firebase';
-import { UserProfile } from '../types';
+import {
+  db,
+  collection,
+  doc,
+  getDocs,
+  getDocsFromServer,
+  setDoc,
+  strictSetDocToCloud,
+  isValidSignatureDataUrl,
+} from '../firebase';
+import { BillingRecord, Client, OffDay, ServiceLog, UserProfile } from '../types';
+import {
+  getAllFastBillingRecords,
+  getAllFastClients,
+  getAllFastServiceLogs,
+  isRealDataImageUrl,
+  mergePreserveMediaLogs,
+} from './portalFastStorage';
 import { logPasscodeAction, verifyUserAccountPassword } from './passcodeAuditLogger';
 
 export const RECOVERY_COLLECTIONS = [
@@ -245,10 +261,8 @@ export async function executeDatabaseRestore(params: {
       }
 
       try {
-        const cleanData = Object.fromEntries(
-          Object.entries(entry.data || {}).filter(([, v]) => v !== undefined)
-        );
-        await setDoc(doc(db, colName, entry.id), cleanData, { merge: params.mode === 'upsert_all' });
+        const cleanData = sanitizeRecordForFirestore(colName, entry.data || {});
+        await strictSetDocToCloud(doc(db, colName, entry.id), cleanData, { merge: params.mode === 'upsert_all' });
         restoredCount++;
       } catch (err) {
         console.error(`[DR Restore] Failed ${colName}/${entry.id}:`, err);
@@ -285,3 +299,526 @@ export async function executeDatabaseRestore(params: {
 
   return { restoredCount, skippedExistingCount, failedCount };
 }
+
+export interface LocalDeviceCacheBundle {
+  clients: Client[];
+  service_logs: ServiceLog[];
+  billing_records: BillingRecord[];
+  off_days: OffDay[];
+  totalCount: number;
+}
+
+function readLocalStorageArray<T>(key: string): T[] {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function mergeById<T extends { id?: string }>(...lists: T[][]): T[] {
+  const map = new Map<string, T>();
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const id = String(item.id || '').trim();
+      if (!id) continue;
+      const prev = map.get(id);
+      map.set(id, prev ? { ...prev, ...item, id } : { ...item, id });
+    }
+  }
+  return Array.from(map.values());
+}
+
+/**
+ * Collects all records currently cached locally on this browser/device across
+ * in-memory state, IndexedDB (wingi_portal_fast_db), and localStorage fallbacks.
+ */
+export async function collectLocalDeviceCacheRecords(inMemoryState?: {
+  clients?: Client[];
+  serviceLogs?: ServiceLog[];
+  billingRecords?: BillingRecord[];
+  offDays?: OffDay[];
+}): Promise<LocalDeviceCacheBundle> {
+  const [fastClients, fastLogs, fastBills] = await Promise.all([
+    getAllFastClients().catch(() => [] as Client[]),
+    getAllFastServiceLogs().catch(() => [] as ServiceLog[]),
+    getAllFastBillingRecords().catch(() => [] as BillingRecord[]),
+  ]);
+
+  const lsCachedClients = readLocalStorageArray<Client>('wingi_cached_clients');
+  const lsFallbackClients = readLocalStorageArray<Client>('wingi_fallback_clients');
+
+  const lsFallbackLogs = readLocalStorageArray<ServiceLog>('wingi_fallback_service_logs');
+
+  const lsCachedBills = readLocalStorageArray<BillingRecord>('wingi_cached_billing_records');
+  const lsFallbackBills = readLocalStorageArray<BillingRecord>('wingi_fallback_billing_records');
+
+  const lsCachedOffDays = readLocalStorageArray<OffDay>('wingi_cached_offdays');
+  const lsFallbackOffDays = readLocalStorageArray<OffDay>('wingi_fallback_off_days');
+
+  const clients = mergeById(lsFallbackClients, lsCachedClients, fastClients, inMemoryState?.clients || []);
+  const rawLogs = mergeById(lsFallbackLogs, fastLogs, inMemoryState?.serviceLogs || []);
+  const service_logs =
+    rawLogs.length > 0 ? await mergePreserveMediaLogs(rawLogs).catch(() => rawLogs) : [];
+  const billing_records = mergeById(
+    lsFallbackBills,
+    lsCachedBills,
+    fastBills,
+    inMemoryState?.billingRecords || []
+  );
+  const off_days = mergeById(lsFallbackOffDays, lsCachedOffDays, inMemoryState?.offDays || []);
+
+  return {
+    clients,
+    service_logs,
+    billing_records,
+    off_days,
+    totalCount: clients.length + service_logs.length + billing_records.length + off_days.length,
+  };
+}
+
+function approxJsonByteSize(obj: any): number {
+  try {
+    return new Blob([JSON.stringify(obj)]).size;
+  } catch {
+    return JSON.stringify(obj).length * 2;
+  }
+}
+
+/**
+ * Normalizes a local/restored record so it complies with firestore.rules validation blueprints
+ * and stays safely within Firestore's 1 MB document limit.
+ */
+export function sanitizeRecordForFirestore(
+  colName: string,
+  rawData: Record<string, any>
+): Record<string, any> {
+  const clean: Record<string, any> = {};
+  for (const [k, v] of Object.entries(rawData || {})) {
+    if (k === 'id' || v === undefined) continue;
+    clean[k] = v;
+  }
+
+  const today = new Date().toISOString().slice(0, 10);
+  const coerceOptNum = (obj: Record<string, any>, key: string) => {
+    if (!(key in obj) || obj[key] === null || obj[key] === '') {
+      delete obj[key];
+      return;
+    }
+    const n = Number(obj[key]);
+    if (Number.isFinite(n)) obj[key] = n;
+    else delete obj[key];
+  };
+  const coerceOptBool = (obj: Record<string, any>, key: string) => {
+    if (!(key in obj) || obj[key] === null) {
+      delete obj[key];
+      return;
+    }
+    obj[key] = Boolean(obj[key]);
+  };
+  const clipOptStr = (obj: Record<string, any>, key: string, maxLen: number) => {
+    if (!(key in obj) || obj[key] === null) return;
+    if (typeof obj[key] !== 'string') obj[key] = String(obj[key]);
+    if (obj[key].length > maxLen) obj[key] = obj[key].slice(0, maxLen);
+  };
+
+  if (colName === 'clients') {
+    if (!clean.name || typeof clean.name !== 'string') clean.name = 'Unnamed Client';
+    clean.name = clean.name.trim().slice(0, 300) || 'Unnamed Client';
+    clean.phone = typeof clean.phone === 'string' && clean.phone.trim() ? clean.phone.trim().slice(0, 80) : 'N/A';
+    clean.location =
+      typeof clean.location === 'string' && clean.location.trim()
+        ? clean.location.trim().slice(0, 500)
+        : 'Al Ain, UAE';
+    clean.frequency = String(clean.frequency || '1').trim().slice(0, 32) || '1';
+    clean.serviceType =
+      typeof clean.serviceType === 'string' && clean.serviceType.trim().length >= 2
+        ? clean.serviceType.trim().slice(0, 100)
+        : 'GTC';
+    clean.startDate =
+      typeof clean.startDate === 'string' && clean.startDate.trim().length >= 4
+        ? clean.startDate.trim().slice(0, 40)
+        : (typeof clean.createdAt === 'string' && clean.createdAt.length >= 10
+            ? clean.createdAt.slice(0, 10)
+            : today);
+    clean.endDate =
+      typeof clean.endDate === 'string' && clean.endDate.trim().length >= 4
+        ? clean.endDate.trim().slice(0, 40)
+        : clean.startDate;
+    if (
+      clean.status &&
+      !['active', 'suspended', 'expired', 'completed', 'pending'].includes(clean.status)
+    ) {
+      clean.status = 'active';
+    }
+    for (const nk of [
+      'trapCapacity',
+      'numberOfTraps',
+      'pricePerClean',
+      'latitude',
+      'longitude',
+      'paymentDueDayStart',
+      'paymentDueDayEnd',
+      'contractChunksCount',
+      'technicianCost',
+      'fuelCost',
+      'materialCost',
+      'timeCost',
+      'profit',
+      'lastPaymentAmount',
+      'lastPaymentCoveredMonths',
+      'monthlyAmountExclTax',
+      'monthlyAmountInclTax',
+      'monthlyAmountTyped',
+    ]) {
+      coerceOptNum(clean, nk);
+    }
+    for (const bk of ['contractIsAlreadySigned', 'isFranchise', 'paysVat', 'isPrepaidUpfront']) {
+      coerceOptBool(clean, bk);
+    }
+    clipOptStr(clean, 'notes', 10000);
+    clipOptStr(clean, 'paymentNotes', 5000);
+    clipOptStr(clean, 'contractTerms', 30000);
+    clipOptStr(clean, 'nameAr', 300);
+    clipOptStr(clean, 'clientUniqueCode', 64);
+    clipOptStr(clean, 'email', 254);
+    clipOptStr(clean, 'duration', 64);
+    clipOptStr(clean, 'mostRecentVisit', 40);
+    clipOptStr(clean, 'createdAt', 64);
+    clipOptStr(clean, 'phoneTitle', 120);
+    clipOptStr(clean, 'passcode', 150);
+    clipOptStr(clean, 'paymentTiming', 20);
+    clipOptStr(clean, 'paymentType', 40);
+    clipOptStr(clean, 'paymentDuePeriod', 64);
+    clipOptStr(clean, 'contractFileName', 300);
+    clipOptStr(clean, 'contractFileType', 150);
+    clipOptStr(clean, 'contractOMSigneeName', 200);
+    clipOptStr(clean, 'contractClientSigneeName', 200);
+    clipOptStr(clean, 'contractSignedAt', 64);
+    clipOptStr(clean, 'franchiseName', 250);
+    clipOptStr(clean, 'franchiseId', 120);
+    clipOptStr(clean, 'branchName', 250);
+    clipOptStr(clean, 'billingResponsible', 40);
+    clipOptStr(clean, 'vatNumber', 64);
+    clipOptStr(clean, 'lastPaymentDate', 40);
+    clipOptStr(clean, 'paidThroughDate', 40);
+    clipOptStr(clean, 'lastPaymentMethod', 40);
+    clipOptStr(clean, 'lastPaymentReference', 120);
+    clipOptStr(clean, 'monthlyAmountTaxType', 40);
+    if (Array.isArray(clean.trapLabels)) {
+      clean.trapLabels = clean.trapLabels.map((x: any) => String(x || '')).slice(0, 30);
+    }
+    if (Array.isArray(clean.additionalPhones)) clean.additionalPhones = clean.additionalPhones.slice(0, 20);
+    if (Array.isArray(clean.additionalPhoneTitles)) clean.additionalPhoneTitles = clean.additionalPhoneTitles.slice(0, 20);
+    if (typeof clean.contractFile === 'string' && clean.contractFile.length > 900000) {
+      clean.contractFile = '';
+    }
+    if (typeof clean.contractOMSignature === 'string' && clean.contractOMSignature.length > 380000) {
+      clean.contractOMSignature = '';
+    }
+    if (typeof clean.contractClientSignature === 'string' && clean.contractClientSignature.length > 380000) {
+      clean.contractClientSignature = '';
+    }
+    if (approxJsonByteSize(clean) > 900000) {
+      delete clean.contractFile;
+      if (approxJsonByteSize(clean) > 900000) {
+        delete clean.contractOMSignature;
+        delete clean.contractClientSignature;
+      }
+    }
+  } else if (colName === 'service_logs') {
+    clean.clientId =
+      typeof clean.clientId === 'string' && clean.clientId.trim()
+        ? clean.clientId.trim().slice(0, 150)
+        : 'UNKNOWN';
+    clean.originalDate =
+      typeof clean.originalDate === 'string' && clean.originalDate.trim().length >= 4
+        ? clean.originalDate.trim().slice(0, 40)
+        : today;
+    if (!['done', 'cancelled', 'rescheduled'].includes(clean.status)) {
+      clean.status = 'done';
+    }
+    for (const bk of ['isSigned', 'isSynthesized', 'isOfflineQueued', 'hasIssue', 'notifyManagement', 'notifyClient']) {
+      coerceOptBool(clean, bk);
+    }
+    clipOptStr(clean, 'clientName', 300);
+    clipOptStr(clean, 'locationName', 400);
+    clipOptStr(clean, 'rescheduledDate', 40);
+    clipOptStr(clean, 'timeIn', 40);
+    clipOptStr(clean, 'timeOut', 40);
+    clipOptStr(clean, 'comments', 10000);
+    clipOptStr(clean, 'updatedAt', 64);
+    clipOptStr(clean, 'clientSigneeName', 200);
+    clipOptStr(clean, 'signedAt', 64);
+    clipOptStr(clean, 'unsignedReasonCategory', 300);
+    clipOptStr(clean, 'unsignedReasonDetails', 2000);
+    clipOptStr(clean, 'issueSeverity', 32);
+    clipOptStr(clean, 'issueDetails', 5000);
+    if (clean.clientSignature && !isValidSignatureDataUrl(clean.clientSignature)) {
+      clean.clientSignature = '';
+    }
+    if (typeof clean.clientSignature === 'string' && clean.clientSignature.length > 380000) {
+      clean.clientSignature = '';
+    }
+    if (typeof clean.beforePicture === 'string' && clean.beforePicture.length > 900000) {
+      clean.beforePicture = '';
+    }
+    if (typeof clean.afterPicture === 'string' && clean.afterPicture.length > 900000) {
+      clean.afterPicture = '';
+    }
+    if (Array.isArray(clean.beforeMedia)) {
+      clean.beforeMedia = clean.beforeMedia.filter(isRealDataImageUrl).slice(0, 30);
+    }
+    if (Array.isArray(clean.afterMedia)) {
+      clean.afterMedia = clean.afterMedia.filter(isRealDataImageUrl).slice(0, 30);
+    }
+    if (Array.isArray(clean.damagePhotos)) {
+      clean.damagePhotos = clean.damagePhotos.filter(isRealDataImageUrl).slice(0, 30);
+    }
+    if (Array.isArray(clean.beforeMediaMeta)) clean.beforeMediaMeta = clean.beforeMediaMeta.slice(0, 30);
+    if (Array.isArray(clean.afterMediaMeta)) clean.afterMediaMeta = clean.afterMediaMeta.slice(0, 30);
+    if (Array.isArray(clean.damageMediaMeta)) clean.damageMediaMeta = clean.damageMediaMeta.slice(0, 30);
+    if (Array.isArray(clean.issueTypes)) clean.issueTypes = clean.issueTypes.slice(0, 20);
+    // Keep serialized Firestore document below 900 KB (IndexedDB still holds full HD photos)
+    if (approxJsonByteSize(clean) > 880000) {
+      if (Array.isArray(clean.damagePhotos) && clean.damagePhotos.length > 1) {
+        clean.damagePhotos = clean.damagePhotos.slice(0, 1);
+      }
+      while (approxJsonByteSize(clean) > 880000 && Array.isArray(clean.beforeMedia) && clean.beforeMedia.length > 0) {
+        clean.beforeMedia.pop();
+      }
+      while (approxJsonByteSize(clean) > 880000 && Array.isArray(clean.afterMedia) && clean.afterMedia.length > 0) {
+        clean.afterMedia.pop();
+      }
+      if (approxJsonByteSize(clean) > 880000 && typeof clean.beforePicture === 'string') {
+        clean.beforePicture = '';
+      }
+      if (approxJsonByteSize(clean) > 880000 && typeof clean.afterPicture === 'string') {
+        clean.afterPicture = '';
+      }
+    }
+  } else if (colName === 'billing_records') {
+    clean.clientId =
+      typeof clean.clientId === 'string' && clean.clientId.trim()
+        ? clean.clientId.trim().slice(0, 150)
+        : 'UNKNOWN';
+    clean.clientName =
+      typeof clean.clientName === 'string' && clean.clientName.trim()
+        ? clean.clientName.trim().slice(0, 300)
+        : 'Client';
+    const numDue = Number(clean.amountDue);
+    clean.amountDue = Number.isFinite(numDue) && numDue >= 0 ? Math.min(numDue, 10000000) : 0;
+    if (clean.amountPaid !== undefined && clean.amountPaid !== null) {
+      const numPaid = Number(clean.amountPaid);
+      clean.amountPaid = Number.isFinite(numPaid) && numPaid >= 0 ? Math.min(numPaid, 10000000) : 0;
+    }
+    coerceOptNum(clean, 'vatAmount');
+    coerceOptBool(clean, 'paysVat');
+    coerceOptBool(clean, 'isArchived');
+    clean.dueDate =
+      typeof clean.dueDate === 'string' && clean.dueDate.trim().length >= 4
+        ? clean.dueDate.trim().slice(0, 40)
+        : today;
+    clipOptStr(clean, 'paidDate', 40);
+    clipOptStr(clean, 'paymentType', 32);
+    clipOptStr(clean, 'billingPeriod', 100);
+    clipOptStr(clean, 'notes', 10000);
+    clipOptStr(clean, 'createdAt', 64);
+    clipOptStr(clean, 'archivedAt', 64);
+    clipOptStr(clean, 'dispatchedToCollector', 200);
+    clipOptStr(clean, 'dispatchedAt', 64);
+    clipOptStr(clean, 'collectionMethod', 40);
+    clipOptStr(clean, 'collectorNotes', 5000);
+    clipOptStr(clean, 'collectionReceiptRef', 150);
+    clipOptStr(clean, 'collectionSettledAt', 64);
+    clipOptStr(clean, 'clientSignerName', 200);
+    clipOptStr(clean, 'clientSignedAt', 64);
+    clipOptStr(clean, 'issuerSignerName', 200);
+    clipOptStr(clean, 'issuerSignedAt', 64);
+    clipOptStr(clean, 'signatureType', 32);
+    if (Array.isArray(clean.history)) clean.history = clean.history.slice(0, 200);
+    if (!['paid', 'unpaid', 'late'].includes(clean.status)) {
+      clean.status = 'unpaid';
+    }
+    if (clean.clientSignature && !isValidSignatureDataUrl(clean.clientSignature)) {
+      clean.clientSignature = '';
+    }
+    if (clean.issuerSignature && !isValidSignatureDataUrl(clean.issuerSignature)) {
+      clean.issuerSignature = '';
+    }
+    if (typeof clean.clientSignature === 'string' && clean.clientSignature.length > 380000) {
+      clean.clientSignature = '';
+    }
+    if (typeof clean.issuerSignature === 'string' && clean.issuerSignature.length > 380000) {
+      clean.issuerSignature = '';
+    }
+  } else if (colName === 'off_days') {
+    // firestore.rules enforces keys().hasOnly(['date', 'reason', 'createdAt'])
+    const offClean: Record<string, any> = {
+      date:
+        typeof clean.date === 'string' && clean.date.trim().length >= 4
+          ? clean.date.trim().slice(0, 40)
+          : today,
+      reason:
+        typeof clean.reason === 'string' && clean.reason.trim()
+          ? clean.reason.trim().slice(0, 500)
+          : 'Company Off Day',
+    };
+    if (typeof clean.createdAt === 'string' && clean.createdAt.trim()) {
+      offClean.createdAt = clean.createdAt.trim().slice(0, 64);
+    }
+    return offClean;
+  }
+
+  return clean;
+}
+
+/**
+ * Exports all locally cached device records as a standard wingi-dr-v1 JSON backup snapshot.
+ */
+export async function exportLocalDeviceCacheSnapshot(options: {
+  exportedBy: string;
+  inMemoryState?: {
+    clients?: Client[];
+    serviceLogs?: ServiceLog[];
+    billingRecords?: BillingRecord[];
+    offDays?: OffDay[];
+  };
+}): Promise<FullSystemSnapshot> {
+  const bundle = await collectLocalDeviceCacheRecords(options.inMemoryState);
+  const toEntries = (arr: any[]) =>
+    arr
+      .filter((it) => it && it.id)
+      .map((it) => {
+        const { id, ...rest } = it;
+        return { id: String(id), data: rest };
+      });
+
+  const collections: FullSystemSnapshot['collections'] = {
+    clients: toEntries(bundle.clients),
+    service_logs: toEntries(bundle.service_logs),
+    billing_records: toEntries(bundle.billing_records),
+    off_days: toEntries(bundle.off_days),
+  };
+
+  return {
+    schemaVersion: 'wingi-dr-v1',
+    exportedAt: new Date().toISOString(),
+    exportedBy: `${options.exportedBy} (Local Device Cache)`,
+    includeMedia: true,
+    counts: {
+      clients: collections.clients.length,
+      service_logs: collections.service_logs.length,
+      billing_records: collections.billing_records.length,
+      off_days: collections.off_days.length,
+    },
+    collections,
+  };
+}
+
+export interface LocalCacheUploadResult {
+  totalFound: number;
+  uploadedCount: number;
+  skippedExistingCount: number;
+  failedCount: number;
+  uploadedByCollection: Record<string, number>;
+  sampleErrors: string[];
+}
+
+/**
+ * Uploads cached local device records (clients, service_logs, billing_records, off_days)
+ * directly to the active Cloud Firestore database using strict server writes.
+ */
+export async function uploadLocalDeviceCacheToCloud(options: {
+  inMemoryState?: {
+    clients?: Client[];
+    serviceLogs?: ServiceLog[];
+    billingRecords?: BillingRecord[];
+    offDays?: OffDay[];
+  };
+  mode?: 'merge_missing' | 'upsert_all';
+  onProgress?: (label: string, completed: number, total: number) => void;
+}): Promise<LocalCacheUploadResult> {
+  const mode = options.mode || 'merge_missing';
+  const bundle = await collectLocalDeviceCacheRecords(options.inMemoryState);
+  const pairs: Array<{ colName: 'clients' | 'service_logs' | 'billing_records' | 'off_days'; items: any[] }> = [
+    { colName: 'clients', items: bundle.clients },
+    { colName: 'off_days', items: bundle.off_days },
+    { colName: 'service_logs', items: bundle.service_logs },
+    { colName: 'billing_records', items: bundle.billing_records },
+  ];
+
+  const total = bundle.totalCount;
+  let processed = 0;
+  let uploadedCount = 0;
+  let skippedExistingCount = 0;
+  let failedCount = 0;
+  const uploadedByCollection: Record<string, number> = {
+    clients: 0,
+    off_days: 0,
+    service_logs: 0,
+    billing_records: 0,
+  };
+  const sampleErrors: string[] = [];
+
+  for (const { colName, items } of pairs) {
+    if (items.length === 0) continue;
+
+    const existingIds = new Set<string>();
+    if (mode === 'merge_missing') {
+      try {
+        const snap = await getDocsFromServer(collection(db, colName));
+        snap.forEach((d: any) => existingIds.add(d.id));
+      } catch (_) {}
+    }
+
+    for (const item of items) {
+      processed++;
+      const docId = String(item?.id || '').trim();
+      if (!docId || !/^[a-zA-Z0-9_\-.:@]+$/.test(docId)) {
+        failedCount++;
+        if (sampleErrors.length < 5) {
+          sampleErrors.push(`${colName}: invalid document ID "${docId}"`);
+        }
+        continue;
+      }
+
+      options.onProgress?.(`Uploading ${colName} (${processed}/${total})...`, processed, total);
+
+      if (mode === 'merge_missing' && existingIds.has(docId)) {
+        skippedExistingCount++;
+        continue;
+      }
+
+      try {
+        const payload = sanitizeRecordForFirestore(colName, item);
+        await strictSetDocToCloud(doc(db, colName, docId), payload, { merge: true });
+        uploadedCount++;
+        uploadedByCollection[colName] = (uploadedByCollection[colName] || 0) + 1;
+      } catch (err: any) {
+        failedCount++;
+        const msg = err?.message || String(err);
+        console.error(`[LocalCacheUpload] Failed ${colName}/${docId}:`, err);
+        if (sampleErrors.length < 5) {
+          sampleErrors.push(`${colName}/${docId}: ${msg}`);
+        }
+      }
+    }
+  }
+
+  return {
+    totalFound: total,
+    uploadedCount,
+    skippedExistingCount,
+    failedCount,
+    uploadedByCollection,
+    sampleErrors,
+  };
+}
+

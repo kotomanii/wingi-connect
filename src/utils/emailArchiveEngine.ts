@@ -233,6 +233,13 @@ export function uint8ArrayToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+export function uint8ArrayToBase64Url(bytes: Uint8Array): string {
+  return uint8ArrayToBase64(bytes)
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+}
+
 export function sanitizeEmailHeader(val: string): string {
   return String(val || '').replace(/[\r\n\0]/g, ' ').trim();
 }
@@ -561,8 +568,8 @@ export function buildAttachmentsForBundle(
   };
 }
 
-// ~15.5 MB binary payload cap (~21 MB after base64 overhead, safely under Gmail 25 MB limit)
-export const SAFE_BINARY_PART_BYTES = 15.5 * 1024 * 1024;
+// ~5.5 MB binary payload cap (~7.5 MB base64 MIME, fast and reliable over Gmail JSON API)
+export const SAFE_BINARY_PART_BYTES = 5.5 * 1024 * 1024;
 
 export function splitAttachmentsIntoEmailParts(
   attachments: EmailAttachmentPayload[],
@@ -713,23 +720,40 @@ export function buildArchiveEmailHtml(params: {
 }
 
 /**
- * Dispatches RFC 2822 MIME message via Google Gmail API multipart/media upload endpoint (supports up to 35MB).
+ * Dispatches RFC 2822 MIME message via Google Gmail API.
+ * Prefers the CORS-reliable JSON endpoint (`messages/send`) for standard MIME payloads (<= 8.5 MB),
+ * falling back to `uploadType=media` with a Blob body only when a single attachment exceeds that threshold.
  */
 export async function sendMimeViaGmailApi(params: {
   accessToken: string;
   rawMimeBytes: Uint8Array;
 }): Promise<{ id: string; threadId?: string }> {
-  const res = await fetch(
-    'https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=media',
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${params.accessToken}`,
-        'Content-Type': 'message/rfc822',
-      },
-      body: params.rawMimeBytes as unknown as BodyInit,
-    }
-  );
+  const useJsonEndpoint = params.rawMimeBytes.byteLength <= 8.5 * 1024 * 1024;
+
+  const res = useJsonEndpoint
+    ? await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${params.accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          raw: uint8ArrayToBase64Url(params.rawMimeBytes),
+        }),
+      })
+    : await fetch(
+        'https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=media',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${params.accessToken}`,
+            'Content-Type': 'message/rfc822',
+          },
+          body: new Blob([params.rawMimeBytes.buffer.slice(params.rawMimeBytes.byteOffset, params.rawMimeBytes.byteOffset + params.rawMimeBytes.byteLength) as ArrayBuffer], {
+            type: 'message/rfc822',
+          }),
+        }
+      );
 
   if (!res.ok) {
     let errDetail = `${res.status} ${res.statusText}`;

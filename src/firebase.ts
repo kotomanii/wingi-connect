@@ -10,7 +10,8 @@ import {
   getFirestore,
   initializeFirestore,
   persistentLocalCache,
-  persistentMultipleTabManager,
+  persistentSingleTabManager,
+  memoryLocalCache,
   CACHE_SIZE_UNLIMITED,
   setLogLevel,
   collection as originalCollection,
@@ -56,35 +57,50 @@ export const ACTIVE_FIRESTORE_DATABASE_ID =
   'ai-studio-d29c93eb-a8c2-4315-a34b-bc94b700b1b5';
 const FIRESTORE_DATABASE_ID = ACTIVE_FIRESTORE_DATABASE_ID;
 
-const navConnection =
-  typeof navigator !== 'undefined'
-    ? (navigator as any).connection || (navigator as any).mozConnection || (navigator as any).webkitConnection
-    : null;
-const isMobileOrCellularClient =
-  Boolean(navConnection && (navConnection.type === 'cellular' || navConnection.saveData)) ||
-  (typeof navigator !== 'undefined' &&
-    /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent));
+const FIRESTORE_MEMORY_FALLBACK_KEY = 'wingi_firestore_memory_fallback';
+const useMemoryFallback =
+  typeof window !== 'undefined' &&
+  typeof window.sessionStorage !== 'undefined' &&
+  window.sessionStorage.getItem(FIRESTORE_MEMORY_FALLBACK_KEY) === 'true';
 
-const transportConfig = isMobileOrCellularClient
-  ? { experimentalForceLongPolling: true }
-  : { experimentalAutoDetectLongPolling: true };
+// Auto-detect long-polling handles cellular/CGNAT proxies smoothly without forcing broken
+// write-stream framing modes that can trigger PersistentWriteStream assertion da08.
+const transportConfig = { experimentalAutoDetectLongPolling: true };
 
 let firestoreInstance: any;
 try {
-  // Enable native IndexedDB persistent cache (stores full-res photos locally for delta-only cloud sync).
-  // Force HTTPS long-polling on mobile/cellular networks where carrier CGNAT/proxies stall WebChannel streams.
-  firestoreInstance = initializeFirestore(app, {
-    ...transportConfig,
-    localCache: persistentLocalCache({
-      tabManager: persistentMultipleTabManager(),
-      cacheSizeBytes: CACHE_SIZE_UNLIMITED,
-    }),
-  }, FIRESTORE_DATABASE_ID);
+  if (useMemoryFallback) {
+    firestoreInstance = initializeFirestore(
+      app,
+      {
+        ...transportConfig,
+        localCache: memoryLocalCache(),
+      },
+      FIRESTORE_DATABASE_ID
+    );
+  } else {
+    firestoreInstance = initializeFirestore(
+      app,
+      {
+        ...transportConfig,
+        localCache: persistentLocalCache({
+          tabManager: persistentSingleTabManager({ forceOwnership: true }),
+          cacheSizeBytes: CACHE_SIZE_UNLIMITED,
+        }),
+      },
+      FIRESTORE_DATABASE_ID
+    );
+  }
 } catch (_) {
   try {
-    firestoreInstance = initializeFirestore(app, {
-      ...transportConfig,
-    }, FIRESTORE_DATABASE_ID);
+    firestoreInstance = initializeFirestore(
+      app,
+      {
+        ...transportConfig,
+        localCache: memoryLocalCache(),
+      },
+      FIRESTORE_DATABASE_ID
+    );
   } catch (__) {
     firestoreInstance = getFirestore(app, FIRESTORE_DATABASE_ID);
   }
@@ -95,17 +111,111 @@ export const db = firestoreInstance;
 // Start cellular-safe connectivity monitoring immediately
 ensureConnectivityListeners();
 
-export async function reconnectFirestoreNetwork(): Promise<void> {
+let assertionRecoveryTriggered = false;
+function isFirestoreInternalAssertionError(err: any): boolean {
+  const msg = String(err?.message || err?.reason?.message || err?.reason || err || '').toLowerCase();
+  return (
+    msg.includes('internal assertion failed') ||
+    (msg.includes('unexpected state') && (msg.includes('da08') || msg.includes('b815') || msg.includes('ca9') || msg.includes('firestore')))
+  );
+}
+
+async function purgeCorruptedFirebaseIndexedDb(): Promise<void> {
+  if (typeof window === 'undefined' || !window.indexedDB) return;
+  try {
+    if (typeof window.indexedDB.databases === 'function') {
+      const dbs = await window.indexedDB.databases();
+      for (const info of dbs) {
+        const dbName = info?.name || '';
+        // Only remove Firebase's own IndexedDB caches — NEVER touch wingi_portal_fast_db
+        if (dbName && (dbName.startsWith('firestore') || dbName.includes('firebaseLocalStorage'))) {
+          try {
+            window.indexedDB.deleteDatabase(dbName);
+          } catch (_) {}
+        }
+      }
+    }
+  } catch (_) {}
+}
+
+if (typeof window !== 'undefined' && !(window as any).__wingiFirestoreAssertionGuardInstalled) {
+  (window as any).__wingiFirestoreAssertionGuardInstalled = true;
+  const handleAssertionEvent = (event: any) => {
+    const errObj = event?.error || event?.reason || event;
+    if (!isFirestoreInternalAssertionError(errObj) || assertionRecoveryTriggered) return;
+    assertionRecoveryTriggered = true;
+    try {
+      window.sessionStorage?.setItem(FIRESTORE_MEMORY_FALLBACK_KEY, 'true');
+    } catch (_) {}
+    console.warn('[FirestoreGuard] Detected internal SDK assertion; switching to clean memory cache fallback & purging stale SDK cache.');
+    recordFirestoreSyncError(
+      new Error('Cloud SDK state reset — automatically cleared stale cache; tap Sync or refresh if needed.'),
+      OperationType.WRITE,
+      'firestore/internal'
+    );
+    void purgeCorruptedFirebaseIndexedDb();
+  };
+  window.addEventListener('error', handleAssertionEvent);
+  window.addEventListener('unhandledrejection', handleAssertionEvent);
+}
+
+export function isValidSignatureDataUrl(sig?: string | null): boolean {
+  if (!sig || typeof sig !== 'string') return false;
+  const trimmed = sig.trim();
+  if (!trimmed) return false;
+  // Filter out the 1x1 transparent PNG stub injected by localStorage media stripping
+  if (trimmed.startsWith('data:image/') && trimmed.length < 180) return false;
+  return trimmed.startsWith('data:image/') || trimmed.startsWith('http://') || trimmed.startsWith('https://');
+}
+
+let reconnectInFlight: Promise<void> | null = null;
+let lastReconnectAt = 0;
+const RECONNECT_COOLDOWN_MS = 12000;
+
+export function isTargetIdCollisionError(err: any): boolean {
+  const msg = String(err?.message || err || '').toLowerCase();
+  return msg.includes('target id already exists');
+}
+
+export async function reconnectFirestoreNetwork(force = false): Promise<void> {
+  const hadOfflineFallback =
+    typeof window !== 'undefined' &&
+    Boolean(window.localStorage) &&
+    window.localStorage.getItem('wingi_offline_fallback') === 'true';
+
   if (typeof window !== 'undefined' && window.localStorage) {
     try {
       window.localStorage.removeItem('wingi_offline_fallback');
     } catch (_) {}
   }
-  try {
-    await originalEnableNetwork(db);
-  } catch (_) {
-    // Ignore transient network re-enable errors
+
+  // Never spam enableNetwork(db) when Firestore is already active online — repeated
+  // enableNetwork calls while listeners are mounted can cause Watch target ID collisions.
+  if (!force && !hadOfflineFallback) {
+    return;
   }
+
+  const now = Date.now();
+  if (!force && now - lastReconnectAt < RECONNECT_COOLDOWN_MS) {
+    return;
+  }
+
+  if (reconnectInFlight) {
+    return reconnectInFlight;
+  }
+
+  lastReconnectAt = now;
+  reconnectInFlight = (async () => {
+    try {
+      await originalEnableNetwork(db);
+    } catch (_) {
+      // Ignore transient network re-enable errors
+    } finally {
+      reconnectInFlight = null;
+    }
+  })();
+
+  return reconnectInFlight;
 }
 
 // Clear wingi_quota_exceeded on page load to attempt real Firestore connection.
@@ -179,6 +289,15 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
     }
   };
   const stringifiedError = JSON.stringify(errInfo);
+
+  // Recoverable transitions (offline/unavailable, quota limit, or Watch target ID reset)
+  // should not throw uncaught payload errors or break active UI listeners.
+  if (isTargetIdCollisionError(error)) {
+    console.warn(`Firestore target ID reset on "${path || 'unknown'}" handled gracefully.`);
+    recordFirestoreSyncError(error, operationType, path || 'unknown');
+    return;
+  }
+
   console.error('Firestore Error Payload:', stringifiedError);
 
   recordFirestoreSyncError(error, operationType, path || 'unknown');
@@ -199,7 +318,7 @@ export async function testFirestoreConnection(): Promise<{
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       if (attempt === 1) {
-        await reconnectFirestoreNetwork();
+        await reconnectFirestoreNetwork(true);
       }
       await originalGetDocFromServer(originalDoc(db, 'test', 'connection'));
       recordCollectionSyncSuccess('test/connection', 1, false);
@@ -708,6 +827,18 @@ export async function setDoc(docRef: any, data: any, options?: any) {
   }
 }
 
+export async function strictSetDocToCloud(docRef: any, data: any, options?: any): Promise<void> {
+  const docId = docRef.id || docRef._key?.path?.segments?.slice(-1)[0] || '';
+  const path = docRef.parent?.path || docRef._key?.path?.segments?.slice(0, -1).join('/') || '';
+  try {
+    await originalSetDoc(docRef, data, options);
+    markCloudReachable();
+  } catch (err: any) {
+    recordFirestoreSyncError(err, OperationType.WRITE, `${path}/${docId}`);
+    throw err;
+  }
+}
+
 export async function getDocs(queryRef: any) {
   const path = queryRef.path || queryRef.parent?.path || queryRef._query?.path?.segments?.[0] || String(queryRef);
 
@@ -836,82 +967,143 @@ export function onSnapshot(ref: any, callback: any, errorCallback?: any) {
     return registerLocalListener(path, callback);
   }
 
+  let isUnsubscribed = false;
   let localUnsubscribe: (() => void) | null = null;
+  let activeOriginalUnsubscribe: (() => void) | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let targetIdRetryCount = 0;
+  const MAX_TARGET_ID_RETRIES = 3;
 
-  const originalUnsubscribe = originalOnSnapshot(
-    ref,
-    (snapshot: any) => {
-      if (localUnsubscribe) {
-        localUnsubscribe();
-        localUnsubscribe = null;
-      }
+  const attachListener = () => {
+    if (isUnsubscribed) return;
 
-      const fromCache = Boolean(snapshot?.metadata?.fromCache);
-      if (!fromCache) {
-        markCloudReachable();
-      }
+    if (activeOriginalUnsubscribe) {
+      try {
+        activeOriginalUnsubscribe();
+      } catch (_) {}
+      activeOriginalUnsubscribe = null;
+    }
 
-      // Check if snapshot is a QuerySnapshot or DocumentSnapshot
-      if (snapshot && typeof snapshot.forEach === 'function') {
-        const dataList: any[] = [];
-        snapshot.forEach((docItem: any) => {
-          dataList.push({ id: docItem.id, ...docItem.data() });
-        });
-        recordCollectionSyncSuccess(path, dataList.length, fromCache);
-        if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-          (window as any).requestIdleCallback(() => saveFallbackData(path, dataList), { timeout: 2000 });
-        } else {
-          setTimeout(() => saveFallbackData(path, dataList), 50);
+    activeOriginalUnsubscribe = originalOnSnapshot(
+      ref,
+      (snapshot: any) => {
+        if (isUnsubscribed) return;
+        targetIdRetryCount = 0;
+
+        if (localUnsubscribe) {
+          localUnsubscribe();
+          localUnsubscribe = null;
         }
-      } else if (snapshot && (typeof snapshot.exists === 'function' || typeof snapshot.data === 'function')) {
-        // Document Snapshot
-        const docData = typeof snapshot.data === 'function' ? snapshot.data() : null;
-        recordCollectionSyncSuccess(path, docData ? 1 : 0, fromCache);
-        const parts = path.split('/').filter(Boolean);
-        if (parts.length >= 2) {
-          const colName = parts.slice(0, -1).join('/');
-          const docId = parts[parts.length - 1];
-          const colData = getLocalCollection(colName);
-          if (docData) {
-            const idx = colData.findIndex((it: any) => it.id === docId);
-            if (idx >= 0) colData[idx] = { id: docId, ...docData };
-            else colData.push({ id: docId, ...docData });
-            saveFallbackData(colName, colData);
+
+        const fromCache = Boolean(snapshot?.metadata?.fromCache);
+        if (!fromCache) {
+          markCloudReachable();
+        }
+
+        // Check if snapshot is a QuerySnapshot or DocumentSnapshot
+        if (snapshot && typeof snapshot.forEach === 'function') {
+          const dataList: any[] = [];
+          snapshot.forEach((docItem: any) => {
+            dataList.push({ id: docItem.id, ...docItem.data() });
+          });
+          recordCollectionSyncSuccess(path, dataList.length, fromCache);
+          if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+            (window as any).requestIdleCallback(() => saveFallbackData(path, dataList), { timeout: 2000 });
+          } else {
+            setTimeout(() => saveFallbackData(path, dataList), 50);
+          }
+        } else if (snapshot && (typeof snapshot.exists === 'function' || typeof snapshot.data === 'function')) {
+          // Document Snapshot
+          const docData = typeof snapshot.data === 'function' ? snapshot.data() : null;
+          recordCollectionSyncSuccess(path, docData ? 1 : 0, fromCache);
+          const parts = path.split('/').filter(Boolean);
+          if (parts.length >= 2) {
+            const colName = parts.slice(0, -1).join('/');
+            const docId = parts[parts.length - 1];
+            const colData = getLocalCollection(colName);
+            if (docData) {
+              const idx = colData.findIndex((it: any) => it.id === docId);
+              if (idx >= 0) colData[idx] = { id: docId, ...docData };
+              else colData.push({ id: docId, ...docData });
+              saveFallbackData(colName, colData);
+            }
           }
         }
-      }
 
-      callback(snapshot);
-    },
-    (error) => {
-      const diag = recordFirestoreSyncError(error, OperationType.LIST, path);
-      const isQuotaErr = diag.category === 'quota';
-      const isOfflineErr = diag.category === 'network';
+        callback(snapshot);
+      },
+      (error) => {
+        if (isUnsubscribed) return;
 
-      if (isQuotaErr) {
-        localStorage.setItem('wingi_quota_exceeded', 'true');
-        dispatchSafeEvent('wingi_quota_exceeded_event');
-      } else if (isOfflineErr) {
-        localStorage.setItem('wingi_offline_fallback', 'true');
-        dispatchSafeEvent('wingi_offline_event');
-      }
+        // Auto-recover from transient Watch target ID collisions without crashing the listener
+        if (isTargetIdCollisionError(error) && targetIdRetryCount < MAX_TARGET_ID_RETRIES) {
+          targetIdRetryCount += 1;
+          const delayMs = 350 * targetIdRetryCount + Math.floor(Math.random() * 200);
+          console.warn(
+            `Firestore Watch target collision on "${path}" (attempt ${targetIdRetryCount}/${MAX_TARGET_ID_RETRIES}); re-subscribing cleanly.`
+          );
+          if (activeOriginalUnsubscribe) {
+            try {
+              activeOriginalUnsubscribe();
+            } catch (_) {}
+            activeOriginalUnsubscribe = null;
+          }
+          if (!localUnsubscribe) {
+            localUnsubscribe = registerLocalListener(path, callback);
+          }
+          if (retryTimer) clearTimeout(retryTimer);
+          retryTimer = setTimeout(() => {
+            retryTimer = null;
+            attachListener();
+          }, delayMs);
+          return;
+        }
 
-      // Trigger local listener so UI stays populated seamlessly without erroring out
-      if (!localUnsubscribe) {
-        localUnsubscribe = registerLocalListener(path, callback);
-      }
+        const diag = recordFirestoreSyncError(error, OperationType.LIST, path);
+        const isQuotaErr = diag.category === 'quota';
+        const isOfflineErr = diag.category === 'network';
+        const isTargetCollision = isTargetIdCollisionError(error);
 
-      // Only notify errorCallback if not a standard offline/unavailable connection transition
-      if (errorCallback && !isOfflineErr) {
-        try {
-          errorCallback(error);
-        } catch (_) {}
+        if (isQuotaErr) {
+          localStorage.setItem('wingi_quota_exceeded', 'true');
+          dispatchSafeEvent('wingi_quota_exceeded_event');
+        } else if (isOfflineErr) {
+          localStorage.setItem('wingi_offline_fallback', 'true');
+          dispatchSafeEvent('wingi_offline_event');
+        }
+
+        // Trigger local listener so UI stays populated seamlessly without erroring out
+        if (!localUnsubscribe) {
+          localUnsubscribe = registerLocalListener(path, callback);
+        }
+
+        // Only notify errorCallback if not a standard offline/unavailable connection transition or recovered target collision
+        if (errorCallback && !isOfflineErr && !isTargetCollision) {
+          try {
+            errorCallback(error);
+          } catch (_) {}
+        }
       }
-    }
-  );
+    );
+  };
+
+  attachListener();
 
   return () => {
-    if (localUnsubscribe) localUnsubscribe();
-    if (originalUnsubscribe) originalUnsubscribe();
+    isUnsubscribed = true;
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    if (localUnsubscribe) {
+      localUnsubscribe();
+      localUnsubscribe = null;
+    }
+    if (activeOriginalUnsubscribe) {
+      try {
+        activeOriginalUnsubscribe();
+      } catch (_) {}
+      activeOriginalUnsubscribe = null;
+    }
   };
 }

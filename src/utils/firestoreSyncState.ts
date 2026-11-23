@@ -132,6 +132,15 @@ export function classifyFirestoreError(err: any): {
     };
   }
 
+  if (msgLower.includes('target id already exists')) {
+    return {
+      category: 'cache_only',
+      code: code || 'target-id-exists',
+      message: rawMessage,
+      isNetworkIssue: false,
+    };
+  }
+
   const isOffline =
     !isAppOnlineNow() ||
     code === 'unavailable' ||
