@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { db, collection, addDoc, updateDoc, doc, query, where, getDocs } from '../firebase';
+import { db, collection, addDoc, updateDoc, doc, getDoc, query, where, getDocs } from '../firebase';
 import { ConsumableExpense, ServiceLog } from '../types';
 import { isAppOnlineNow, subscribeConnectivity } from './networkConnectivity';
 import { getFastOfflineQueue, saveFastOfflineQueue } from './portalFastStorage';
@@ -311,10 +311,18 @@ export const syncQueuedData = async (
         if (finalDocId && !finalDocId.startsWith('synth_log_')) {
           if (item.logPayload.status === 'done') {
             try {
+              const executedDateStr = item.logPayload.rescheduledDate || item.logPayload.originalDate;
               const clientRef = doc(db, 'clients', item.logPayload.clientId);
-              await updateDoc(clientRef, {
-                mostRecentVisit: item.logPayload.originalDate
-              });
+              const clientSnap: any = await getDoc(clientRef).catch(() => null);
+              const currentMostRecent =
+                clientSnap && typeof clientSnap.data === 'function'
+                  ? (clientSnap.data()?.mostRecentVisit as string) || ''
+                  : '';
+              if (executedDateStr && (!currentMostRecent || executedDateStr > currentMostRecent)) {
+                await updateDoc(clientRef, {
+                  mostRecentVisit: executedDateStr
+                });
+              }
             } catch (ce) {
               console.warn('Could not auto-update client last visit in sync:', ce);
             }

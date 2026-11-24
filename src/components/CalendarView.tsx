@@ -15,7 +15,12 @@ import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 import { showAppToast } from '../utils/appToast';
 import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { getClientCoordinates, calculateDistanceKm, getLocalDateStr, getStopArrivalTime } from '../utils/locationUtils';
-import { isSavedAndLoggedVisit, getEffectiveServiceLogDate } from '../utils/serviceLogUtils';
+import {
+  isSavedAndLoggedVisit,
+  getEffectiveServiceLogDate,
+  compareServiceLogsByDateDesc,
+  normalizeServiceDateISO,
+} from '../utils/serviceLogUtils';
 import ServiceLogModal, { ServiceLogModalTarget } from './ServiceLogModal';
 
 // Safe date-only local parsing helper to prevent negative offset timezone shift bugs
@@ -356,9 +361,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
   // Computed filtered logs for the unified Logs tab (only saved & logged visits)
   const filteredLogs = React.useMemo(() => {
-    const sorted = [...loggedServiceLogs].sort((a, b) => {
-      return getEffectiveServiceLogDate(b).localeCompare(getEffectiveServiceLogDate(a));
-    });
+    const sorted = [...loggedServiceLogs].sort(compareServiceLogsByDateDesc);
 
     const now = new Date();
     now.setHours(0, 0, 0, 0);
@@ -857,11 +860,12 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       contactPerson: '',
     } as unknown as Client;
 
+    const effectiveDateStr = getEffectiveServiceLogDate(log) || log.originalDate;
     const scheduled: ScheduledClean = {
       id: `${log.clientId}-${log.originalDate}`,
       originalDateStr: log.originalDate,
-      currentDateStr: log.rescheduledDate || log.originalDate,
-      date: parseLocalDate(log.rescheduledDate || log.originalDate),
+      currentDateStr: effectiveDateStr,
+      date: parseLocalDate(effectiveDateStr),
       client: client,
       isOffDay: false,
       status: log.status,
@@ -3453,14 +3457,19 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                       <span className="block text-[8px] font-bold uppercase text-slate-400">
                         {jobCardLang === 'ar' ? 'التاريخ المجدول' : 'Scheduled Date'}
                       </span>
-                      <span className="font-mono font-bold text-slate-800">{formatDateTimeDDMMYYYY(selectedService.originalDateStr, selectedService.log.timeIn)}</span>
+                      <span className="font-mono font-bold text-slate-800">{formatDateTimeDDMMYYYY(selectedService.log?.originalDate || selectedService.originalDateStr, selectedService.log.timeIn)}</span>
                     </div>
                     <div>
                       <span className="block text-[8px] font-bold uppercase text-slate-400">
                         {jobCardLang === 'ar' ? 'تاريخ التنفيذ' : 'Execution Date'}
                       </span>
                       <span className="font-mono font-bold text-slate-800">
-                        {formatDateTimeDDMMYYYY(selectedService.log.updatedAt || selectedService.originalDateStr, selectedService.log.timeOut || selectedService.log.timeIn)}
+                        {formatDateTimeDDMMYYYY(
+                          getEffectiveServiceLogDate(selectedService.log) ||
+                            selectedService.currentDateStr ||
+                            selectedService.originalDateStr,
+                          selectedService.log.timeOut || selectedService.log.timeIn
+                        )}
                       </span>
                     </div>
                     <div>
@@ -3775,7 +3784,26 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                       {jobCardLang === 'ar' ? 'طابع وتوقيت الاعتماد والتحقق' : 'Sign-off Timestamp'}
                     </span>
                     <span className="text-[9px] font-mono text-slate-500">
-                      {selectedService.log.isSigned === false ? (jobCardLang === 'ar' ? 'إثبات غير موقع' : 'Unsigned proof') : (selectedService.log.signedAt ? formatDateTimeDDMMYYYY(selectedService.log.signedAt) : (jobCardLang === 'ar' ? 'غير متوفر' : 'N/A'))}
+                      {selectedService.log.isSigned === false
+                        ? (jobCardLang === 'ar' ? 'إثبات غير موقع' : 'Unsigned proof')
+                        : (() => {
+                            const serviceIso = normalizeServiceDateISO(
+                              getEffectiveServiceLogDate(selectedService.log) ||
+                                selectedService.currentDateStr ||
+                                selectedService.originalDateStr
+                            );
+                            const signedIso = normalizeServiceDateISO(selectedService.log.signedAt);
+                            const displayTs =
+                              serviceIso && (!signedIso || signedIso !== serviceIso)
+                                ? serviceIso
+                                : selectedService.log.signedAt || serviceIso;
+                            return displayTs
+                              ? formatDateTimeDDMMYYYY(
+                                  displayTs,
+                                  selectedService.log.timeOut || selectedService.log.timeIn
+                                )
+                              : (jobCardLang === 'ar' ? 'غير متوفر' : 'N/A');
+                          })()}
                     </span>
                   </div>
                 </div>
@@ -3830,7 +3858,12 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                     const client = selectedService.client;
                     const logId = selectedService.id ? selectedService.id.substring(0, 8).toUpperCase() : 'DISP';
                     const branchText = client.isFranchise ? ` (Branch: *${client.branchName || 'Main Branch'}*)` : '';
-                    const formattedServiceDt = formatDateTimeDDMMYYYY(selectedService.originalDateStr, selectedService.log.timeIn);
+                    const formattedServiceDt = formatDateTimeDDMMYYYY(
+                      getEffectiveServiceLogDate(selectedService.log) ||
+                        selectedService.currentDateStr ||
+                        selectedService.originalDateStr,
+                      selectedService.log.timeIn
+                    );
                     const msg = jobCardLang === 'ar'
                       ? `🛡️ *شهادة تنظيف وصيانة مصيدة الدهون - وينجي للحلول البيئية* 🚚\n\nعزيزي *${client.name}*${branchText}،\n\nنود إعلامكم بإنجاز واعتماد عملية تنظيف وصيانة مصيدة الدهون بفرعكم بنجاح بتاريخ *${formattedServiceDt}*.\n\n✨ *بيانات الخدمة المنجزة:*\n• *نوع الخدمة:* ${client.serviceType}\n• *حالة المطابقة:* نظيفة ومعتمدة إلكترونياً ✓\n• *التوقيت:* ${selectedService.log.timeIn || '00:00'} - ${selectedService.log.timeOut || '08:00'}\n${client.isFranchise ? `• *الفرع:* ${client.branchName || 'Main Branch'}\n` : ''}\n📸 *معاينة الصور والشهادة الرسمية:* ${window.location.origin}\n🔑 *رمز العميل:* \`${client.id}\`\n\nمرفق نسخة PDF رسمية بالشهادة البلدية لتفتيش السلامة والصحة. شكرًا لتعاونكم! 🧼`
                       : `🛡️ *Official Grease Trap Service Certificate - Wingi Solutions* 🚚\n\nHello *${client.name}*${branchText},\n\nOur operations team has completed and certified the scheduled grease trap cleaning and maintenance service on *${formattedServiceDt}*.\n\n✨ *Service Summary:*\n• *Category:* ${client.serviceType}\n• *Compliance Status:* Fully Compliant & Certified ✓\n• *Service Window:* ${selectedService.log.timeIn || '00:00'} - ${selectedService.log.timeOut || '08:00'}\n${client.isFranchise ? `• *Branch:* ${client.branchName || 'Main Branch'}\n` : ''}\n📸 *View Photos & Digital Record:* ${window.location.origin}\n🔑 *Client ID:* \`${client.id}\`\n\nOfficial PDF Compliance Certificate attached for health inspector audits. Thank you! 🧼`;

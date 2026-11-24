@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { db, collection, onSnapshot, query, where, limit } from '../firebase';
 import { Bell, Truck, FileCheck, CreditCard, Radio, AlertTriangle, CheckCircle2, ChevronRight, Check, MessageSquare } from 'lucide-react';
 import { Client, ServiceLog, BillingRecord } from '../types';
+import { compareServiceLogsByDateDesc, getEffectiveServiceLogDate } from '../utils/serviceLogUtils';
 
 interface ClientNotificationBellProps {
   client: Client;
@@ -65,16 +66,18 @@ export default function ClientNotificationBell({
   useEffect(() => {
     if (!client?.id || serviceLogs === undefined) return;
     const list: NotificationItem[] = [];
-    serviceLogs.slice(0, 40).forEach((data) => {
+    const sorted = [...serviceLogs].sort(compareServiceLogsByDateDesc);
+    sorted.slice(0, 40).forEach((data) => {
       if (!data?.id) return;
+      const serviceDate = getEffectiveServiceLogDate(data) || data.originalDate || 'recent visit';
       list.push({
         id: `log_${data.id}`,
         type: 'certificate',
         title: 'Compliance Certificate & Service Completed',
         titleAr: 'شهادة المطابقة واكتمال الخدمة جاهزة',
-        message: `Service report signed for ${data.originalDate || 'recent visit'}. Official municipality certificate ready for download.`,
+        message: `Service report signed for ${serviceDate}. Official municipality certificate ready for download.`,
         messageAr: `تم اعتماد تقرير الخدمة وتوفير شهادة المطابقة الرسمية المعتمدة للتحميل.`,
-        timestamp: data.signedAt || data.updatedAt || data.originalDate || 'Recent',
+        timestamp: serviceDate !== 'recent visit' ? serviceDate : (data.signedAt || 'Recent'),
         targetTab: 'services',
         severity: 'success',
       });
@@ -158,20 +161,21 @@ export default function ClientNotificationBell({
         limit(40)
       );
       unsubLogs = onSnapshot(logsQuery, (snapshot) => {
-        const list: NotificationItem[] = [];
-        snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as any;
-          list.push({
-            id: `log_${docSnap.id}`,
+        const rawLogs = snapshot.docs.map((d) => ({ id: d.id, ...(d.data() as any) } as ServiceLog));
+        rawLogs.sort(compareServiceLogsByDateDesc);
+        const list: NotificationItem[] = rawLogs.map((data) => {
+          const serviceDate = getEffectiveServiceLogDate(data) || data.originalDate || 'recent visit';
+          return {
+            id: `log_${data.id}`,
             type: 'certificate',
             title: 'Compliance Certificate & Service Completed',
             titleAr: 'شهادة المطابقة واكتمال الخدمة جاهزة',
-            message: `Service report signed for ${data.originalDate || 'recent visit'}. Official municipality certificate ready for download.`,
+            message: `Service report signed for ${serviceDate}. Official municipality certificate ready for download.`,
             messageAr: `تم اعتماد تقرير الخدمة وتوفير شهادة المطابقة الرسمية المعتمدة للتحميل.`,
-            timestamp: data.signedAt || data.updatedAt || 'Recent',
+            timestamp: serviceDate !== 'recent visit' ? serviceDate : (data.signedAt || 'Recent'),
             targetTab: 'services',
             severity: 'success',
-          });
+          };
         });
         setLogNotifs(list);
       }, (err) => console.warn('Scoped service_logs bell error:', err));

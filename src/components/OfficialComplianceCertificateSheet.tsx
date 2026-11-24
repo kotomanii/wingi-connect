@@ -4,7 +4,7 @@ import WingiLogo from './WingiLogo';
 import { Client, ServiceLog } from '../types';
 import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { getClientTrapCount, getTrapShortBadge, resolveMediaTrapInfo } from '../utils/trapUtils';
-import { getEffectiveServiceLogDate } from '../utils/serviceLogUtils';
+import { getEffectiveServiceLogDate, normalizeServiceDateISO } from '../utils/serviceLogUtils';
 import { isValidSignatureDataUrl } from '../firebase';
 
 export interface OfficialComplianceCertificateSheetProps {
@@ -145,7 +145,7 @@ export default function OfficialComplianceCertificateSheet({
           <span className="text-[8px] font-extrabold text-slate-800 block font-mono">
             {certT.dateOfIssue}:{' '}
             {formatDateTimeDDMMYYYY(
-              getEffectiveServiceLogDate(log) || log.signedAt || new Date(),
+              getEffectiveServiceLogDate(log) || log.originalDate || log.signedAt || new Date(),
               log.timeOut || log.timeIn
             )}
           </span>
@@ -521,9 +521,17 @@ export default function OfficialComplianceCertificateSheet({
                 {log.clientSigneeName || 'Representative Manager'}
               </span>
               <span className="block text-[7.5px] font-bold text-slate-700 font-mono">
-                {log.signedAt
-                  ? `${isRtl ? 'وُقّع في' : 'Signed at'} ${formatDateTimeDDMMYYYY(log.signedAt)}`
-                  : ''}
+                {(() => {
+                  const serviceIso = normalizeServiceDateISO(getEffectiveServiceLogDate(log) || log.originalDate);
+                  const signedIso = normalizeServiceDateISO(log.signedAt);
+                  const displaySigDate =
+                    serviceIso && (!signedIso || signedIso !== serviceIso)
+                      ? serviceIso
+                      : log.signedAt || serviceIso;
+                  return displaySigDate
+                    ? `${isRtl ? 'وُقّع في' : 'Signed at'} ${formatDateTimeDDMMYYYY(displaySigDate, log.timeOut || log.timeIn)}`
+                    : '';
+                })()}
               </span>
             </div>
           ) : (

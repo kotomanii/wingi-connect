@@ -89,8 +89,8 @@ export default function PhotoAuditCompareModal({
       await updateExistingServiceLogInFirestore(
         existingLog.id,
         {
-          originalDate: existingLog.rescheduledDate ? existingLog.originalDate : form.serviceDate,
-          ...(existingLog.rescheduledDate ? { rescheduledDate: form.serviceDate } : {}),
+          originalDate: form.serviceDate,
+          rescheduledDate: '',
           timeIn: form.timeIn,
           timeOut: form.timeOut,
           status: form.status,

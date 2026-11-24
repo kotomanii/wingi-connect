@@ -51,6 +51,7 @@ import {
   setStopArrivalTime,
 } from '../utils/locationUtils';
 import ServiceLogModal, { ServiceLogModalTarget } from './ServiceLogModal';
+import { getEffectiveServiceLogDate } from '../utils/serviceLogUtils';
 
 interface TripViewProps {
   clients: Client[];
@@ -1636,7 +1637,14 @@ export default function TripView({
                       <span className="block text-[8px] font-bold uppercase text-slate-400 font-sans">
                         {certLang === 'ar' ? 'تاريخ الخدمة' : 'Service Date'}
                       </span>
-                      <span>{formatDateTimeDDMMYYYY(selectedStopForCert.originalDateStr, selectedStopForCert.log?.timeIn)}</span>
+                      <span>
+                        {formatDateTimeDDMMYYYY(
+                          getEffectiveServiceLogDate(selectedStopForCert.log) ||
+                            selectedStopForCert.currentDateStr ||
+                            selectedStopForCert.originalDateStr,
+                          selectedStopForCert.log?.timeIn
+                        )}
+                      </span>
                     </div>
                     <div>
                       <span className="block text-[8px] font-bold uppercase text-slate-400 font-sans">
@@ -1746,7 +1754,12 @@ export default function TripView({
                   if (!selectedStopForCert) return;
                   const clientName = selectedStopForCert.client.name;
                   const certId = selectedStopForCert.clientId.substring(0, 8).toUpperCase();
-                  const formattedCertDt = formatDateTimeDDMMYYYY(selectedStopForCert.originalDateStr, selectedStopForCert.log?.timeIn);
+                  const formattedCertDt = formatDateTimeDDMMYYYY(
+                    getEffectiveServiceLogDate(selectedStopForCert.log) ||
+                      selectedStopForCert.currentDateStr ||
+                      selectedStopForCert.originalDateStr,
+                    selectedStopForCert.log?.timeIn
+                  );
                   const msg = isAr
                     ? `🛡️ *شهادة معتمدة لتنظيف مصيدة الدهون - وينجي* 🚚\n\nعزيزي *${clientName}*،\n\nإليكم الشهادة الرقمية المعتمدة لخدمة صيانة وتفرغ مصيدة الدهون بتاريخ *${formattedCertDt}*.\n\n✨ *رمز العميل:* \`${selectedStopForCert.clientId}\`\n🌐 *البوابة الإلكترونية:* ${window.location.origin}\n\nشكرًا لتعاونكم مع وينجي! 🧼`
                     : `🛡️ *Official Service Certificate - Wingi* 🚚\n\nHello *${clientName}*,\n\nHere is your official digital certificate for grease trap service completed on *${formattedCertDt}*.\n\n✨ *Client Ref:* \`${selectedStopForCert.clientId}\`\n🌐 *Portal:* ${window.location.origin}\n\nThank you for choosing Wingi Solutions! 🧼`;

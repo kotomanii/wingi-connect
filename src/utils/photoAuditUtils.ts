@@ -1290,7 +1290,14 @@ export async function saveDraftVisitToFirestore(
       if (visit.isSigned) {
         candidatePayload.clientSigneeName = visit.clientSigneeName.trim().slice(0, 200);
         candidatePayload.clientSignature = (visit.clientSignature || '').slice(0, 400000);
-        candidatePayload.signedAt = visit.clientSignature ? new Date().toISOString() : '';
+        const now = new Date();
+        const todayLocal = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        const sigTime = (visit.timeOut || visit.timeIn || '12:00').slice(0, 5);
+        candidatePayload.signedAt = visit.clientSignature
+          ? visit.serviceDate && visit.serviceDate !== todayLocal
+            ? `${visit.serviceDate}T${sigTime}:00`
+            : now.toISOString()
+          : '';
         candidatePayload.unsignedReasonCategory = '';
         candidatePayload.unsignedReasonDetails = '';
       } else {

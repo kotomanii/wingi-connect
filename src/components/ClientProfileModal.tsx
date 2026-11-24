@@ -20,7 +20,13 @@ import { calculateClientBalance, shouldSkipMonthlyInvoiceForClient } from '../ut
 import { getClientPaymentPeriodNumbers } from '../utils/paymentScheduleUtils';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 import { encodeCanvasOptimized } from '../utils/imageUtils';
-import { isSavedAndLoggedVisit, getEffectiveServiceLogDate } from '../utils/serviceLogUtils';
+import {
+  isSavedAndLoggedVisit,
+  getEffectiveServiceLogDate,
+  compareServiceLogsByDateDesc,
+  normalizeServiceDateISO,
+} from '../utils/serviceLogUtils';
+import { getLocalDateStr } from '../utils/locationUtils';
 
 interface ClientProfileModalProps {
   client: Client;
@@ -145,7 +151,7 @@ export default function ClientProfileModal({
         if (logName && branchName && (logName === branchName || logName.includes(branchName) || branchName.includes(logName))) return true;
         return false;
       })
-      .sort((a, b) => new Date(getEffectiveServiceLogDate(b)).getTime() - new Date(getEffectiveServiceLogDate(a)).getTime());
+      .sort(compareServiceLogsByDateDesc);
   }, [serviceLogs, client.id, client.name, client.branchName]);
 
   const clientBilling = useMemo(() => {
@@ -183,7 +189,8 @@ export default function ClientProfileModal({
     const completedVisits = clientLogs.filter(l => l.status === 'done').length;
     const rescheduledVisits = clientLogs.filter(l => l.status === 'rescheduled').length;
     const cancelledVisits = clientLogs.filter(l => l.status === 'cancelled').length;
-    const lastVisit = clientLogs.find(l => l.status === 'done')?.originalDate || client.mostRecentVisit || 'None';
+    const lastDone = clientLogs.find(l => l.status === 'done');
+    const lastVisit = (lastDone ? getEffectiveServiceLogDate(lastDone) : '') || client.mostRecentVisit || 'None';
     return { totalVisits, completedVisits, rescheduledVisits, cancelledVisits, lastVisit };
   }, [clientLogs, client.mostRecentVisit]);
 
@@ -208,7 +215,7 @@ export default function ClientProfileModal({
 
   // Service Log Quick Actions & Forms
   const [showAddLogForm, setShowAddLogForm] = useState(false);
-  const [newLogDate, setNewLogDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [newLogDate, setNewLogDate] = useState(() => getLocalDateStr());
   const [newLogStatus, setNewLogStatus] = useState<ServiceLogStatus>('done');
   const [newLogRescheduledDate, setNewLogRescheduledDate] = useState('');
   const [newLogTimeIn, setNewLogTimeIn] = useState('09:00');
@@ -585,25 +592,48 @@ export default function ClientProfileModal({
       const logsColl = collection(db, 'service_logs');
       const finalBeforeList = newLogBeforeMedia.length > 0 ? newLogBeforeMedia : (newLogBeforeImg ? [newLogBeforeImg] : []);
       const finalAfterList = newLogAfterMedia.length > 0 ? newLogAfterMedia : (newLogAfterImg ? [newLogAfterImg] : []);
+      const normalizedServiceDate = normalizeServiceDateISO(newLogDate) || newLogDate || getLocalDateStr();
+      const normalizedReschedDate =
+        newLogStatus === 'rescheduled'
+          ? normalizeServiceDateISO(newLogRescheduledDate) || newLogRescheduledDate || ''
+          : '';
+      const trimmedSignee = newLogSignee.trim();
+
       await addDoc(logsColl, {
         clientId: client.id,
         clientName: client.name,
-        locationName: client.location,
-        originalDate: newLogDate,
+        locationName: client.location || '',
+        originalDate: normalizedServiceDate,
         status: newLogStatus,
-        rescheduledDate: newLogStatus === 'rescheduled' ? newLogRescheduledDate : undefined,
+        rescheduledDate: normalizedReschedDate,
         timeIn: newLogTimeIn,
         timeOut: newLogTimeOut,
-        comments: newLogComments,
-        clientSigneeName: newLogSignee || undefined,
-        beforePicture: finalBeforeList[0] || undefined,
-        afterPicture: finalAfterList[0] || undefined,
+        comments: newLogComments.trim(),
+        isSigned: Boolean(trimmedSignee),
+        clientSigneeName: trimmedSignee,
+        signedAt: '',
+        beforePicture: finalBeforeList[0] || '',
+        afterPicture: finalAfterList[0] || '',
+        isSynthesized: false,
         ...(finalBeforeList.length > 0 ? { beforeMedia: finalBeforeList, beforeMediaMeta: newLogBeforeMeta } : {}),
         ...(finalAfterList.length > 0 ? { afterMedia: finalAfterList, afterMediaMeta: newLogAfterMeta } : {}),
         updatedAt: new Date().toISOString()
       });
+
+      const effectiveExecutedDate = normalizedReschedDate || normalizedServiceDate;
+      if (newLogStatus === 'done' && effectiveExecutedDate) {
+        const currentMostRecent = client.mostRecentVisit || '';
+        if (!currentMostRecent || effectiveExecutedDate > currentMostRecent) {
+          await updateDoc(doc(db, 'clients', client.id), {
+            mostRecentVisit: effectiveExecutedDate
+          }).catch(() => {});
+        }
+      }
+
       showNotice(isAr ? 'تم تسجيل تقرير الخدمة بنجاح!' : 'Service log recorded successfully!', 'success');
       setShowAddLogForm(false);
+      setNewLogDate(getLocalDateStr());
+      setNewLogRescheduledDate('');
       setNewLogComments('');
       setNewLogSignee('');
       setNewLogBeforeImg('');
@@ -2349,11 +2379,11 @@ export default function ClientProfileModal({
                             {log.status}
                           </span>
                           <span className="font-bold text-xs text-slate-800 dark:text-slate-200 font-mono">
-                            📅 {log.originalDate}
+                            📅 {getEffectiveServiceLogDate(log) || log.originalDate}
                           </span>
-                          {log.rescheduledDate && (
+                          {log.rescheduledDate && log.originalDate && log.rescheduledDate !== log.originalDate && (
                             <span className="text-xs text-amber-600 font-bold">
-                              ➡️ Rescheduled to: {log.rescheduledDate}
+                              (Scheduled: {log.originalDate})
                             </span>
                           )}
                           {(log.timeIn || log.timeOut) && (
@@ -2369,7 +2399,7 @@ export default function ClientProfileModal({
                             {/* Reschedule Button */}
                             <button
                               type="button"
-                              onClick={() => setRescheduleModalData({ log, newDate: new Date().toISOString().split('T')[0], reason: '' })}
+                              onClick={() => setRescheduleModalData({ log, newDate: getEffectiveServiceLogDate(log) || getLocalDateStr(), reason: '' })}
                               className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer"
                               title="Reschedule this visit"
                             >

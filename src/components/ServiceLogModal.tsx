@@ -10,7 +10,12 @@ import { showAppToast } from '../utils/appToast';
 import { encodeCanvasOptimized } from '../utils/imageUtils';
 import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { getCurrentHHMM, getLocalDateStr, getStopArrivalTime } from '../utils/locationUtils';
-import { stripSchedulePlaceholderComment } from '../utils/serviceLogUtils';
+import {
+  getEffectiveServiceLogDate,
+  isMarkedDoneServiceLog,
+  normalizeServiceDateISO,
+  stripSchedulePlaceholderComment,
+} from '../utils/serviceLogUtils';
 import { recordStaffAction } from '../utils/staffActivityTracker';
 import SearchableClientSelect from './SearchableClientSelect';
 import {
@@ -99,6 +104,7 @@ export default function ServiceLogModal({
   const [isNewLogForm, setIsNewLogForm] = useState(false);
   const [newLogClientId, setNewLogClientId] = useState('');
   const [newLogDate, setNewLogDate] = useState(() => getLocalDateStr());
+  const [visitDate, setVisitDate] = useState(() => getLocalDateStr());
 
   const [logStatus, setLogStatus] = useState<ServiceLogStatus>('done');
   const [timeIn, setTimeIn] = useState(() => getCurrentHHMM());
@@ -169,9 +175,15 @@ export default function ServiceLogModal({
     if (!isOpen || !target) return;
 
     const newMode = !!target.isNewLogForm;
+    const initialEffectiveDate =
+      getEffectiveServiceLogDate(target.log) ||
+      target.currentDateStr ||
+      target.originalDateStr ||
+      getLocalDateStr();
     setIsNewLogForm(newMode);
     setNewLogClientId(target.client?.id || clients[0]?.id || '');
-    setNewLogDate(target.originalDateStr || getLocalDateStr());
+    setNewLogDate(initialEffectiveDate);
+    setVisitDate(initialEffectiveDate);
     setIsDeleting(false);
     setShowDeleteConfirm(false);
     setActiveStep('step1');
@@ -616,7 +628,44 @@ export default function ServiceLogModal({
     setIsSaving(true);
     let docIdToSave = target.log?.id || null;
     const targetClientId = isNewLogForm ? newLogClientId : target.client.id || '';
-    const targetDateStr = isNewLogForm ? newLogDate : target.originalDateStr;
+    const chosenDateRaw = isNewLogForm ? newLogDate : visitDate;
+    const effectiveInputDateStr =
+      normalizeServiceDateISO(chosenDateRaw) ||
+      chosenDateRaw ||
+      target.originalDateStr ||
+      getLocalDateStr();
+    const initialSlotDate =
+      getEffectiveServiceLogDate(target.log) ||
+      target.currentDateStr ||
+      target.originalDateStr;
+    const dateWasEdited = Boolean(
+      initialSlotDate && effectiveInputDateStr !== normalizeServiceDateISO(initialSlotDate)
+    );
+    const keepRescheduledShift =
+      !isNewLogForm &&
+      !dateWasEdited &&
+      logStatus !== 'rescheduled' &&
+      Boolean(
+        target.log?.rescheduledDate ||
+          (target.currentDateStr &&
+            target.originalDateStr &&
+            target.currentDateStr !== target.originalDateStr)
+      );
+    const targetDateStr =
+      logStatus === 'rescheduled'
+        ? target.originalDateStr || effectiveInputDateStr
+        : keepRescheduledShift
+          ? target.originalDateStr || effectiveInputDateStr
+          : effectiveInputDateStr;
+    const resolvedEffectiveVisitDate =
+      logStatus === 'rescheduled'
+        ? normalizeServiceDateISO(rescheduledDate) || rescheduledDate
+        : keepRescheduledShift
+          ? normalizeServiceDateISO(
+              target.log?.rescheduledDate || target.currentDateStr || targetDateStr
+            ) || targetDateStr
+          : effectiveInputDateStr;
+
     let logPayload: Omit<ServiceLog, 'id'> | null = null;
 
     try {
@@ -626,7 +675,13 @@ export default function ServiceLogModal({
         const q = query(serviceLogsRef, where('clientId', '==', targetClientId), where('originalDate', '==', targetDateStr));
         const snapshot = await getDocs(q);
         if (!snapshot.empty) {
-          docIdToSave = snapshot.docs[0].id;
+          const existingCandidate = snapshot.docs.find((d) => {
+            const candidateData = { id: d.id, ...(d.data() as any) } as ServiceLog;
+            return !isNewLogForm || !isMarkedDoneServiceLog(candidateData);
+          });
+          if (existingCandidate) {
+            docIdToSave = existingCandidate.id;
+          }
         }
       }
 
@@ -642,6 +697,8 @@ export default function ServiceLogModal({
       };
 
       if (logStatus === 'done') {
+        const todayLocal = getLocalDateStr();
+        const canonicalVisitDate = normalizeServiceDateISO(resolvedEffectiveVisitDate) || resolvedEffectiveVisitDate;
         logPayload.timeIn = timeIn;
         logPayload.timeOut = timeOut;
         logPayload.beforeMedia = beforeMedia;
@@ -654,7 +711,18 @@ export default function ServiceLogModal({
         if (isSigned) {
           logPayload.clientSigneeName = clientSigneeName.trim();
           logPayload.clientSignature = clientSignature;
-          logPayload.signedAt = clientSignature ? new Date().toISOString() : '';
+          if (clientSignature) {
+            if (target.log?.signedAt && normalizeServiceDateISO(target.log.signedAt) === canonicalVisitDate) {
+              logPayload.signedAt = target.log.signedAt;
+            } else if (canonicalVisitDate && canonicalVisitDate !== todayLocal) {
+              const sigTime = (timeOut || timeIn || '12:00').slice(0, 5);
+              logPayload.signedAt = `${canonicalVisitDate}T${sigTime}:00`;
+            } else {
+              logPayload.signedAt = new Date().toISOString();
+            }
+          } else {
+            logPayload.signedAt = '';
+          }
           logPayload.unsignedReasonCategory = '';
           logPayload.unsignedReasonDetails = '';
         } else {
@@ -665,18 +733,17 @@ export default function ServiceLogModal({
           logPayload.unsignedReasonDetails = unsignedReasonDetails.trim();
         }
       } else if (logStatus === 'rescheduled') {
-        logPayload.rescheduledDate = rescheduledDate;
+        logPayload.rescheduledDate = normalizeServiceDateISO(rescheduledDate) || rescheduledDate;
       }
       if (logStatus !== 'rescheduled') {
-        if (isNewLogForm) {
-          logPayload.rescheduledDate = '';
-        } else {
-          const preservedShiftDate =
+        if (keepRescheduledShift) {
+          logPayload.rescheduledDate =
+            normalizeServiceDateISO(target.log?.rescheduledDate || target.currentDateStr) ||
             target.log?.rescheduledDate ||
-            (target.currentDateStr && target.currentDateStr !== targetDateStr ? target.currentDateStr : '');
-          if (preservedShiftDate) {
-            logPayload.rescheduledDate = preservedShiftDate;
-          }
+            target.currentDateStr ||
+            '';
+        } else {
+          logPayload.rescheduledDate = '';
         }
       }
 
@@ -859,7 +926,7 @@ export default function ServiceLogModal({
                 <span>{isAr ? 'توثيق الزيارة الميدانية' : 'Field Visit Log'}</span>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono tabular-nums text-slate-300">
-                  {formatDateTimeDDMMYYYY(isNewLogForm ? newLogDate : target.currentDateStr, timeIn)}
+                  {formatDateTimeDDMMYYYY(isNewLogForm ? newLogDate : visitDate, timeIn)}
                 </span>
               </div>
               <p className="text-sm font-bold text-white truncate mt-0.5">
@@ -1012,6 +1079,21 @@ export default function ServiceLogModal({
                 {/* STEP 1: STATUS, TIMINGS, MEDIA */}
                 {showStep1 && (
                   <div className="space-y-4 animate-fade-in">
+                    {!isNewLogForm && logStatus !== 'rescheduled' && (
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">
+                          {isAr ? 'تاريخ الزيارة / الخدمة الفعلي' : 'Service / Visit Date'}
+                        </label>
+                        <input
+                          type="date"
+                          value={visitDate}
+                          onChange={(e) => setVisitDate(e.target.value)}
+                          className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono text-slate-800 dark:text-slate-100"
+                          required
+                        />
+                      </div>
+                    )}
+
                     {/* Status 3-way selector */}
                     <div className="space-y-1.5">
                       <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400">

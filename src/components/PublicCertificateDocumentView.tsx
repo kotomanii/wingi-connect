@@ -291,13 +291,15 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
   };
 
   // Format Dates (strict dd-mm-yyyy hh:mm)
+  const effectiveServiceDate =
+    getEffectiveServiceLogDate(effectiveLog) || effectiveLog?.originalDate || '';
   const serviceDateFormatted = formatDateTimeDDMMYYYY(
-    effectiveLog?.originalDate,
+    effectiveServiceDate,
     effectiveLog?.timeIn || effectiveLog?.timeOut
   );
 
   const nextDueDate = (() => {
-    const raw = effectiveLog?.originalDate;
+    const raw = effectiveServiceDate;
     let d = new Date();
     if (raw) {
       const ymd = raw.split('T')[0].split('-');
@@ -820,7 +822,7 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
               </div>
             </div>
             <div className="font-mono text-[9px] text-slate-400 shrink-0 text-right">
-              TIMESTAMP: {formatDateTimeDDMMYYYY(effectiveLog?.signedAt || effectiveLog?.updatedAt || new Date(), effectiveLog?.timeOut || effectiveLog?.timeIn)}
+              ISSUED: {formatDateTimeDDMMYYYY(effectiveServiceDate || effectiveLog?.signedAt || new Date(), effectiveLog?.timeOut || effectiveLog?.timeIn)}
             </div>
           </div>
 

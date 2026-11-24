@@ -2,6 +2,7 @@ import { jsPDF } from 'jspdf';
 import type { BillingRecord, Client, ServiceLog } from '../types';
 import { WINGI_COMPANY_INFO } from './companyInfo';
 import { formatInvoiceRef, formatReceiptRef } from './invoiceUtils';
+import { getEffectiveServiceLogDate } from './serviceLogUtils';
 
 function sanitizeFileSegment(raw: string, fallback = 'Wingi'): string {
   const cleaned = String(raw || fallback)
@@ -21,10 +22,11 @@ function safeAscii(raw: unknown, fallback = '-'): string {
 }
 
 function getEffectiveDate(log: Partial<ServiceLog>): string {
-  if (log.status === 'rescheduled' && log.rescheduledDate) {
-    return String(log.rescheduledDate).slice(0, 10);
-  }
-  return String(log.originalDate || log.updatedAt || '').slice(0, 10) || new Date().toISOString().slice(0, 10);
+  return (
+    getEffectiveServiceLogDate(log) ||
+    String(log.originalDate || '').slice(0, 10) ||
+    new Date().toISOString().slice(0, 10)
+  );
 }
 
 function isRealImageDataUrl(dataUrl: unknown): dataUrl is string {

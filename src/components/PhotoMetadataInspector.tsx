@@ -366,21 +366,84 @@ export default function PhotoMetadataInspector({
     recomputeClusters(nextPhotos, draftVisits);
   };
 
+  const handleReassignVisitClient = (visitId: string, newClientId: string) => {
+    if (isReadOnly) return;
+    const visit = draftVisits.find((d) => d.id === visitId);
+    const targetClient = clients.find((c) => c.id === newClientId) || null;
+    if (!visit || !targetClient) return;
+
+    const photoSet = new Set(visit.photoIds);
+    const preservedDate = visit.serviceDate;
+    const nextGroupKey = `${newClientId}__${preservedDate}`;
+
+    const nextPhotos = photos.map((p) => {
+      if (!photoSet.has(p.id)) return p;
+      let dist: number | null = p.distanceMeters;
+      if (p.latitude !== null && p.longitude !== null && hasExactClientCoordinates(targetClient)) {
+        dist = Math.round(
+          calculateDistanceKm(
+            p.latitude,
+            p.longitude,
+            Number(targetClient.latitude),
+            Number(targetClient.longitude)
+          ) * 1000
+        );
+      }
+      return {
+        ...p,
+        matchedClientId: newClientId,
+        matchedClient: targetClient,
+        matchSource: 'manual' as AuditedPhoto['matchSource'],
+        captureDate: preservedDate || p.captureDate,
+        manualVisitGroupId: nextGroupKey,
+        distanceMeters: dist,
+      };
+    });
+
+    const preservedDraft: DraftServiceVisit = {
+      ...visit,
+      id: nextGroupKey,
+      clientId: newClientId,
+      clientName: targetClient.name,
+      branchName: targetClient.branchName,
+      clientCode: targetClient.clientUniqueCode,
+      saveError: undefined,
+    };
+
+    const updatedDrafts = [...draftVisits.filter((d) => d.id !== visitId), preservedDraft];
+    recomputeClusters(nextPhotos, updatedDrafts);
+    if (editingVisitId === visitId) setEditingVisitId(nextGroupKey);
+    if (way3ExpandedVisitId === visitId) setWay3ExpandedVisitId(nextGroupKey);
+  };
+
   const handleChangePhotoDateTime = (photoId: string, newDate: string, newTime?: string) => {
     if (isReadOnly) return;
+    const targetPhoto = photos.find((p) => p.id === photoId);
     const nextPhotos = photos.map((p) => {
       if (p.id !== photoId) return p;
       const t24 = newTime ? newTime.slice(0, 5) : p.time24;
+      const nextDate = newDate || p.captureDate;
       return {
         ...p,
-        captureDate: newDate || p.captureDate,
+        captureDate: nextDate,
         time24: t24,
         captureTime: newTime ? `${t24}:00` : p.captureTime,
         time12: formatTime12From24(t24),
         timestampSource: 'manual' as const,
+        ...(p.manualVisitGroupId && p.matchedClientId && newDate
+          ? { manualVisitGroupId: `${p.matchedClientId}__${newDate}` }
+          : {}),
       };
     });
-    recomputeClusters(nextPhotos, draftVisits);
+    let nextDraftsInput = draftVisits;
+    if (targetPhoto && newDate && targetPhoto.matchedClientId) {
+      const oldDraft = draftVisits.find((d) => d.photoIds.includes(photoId));
+      const newKey = `${targetPhoto.matchedClientId}__${newDate}`;
+      if (oldDraft && oldDraft.id !== newKey && !draftVisits.some((d) => d.id === newKey)) {
+        nextDraftsInput = [...draftVisits, { ...oldDraft, id: newKey, serviceDate: newDate }];
+      }
+    }
+    recomputeClusters(nextPhotos, nextDraftsInput);
   };
 
   const handleChangePhotoRole = (photoId: string, role: PhotoServiceRole) => {
@@ -515,6 +578,23 @@ export default function PhotoMetadataInspector({
   };
 
   const handleChangeVisit = (visitId: string, patch: Partial<DraftServiceVisit>) => {
+    const targetVisit = draftVisits.find((v) => v.id === visitId);
+    if ('serviceDate' in patch && patch.serviceDate && targetVisit) {
+      const idSet = new Set(targetVisit.photoIds);
+      const nextDate = patch.serviceDate;
+      setPhotos((prevPhotos) =>
+        prevPhotos.map((p) =>
+          idSet.has(p.id)
+            ? {
+                ...p,
+                captureDate: nextDate,
+                timestampSource: 'manual' as const,
+              }
+            : p
+        )
+      );
+    }
+
     setDraftVisits((prev) =>
       prev.map((v) => {
         if (v.id !== visitId) return v;
@@ -1134,7 +1214,7 @@ export default function PhotoMetadataInspector({
         editingSavedLog.id,
         {
           originalDate: savedLogForm.originalDate,
-          ...(editingSavedLog.rescheduledDate ? { rescheduledDate: savedLogForm.originalDate } : {}),
+          rescheduledDate: '',
           timeIn: savedLogForm.timeIn,
           timeOut: savedLogForm.timeOut,
           status: savedLogForm.status,
@@ -1972,6 +2052,7 @@ export default function PhotoMetadataInspector({
                 onChangePhotoRole={handleChangePhotoRole}
                 onChangePhotoTrap={handleChangePhotoTrap}
                 onReassignPhotoClient={handleReassignPhotoClient}
+                onReassignVisitClient={handleReassignVisitClient}
                 onDeletePhoto={(pid) => {
                   const target = photoMap.get(pid);
                   if (target) handleDeletePhotoWithPasscode(target);
@@ -2426,6 +2507,7 @@ export default function PhotoMetadataInspector({
                                   onChangePhotoRole={handleChangePhotoRole}
                                   onChangePhotoTrap={handleChangePhotoTrap}
                                   onReassignPhotoClient={handleReassignPhotoClient}
+                                  onReassignVisitClient={handleReassignVisitClient}
                                   onDeletePhoto={(pid) => {
                                     const target = photoMap.get(pid);
                                     if (target) handleDeletePhotoWithPasscode(target);
@@ -2878,6 +2960,7 @@ export default function PhotoMetadataInspector({
               onChangePhotoRole={handleChangePhotoRole}
               onChangePhotoTrap={handleChangePhotoTrap}
               onReassignPhotoClient={handleReassignPhotoClient}
+              onReassignVisitClient={handleReassignVisitClient}
               onDeletePhoto={(pid) => {
                 const target = photoMap.get(pid);
                 if (target) handleDeletePhotoWithPasscode(target);

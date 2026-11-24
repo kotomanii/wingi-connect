@@ -49,6 +49,7 @@ interface PhotoAuditVisitEditorProps {
   onChangePhotoRole: (photoId: string, role: PhotoServiceRole) => void;
   onChangePhotoTrap: (photoId: string, trapNumber: number) => void;
   onReassignPhotoClient: (photoId: string, newClientId: string) => void;
+  onReassignVisitClient?: (visitId: string, newClientId: string) => void;
   onDeletePhoto: (photoId: string) => void;
   onSaveVisit: (visit: DraftServiceVisit, advanceNext?: boolean) => void;
   onSkipVisit: (visit: DraftServiceVisit) => void;
@@ -69,6 +70,7 @@ export default function PhotoAuditVisitEditor({
   onChangePhotoRole,
   onChangePhotoTrap,
   onReassignPhotoClient,
+  onReassignVisitClient,
   onDeletePhoto,
   onSaveVisit,
   onSkipVisit,
@@ -438,6 +440,10 @@ export default function PhotoAuditVisitEditor({
               onChange={(cid) => {
                 const targetClient = clients.find((c) => c.id === cid);
                 if (!targetClient) return;
+                if (onReassignVisitClient) {
+                  onReassignVisitClient(visit.id, cid);
+                  return;
+                }
                 photos.forEach((p) => onReassignPhotoClient(p.id, cid));
                 onChangeVisit(visit.id, {
                   clientId: cid,
