@@ -8,7 +8,7 @@ import PhotoInspectionGallery, { InspectionPhotoItem } from './PhotoInspectionGa
 import { resolveMediaTrapInfo, getTrapShortBadge } from '../utils/trapUtils';
 import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { showAppToast } from '../utils/appToast';
-import { isSavedAndLoggedVisit, getEffectiveServiceLogDate } from '../utils/serviceLogUtils';
+import { isSavedAndLoggedVisit, getEffectiveServiceLogDate, compareServiceLogsByDateDesc, parseServiceDateLocal } from '../utils/serviceLogUtils';
 import {
   getFirestoreSyncSnapshot,
   subscribeFirestoreSyncState,
@@ -268,11 +268,12 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
 
       beforeList.forEach((url, i) => {
         const trapInfo = resolveMediaTrapInfo(record, 'before', url, i);
+        const svcDate = getEffectiveServiceLogDate(record) || record.originalDate;
         items.push({
           url,
           type: 'before',
           title: customTitle || `${isRtl ? 'صورة قبل التنظيف' : 'Before Cleaning Proof'} #${i + 1}`,
-          timestamp: record.signedAt || record.originalDate ? `${record.originalDate} ${record.timeIn || '10:00'}` : undefined,
+          timestamp: svcDate ? `${svcDate} ${record.timeIn || '10:00'}` : undefined,
           gps: '📍 24.1302° N, 55.8023° E • Al Ain, UAE',
           logId: record.id,
           clientName: record.clientName,
@@ -284,11 +285,12 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
 
       afterList.forEach((url, i) => {
         const trapInfo = resolveMediaTrapInfo(record, 'after', url, i);
+        const svcDate = getEffectiveServiceLogDate(record) || record.originalDate;
         items.push({
           url,
           type: 'after',
           title: customTitle || `${isRtl ? 'صورة بعد التنظيف' : 'After Cleaning Proof'} #${i + 1}`,
-          timestamp: record.signedAt || record.originalDate ? `${record.originalDate} ${record.timeOut || '11:00'}` : undefined,
+          timestamp: svcDate ? `${svcDate} ${record.timeOut || '11:00'}` : undefined,
           gps: '📍 24.1302° N, 55.8023° E • Al Ain, UAE',
           logId: record.id,
           clientName: record.clientName,
@@ -383,7 +385,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
 
       // Date range filter
       let matchesDate = true;
-      const itemDate = parseLocalDate(getEffectiveServiceLogDate(log));
+      const itemDate = parseServiceDateLocal(getEffectiveServiceLogDate(log)) || parseLocalDate(getEffectiveServiceLogDate(log));
       itemDate.setHours(0, 0, 0, 0);
 
       if (dateRangeType === '7days') {
@@ -412,12 +414,12 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
         matchesDate = itemDate >= startOfLastMonth && itemDate <= endOfLastMonth;
       } else if (dateRangeType === 'custom') {
         if (customStart) {
-          const startBound = new Date(customStart);
+          const startBound = parseServiceDateLocal(customStart) || new Date(customStart);
           startBound.setHours(0, 0, 0, 0);
           matchesDate = matchesDate && itemDate >= startBound;
         }
         if (customEnd) {
-          const endBound = new Date(customEnd);
+          const endBound = parseServiceDateLocal(customEnd) || new Date(customEnd);
           endBound.setHours(23, 59, 59, 999);
           matchesDate = matchesDate && itemDate <= endBound;
         }
@@ -433,7 +435,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
       }
 
       return matchesSearch && matchesService && matchesStatus && matchesSignOff && matchesDate && matchesCompliance;
-    }).sort((a, b) => getEffectiveServiceLogDate(b).localeCompare(getEffectiveServiceLogDate(a)));
+    }).sort(compareServiceLogsByDateDesc);
   }, [serviceLogs, clients, searchQuery, serviceFilter, statusFilter, dateRangeType, customStart, customEnd, signOffFilter, complianceOnly]);
 
   // 1.5. Filtered Bills Computation

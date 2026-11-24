@@ -20,7 +20,14 @@ import { calculateClientBalance, shouldSkipMonthlyInvoiceForClient } from '../ut
 import { getClientTrapCount, resolveMediaTrapInfo, getTrapShortBadge } from '../utils/trapUtils';
 import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { showAppToast } from '../utils/appToast';
-import { isSavedAndLoggedVisit, getEffectiveServiceLogDate } from '../utils/serviceLogUtils';
+import {
+  isSavedAndLoggedVisit,
+  getEffectiveServiceLogDate,
+  compareServiceLogsByDateDesc,
+  getServiceLogArchiveMonthInfo,
+  normalizeServiceDateISO,
+  parseServiceDateLocal,
+} from '../utils/serviceLogUtils';
 import { 
   Building2, 
   Search, 
@@ -131,16 +138,10 @@ import {
 // Safe date-only local parsing helper to prevent negative offset timezone shift bugs
 const parseLocalDate = (dateStr: string | null | undefined): Date => {
   if (!dateStr) return new Date();
-  const parts = dateStr.split('T')[0].split('-');
-  if (parts.length === 3) {
-    const y = parseInt(parts[0], 10);
-    const m = parseInt(parts[1], 10);
-    const d = parseInt(parts[2], 10);
-    if (!isNaN(y) && !isNaN(m) && !isNaN(d)) {
-      return new Date(y, m - 1, d);
-    }
-  }
-  return new Date(dateStr);
+  const parsed = parseServiceDateLocal(dateStr);
+  if (parsed) return parsed;
+  const fallback = new Date(dateStr);
+  return Number.isNaN(fallback.getTime()) ? new Date() : fallback;
 };
 
 export const formatClientFrequency = (freq?: string | number, isAr?: boolean) => {
@@ -963,11 +964,12 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
 
       beforeList.forEach((url, i) => {
         const trapInfo = resolveMediaTrapInfo(log, 'before', url, i);
+        const svcDate = getEffectiveServiceLogDate(log) || log.originalDate;
         items.push({
           url,
           type: 'before',
           title: customTitle || `${language === 'ar' ? 'صورة قبل التنظيف' : 'Before Cleaning Proof'} #${i + 1}`,
-          timestamp: log.signedAt || log.originalDate ? `${log.originalDate} ${log.timeIn || '10:00'}` : undefined,
+          timestamp: svcDate ? `${svcDate} ${log.timeIn || '10:00'}` : undefined,
           gps: '📍 24.1302° N, 55.8023° E • Al Ain, UAE',
           logId: log.id,
           clientName: activeClient?.name,
@@ -979,11 +981,12 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
 
       afterList.forEach((url, i) => {
         const trapInfo = resolveMediaTrapInfo(log, 'after', url, i);
+        const svcDate = getEffectiveServiceLogDate(log) || log.originalDate;
         items.push({
           url,
           type: 'after',
           title: customTitle || `${language === 'ar' ? 'صورة بعد التنظيف' : 'After Cleaning Proof'} #${i + 1}`,
-          timestamp: log.signedAt || log.originalDate ? `${log.originalDate} ${log.timeOut || '11:00'}` : undefined,
+          timestamp: svcDate ? `${svcDate} ${log.timeOut || '11:00'}` : undefined,
           gps: '📍 24.1302° N, 55.8023° E • Al Ain, UAE',
           logId: log.id,
           clientName: activeClient?.name,
@@ -2134,7 +2137,7 @@ const contractChunkCache = new Map<string, string>();
             phone: activeClient.phone,
             contractStatus: activeClient.status,
             outstandingBalance: outstandingBalance,
-            nextServiceDate: clientLogs[0]?.originalDate || 'As per monthly schedule'
+            nextServiceDate: getEffectiveServiceLogDate([...clientLogs].filter(isSavedAndLoggedVisit).sort(compareServiceLogsByDateDesc)[0]) || 'As per monthly schedule'
           },
           language: language
         })
@@ -2780,7 +2783,7 @@ const contractChunkCache = new Map<string, string>();
               setTimeout(() => {
                 downloadElementAsPdf(
                   'certificate-print-area',
-                  `Cleaning_Certificate_${activeClient.name.replace(/[^a-zA-Z0-9]/g, '_')}_${found.originalDate || 'verified'}.pdf`
+                  `Cleaning_Certificate_${activeClient.name.replace(/[^a-zA-Z0-9]/g, '_')}_${getEffectiveServiceLogDate(found) || found.originalDate || 'verified'}.pdf`
                 );
               }, 700);
             }
@@ -2792,18 +2795,10 @@ const contractChunkCache = new Map<string, string>();
     }
   }, [activeClient, clientLogs]);
 
-  // Compute & memoize compliance logs, most recent service, and monthly archive grouping (only saved & logged visits)
+  // Compute & memoize compliance logs, most recent service, and monthly archive grouping (strictly by service date)
   const { sortedLogs, completedLogs, mostRecentLog, pastLogs, groupedPastLogs } = React.useMemo(() => {
     const executedOnly = clientLogs.filter(isSavedAndLoggedVisit);
-    const sorted = [...executedOnly].sort((a, b) => {
-      const timeA = parseLocalDate(getEffectiveServiceLogDate(a) || a.updatedAt || a.signedAt).getTime();
-      const timeB = parseLocalDate(getEffectiveServiceLogDate(b) || b.updatedAt || b.signedAt).getTime();
-      if (timeB !== timeA) return timeB - timeA;
-      const secA = new Date(a.updatedAt || a.signedAt || 0).getTime();
-      const secB = new Date(b.updatedAt || b.signedAt || 0).getTime();
-      if (secB !== secA) return secB - secA;
-      return (b.id || '').localeCompare(a.id || '');
-    });
+    const sorted = [...executedOnly].sort(compareServiceLogsByDateDesc);
 
     const isCompletedLog = (log: ServiceLog) => {
       if ((log as any).isCompleted || log.clientSignature) return true;
@@ -2814,24 +2809,36 @@ const contractChunkCache = new Map<string, string>();
     const completed = sorted.filter(isCompletedLog);
     const mostRecent = completed[0] || sorted[0] || null;
 
-    // Apply date range filters across all logged visits for the compliance archive
+    // Apply date range filters across all logged visits using normalized service date
     const pastFiltered = sorted.filter(log => {
-      const effDate = getEffectiveServiceLogDate(log);
-      if (logStartDate && effDate < logStartDate) return false;
-      if (logEndDate && effDate > logEndDate) return false;
+      const effDate = normalizeServiceDateISO(getEffectiveServiceLogDate(log));
+      if (logStartDate && (!effDate || effDate < logStartDate)) return false;
+      if (logEndDate && (!effDate || effDate > logEndDate)) return false;
       return true;
     });
 
-    // Group logs by Month Year
-    const grouped: Record<string, ServiceLog[]> = {};
+    // Group logs strictly by canonical service month & sort archive folders newest service month first
+    const monthBuckets = new Map<string, { label: string; sortKey: number; logs: ServiceLog[] }>();
     pastFiltered.forEach(log => {
-      const dateObj = parseLocalDate(getEffectiveServiceLogDate(log));
-      const monthYear = dateObj.toLocaleString('en-US', { month: 'long', year: 'numeric' });
-      if (!grouped[monthYear]) {
-        grouped[monthYear] = [];
+      const info = getServiceLogArchiveMonthInfo(log, 'en-US');
+      const existing = monthBuckets.get(info.monthKey);
+      if (existing) {
+        existing.logs.push(log);
+      } else {
+        monthBuckets.set(info.monthKey, {
+          label: info.label,
+          sortKey: info.sortKey,
+          logs: [log],
+        });
       }
-      grouped[monthYear].push(log);
     });
+
+    const grouped: Record<string, ServiceLog[]> = {};
+    Array.from(monthBuckets.values())
+      .sort((a, b) => b.sortKey - a.sortKey)
+      .forEach((bucket) => {
+        grouped[bucket.label] = bucket.logs;
+      });
 
     return {
       sortedLogs: sorted,
@@ -4555,7 +4562,7 @@ const contractChunkCache = new Map<string, string>();
                                       {log.status || 'Done'}
                                     </span>
                                   </div>
-                                  <p className="text-xs text-slate-500 font-medium">Executed: <strong className="text-slate-800 dark:text-slate-200">{log.originalDate}</strong> ({log.timeIn || '08:30'} - {log.timeOut || '10:00'})</p>
+                                  <p className="text-xs text-slate-500 font-medium">Executed: <strong className="text-slate-800 dark:text-slate-200">{getEffectiveServiceLogDate(log) || log.originalDate}</strong> ({log.timeIn || '08:30'} - {log.timeOut || '10:00'})</p>
                                   {log.comments && (
                                     <p className="text-[11px] text-slate-400 italic font-mono truncate max-w-md">"{log.comments}"</p>
                                   )}
@@ -5059,7 +5066,7 @@ const contractChunkCache = new Map<string, string>();
                                               <span className={labelClass}>Log Reference</span>
                                               <div className="flex flex-wrap items-center gap-2">
                                                 <span className={fontScaleClass('text-xs font-bold text-slate-800 dark:text-slate-300 font-mono', 'text-sm font-black text-slate-900 dark:text-white font-mono')}>WT-LOG-{log.id?.substring(0, 6).toUpperCase()}</span>
-                                                <span className={textMutedClass}>({log.originalDate})</span>
+                                                <span className={textMutedClass}>({getEffectiveServiceLogDate(log) || log.originalDate})</span>
                                                 {activeClient.isFranchise && (
                                                   <span className={`text-[8px] ${seniorMode ? 'bg-amber-200 text-amber-950 border border-amber-300' : 'bg-cyan-50 text-cyan-700 border border-cyan-200'} px-1.5 py-0.5 rounded font-mono font-bold uppercase tracking-wider`}>
                                                     Branch: {branchNameForBill(log.clientId || '')}
@@ -5112,10 +5119,11 @@ const contractChunkCache = new Map<string, string>();
                         </div>
                       ) : (() => {
                         const filteredBriefLogs = pastLogs.filter(log => {
-                          if (logStartDate && log.originalDate < logStartDate) {
+                          const effDate = normalizeServiceDateISO(getEffectiveServiceLogDate(log));
+                          if (logStartDate && (!effDate || effDate < logStartDate)) {
                             return false;
                           }
-                          if (logEndDate && log.originalDate > logEndDate) {
+                          if (logEndDate && (!effDate || effDate > logEndDate)) {
                             return false;
                           }
                           return true;
@@ -5161,7 +5169,7 @@ const contractChunkCache = new Map<string, string>();
                                         }`}
                                       >
                                         <td className="p-4 font-mono font-bold whitespace-nowrap">
-                                          {log.originalDate}
+                                          {getEffectiveServiceLogDate(log) || log.originalDate}
                                         </td>
                                         <td className="p-4 font-mono text-[11px] font-bold">
                                           WT-LOG-{log.id?.substring(0, 6).toUpperCase()}
@@ -7003,7 +7011,8 @@ const contractChunkCache = new Map<string, string>();
                 <button
                   type="button"
                   onClick={async () => {
-                    const filename = `Municipal_Certificate_${activeClient.name.replace(/[^a-zA-Z0-9]/g, '_')}_${selectedCertificateLog.originalDate || 'clean'}.pdf`;
+                    const svcDate = getEffectiveServiceLogDate(selectedCertificateLog) || selectedCertificateLog.originalDate || 'clean';
+                    const filename = `Municipal_Certificate_${activeClient.name.replace(/[^a-zA-Z0-9]/g, '_')}_${svcDate}.pdf`;
                     await downloadElementAsPdf('certificate-print-area', filename);
                   }}
                   className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-black uppercase tracking-wider rounded-lg transition cursor-pointer select-none flex items-center gap-1.5 shadow-sm"
@@ -7866,7 +7875,7 @@ const contractChunkCache = new Map<string, string>();
           onClose={() => setShowInstantQrModal(false)}
           client={activeClient}
           latestLog={mostRecentLog}
-          allLogs={clientLogs}
+          allLogs={sortedLogs}
           language={language}
           onViewCertificate={(log) => setSelectedCertificateLog(log)}
         />

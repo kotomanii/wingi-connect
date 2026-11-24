@@ -4,6 +4,7 @@ import WingiLogo from './WingiLogo';
 import { Client, ServiceLog } from '../types';
 import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { getClientTrapCount, getTrapShortBadge, resolveMediaTrapInfo } from '../utils/trapUtils';
+import { getEffectiveServiceLogDate } from '../utils/serviceLogUtils';
 import { isValidSignatureDataUrl } from '../firebase';
 
 export interface OfficialComplianceCertificateSheetProps {
@@ -144,7 +145,7 @@ export default function OfficialComplianceCertificateSheet({
           <span className="text-[8px] font-extrabold text-slate-800 block font-mono">
             {certT.dateOfIssue}:{' '}
             {formatDateTimeDDMMYYYY(
-              log.signedAt || log.originalDate || new Date(),
+              getEffectiveServiceLogDate(log) || log.signedAt || new Date(),
               log.timeOut || log.timeIn
             )}
           </span>
@@ -242,9 +243,7 @@ export default function OfficialComplianceCertificateSheet({
               </span>
               <span className="font-bold text-slate-900 font-mono">
                 {formatDateTimeDDMMYYYY(
-                  log.status === 'rescheduled' && log.rescheduledDate
-                    ? log.rescheduledDate
-                    : log.originalDate,
+                  getEffectiveServiceLogDate(log) || log.originalDate,
                   log.timeIn
                 )}
               </span>

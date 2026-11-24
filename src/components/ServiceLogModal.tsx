@@ -668,11 +668,15 @@ export default function ServiceLogModal({
         logPayload.rescheduledDate = rescheduledDate;
       }
       if (logStatus !== 'rescheduled') {
-        const preservedShiftDate =
-          target.log?.rescheduledDate ||
-          (target.currentDateStr && target.currentDateStr !== targetDateStr ? target.currentDateStr : '');
-        if (preservedShiftDate) {
-          logPayload.rescheduledDate = preservedShiftDate;
+        if (isNewLogForm) {
+          logPayload.rescheduledDate = '';
+        } else {
+          const preservedShiftDate =
+            target.log?.rescheduledDate ||
+            (target.currentDateStr && target.currentDateStr !== targetDateStr ? target.currentDateStr : '');
+          if (preservedShiftDate) {
+            logPayload.rescheduledDate = preservedShiftDate;
+          }
         }
       }
 

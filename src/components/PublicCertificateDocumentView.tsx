@@ -33,6 +33,7 @@ import { DocumentShareModal } from './DocumentShareModal';
 import { shareOrDownloadPdf } from '../utils/pdfGenerator';
 import { getClientTrapCount, resolveMediaTrapInfo, getTrapShortBadge } from '../utils/trapUtils';
 import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
+import { compareServiceLogsByDateDesc, getEffectiveServiceLogDate } from '../utils/serviceLogUtils';
 import { db, doc, getDoc, collection, query, where, limit, getDocs } from '../firebase';
 
 interface PublicCertificateDocumentViewProps {
@@ -99,7 +100,7 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
               list.push({ id: d.id, ...(d.data() as Omit<ServiceLog, 'id'>) });
             });
             if (!cancelled && list.length > 0) {
-              list.sort((a, b) => (b.originalDate || '').localeCompare(a.originalDate || ''));
+              list.sort(compareServiceLogsByDateDesc);
               setFetchedLogs(list);
             }
           }
@@ -184,7 +185,7 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
         branchName: effectiveClient.branchName,
         clientLocation: effectiveClient.location,
         certificateId: effectiveLog?.id || certId || 'LATEST_CERT',
-        serviceDate: effectiveLog?.originalDate || new Date().toISOString().split('T')[0],
+        serviceDate: getEffectiveServiceLogDate(effectiveLog) || effectiveLog?.originalDate || new Date().toISOString().split('T')[0],
         inspectorType: 'Municipal Inspector / QR Code Scan'
       }).catch(err => console.error('Failed to log scan:', err));
     }

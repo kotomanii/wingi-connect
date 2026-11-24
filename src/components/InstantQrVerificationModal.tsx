@@ -24,6 +24,7 @@ import { downloadElementAsPdf } from '../utils/pdfGenerator';
 import WingiLogo from './WingiLogo';
 import { showAppToast } from '../utils/appToast';
 import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
+import { compareServiceLogsByDateDesc, getEffectiveServiceLogDate, isSavedAndLoggedVisit } from '../utils/serviceLogUtils';
 
 interface InstantQrVerificationModalProps {
   isOpen: boolean;
@@ -53,8 +54,10 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
 
   const isRtl = language === 'ar';
 
-  const completedLogs = allLogs.filter(l => l.status === 'done' || l.id === latestLog?.id);
-  const currentLog = completedLogs.find(l => l.id === selectedLogId) || latestLog || (completedLogs.length > 0 ? completedLogs[0] : null);
+  const completedLogs = [...allLogs]
+    .filter((l) => isSavedAndLoggedVisit(l) || l.id === latestLog?.id)
+    .sort(compareServiceLogsByDateDesc);
+  const currentLog = completedLogs.find((l) => l.id === selectedLogId) || latestLog || (completedLogs.length > 0 ? completedLogs[0] : null);
 
   // Construct official verification URL for instant compliance document viewer
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://wingiconnect.com';
@@ -91,10 +94,13 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
   }, [isOpen, verificationUrl, client.id, currentLog?.id]);
 
   useEffect(() => {
-    if (latestLog?.id && !selectedLogId) {
-      setSelectedLogId(latestLog.id);
+    if (!isOpen) return;
+    if (latestLog?.id) {
+      setSelectedLogId((prev) => (prev && completedLogs.some((l) => l.id === prev) ? prev : latestLog.id!));
+    } else if (completedLogs[0]?.id) {
+      setSelectedLogId((prev) => (prev && completedLogs.some((l) => l.id === prev) ? prev : completedLogs[0].id!));
     }
-  }, [latestLog]);
+  }, [isOpen, latestLog?.id, completedLogs.length]);
 
   if (!isOpen) return null;
 
@@ -122,9 +128,9 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
     setDownloadSuccess(null);
 
     try {
-      // If we have an on-screen or off-screen certificate print area
       const printAreaId = 'qr-certificate-preview-area';
-      const filename = `Municipal_Cleaning_Certificate_${client.name.replace(/[^a-zA-Z0-9]/g, '_')}_${currentLog.originalDate || 'latest'}.pdf`;
+      const serviceDateLabel = getEffectiveServiceLogDate(currentLog) || currentLog.originalDate || 'latest';
+      const filename = `Municipal_Cleaning_Certificate_${client.name.replace(/[^a-zA-Z0-9]/g, '_')}_${serviceDateLabel}.pdf`;
 
       // Small delay to ensure rendering is complete
       await new Promise(r => setTimeout(r, 200));
@@ -217,7 +223,7 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
               >
                 {completedLogs.map((log, idx) => (
                   <option key={log.id || idx} value={log.id}>
-                    {log.originalDate} ({log.status === 'done' ? 'Verified' : log.status})
+                    {getEffectiveServiceLogDate(log) || log.originalDate} ({log.status === 'done' ? 'Verified' : log.status})
                   </option>
                 ))}
               </select>
@@ -308,7 +314,7 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
                         {isRtl ? 'شهادة النظافة والامتثال الأخيرة' : 'Last Cleaning Certificate'}
                       </span>
                       <span className="text-[9px] font-mono font-bold text-indigo-700 dark:text-indigo-300">
-                        {formatDateTimeDDMMYYYY(currentLog.originalDate, currentLog.timeIn)}
+                        {formatDateTimeDDMMYYYY(getEffectiveServiceLogDate(currentLog) || currentLog.originalDate, currentLog.timeIn)}
                       </span>
                     </div>
                     <p className="text-[10.5px] text-slate-700 dark:text-slate-300 font-medium">
@@ -412,7 +418,7 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
                   <div className="grid grid-cols-2 gap-3 text-xs">
                     <div>
                       <span className="text-[10px] text-slate-400 font-bold uppercase">{isRtl ? 'تاريخ التنفيذ:' : 'Service Date:'}</span>
-                      <p className="font-bold text-slate-800 dark:text-slate-200 font-mono mt-0.5">{formatDateTimeDDMMYYYY(currentLog.originalDate, currentLog.timeIn)}</p>
+                      <p className="font-bold text-slate-800 dark:text-slate-200 font-mono mt-0.5">{formatDateTimeDDMMYYYY(getEffectiveServiceLogDate(currentLog) || currentLog.originalDate, currentLog.timeIn)}</p>
                     </div>
                     <div>
                       <span className="text-[10px] text-slate-400 font-bold uppercase">{isRtl ? 'وقت الزيارة:' : 'Work Hours:'}</span>
@@ -488,7 +494,7 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
             <div className="text-right font-mono">
               <span className="text-[9px] font-black uppercase text-indigo-700 block">Municipal Compliance Certificate</span>
               <span className="text-sm font-black text-slate-900 block">WT-DISP-{currentLog.id?.substring(0, 8).toUpperCase()}</span>
-              <span className="text-[9px] text-slate-700 block">Issued: {formatDateTimeDDMMYYYY(currentLog.signedAt || currentLog.updatedAt || currentLog.originalDate, currentLog.timeOut || currentLog.timeIn)}</span>
+              <span className="text-[9px] text-slate-700 block">Issued: {formatDateTimeDDMMYYYY(getEffectiveServiceLogDate(currentLog) || currentLog.signedAt || currentLog.updatedAt, currentLog.timeOut || currentLog.timeIn)}</span>
             </div>
           </div>
 
@@ -498,7 +504,7 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
               <div><strong>Client:</strong> {client.name} {client.branchName ? `(${client.branchName})` : ''}</div>
               <div><strong>Client ID:</strong> {client.id}</div>
               <div><strong>Location:</strong> {client.location}</div>
-              <div><strong>Service Date:</strong> {formatDateTimeDDMMYYYY(currentLog.originalDate, currentLog.timeIn)}</div>
+              <div><strong>Service Date:</strong> {formatDateTimeDDMMYYYY(getEffectiveServiceLogDate(currentLog) || currentLog.originalDate, currentLog.timeIn)}</div>
               <div><strong>Status:</strong> <span className="text-emerald-700 font-bold uppercase">VERIFIED DONE & COMPLIANT</span></div>
               <div><strong>Service Type:</strong> Grease Trap Siphoning & Biological Treatment</div>
             </div>

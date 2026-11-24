@@ -24,7 +24,7 @@ import {
   Filter
 } from 'lucide-react';
 import { Client, ServiceLog, BillingRecord, ServiceRequest, ClientReport } from '../types';
-import { isSavedAndLoggedVisit, getEffectiveServiceLogDate } from '../utils/serviceLogUtils';
+import { isSavedAndLoggedVisit, getEffectiveServiceLogDate, compareServiceLogsByDateDesc } from '../utils/serviceLogUtils';
 
 interface FranchiseOverviewDashboardProps {
   franchiseName: string;
@@ -105,7 +105,7 @@ export const FranchiseOverviewDashboard: React.FC<FranchiseOverviewDashboardProp
       }
 
       return false;
-    }).sort((a, b) => getEffectiveServiceLogDate(b).localeCompare(getEffectiveServiceLogDate(a)));
+    }).sort(compareServiceLogsByDateDesc);
   }, [serviceLogs, branchIds, branches, franchiseName]);
 
   // Filtered branches for directory
@@ -643,7 +643,7 @@ export const FranchiseOverviewDashboard: React.FC<FranchiseOverviewDashboardProp
 
                           {/* Date */}
                           <td className="p-3.5 font-semibold text-slate-800 dark:text-slate-200 font-mono">
-                            {log.originalDate || log.rescheduledDate}
+                            {getEffectiveServiceLogDate(log) || log.originalDate}
                           </td>
 
                           {/* Tech & Time */}
