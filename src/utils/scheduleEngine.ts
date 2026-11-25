@@ -1,7 +1,23 @@
-import { db, writeBatch, setDoc, updateDoc, deleteDoc } from '../firebase';
+import {
+  db,
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  where,
+  writeBatch,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  strictAddDocToCloud,
+  strictUpdateDocToCloud,
+  strictSetDocToCloud,
+} from '../firebase';
 import { Client, OffDay, ServiceLog } from '../types';
 import { normalizeServiceDateISO } from './serviceLogUtils';
 import { classifyFirestoreError } from './firestoreSyncState';
+import { getQueuedServiceLogs, saveQueuedServiceLogs, QueuedServiceLog } from './OfflineSync';
 
 export interface ScheduledVisitItem {
   id: string;
@@ -106,8 +122,39 @@ export function shiftOutOfOffDays(
 }
 
 /**
- * Unified schedule generator shared across Monthly Schedule Grid, Printable Calendar Document,
- * and Daily GPS Trip View so all screens compute identical visit dates & off-day shifts.
+ * Picks the highest-priority log among logs sharing a slot/date:
+ * 1) Completed ('done') logs always win.
+ * 2) Otherwise newest timestamp wins (so re-adding a deleted slot works immediately).
+ * 3) On exact timestamp ties, 'cancelled' wins over uncompleted stubs.
+ */
+function pickWinningSlotLog(logs: ServiceLog[]): ServiceLog | undefined {
+  if (logs.length === 0) return undefined;
+  return [...logs].sort((a, b) => {
+    const aDone = (a.status || '').toString().trim().toLowerCase() === 'done' ? 1 : 0;
+    const bDone = (b.status || '').toString().trim().toLowerCase() === 'done' ? 1 : 0;
+    if (aDone !== bDone) return bDone - aDone;
+
+    const tA = (a.updatedAt || a.signedAt || '').toString();
+    const tB = (b.updatedAt || b.signedAt || '').toString();
+    const tCmp = tB.localeCompare(tA);
+    if (tCmp !== 0) return tCmp;
+
+    const aCanc = (a.status || '').toString().trim().toLowerCase() === 'cancelled' ? 1 : 0;
+    const bCanc = (b.status || '').toString().trim().toLowerCase() === 'cancelled' ? 1 : 0;
+    return bCanc - aCanc;
+  })[0];
+}
+
+function getVisitPriorityScore(item: ScheduledVisitItem): number {
+  if (item.status === 'done') return 4;
+  if (item.status === 'rescheduled') return 3;
+  if (item.status === 'pending') return 2;
+  return 1;
+}
+
+/**
+ * Unified schedule generator shared across Monthly Schedule Grid, Schedule Editor,
+ * Printable Calendar Document, and Daily GPS Trip View so all views render identical 1:1 visits.
  */
 export function computeScheduledVisits(options: ComputeScheduleOptions): ScheduledVisitItem[] {
   const {
@@ -141,6 +188,32 @@ export function computeScheduledVisits(options: ComputeScheduleOptions): Schedul
   });
 
   const results: ScheduledVisitItem[] = [];
+  const resultIndexByClientDate = new Map<string, number>();
+
+  const pushDeduplicatedVisit = (item: ScheduledVisitItem) => {
+    const dedupeKey = `${item.client.id || item.client.name}__${item.currentDateStr}`;
+    const existingIdx = resultIndexByClientDate.get(dedupeKey);
+    if (existingIdx === undefined) {
+      resultIndexByClientDate.set(dedupeKey, results.length);
+      results.push(item);
+      return;
+    }
+
+    const existing = results[existingIdx];
+    const newScore = getVisitPriorityScore(item);
+    const oldScore = getVisitPriorityScore(existing);
+    if (newScore > oldScore) {
+      results[existingIdx] = item;
+      return;
+    }
+    if (newScore === oldScore) {
+      const newTs = (item.log?.updatedAt || item.log?.signedAt || '').toString();
+      const oldTs = (existing.log?.updatedAt || existing.log?.signedAt || '').toString();
+      if (newTs > oldTs || (!existing.isRecurringSlot && item.isRecurringSlot && !newTs && !oldTs)) {
+        results[existingIdx] = item;
+      }
+    }
+  };
 
   clients.forEach((client) => {
     if (!client.id) return;
@@ -177,22 +250,7 @@ export function computeScheduledVisits(options: ComputeScheduleOptions): Schedul
           const matchingSlotLogs = clientLogs.filter(
             (l) => normalizeServiceDateISO(l.originalDate) === dateStr || l.originalDate === dateStr
           );
-          const rankSlotLog = (l: ServiceLog) => {
-            const st = (l.status || '').toString().trim().toLowerCase();
-            if (st === 'done') return 3;
-            if (st === 'cancelled') return 2;
-            return 1;
-          };
-          const existingLog =
-            matchingSlotLogs.length > 0
-              ? [...matchingSlotLogs].sort((a, b) => {
-                  const rDiff = rankSlotLog(b) - rankSlotLog(a);
-                  if (rDiff !== 0) return rDiff;
-                  const tA = (a.updatedAt || a.signedAt || '').toString();
-                  const tB = (b.updatedAt || b.signedAt || '').toString();
-                  return tB.localeCompare(tA);
-                })[0]
-              : undefined;
+          const existingLog = pickWinningSlotLog(matchingSlotLogs);
 
           if (matchingSlotLogs.length > 0) {
             matchingSlotLogs.forEach((slotLog) => {
@@ -244,7 +302,7 @@ export function computeScheduledVisits(options: ComputeScheduleOptions): Schedul
             const slotId = `${client.id}-${dateStr}`;
             generatedIds.add(slotId);
 
-            results.push({
+            pushDeduplicatedVisit({
               id: slotId,
               originalDateStr: dateStr,
               currentDateStr: finalDateStr,
@@ -287,7 +345,7 @@ export function computeScheduledVisits(options: ComputeScheduleOptions): Schedul
       const uniqueId = generatedIds.has(baseId) && log.id ? `${baseId}-${log.id}` : baseId;
       generatedIds.add(uniqueId);
 
-      results.push({
+      pushDeduplicatedVisit({
         id: uniqueId,
         originalDateStr: normalizeServiceDateISO(log.originalDate) || log.originalDate,
         currentDateStr: effectiveDateStr,
@@ -335,7 +393,7 @@ export function computeScheduledVisits(options: ComputeScheduleOptions): Schedul
       status: 'pending',
     };
 
-    results.push({
+    pushDeduplicatedVisit({
       id: `${cid}-${log.originalDate}-${log.id || 'unlisted'}`,
       originalDateStr: normalizeServiceDateISO(log.originalDate) || log.originalDate,
       currentDateStr: effectiveDateStr,
@@ -421,4 +479,544 @@ export async function batchCommitOperations(
       }
     }
   }
+}
+
+export function sanitizeFirestoreWritePayload<T extends Record<string, any>>(payload: T): T {
+  const cleaned: Record<string, any> = {};
+  for (const [k, v] of Object.entries(payload)) {
+    if (v !== undefined) {
+      cleaned[k] = v;
+    }
+  }
+  return cleaned as T;
+}
+
+const TRIP_LAYOUT_STORAGE_PREFIX = 'wingi_trip_layout_v1_';
+
+function notifyScheduleQueueChanged(): void {
+  if (typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(new Event('wingi_queue_updated'));
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function isRealFirestoreLogId(docId?: string | null): docId is string {
+  return Boolean(docId && !docId.startsWith('offline_temp_log_') && !docId.startsWith('synth_log_'));
+}
+
+/**
+ * Synchronizes `daily_trip_routes/{dateStr}` (cloud + local layout cache) whenever visits
+ * are added, deleted, or shifted across Schedule Editor, Monthly Schedule, or GPS Route.
+ */
+export async function syncDailyTripRouteMembership(params: {
+  clientId: string;
+  addDates?: string[];
+  removeDates?: string[];
+  updatedBy?: string;
+}): Promise<void> {
+  const { clientId, addDates = [], removeDates = [], updatedBy } = params;
+  if (!clientId) return;
+
+  const uniqueRemove = Array.from(
+    new Set(removeDates.map((d) => normalizeServiceDateISO(d) || d).filter(Boolean))
+  );
+  const uniqueAdd = Array.from(
+    new Set(addDates.map((d) => normalizeServiceDateISO(d) || d).filter(Boolean))
+  );
+
+  const allDates = Array.from(new Set([...uniqueRemove, ...uniqueAdd]));
+  const removeSet = new Set(uniqueRemove);
+  const addSet = new Set(uniqueAdd);
+
+  for (const dateStr of allDates) {
+    const shouldRemove = removeSet.has(dateStr) && !addSet.has(dateStr);
+    const shouldAdd = addSet.has(dateStr);
+
+    // 1. Update local layout cache cleanly
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        const key = `${TRIP_LAYOUT_STORAGE_PREFIX}${dateStr}`;
+        const raw = window.localStorage.getItem(key);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          const nextOrder: string[] = Array.isArray(parsed.orderIds) ? [...parsed.orderIds] : [];
+          let nextAdded: string[] = Array.isArray(parsed.addedIds) ? [...parsed.addedIds] : [];
+          let nextRemoved: string[] = Array.isArray(parsed.removedIds) ? [...parsed.removedIds] : [];
+
+          if (shouldRemove) {
+            nextAdded = nextAdded.filter((id) => id !== clientId);
+            nextRemoved = nextRemoved.filter((id) => id !== clientId);
+            const filteredOrder = nextOrder.filter((id) => id !== clientId);
+            window.localStorage.setItem(
+              key,
+              JSON.stringify({ orderIds: filteredOrder, addedIds: nextAdded, removedIds: nextRemoved })
+            );
+          } else if (shouldAdd) {
+            nextRemoved = nextRemoved.filter((id) => id !== clientId);
+            nextAdded = nextAdded.filter((id) => id !== clientId);
+            window.localStorage.setItem(
+              key,
+              JSON.stringify({ orderIds: nextOrder, addedIds: nextAdded, removedIds: nextRemoved })
+            );
+          }
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+
+    // 2. Clean up cloud daily_trip_routes doc if it exists
+    try {
+      const routeRef = doc(db, 'daily_trip_routes', dateStr);
+      const snap = await getDoc(routeRef);
+      if (snap && snap.exists && snap.exists()) {
+        const existing = snap.data() || {};
+        const orderIds: string[] = Array.isArray(existing.orderIds) ? [...existing.orderIds] : [];
+        let addedIds: string[] = Array.isArray(existing.addedIds) ? [...existing.addedIds] : [];
+        let removedIds: string[] = Array.isArray(existing.removedIds) ? [...existing.removedIds] : [];
+
+        if (shouldRemove) {
+          addedIds = addedIds.filter((id) => id !== clientId);
+          removedIds = removedIds.filter((id) => id !== clientId);
+          const filteredOrder = orderIds.filter((id) => id !== clientId);
+          const nextDoc = sanitizeFirestoreWritePayload({
+            ...existing,
+            date: dateStr,
+            orderIds: filteredOrder,
+            addedIds,
+            removedIds,
+            updatedAt: new Date().toISOString(),
+            ...(updatedBy ? { updatedBy } : {}),
+          });
+          await strictSetDocToCloud(routeRef, nextDoc);
+        } else if (shouldAdd) {
+          const hadStaleFlags = removedIds.includes(clientId) || addedIds.includes(clientId);
+          if (hadStaleFlags) {
+            removedIds = removedIds.filter((id) => id !== clientId);
+            addedIds = addedIds.filter((id) => id !== clientId);
+            const nextDoc = sanitizeFirestoreWritePayload({
+              ...existing,
+              date: dateStr,
+              orderIds,
+              addedIds,
+              removedIds,
+              updatedAt: new Date().toISOString(),
+              ...(updatedBy ? { updatedBy } : {}),
+            });
+            await strictSetDocToCloud(routeRef, nextDoc);
+          }
+        }
+      }
+    } catch (err) {
+      // Non-fatal fallback; local cache already updated
+      console.warn(`Route membership cleanup notice for ${dateStr}:`, err);
+    }
+  }
+}
+
+async function persistOfflineQueuedScheduleLog(
+  docIdToSave: string | null,
+  logPayload: Omit<ServiceLog, 'id'>
+): Promise<string> {
+  const queue = getQueuedServiceLogs();
+  const normalizedOrig = normalizeServiceDateISO(logPayload.originalDate) || logPayload.originalDate;
+  const existingIdx = queue.findIndex(
+    (q) =>
+      (docIdToSave && (q.id === docIdToSave || q.docIdToSave === docIdToSave)) ||
+      (q.logPayload.clientId === logPayload.clientId &&
+        (normalizeServiceDateISO(q.logPayload.originalDate) || q.logPayload.originalDate) === normalizedOrig)
+  );
+  const localId = existingIdx >= 0 && queue[existingIdx].id
+    ? queue[existingIdx].id!
+    : `offline_temp_log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+  const entry: QueuedServiceLog = {
+    id: localId,
+    docIdToSave: isRealFirestoreLogId(docIdToSave) ? docIdToSave : null,
+    logPayload: {
+      clientId: logPayload.clientId,
+      clientName: logPayload.clientName,
+      originalDate: normalizedOrig,
+      status: logPayload.status,
+      comments: logPayload.comments || '',
+      updatedAt: logPayload.updatedAt || new Date().toISOString(),
+      timeIn: logPayload.timeIn,
+      timeOut: logPayload.timeOut,
+      rescheduledDate: logPayload.rescheduledDate,
+    },
+  };
+
+  if (existingIdx >= 0) {
+    queue[existingIdx] = entry;
+  } else {
+    queue.push(entry);
+  }
+  saveQueuedServiceLogs(queue);
+  notifyScheduleQueueChanged();
+  return localId;
+}
+
+/**
+ * Finds an existing log matching (clientId, dateStr) via either effective rescheduledDate or originalDate.
+ */
+export async function findMatchingLogsForClientDate(
+  clientId: string,
+  targetDateStr: string,
+  knownLogs: ServiceLog[] = []
+): Promise<ServiceLog[]> {
+  const normTarget = normalizeServiceDateISO(targetDateStr) || targetDateStr;
+  const matches = new Map<string, ServiceLog>();
+
+  const collect = (log: ServiceLog) => {
+    if (!log || log.clientId !== clientId) return;
+    const normOrig = normalizeServiceDateISO(log.originalDate) || log.originalDate;
+    const normResched = log.rescheduledDate ? (normalizeServiceDateISO(log.rescheduledDate) || log.rescheduledDate) : '';
+    const isHit =
+      normOrig === normTarget ||
+      normResched === normTarget;
+    if (!isHit) return;
+    const key = log.id || `${log.clientId}__${normOrig}__${normResched}`;
+    if (!matches.has(key)) matches.set(key, log);
+  };
+
+  knownLogs.forEach(collect);
+
+  // Query cloud by clientId so we catch docs even if local cache missed one
+  try {
+    const q = query(collection(db, 'service_logs'), where('clientId', '==', clientId));
+    const snap = await getDocs(q);
+    snap.docs.forEach((d: any) => {
+      collect({ id: d.id, ...(d.data() as any) } as ServiceLog);
+    });
+  } catch {
+    // Offline fallback uses knownLogs
+  }
+
+  return Array.from(matches.values());
+}
+
+/**
+ * Adds or updates a single scheduled visit on `(client, targetDateStr)` without creating duplicate
+ * simultaneous entries. Reuses existing uncompleted or cancelled slot records when present.
+ */
+export async function upsertScheduledVisitInCloud(params: {
+  client: Client;
+  targetDateStr: string;
+  timeIn?: string;
+  timeOut?: string;
+  comments?: string;
+  knownLogs?: ServiceLog[];
+  updatedBy?: string;
+  skipAlreadyDone?: boolean;
+}): Promise<{ outcome: 'created' | 'updated' | 'already_done' | 'queued'; docId: string; dateStr: string }> {
+  const {
+    client,
+    targetDateStr,
+    timeIn = '09:00',
+    timeOut = '11:00',
+    comments = '[Custom Scheduled Visit]',
+    knownLogs = [],
+    updatedBy,
+    skipAlreadyDone = true,
+  } = params;
+
+  const normDate = normalizeServiceDateISO(targetDateStr) || targetDateStr;
+  const matching = await findMatchingLogsForClientDate(client.id, normDate, knownLogs);
+
+  const doneLog = matching.find((l) => (l.status || '').toLowerCase() === 'done');
+  if (doneLog && skipAlreadyDone) {
+    await syncDailyTripRouteMembership({ clientId: client.id, addDates: [normDate], updatedBy });
+    return { outcome: 'already_done', docId: doneLog.id || '', dateStr: normDate };
+  }
+
+  // Prefer updating an existing real doc for this date (rescheduled or previously cancelled slot)
+  const sortedCandidates = [...matching].sort((a, b) => {
+    const aReal = isRealFirestoreLogId(a.id) ? 1 : 0;
+    const bReal = isRealFirestoreLogId(b.id) ? 1 : 0;
+    if (aReal !== bReal) return bReal - aReal;
+    return (b.updatedAt || '').localeCompare(a.updatedAt || '');
+  });
+  const candidate = sortedCandidates[0];
+  const candidateOrig = candidate
+    ? normalizeServiceDateISO(candidate.originalDate) || candidate.originalDate
+    : normDate;
+
+  const logPayload: Omit<ServiceLog, 'id'> = sanitizeFirestoreWritePayload({
+    clientId: client.id,
+    clientName: client.name || 'Client',
+    originalDate: candidateOrig,
+    status: 'rescheduled',
+    rescheduledDate: normDate,
+    timeIn: timeIn || candidate?.timeIn || '09:00',
+    timeOut: timeOut || candidate?.timeOut || '11:00',
+    comments: comments || candidate?.comments || '[Custom Scheduled Visit]',
+    updatedAt: new Date().toISOString(),
+  });
+
+  const serviceLogsRef = collection(db, 'service_logs');
+  let savedId = '';
+  let outcome: 'created' | 'updated' | 'queued' = 'created';
+
+  try {
+    if (candidate && isRealFirestoreLogId(candidate.id)) {
+      try {
+        await strictUpdateDocToCloud(doc(db, 'service_logs', candidate.id), logPayload);
+        savedId = candidate.id;
+        outcome = 'updated';
+      } catch (updateErr: any) {
+        if (updateErr?.code === 'not-found') {
+          const added = await strictAddDocToCloud(serviceLogsRef, logPayload);
+          savedId = added.id;
+          outcome = 'created';
+        } else {
+          throw updateErr;
+        }
+      }
+    } else {
+      const added = await strictAddDocToCloud(serviceLogsRef, logPayload);
+      savedId = added.id;
+      outcome = 'created';
+    }
+  } catch (err: any) {
+    const classified = classifyFirestoreError(err);
+    if (classified.category === 'network' || classified.category === 'quota') {
+      savedId = await persistOfflineQueuedScheduleLog(candidate?.id || null, logPayload);
+      outcome = 'queued';
+    } else {
+      throw err;
+    }
+  }
+
+  await syncDailyTripRouteMembership({ clientId: client.id, addDates: [normDate], updatedBy });
+  return { outcome, docId: savedId, dateStr: normDate };
+}
+
+/**
+ * Shifts/reschedules a visit to `newDateStr` cleanly across Monthly Schedule, Schedule Editor, and GPS Route.
+ */
+export async function shiftScheduledVisitInCloud(params: {
+  client: Client;
+  originalDateStr: string;
+  oldCurrentDateStr: string;
+  newDateStr: string;
+  existingLog?: ServiceLog;
+  timeIn?: string;
+  timeOut?: string;
+  comments?: string;
+  knownLogs?: ServiceLog[];
+  updatedBy?: string;
+}): Promise<{ outcome: 'updated' | 'created' | 'queued'; docId: string; newDateStr: string }> {
+  const {
+    client,
+    originalDateStr,
+    oldCurrentDateStr,
+    newDateStr,
+    existingLog,
+    timeIn = '09:00',
+    timeOut = '11:00',
+    comments = '',
+    knownLogs = [],
+    updatedBy,
+  } = params;
+
+  const normOrig = normalizeServiceDateISO(originalDateStr) || originalDateStr;
+  const normOldCurrent = normalizeServiceDateISO(oldCurrentDateStr) || oldCurrentDateStr;
+  const normNewDate = normalizeServiceDateISO(newDateStr) || newDateStr;
+
+  let docIdToSave: string | null = isRealFirestoreLogId(existingLog?.id) ? existingLog!.id! : null;
+  if (!docIdToSave) {
+    const q = query(
+      collection(db, 'service_logs'),
+      where('clientId', '==', client.id),
+      where('originalDate', '==', normOrig)
+    );
+    try {
+      const snap = await getDocs(q);
+      if (!snap.empty) {
+        docIdToSave = snap.docs[0].id;
+      }
+    } catch {
+      // ignore if offline
+    }
+  }
+
+  // Also clear any cancelled/duplicate uncompleted log sitting on the destination date so the shifted visit never gets hidden or duplicated
+  const destMatches = await findMatchingLogsForClientDate(client.id, normNewDate, knownLogs);
+  const conflictingDestCancelled = destMatches.filter(
+    (m) =>
+      isRealFirestoreLogId(m.id) &&
+      m.id !== docIdToSave &&
+      (m.status || '').toLowerCase() === 'cancelled'
+  );
+  for (const conflict of conflictingDestCancelled) {
+    try {
+      await deleteDoc(doc(db, 'service_logs', conflict.id!));
+    } catch {
+      // non-fatal
+    }
+  }
+
+  const logPayload: Omit<ServiceLog, 'id'> = sanitizeFirestoreWritePayload({
+    clientId: client.id,
+    clientName: client.name,
+    originalDate: normOrig,
+    status: 'rescheduled',
+    rescheduledDate: normNewDate,
+    timeIn,
+    timeOut,
+    comments: comments.trim(),
+    updatedAt: new Date().toISOString(),
+  });
+
+  let savedId = docIdToSave || '';
+  let outcome: 'updated' | 'created' | 'queued' = 'updated';
+  const serviceLogsRef = collection(db, 'service_logs');
+
+  try {
+    if (docIdToSave) {
+      try {
+        await strictUpdateDocToCloud(doc(db, 'service_logs', docIdToSave), logPayload);
+        outcome = 'updated';
+      } catch (err: any) {
+        if (err?.code === 'not-found') {
+          const added = await strictAddDocToCloud(serviceLogsRef, logPayload);
+          savedId = added.id;
+          outcome = 'created';
+        } else {
+          throw err;
+        }
+      }
+    } else {
+      const added = await strictAddDocToCloud(serviceLogsRef, logPayload);
+      savedId = added.id;
+      outcome = 'created';
+    }
+  } catch (err: any) {
+    const classified = classifyFirestoreError(err);
+    if (classified.category === 'network' || classified.category === 'quota') {
+      savedId = await persistOfflineQueuedScheduleLog(docIdToSave, logPayload);
+      outcome = 'queued';
+    } else {
+      throw err;
+    }
+  }
+
+  await syncDailyTripRouteMembership({
+    clientId: client.id,
+    removeDates: normOldCurrent !== normNewDate ? [normOldCurrent] : [],
+    addDates: [normNewDate],
+    updatedBy,
+  });
+
+  return { outcome, docId: savedId, newDateStr: normNewDate };
+}
+
+/**
+ * Deletes/cancels a scheduled visit uniformly in `service_logs` and cleans `daily_trip_routes`
+ * so Monthly Schedule, Schedule Editor, and GPS Route stay 100% synchronized.
+ */
+export async function deleteScheduledVisitInCloud(params: {
+  client: Client;
+  originalDateStr: string;
+  currentDateStr: string;
+  isRecurringSlot: boolean;
+  existingLog?: ServiceLog;
+  reason?: string;
+  updatedBy?: string;
+}): Promise<void> {
+  const {
+    client,
+    originalDateStr,
+    currentDateStr,
+    isRecurringSlot,
+    existingLog,
+    reason,
+    updatedBy,
+  } = params;
+
+  const normOrig = normalizeServiceDateISO(originalDateStr) || originalDateStr;
+  const normCurrent = normalizeServiceDateISO(currentDateStr) || currentDateStr;
+  const serviceLogsRef = collection(db, 'service_logs');
+  const nowIso = new Date().toISOString();
+
+  let docIdToModify: string | null = existingLog?.id || null;
+  const offlineIdsToRemove: string[] = [];
+
+  if (docIdToModify && docIdToModify.startsWith('offline_temp_log_')) {
+    offlineIdsToRemove.push(docIdToModify);
+    docIdToModify = null;
+  } else if (docIdToModify && docIdToModify.startsWith('synth_log_')) {
+    docIdToModify = null;
+  }
+
+  if (!docIdToModify && client.id && normOrig) {
+    try {
+      const q = query(
+        serviceLogsRef,
+        where('clientId', '==', client.id),
+        where('originalDate', '==', normOrig)
+      );
+      const snap = await getDocs(q);
+      if (!snap.empty) {
+        docIdToModify = snap.docs[0].id;
+      }
+    } catch {
+      // ignore if offline
+    }
+  }
+
+  const ops: BatchMutationOp[] = [];
+  if (existingLog?.serviceRequestId) {
+    ops.push({
+      type: 'update',
+      ref: doc(db, 'service_requests', existingLog.serviceRequestId),
+      data: { status: 'cancelled', updatedAt: nowIso },
+    });
+  }
+
+  if (!isRecurringSlot && docIdToModify) {
+    ops.push({ type: 'delete', ref: doc(db, 'service_logs', docIdToModify) });
+  } else {
+    const cancelPayload = sanitizeFirestoreWritePayload({
+      clientId: client.id,
+      clientName: client.name,
+      originalDate: normOrig,
+      status: 'cancelled' as const,
+      comments: reason
+        ? `[Schedule Slot Removed] ${reason}`
+        : '[Schedule Slot Removed] Deleted from schedule',
+      updatedAt: nowIso,
+    });
+    if (docIdToModify) {
+      ops.push({ type: 'update', ref: doc(db, 'service_logs', docIdToModify), data: cancelPayload });
+    } else {
+      ops.push({ type: 'set', ref: doc(serviceLogsRef), data: cancelPayload });
+    }
+  }
+
+  await batchCommitOperations(ops);
+
+  // Clean matching offline queue items
+  const currentQueue = getQueuedServiceLogs();
+  const nextQueue = currentQueue.filter(
+    (q) =>
+      !offlineIdsToRemove.includes(q.id || '') &&
+      !(
+        q.logPayload.clientId === client.id &&
+        (normalizeServiceDateISO(q.logPayload.originalDate) || q.logPayload.originalDate) === normOrig
+      )
+  );
+  if (nextQueue.length !== currentQueue.length) {
+    saveQueuedServiceLogs(nextQueue);
+    notifyScheduleQueueChanged();
+  }
+
+  await syncDailyTripRouteMembership({
+    clientId: client.id,
+    removeDates: [normCurrent, normOrig],
+    updatedBy,
+  });
 }

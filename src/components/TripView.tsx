@@ -34,7 +34,14 @@ import { db, collection, doc, onSnapshot, setDoc, deleteDoc } from '../firebase'
 import { downloadElementAsPdf, sendWhatsAppWithPdf } from '../utils/pdfGenerator';
 import { Client, ServiceLog, OffDay, UserProfile, FleetVehicle, DailyTripRoute } from '../types';
 import OfficialComplianceCertificateSheet from './OfficialComplianceCertificateSheet';
-import { computeScheduledVisits, parseLocalDate, formatLocalDateStr } from '../utils/scheduleEngine';
+import {
+  computeScheduledVisits,
+  parseLocalDate,
+  formatLocalDateStr,
+  upsertScheduledVisitInCloud,
+  shiftScheduledVisitInCloud,
+  deleteScheduledVisitInCloud,
+} from '../utils/scheduleEngine';
 import { useOfflineSync, getQueuedServiceLogs, QueuedServiceLog } from '../utils/OfflineSync';
 import { showAppToast } from '../utils/appToast';
 import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
@@ -48,7 +55,8 @@ import {
   setStopArrivalTime,
 } from '../utils/locationUtils';
 import ServiceLogModal, { ServiceLogModalTarget } from './ServiceLogModal';
-import { getEffectiveServiceLogDate } from '../utils/serviceLogUtils';
+import { getEffectiveServiceLogDate, normalizeServiceDateISO } from '../utils/serviceLogUtils';
+import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 
 interface TripViewProps {
   clients: Client[];
@@ -72,6 +80,7 @@ interface ScheduledStop {
   locationName: string;
   isOffDay?: boolean;
   offDayReason?: string;
+  isRecurringSlot?: boolean;
 }
 
 interface TripLayoutConfig {
@@ -176,13 +185,27 @@ export default function TripView({
       afterMediaMeta: item.logPayload.afterMediaMeta,
       beforePicture: item.logPayload.beforePicture,
       afterPicture: item.logPayload.afterPicture,
+      isSigned: item.logPayload.isSigned,
       clientSigneeName: item.logPayload.clientSigneeName,
       clientSignature: item.logPayload.clientSignature,
       signedAt: item.logPayload.signedAt,
       rescheduledDate: item.logPayload.rescheduledDate,
+      hasIssue: item.logPayload.hasIssue,
+      issueTypes: item.logPayload.issueTypes,
+      issueSeverity: item.logPayload.issueSeverity,
+      issueDetails: item.logPayload.issueDetails,
+      damagePhotos: item.logPayload.damagePhotos,
+      damageMediaMeta: item.logPayload.damageMediaMeta,
     }));
-    const overridden = new Set(queuedAsLogs.map((l) => `${l.clientId}_${l.originalDate}`));
-    return [...queuedAsLogs, ...serviceLogs.filter((l) => !overridden.has(`${l.clientId}_${l.originalDate}`))];
+    const overridden = new Set(
+      queuedAsLogs.map((l) => `${l.clientId}_${normalizeServiceDateISO(l.originalDate) || l.originalDate}`)
+    );
+    return [
+      ...queuedAsLogs,
+      ...serviceLogs.filter(
+        (l) => !overridden.has(`${l.clientId}_${normalizeServiceDateISO(l.originalDate) || l.originalDate}`)
+      ),
+    ];
   }, [serviceLogs, offlineQueueLogs]);
 
   // Selected date for field route (defaults to local today, remembers last dispatched date if switched from Service Request)
@@ -375,6 +398,13 @@ export default function TripView({
   const [certViewMode, setCertViewMode] = useState<'client' | 'accountant'>('client');
   const [showAddStopModal, setShowAddStopModal] = useState(false);
   const [addStopSearch, setAddStopSearch] = useState('');
+  const [isSavingAddStop, setIsSavingAddStop] = useState(false);
+  const [shiftStopTarget, setShiftStopTarget] = useState<ScheduledStop | null>(null);
+  const [shiftNewDate, setShiftNewDate] = useState('');
+  const [shiftTimeIn, setShiftTimeIn] = useState('09:00');
+  const [shiftTimeOut, setShiftTimeOut] = useState('11:00');
+  const [shiftComments, setShiftComments] = useState('');
+  const [isSavingShiftStop, setIsSavingShiftStop] = useState(false);
 
   const persistTripLayoutAndRoute = (
     nextLayout: TripLayoutConfig,
@@ -493,59 +523,176 @@ export default function TripView({
     });
   };
 
-  const handleDeleteStop = (index: number) => {
+  const handleDeleteStop = async (index: number) => {
     if (index < 0 || index >= stops.length) return;
     const removedStop = stops[index];
-    const updated = stops.filter((_, i) => i !== index).map((s, i) => ({ ...s, sequence: i + 1 }));
-    setStops(updated);
+    if (!removedStop) return;
 
-    if (removedStop) {
-      const layout = loadTripLayout(selectedDateStr);
-      layout.addedIds = layout.addedIds.filter((id) => id !== removedStop.clientId);
-      if (!layout.removedIds.includes(removedStop.clientId)) {
-        layout.removedIds.push(removedStop.clientId);
-      }
-      layout.orderIds = updated.map((s) => s.clientId);
-      persistTripLayoutAndRoute(layout);
-      setHasCustomLayout(true);
+    const confirmed = await requestPasswordDeletion({
+      currentUser,
+      actionType: 'SERVICE_LOG_DELETE',
+      actionTitleEn: 'Delete Stop & Scheduled Visit',
+      actionTitleAr: 'حذف المحطة والزيارة المجدولة',
+      targetDetailsEn: `${removedStop.client.name} (${removedStop.clientId}) — ${removedStop.currentDateStr}`,
+      targetDetailsAr: `${removedStop.client.name} (${removedStop.clientId}) — ${removedStop.currentDateStr}`,
+      entityType: 'service_log',
+      entityId: removedStop.log?.id || `${removedStop.clientId}-${removedStop.originalDateStr}`,
+      entityLabel: `${removedStop.client.name} — ${removedStop.currentDateStr}`,
+      changeSummary: `Deleted stop & scheduled visit for ${removedStop.client.name} (${removedStop.clientId}) on ${removedStop.currentDateStr} from GPS Route`,
+      beforeSnapshot: {
+        clientId: removedStop.clientId,
+        clientName: removedStop.client.name,
+        originalDate: removedStop.originalDateStr,
+        currentDate: removedStop.currentDateStr,
+        status: removedStop.status,
+      },
+    });
+    if (!confirmed) return;
+
+    try {
+      await deleteScheduledVisitInCloud({
+        client: removedStop.client,
+        originalDateStr: removedStop.originalDateStr,
+        currentDateStr: removedStop.currentDateStr,
+        isRecurringSlot: Boolean(removedStop.isRecurringSlot),
+        existingLog: removedStop.log,
+        reason: 'Deleted from GPS Route',
+        updatedBy: currentUser?.name,
+      });
+
+      const updated = stops.filter((_, i) => i !== index).map((s, i) => ({ ...s, sequence: i + 1 }));
+      setStops(updated);
+      setOfflineQueueLogs(getQueuedServiceLogs());
+
+      const baseLayout = loadTripLayout(selectedDateStr);
+      baseLayout.addedIds = baseLayout.addedIds.filter((id) => id !== removedStop.clientId);
+      baseLayout.removedIds = baseLayout.removedIds.filter((id) => id !== removedStop.clientId);
+      baseLayout.orderIds = updated.map((s) => s.clientId);
+      saveTripLayout(selectedDateStr, baseLayout);
+
+      showAppToast(
+        isAr
+          ? 'تم حذف الزيارة ومزامنة التغيير مع الجدول الشهري ومحرر التقويم.'
+          : 'Visit deleted and synced across GPS Route, Monthly Schedule & Schedule Editor.',
+        'success'
+      );
+    } catch (err) {
+      console.error('Error deleting stop from GPS Route:', err);
+      showAppToast(isAr ? 'فشل حذف الزيارة.' : 'Failed to delete stop from schedule.', 'error');
     }
   };
 
-  const handleAddClientAsStop = (client: Client) => {
-    const coords = getClientCoordinates(client);
-    const exact = hasExactClientCoordinates(client);
-    const existingLog = combinedLogs.find(
-      (l) => l.clientId === client.id && (l.rescheduledDate === selectedDateStr || l.originalDate === selectedDateStr)
-    );
-    const newStop: ScheduledStop = {
-      sequence: stops.length + 1,
-      clientId: client.id || '',
-      client,
-      originalDateStr: existingLog?.originalDate || selectedDateStr,
-      currentDateStr: selectedDateStr,
-      status: existingLog ? existingLog.status : 'pending',
-      log: existingLog,
-      latitude: coords.lat,
-      longitude: coords.lng,
-      hasExactCoords: exact,
-      locationName: client.location || (isAr ? 'العين - التجارية' : 'Al Ain Commercial'),
-      isOffDay: false,
-    };
-    const updated = [...stops, newStop];
-    setStops(updated);
+  const handleAddClientAsStop = async (client: Client) => {
+    if (!client.id || isSavingAddStop) return;
+    if (stops.some((s) => s.clientId === client.id)) {
+      showAppToast(isAr ? 'العميل مضاف مسبقاً في هذه الرحلة.' : 'Client is already scheduled on this route.', 'info');
+      return;
+    }
 
-    if (client.id) {
+    setIsSavingAddStop(true);
+    try {
+      const result = await upsertScheduledVisitInCloud({
+        client,
+        targetDateStr: selectedDateStr,
+        timeIn: '09:00',
+        timeOut: '11:00',
+        comments: '[Added from GPS Route]',
+        knownLogs: combinedLogs,
+        updatedBy: currentUser?.name,
+      });
+
+      setOfflineQueueLogs(getQueuedServiceLogs());
+
+      const coords = getClientCoordinates(client);
+      const exact = hasExactClientCoordinates(client);
+      const newStop: ScheduledStop = {
+        sequence: stops.length + 1,
+        clientId: client.id,
+        client,
+        originalDateStr: selectedDateStr,
+        currentDateStr: selectedDateStr,
+        status: result.outcome === 'already_done' ? 'done' : 'rescheduled',
+        latitude: coords.lat,
+        longitude: coords.lng,
+        hasExactCoords: exact,
+        locationName: client.location || (isAr ? 'العين - التجارية' : 'Al Ain Commercial'),
+        isOffDay: false,
+        isRecurringSlot: false,
+      };
+      const updated = [...stops, newStop];
+      setStops(updated);
+
       const layout = loadTripLayout(selectedDateStr);
       layout.removedIds = layout.removedIds.filter((id) => id !== client.id);
-      if (!layout.addedIds.includes(client.id)) {
-        layout.addedIds.push(client.id);
-      }
+      layout.addedIds = layout.addedIds.filter((id) => id !== client.id);
       layout.orderIds = updated.map((s) => s.clientId);
       persistTripLayoutAndRoute(layout);
       setHasCustomLayout(true);
-    }
+      setShowAddStopModal(false);
 
-    setShowAddStopModal(false);
+      showAppToast(
+        isAr
+          ? `تمت إضافة ${client.name} ومزامنتها في المسار والجدول الشهري ومحرر التقويم.`
+          : `Added ${client.name} & synced to GPS Route, Monthly Schedule & Schedule Editor.`,
+        'success'
+      );
+    } catch (err) {
+      console.error('Error adding stop to schedule:', err);
+      showAppToast(isAr ? 'فشل إضافة المحطة.' : 'Failed to add stop to schedule.', 'error');
+    } finally {
+      setIsSavingAddStop(false);
+    }
+  };
+
+  const handleOpenShiftModal = (stop: ScheduledStop) => {
+    setShiftStopTarget(stop);
+    setShiftNewDate(stop.currentDateStr || selectedDateStr);
+    setShiftTimeIn(stop.log?.timeIn || '09:00');
+    setShiftTimeOut(stop.log?.timeOut || '11:00');
+    setShiftComments(stop.log?.comments || '');
+  };
+
+  const handleSaveShiftStop = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!shiftStopTarget || !shiftNewDate || isSavingShiftStop) return;
+    setIsSavingShiftStop(true);
+
+    try {
+      await shiftScheduledVisitInCloud({
+        client: shiftStopTarget.client,
+        originalDateStr: shiftStopTarget.originalDateStr,
+        oldCurrentDateStr: shiftStopTarget.currentDateStr,
+        newDateStr: shiftNewDate,
+        existingLog: shiftStopTarget.log,
+        timeIn: shiftTimeIn,
+        timeOut: shiftTimeOut,
+        comments: shiftComments,
+        knownLogs: combinedLogs,
+        updatedBy: currentUser?.name,
+      });
+
+      setOfflineQueueLogs(getQueuedServiceLogs());
+      const normNew = normalizeServiceDateISO(shiftNewDate) || shiftNewDate;
+      if (normNew !== selectedDateStr) {
+        setStops((prev) =>
+          prev
+            .filter((s) => s.clientId !== shiftStopTarget.clientId)
+            .map((s, idx) => ({ ...s, sequence: idx + 1 }))
+        );
+      }
+      setShiftStopTarget(null);
+      showAppToast(
+        isAr
+          ? `تم ترحيل زيارة ${shiftStopTarget.client.name} إلى ${normNew} وتحديث جميع الجداول.`
+          : `Shifted ${shiftStopTarget.client.name} to ${normNew} — synced across GPS Route, Monthly Schedule & Schedule Editor.`,
+        'success'
+      );
+    } catch (err) {
+      console.error('Error shifting stop date:', err);
+      showAppToast(isAr ? 'فشل ترحيل موعد الزيارة.' : 'Failed to shift visit date.', 'error');
+    } finally {
+      setIsSavingShiftStop(false);
+    }
   };
 
   const handleResetRouteLayout = () => {
@@ -607,7 +754,10 @@ export default function TripView({
       if (!cid) return;
       if (v.currentDateStr !== selectedDateStr) return;
       if (v.status === 'cancelled') return;
-      if (activeLayout.removedIds.includes(cid)) return;
+      const logUpdatedAt = v.log?.updatedAt || '';
+      const routeUpdatedAt = cloudRoute?.updatedAt || '';
+      const hasNewerLog = Boolean(logUpdatedAt && (!routeUpdatedAt || logUpdatedAt > routeUpdatedAt));
+      if (activeLayout.removedIds.includes(cid) && v.status !== 'done' && !hasNewerLog) return;
       if (includedClientIds.has(cid)) return;
 
       const coords = getClientCoordinates(v.client);
@@ -626,17 +776,21 @@ export default function TripView({
         locationName: v.client.location || (isAr ? 'العين - التجارية' : 'Al Ain Commercial'),
         isOffDay: v.isOffDay,
         offDayReason: v.offDayReason,
+        isRecurringSlot: v.isRecurringSlot,
       });
     });
 
-    // Include manually added clients (even if on an off-day or inactive)
+    // Include legacy manually added clients (only if not cancelled in service_logs)
     activeLayout.addedIds.forEach((cid) => {
       if (includedClientIds.has(cid)) return;
       const client = clients.find((c) => c.id === cid);
       if (!client || !client.id) return;
-      const existingLog = combinedLogs.find(
-        (l) => l.clientId === client.id && (l.rescheduledDate === selectedDateStr || l.originalDate === selectedDateStr)
-      );
+      const existingLog = combinedLogs.find((l) => {
+        if (l.clientId !== client.id) return false;
+        const normOrig = normalizeServiceDateISO(l.originalDate) || l.originalDate;
+        const normResched = l.rescheduledDate ? (normalizeServiceDateISO(l.rescheduledDate) || l.rescheduledDate) : '';
+        return normResched === selectedDateStr || normOrig === selectedDateStr;
+      });
       if (existingLog?.status === 'cancelled') return;
       const coords = getClientCoordinates(client);
       includedClientIds.add(client.id);
@@ -644,7 +798,7 @@ export default function TripView({
         sequence: computedStops.length + 1,
         clientId: client.id,
         client,
-        originalDateStr: existingLog?.originalDate || selectedDateStr,
+        originalDateStr: normalizeServiceDateISO(existingLog?.originalDate) || existingLog?.originalDate || selectedDateStr,
         currentDateStr: selectedDateStr,
         status: existingLog ? existingLog.status : 'pending',
         log: existingLog,
@@ -654,6 +808,7 @@ export default function TripView({
         locationName: client.location || (isAr ? 'العين - التجارية' : 'Al Ain Commercial'),
         isOffDay: Boolean(offDayMatch),
         offDayReason: offDayMatch?.reason,
+        isRecurringSlot: false,
       });
     });
 
@@ -1687,6 +1842,17 @@ export default function TripView({
                       </span>
                     </button>
 
+                    {/* Shift / Reschedule Date Button */}
+                    <button
+                      type="button"
+                      onClick={() => handleOpenShiftModal(stop)}
+                      className="px-3 py-2 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                      title={isAr ? 'ترحيل وتغيير تاريخ الزيارة' : 'Shift / Reschedule Visit Date'}
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">{isAr ? 'ترحيل' : 'Shift'}</span>
+                    </button>
+
                     {/* View Certificate / Job Card Button */}
                     <button
                       type="button"
@@ -1985,20 +2151,146 @@ export default function TripView({
                         </div>
                         <button
                           onClick={() => handleAddClientAsStop(client)}
-                          disabled={alreadyAdded}
+                          disabled={alreadyAdded || isSavingAddStop}
                           className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition ${
-                            alreadyAdded
+                            alreadyAdded || isSavingAddStop
                               ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
                               : 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
                           }`}
                         >
-                          {alreadyAdded ? (isAr ? 'مضاف مسبقاً' : 'Added') : (isAr ? '+ إضافة' : '+ Add')}
+                          {alreadyAdded
+                            ? isAr
+                              ? 'مضاف مسبقاً'
+                              : 'Added'
+                            : isSavingAddStop
+                            ? '...'
+                            : isAr
+                            ? '+ إضافة'
+                            : '+ Add'}
                         </button>
                       </div>
                     );
                   })}
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Shift / Reschedule Stop Date Modal */}
+      {shiftStopTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-5 animate-scale-in text-left" dir={isAr ? 'rtl' : 'ltr'}>
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 rounded-xl">
+                  <RefreshCw className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-xs font-black uppercase tracking-wider text-slate-900 dark:text-white">
+                    {isAr ? 'ترحيل وتغيير موعد الزيارة' : 'Shift & Reschedule Stop Date'}
+                  </h3>
+                  <p className="text-[11px] text-slate-500 font-semibold truncate max-w-[230px]">
+                    {shiftStopTarget.client.name}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShiftStopTarget(null)}
+                className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-white rounded-lg cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveShiftStop} className="space-y-4">
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  {isAr ? 'التاريخ الحالي' : 'Current Scheduled Date'}
+                </label>
+                <input
+                  type="text"
+                  disabled
+                  value={shiftStopTarget.currentDateStr}
+                  className="w-full px-3 py-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold text-slate-500 cursor-not-allowed"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-extrabold uppercase tracking-wider text-indigo-700 dark:text-indigo-400 mb-1">
+                  {isAr ? 'التاريخ الجديد (يتزامن تلقائياً مع كل التبويبات)' : 'New Date (Syncs All Schedule Tabs)'}
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={shiftNewDate}
+                  onChange={(e) => setShiftNewDate(e.target.value)}
+                  className="w-full px-3.5 py-2.5 bg-indigo-50/50 dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700 rounded-xl text-xs font-mono font-bold text-indigo-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    {isAr ? 'وقت البدء' : 'Time In'}
+                  </label>
+                  <input
+                    type="time"
+                    value={shiftTimeIn}
+                    onChange={(e) => setShiftTimeIn(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold text-slate-800 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                    {isAr ? 'وقت الانتهاء' : 'Time Out'}
+                  </label>
+                  <input
+                    type="time"
+                    value={shiftTimeOut}
+                    onChange={(e) => setShiftTimeOut(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold text-slate-800 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  {isAr ? 'ملاحظات' : 'Reason / Notes'}
+                </label>
+                <input
+                  type="text"
+                  placeholder={isAr ? 'مثال: بطلب العميل / تعديل خط السير' : 'e.g. Client requested / route change'}
+                  value={shiftComments}
+                  onChange={(e) => setShiftComments(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-white"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShiftStopTarget(null)}
+                  className="px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-600 dark:text-slate-300 rounded-xl text-xs font-bold uppercase cursor-pointer"
+                >
+                  {isAr ? 'إلغاء' : 'Cancel'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingShiftStop}
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-sm cursor-pointer disabled:opacity-50"
+                >
+                  {isSavingShiftStop
+                    ? isAr
+                      ? 'جاري الحفظ...'
+                      : 'Saving...'
+                    : isAr
+                    ? 'حفظ وترحيل'
+                    : 'Save & Shift'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

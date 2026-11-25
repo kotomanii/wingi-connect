@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { db, collection, addDoc, updateDoc, doc, setDoc, query, where, getDocs, onSnapshot } from '../firebase';
+import { db, collection, doc, setDoc, query, where, getDocs, onSnapshot } from '../firebase';
 import { Client, OffDay, ServiceLog, UserProfile } from '../types';
 import { getQueuedServiceLogs, saveQueuedServiceLogs, QueuedServiceLog } from '../utils/OfflineSync';
 import { useLanguage } from '../utils/LanguageContext';
@@ -25,6 +25,10 @@ import {
   formatLocalDateStr,
   batchCommitOperations,
   BatchMutationOp,
+  upsertScheduledVisitInCloud,
+  shiftScheduledVisitInCloud,
+  syncDailyTripRouteMembership,
+  sanitizeFirestoreWritePayload,
 } from '../utils/scheduleEngine';
 import ServiceLogModal, { ServiceLogModalTarget } from './ServiceLogModal';
 
@@ -488,6 +492,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     offDays,
     rangeStart: computeStart,
     rangeEnd: computeEnd,
+    includeInactiveManualLogs: true,
   });
 
   // Group by date string to optimize routes for same-day scheduled clients
@@ -766,55 +771,35 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
   // Submit Quick Reschedule
   const handleSaveQuickReschedule = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!rescheduleTarget || !rescheduleDate) return;
+    if (!rescheduleTarget || !rescheduleDate || isSavingReschedule) return;
     setIsSavingReschedule(true);
 
     try {
-      const targetClientId = rescheduleTarget.client.id || '';
-      const targetDateStr = rescheduleTarget.originalDateStr;
-      const serviceLogsRef = collection(db, 'service_logs');
-
-      let docIdToSave = rescheduleTarget.log?.id || null;
-      if (!docIdToSave && targetClientId && targetDateStr) {
-        const q = query(
-          serviceLogsRef,
-          where('clientId', '==', targetClientId),
-          where('originalDate', '==', targetDateStr)
-        );
-        const snapshot = await getDocs(q);
-        if (!snapshot.empty) {
-          docIdToSave = snapshot.docs[0].id;
-        }
-      }
-
-      const logPayload: Omit<ServiceLog, 'id'> = {
-        clientId: targetClientId,
-        clientName: rescheduleTarget.client.name,
-        originalDate: targetDateStr,
-        status: 'rescheduled',
-        rescheduledDate: rescheduleDate,
+      await shiftScheduledVisitInCloud({
+        client: rescheduleTarget.client,
+        originalDateStr: rescheduleTarget.originalDateStr,
+        oldCurrentDateStr: rescheduleTarget.currentDateStr,
+        newDateStr: rescheduleDate,
+        existingLog: rescheduleTarget.log,
         timeIn: rescheduleTimeIn,
         timeOut: rescheduleTimeOut,
-        comments: rescheduleComments.trim(),
-        updatedAt: new Date().toISOString(),
-      };
+        comments: rescheduleComments,
+        knownLogs: combinedServiceLogs,
+        updatedBy: currentUser?.name,
+      });
 
-      if (docIdToSave && !docIdToSave.startsWith('synth_log_')) {
-        await updateDoc(doc(db, 'service_logs', docIdToSave), logPayload as any);
-      } else {
-        await addDoc(serviceLogsRef, logPayload);
-      }
-
+      setOfflineServiceLogs(getQueuedServiceLogs());
+      await handleSaveTimetableToCloud(true);
       setRescheduleTarget(null);
       showAppToast(
         language === 'ar'
-          ? 'تم تعديل موعد الزيارة في الجدول (لن يُسجّل في السجل التاريخي أو الأرشيف حتى إتمام الزيارة وتوثيقها).'
-          : 'Visit schedule moved (not logged to History or Archive until service is saved & logged).',
+          ? 'تم تعديل موعد الزيارة ومزامنته مع الجدول الشهري ومحرر التقويم ومسار GPS.'
+          : 'Visit moved & synced across Monthly Schedule, Schedule Editor & GPS Route.',
         'success'
       );
     } catch (err) {
       console.error('Error saving rescheduled visit:', err);
-      showAppToast('Failed to reschedule visit.', 'error');
+      showAppToast(language === 'ar' ? 'فشل تعديل موعد الزيارة.' : 'Failed to reschedule visit.', 'error');
     } finally {
       setIsSavingReschedule(false);
     }
@@ -908,10 +893,26 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
   const performVisitDeletion = async (visit: ScheduledClean, reason?: string) => {
     const { ops, removedOfflineIds } = await buildVisitDeletionOps(visit, reason);
     await batchCommitOperations(ops);
-    if (removedOfflineIds.length > 0) {
-      const nextQueue = getQueuedServiceLogs().filter((q) => !removedOfflineIds.includes(q.id || ''));
-      saveQueuedServiceLogs(nextQueue);
-      setOfflineServiceLogs(nextQueue);
+    const normOrig = normalizeServiceDateISO(visit.originalDateStr) || visit.originalDateStr;
+    const nextQueue = getQueuedServiceLogs().filter(
+      (q) =>
+        !removedOfflineIds.includes(q.id || '') &&
+        !(
+          q.logPayload.clientId === visit.client.id &&
+          (normalizeServiceDateISO(q.logPayload.originalDate) || q.logPayload.originalDate) === normOrig
+        )
+    );
+    saveQueuedServiceLogs(nextQueue);
+    setOfflineServiceLogs(nextQueue);
+    try {
+      window.dispatchEvent(new Event('wingi_queue_updated'));
+    } catch {}
+    if (visit.client.id) {
+      await syncDailyTripRouteMembership({
+        clientId: visit.client.id,
+        removeDates: [visit.currentDateStr, normOrig],
+        updatedBy: currentUser?.name,
+      });
     }
   };
 
@@ -1013,11 +1014,35 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       });
 
       await batchCommitOperations(allOps);
-      if (removedOfflineSet.size > 0) {
-        const nextQueue = getQueuedServiceLogs().filter((q) => !removedOfflineSet.has(q.id || ''));
-        saveQueuedServiceLogs(nextQueue);
-        setOfflineServiceLogs(nextQueue);
-      }
+      const deletedMatchKeys = new Set(
+        targetVisits.map(
+          (v) => `${v.client.id}__${normalizeServiceDateISO(v.originalDateStr) || v.originalDateStr}`
+        )
+      );
+      const nextQueue = getQueuedServiceLogs().filter(
+        (q) =>
+          !removedOfflineSet.has(q.id || '') &&
+          !deletedMatchKeys.has(
+            `${q.logPayload.clientId}__${normalizeServiceDateISO(q.logPayload.originalDate) || q.logPayload.originalDate}`
+          )
+      );
+      saveQueuedServiceLogs(nextQueue);
+      setOfflineServiceLogs(nextQueue);
+      try {
+        window.dispatchEvent(new Event('wingi_queue_updated'));
+      } catch {}
+
+      await Promise.all(
+        targetVisits
+          .filter((v) => Boolean(v.client.id))
+          .map((v) =>
+            syncDailyTripRouteMembership({
+              clientId: v.client.id,
+              removeDates: [v.currentDateStr, v.originalDateStr],
+              updatedBy: currentUser?.name,
+            })
+          )
+      );
 
       await handleSaveTimetableToCloud(true);
       setSelectedVisitIds(new Set());
@@ -1049,17 +1074,18 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
   const handleExecuteBulkShift = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!bulkShiftDate || bulkShiftTargets.length === 0) return;
+    if (!bulkShiftDate || bulkShiftTargets.length === 0 || isBulkProcessing) return;
     setIsBulkProcessing(true);
     try {
       const serviceLogsRef = collection(db, 'service_logs');
       const ops: BatchMutationOp[] = [];
       const nowIso = new Date().toISOString();
+      const normDestDate = normalizeServiceDateISO(bulkShiftDate) || bulkShiftDate;
 
       await Promise.all(
         bulkShiftTargets.map(async (visit) => {
           const targetClientId = visit.client.id || '';
-          const targetDateStr = visit.originalDateStr;
+          const targetDateStr = normalizeServiceDateISO(visit.originalDateStr) || visit.originalDateStr;
           let docIdToSave = visit.log?.id || null;
           if (docIdToSave && (docIdToSave.startsWith('synth_log_') || docIdToSave.startsWith('offline_temp_log_'))) {
             docIdToSave = null;
@@ -1077,17 +1103,35 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
             }
           }
 
-          const logPayload: Omit<ServiceLog, 'id'> = {
+          // Clear any cancelled marker sitting on the destination date so shifted visits remain visible
+          if (targetClientId && normDestDate !== targetDateStr) {
+            const destCancelled = combinedServiceLogs.filter(
+              (l) =>
+                l.clientId === targetClientId &&
+                l.id &&
+                l.id !== docIdToSave &&
+                !l.id.startsWith('offline_temp_log_') &&
+                !l.id.startsWith('synth_log_') &&
+                (l.status || '').toLowerCase() === 'cancelled' &&
+                ((normalizeServiceDateISO(l.originalDate) || l.originalDate) === normDestDate ||
+                  (l.rescheduledDate && (normalizeServiceDateISO(l.rescheduledDate) || l.rescheduledDate) === normDestDate))
+            );
+            destCancelled.forEach((cDoc) => {
+              ops.push({ type: 'delete', ref: doc(db, 'service_logs', cDoc.id!) });
+            });
+          }
+
+          const logPayload = sanitizeFirestoreWritePayload({
             clientId: targetClientId,
             clientName: visit.client.name,
             originalDate: targetDateStr,
             status: 'rescheduled',
-            rescheduledDate: bulkShiftDate,
+            rescheduledDate: normDestDate,
             timeIn: bulkShiftUpdateTime ? bulkShiftTimeIn : (visit.log?.timeIn || '09:00'),
             timeOut: bulkShiftUpdateTime ? bulkShiftTimeOut : (visit.log?.timeOut || '11:00'),
             comments: bulkShiftComments.trim() || visit.log?.comments || '',
             updatedAt: nowIso,
-          };
+          });
 
           if (docIdToSave) {
             ops.push({ type: 'update', ref: doc(db, 'service_logs', docIdToSave), data: logPayload });
@@ -1098,6 +1142,19 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       );
 
       await batchCommitOperations(ops);
+      await Promise.all(
+        bulkShiftTargets
+          .filter((v) => Boolean(v.client.id))
+          .map((v) =>
+            syncDailyTripRouteMembership({
+              clientId: v.client.id,
+              removeDates: v.currentDateStr !== normDestDate ? [v.currentDateStr] : [],
+              addDates: [normDestDate],
+              updatedBy: currentUser?.name,
+            })
+          )
+      );
+
       await handleSaveTimetableToCloud(true);
       const shiftedCount = bulkShiftTargets.length;
       setShowBulkShiftModal(false);
@@ -1105,8 +1162,8 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       setSelectedVisitIds(new Set());
       showAppToast(
         language === 'ar'
-          ? `تم ترحيل وتعديل موعد ${shiftedCount} زيارة إلى ${bulkShiftDate} في الجدول (لن تُدرج في السجل أو الأرشيف حتى التوثيق).`
-          : `Shifted ${shiftedCount} visits to ${bulkShiftDate} on schedule (not logged until completed).`,
+          ? `تم ترحيل ${shiftedCount} زيارة إلى ${normDestDate} ومزامنتها عبر كل الجداول ومسار GPS.`
+          : `Shifted ${shiftedCount} visits to ${normDestDate} — synced across Monthly Schedule, Schedule Editor & GPS Route.`,
         'success'
       );
     } catch (err) {
@@ -1197,41 +1254,59 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
   // Save Custom Visit in Monthly Schedule Customizer
   const handleSaveCustomVisit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSavingCustomVisit) return;
     if (!addCustomClientId || !addCustomDate) {
       showAppToast(language === 'ar' ? 'يرجى اختيار العميل وتحديد التاريخ.' : 'Please select a client and date.', 'warning');
       return;
     }
+    const client = clients.find(c => c.id === addCustomClientId);
+    if (!client) {
+      showAppToast(language === 'ar' ? 'العميل غير موجود.' : 'Selected client not found.', 'error');
+      return;
+    }
+
     setIsSavingCustomVisit(true);
     setCustomScheduleSuccess(null);
 
     try {
-      const client = clients.find(c => c.id === addCustomClientId);
-      const clientName = client?.name || 'Client';
-      const serviceLogsRef = collection(db, 'service_logs');
-
-      const logPayload: Omit<ServiceLog, 'id'> = {
-        clientId: addCustomClientId,
-        clientName: clientName,
-        originalDate: addCustomDate,
-        status: 'rescheduled',
-        rescheduledDate: addCustomDate,
+      const result = await upsertScheduledVisitInCloud({
+        client,
+        targetDateStr: addCustomDate,
         timeIn: addCustomTimeIn,
         timeOut: addCustomTimeOut,
-        comments: addCustomComments.trim() ? `[Custom Scheduled] ${addCustomComments.trim()}` : '[Custom Scheduled Visit]',
-        updatedAt: new Date().toISOString(),
-      };
+        comments: addCustomComments.trim()
+          ? `[Custom Scheduled] ${addCustomComments.trim()}`
+          : '[Custom Scheduled Visit]',
+        knownLogs: combinedServiceLogs,
+        updatedBy: currentUser?.name,
+      });
 
-      await addDoc(serviceLogsRef, logPayload);
+      setOfflineServiceLogs(getQueuedServiceLogs());
       await handleSaveTimetableToCloud(true);
-      setCustomScheduleSuccess(
-        language === 'ar'
-          ? `تمت جدولة ونشر الموعد للعميل ${clientName} بتاريخ ${addCustomDate} (سيظهر في السجل والأرشيف بعد توثيق الزيارة).`
-          : `Visit scheduled for ${clientName} on ${addCustomDate} (will appear in History & Archive once saved and logged).`
-      );
+
+      if (result.outcome === 'already_done') {
+        setCustomScheduleSuccess(
+          language === 'ar'
+            ? `توجد زيارة مكتملة وموثقة بالفعل للعميل ${client.name} بتاريخ ${result.dateStr} — لم يتم إنشاء تكرار.`
+            : `${client.name} already has a completed visit logged on ${result.dateStr} — duplicate skipped.`
+        );
+      } else if (result.outcome === 'updated') {
+        setCustomScheduleSuccess(
+          language === 'ar'
+            ? `تم تحديث ومزامنة موعد العميل ${client.name} بتاريخ ${result.dateStr} عبر الجدول الشهري ومحرر التقويم ومسار GPS (بدون تكرار).`
+            : `Updated & synced ${client.name} on ${result.dateStr} across Monthly Schedule, Schedule Editor & GPS Route (no duplicate created).`
+        );
+      } else {
+        setCustomScheduleSuccess(
+          language === 'ar'
+            ? `تمت جدولة ونشر الموعد للعميل ${client.name} بتاريخ ${result.dateStr} ومزامنته مع مسار GPS والجدول الشهري.`
+            : `Scheduled & synced ${client.name} on ${result.dateStr} across Monthly Schedule, Schedule Editor & GPS Route.`
+        );
+      }
       setAddCustomComments('');
     } catch (err) {
       console.error('Error adding custom visit:', err);
-      showAppToast('Failed to add custom visit to schedule.', 'error');
+      showAppToast(language === 'ar' ? 'فشل إضافة الزيارة المجدولة.' : 'Failed to add custom visit to schedule.', 'error');
     } finally {
       setIsSavingCustomVisit(false);
     }
@@ -1240,6 +1315,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
   // Client-Specific Whole-Month Schedule Generator
   const handleGenerateClientMonthlySchedule = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSavingMonthlySchedule) return;
     if (!monthlyClientId) {
       showAppToast(language === 'ar' ? 'يرجى اختيار العميل.' : 'Please select a client.', 'warning');
       return;
@@ -1258,7 +1334,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       const monthIdx = parseInt(parts[1], 10) - 1; // 0-indexed month
 
       const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
-      const generatedDates: string[] = [];
+      const rawDates: string[] = [];
 
       if (monthlyPattern === 'weekly') {
         for (let day = 1; day <= daysInMonth; day++) {
@@ -1266,14 +1342,14 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
           const dayOfWeek = dateObj.getDay();
           if (monthlySelectedDaysOfWeek.includes(dayOfWeek)) {
             const formattedDate = `${year}-${String(monthIdx + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-            generatedDates.push(formattedDate);
+            rawDates.push(formattedDate);
           }
         }
       } else if (monthlyPattern === 'interval') {
         const interval = Math.max(1, monthlyIntervalDays);
         for (let day = 1; day <= daysInMonth; day += interval) {
           const formattedDate = `${year}-${String(monthIdx + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-          generatedDates.push(formattedDate);
+          rawDates.push(formattedDate);
         }
       } else if (monthlyPattern === 'specific_days') {
         const parsedDays = monthlySpecificDaysStr
@@ -1283,9 +1359,11 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
         for (const day of parsedDays) {
           const formattedDate = `${year}-${String(monthIdx + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-          generatedDates.push(formattedDate);
+          rawDates.push(formattedDate);
         }
       }
+
+      const generatedDates = Array.from(new Set(rawDates)).sort();
 
       if (generatedDates.length === 0) {
         showAppToast(language === 'ar' ? 'لم يتم إنتاج أي تواريخ مطابقة للشروط المحددة.' : 'No matching dates generated for the specified parameters.', 'warning');
@@ -1298,14 +1376,40 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       const serviceLogsRef = collection(db, 'service_logs');
       const nowIso = new Date().toISOString();
 
-      const ops: BatchMutationOp[] = generatedDates.map((dateStr) => ({
-        type: 'set',
-        ref: doc(serviceLogsRef),
-        data: {
+      // Load client's existing cloud logs so we never create simultaneous duplicate entries
+      const clientLogsSnapshot = await getDocs(
+        query(serviceLogsRef, where('clientId', '==', monthlyClientId))
+      );
+      const cloudClientLogs: ServiceLog[] = clientLogsSnapshot.docs.map(
+        (d: any) => ({ id: d.id, ...(d.data() as any) } as ServiceLog)
+      );
+
+      const ops: BatchMutationOp[] = [];
+      const syncedDates: string[] = [];
+
+      generatedDates.forEach((dateStr) => {
+        const matching = cloudClientLogs.filter((l) => {
+          const orig = normalizeServiceDateISO(l.originalDate) || l.originalDate;
+          const resched = l.rescheduledDate ? (normalizeServiceDateISO(l.rescheduledDate) || l.rescheduledDate) : '';
+          return orig === dateStr || resched === dateStr;
+        });
+
+        // Never overwrite or duplicate an already completed visit on this date
+        if (matching.some((l) => (l.status || '').toLowerCase() === 'done')) {
+          syncedDates.push(dateStr);
+          return;
+        }
+
+        const existingDoc = matching[0];
+        const origDate = existingDoc
+          ? (normalizeServiceDateISO(existingDoc.originalDate) || existingDoc.originalDate)
+          : dateStr;
+
+        const payload = sanitizeFirestoreWritePayload({
           clientId: monthlyClientId,
           clientName: clientName,
-          originalDate: dateStr,
-          status: 'rescheduled',
+          originalDate: origDate,
+          status: 'rescheduled' as const,
           rescheduledDate: dateStr,
           timeIn: monthlyTimeIn,
           timeOut: monthlyTimeOut,
@@ -1313,16 +1417,30 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
             ? `[Monthly Auto-Schedule] ${monthlyComments.trim()}`
             : `[Monthly Scheduled Visit]`,
           updatedAt: nowIso,
-        },
-      }));
+        });
+
+        syncedDates.push(dateStr);
+        if (existingDoc?.id) {
+          ops.push({ type: 'update', ref: doc(db, 'service_logs', existingDoc.id), data: payload });
+        } else {
+          ops.push({ type: 'set', ref: doc(serviceLogsRef), data: payload });
+        }
+      });
 
       await batchCommitOperations(ops);
+      if (syncedDates.length > 0) {
+        await syncDailyTripRouteMembership({
+          clientId: monthlyClientId,
+          addDates: syncedDates,
+          updatedBy: currentUser?.name,
+        });
+      }
       await handleSaveTimetableToCloud(true);
 
       setCustomScheduleSuccess(
         language === 'ar'
-          ? `تمت جدولة ونشر ${generatedDates.length} موعد للعميل ${clientName} لشهر ${monthlyTargetMonth} (تُسجل في السجل والأرشيف عند إتمام كل زيارة).`
-          : `Scheduled & published ${generatedDates.length} visits for ${clientName} (${monthlyTargetMonth}) — not logged to History or Archive until completed.`
+          ? `تمت جدولة ومزامنة ${syncedDates.length} موعد للعميل ${clientName} لشهر ${monthlyTargetMonth} عبر كل الجداول ومسار GPS (بدون تكرار).`
+          : `Scheduled & synced ${syncedDates.length} visits for ${clientName} (${monthlyTargetMonth}) across Monthly Schedule, Schedule Editor & GPS Route.`
       );
       setMonthlyComments('');
     } catch (err) {
@@ -4272,6 +4390,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                     offDays,
                     rangeStart: monthStart,
                     rangeEnd: monthEnd,
+                    includeInactiveManualLogs: true,
                   });
 
                   const visitsByDay: Record<string, ScheduledClean[]> = {};
