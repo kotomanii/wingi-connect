@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
-import { db, collection, addDoc, doc, setDoc } from '../firebase';
+import { db, doc, setDoc } from '../firebase';
 import { Client, ServiceRequest, ServiceRequestPriority, UserProfile } from '../types';
-import { X, Wrench, Calendar, Clock, MapPin, User, Phone, AlertTriangle, Send, CheckCircle2, Building2 } from 'lucide-react';
+import { X, Wrench, Calendar, Clock, MapPin, User, Phone, Send, CheckCircle2, Building2 } from 'lucide-react';
 import { showAppToast } from '../utils/appToast';
+import { getLocalDateStr } from '../utils/locationUtils';
+import SearchableClientSelect from './SearchableClientSelect';
 
 interface ServiceRequestModalProps {
   isOpen: boolean;
@@ -20,13 +22,14 @@ export default function ServiceRequestModal({
   onSuccess
 }: ServiceRequestModalProps) {
   const [selectedClientId, setSelectedClientId] = useState<string>('');
+  const [isCustomClient, setIsCustomClient] = useState<boolean>(false);
   const [customClientName, setCustomClientName] = useState<string>('');
   const [branchName, setBranchName] = useState<string>('');
   const [location, setLocation] = useState<string>('Al Ain, UAE');
-  const [serviceType, setServiceType] = useState<string>('Grease Trap Cleaning & Pumping');
+  const [serviceType, setServiceType] = useState<string>('GTC');
   const [customServiceType, setCustomServiceType] = useState<string>('');
   const [priority, setPriority] = useState<ServiceRequestPriority>('regular');
-  const [preferredDate, setPreferredDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
+  const [preferredDate, setPreferredDate] = useState<string>(() => getLocalDateStr());
   const [preferredTimeSlot, setPreferredTimeSlot] = useState<string>('Morning (08:00 - 12:00)');
   const [contactPerson, setContactPerson] = useState<string>(currentUser.name || '');
   const [contactPhone, setContactPhone] = useState<string>('');
@@ -37,8 +40,16 @@ export default function ServiceRequestModal({
   if (!isOpen) return null;
 
   const handleClientSelect = (clientId: string) => {
+    if (clientId === '__custom__') {
+      setIsCustomClient(true);
+      setSelectedClientId('');
+      setCustomClientName('');
+      setBranchName('');
+      return;
+    }
+    setIsCustomClient(false);
     setSelectedClientId(clientId);
-    if (clientId && clientId !== 'custom') {
+    if (clientId) {
       const found = clients.find(c => c.id === clientId);
       if (found) {
         setCustomClientName(found.name);
@@ -53,7 +64,8 @@ export default function ServiceRequestModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const finalClientName = selectedClientId === 'custom' || !selectedClientId ? customClientName : (clients.find(c => c.id === selectedClientId)?.name || customClientName);
+    const matchedClient = !isCustomClient && selectedClientId ? clients.find(c => c.id === selectedClientId) : undefined;
+    const finalClientName = matchedClient ? matchedClient.name : customClientName;
 
     if (!finalClientName.trim()) {
       showAppToast('Please enter or select a client name.', 'warning');
@@ -69,19 +81,19 @@ export default function ServiceRequestModal({
     try {
       setIsSubmitting(true);
       const reqId = `REQ-${Date.now().toString().slice(-6)}`;
-      
+
       const newRequest: ServiceRequest = {
         id: reqId,
-        clientId: selectedClientId || 'employee_created',
+        clientId: matchedClient?.id || 'employee_created',
         clientName: finalClientName.trim(),
-        branchName: branchName.trim() || undefined,
+        ...(branchName.trim() ? { branchName: branchName.trim() } : {}),
         location: location.trim() || 'Al Ain, UAE',
         serviceType: finalService.trim(),
         priority,
         preferredDate,
         preferredTimeSlot,
         contactPerson: contactPerson.trim() || currentUser.name,
-        contactPhone: contactPhone.trim() || undefined,
+        ...(contactPhone.trim() ? { contactPhone: contactPhone.trim() } : {}),
         notes: notes.trim() || `Submitted by staff user: ${currentUser.name}`,
         status: 'pending',
         createdAt: new Date().toISOString(),
@@ -144,27 +156,37 @@ export default function ServiceRequestModal({
             <form onSubmit={handleSubmit} className="space-y-4">
               
               {/* Client Selection */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                  <Building2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                  <span>Select Client / Contract Account</span>
-                </label>
-                <select
-                  value={selectedClientId}
-                  onChange={(e) => handleClientSelect(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
-                >
-                  <option value="">-- Choose Client --</option>
-                  {clients.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} {c.location ? `(${c.location})` : ''}
-                    </option>
-                  ))}
-                  <option value="custom">+ New / Custom Unlisted Client</option>
-                </select>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                    <Building2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                    <span>Select Client / Contract Account</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => handleClientSelect(isCustomClient ? '' : '__custom__')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer whitespace-nowrap shrink-0 border ${
+                      isCustomClient
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-slate-50 dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 border-slate-200 dark:border-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    {isCustomClient ? 'Search Registered Clients' : '+ Unlisted Client'}
+                  </button>
+                </div>
+
+                {!isCustomClient && (
+                  <SearchableClientSelect
+                    clients={clients}
+                    value={selectedClientId}
+                    onChange={handleClientSelect}
+                    placeholder="Search client by name, Arabic name, ID, or location..."
+                    customOptions={[{ id: '__custom__', name: '+ New / Custom Unlisted Client' }]}
+                  />
+                )}
               </div>
 
-              {(selectedClientId === 'custom' || !selectedClientId) && (
+              {(isCustomClient || !selectedClientId) && (
                 <div className="space-y-1.5 animate-fade-in">
                   <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
                     Client / Company Name *
@@ -172,7 +194,7 @@ export default function ServiceRequestModal({
                   <input
                     type="text"
                     required
-                    placeholder="e.g. Al Ain Palace Hotel / Villa 42"
+                    placeholder="e.g. Al Ain Palace Hotel / Unlisted Facility"
                     value={customClientName}
                     onChange={(e) => setCustomClientName(e.target.value)}
                     className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
@@ -210,7 +232,7 @@ export default function ServiceRequestModal({
                 </div>
               </div>
 
-              {/* Service Type & Custom Service */}
+              {/* Service Type & Always-Visible Dispatch Priority */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
@@ -221,62 +243,59 @@ export default function ServiceRequestModal({
                     onChange={(e) => setServiceType(e.target.value)}
                     className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
                   >
-                    <option value="Grease Trap Cleaning & Pumping">Grease Trap Cleaning & Pumping</option>
-                    <option value="Drainage & Sewage Unblocking">Drainage & Sewage Unblocking</option>
-                    <option value="Kitchen Hood Degreasing">Kitchen Hood & Exhaust Degreasing</option>
-                    <option value="Pest Control">Pest Control Treatment</option>
-                    <option value="Deep Cleaning">Deep Cleaning & Sanitization</option>
-                    <option value="AC & Duct Cleaning">AC & Duct Cleaning</option>
-                    <option value="General Inspection">Routine Safety & Pest Inspection</option>
-                    <option value="Emergency Treatment">Emergency Pest Extermination</option>
-                    <option value="Plumbing & Maintenance">Plumbing & General Repair</option>
+                    <option value="GTC">GTC — Grease Trap Cleaning & Pumping</option>
+                    <option value="GTC & MAINTENANCE">GTC & Maintenance</option>
+                    <option value="GTC & DRAINAIGE MAINTENANCE">GTC & Drainage Maintenance</option>
+                    <option value="DRAINAIGE MAINTENANCE">Drainage Line Jetting & Unblocking</option>
+                    <option value="MAINTENANCE">Trap Lid / Pipe Repair & Maintenance</option>
+                    <option value="Emergency Overflow / Grease Spill">Emergency Overflow / Grease Spill</option>
+                    <option value="Municipal Compliance Inspection">Municipal Compliance Inspection</option>
                     <option value="Other">Custom / Special Request</option>
                   </select>
                 </div>
 
-                {serviceType === 'Other' ? (
-                  <div className="space-y-1.5 animate-fade-in">
-                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                      Specify Service *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="e.g. Rodent Bait Station Installation"
-                      value={customServiceType}
-                      onChange={(e) => setCustomServiceType(e.target.value)}
-                      className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
-                    />
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                    Dispatch Priority
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[
+                      { id: 'regular', label: 'Regular', color: 'border-slate-300 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 dark:border-slate-700' },
+                      { id: 'urgent', label: 'Urgent', color: 'border-amber-300 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 dark:border-amber-800' },
+                      { id: 'emergency', label: 'Emergency', color: 'border-rose-300 bg-rose-50 dark:bg-rose-950/50 text-rose-800 dark:text-rose-300 dark:border-rose-800' }
+                    ].map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => setPriority(p.id as ServiceRequestPriority)}
+                        className={`py-2 px-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider border cursor-pointer flex items-center justify-center transition whitespace-nowrap shrink-0 ${
+                          priority === p.id
+                            ? 'bg-slate-900 text-white dark:bg-indigo-600 border-slate-900 dark:border-indigo-500 shadow-xs'
+                            : p.color
+                        }`}
+                      >
+                        <span>{p.label}</span>
+                      </button>
+                    ))}
                   </div>
-                ) : (
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                      Dispatch Priority
-                    </label>
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {[
-                        { id: 'regular', label: 'Regular', icon: '📅', color: 'border-slate-300 bg-slate-50 text-slate-700' },
-                        { id: 'urgent', label: 'Urgent', icon: '⚡', color: 'border-amber-300 bg-amber-50 text-amber-800' },
-                        { id: 'emergency', label: 'Emergency', icon: '🚨', color: 'border-rose-300 bg-rose-50 text-rose-800' }
-                      ].map((p) => (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => setPriority(p.id as ServiceRequestPriority)}
-                          className={`py-2 px-1 rounded-xl text-[10px] font-black uppercase tracking-wider border cursor-pointer flex items-center justify-center gap-1 transition ${
-                            priority === p.id
-                              ? 'bg-slate-900 text-white dark:bg-indigo-600 border-slate-900 dark:border-indigo-500 shadow-xs scale-102'
-                              : p.color
-                          }`}
-                        >
-                          <span>{p.icon}</span>
-                          <span>{p.label}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                </div>
               </div>
+
+              {serviceType === 'Other' && (
+                <div className="space-y-1.5 animate-fade-in">
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                    Specify Custom Service *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Grease Interceptor Replacement / Sampling Pit Clean"
+                    value={customServiceType}
+                    onChange={(e) => setCustomServiceType(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+              )}
 
               {/* Preferred Date & Time Slot */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -349,7 +368,7 @@ export default function ServiceRequestModal({
                 </label>
                 <textarea
                   rows={3}
-                  placeholder="Mention key pest infestation details, access codes, gate permits, or specific technician instructions..."
+                  placeholder="Mention grease trap access details, gate permits, overflow urgency, or specific technician instructions..."
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   className="w-full p-3.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500 resize-none"

@@ -14,7 +14,12 @@ import {
 } from './locationUtils';
 import { encodeCanvasOptimized } from './imageUtils';
 import { formatDateTimeDDMMYYYY } from './dateFormat';
-import { getEffectiveServiceLogDate, isMarkedDoneServiceLog } from './serviceLogUtils';
+import {
+  getEffectiveServiceLogDate,
+  isMarkedDoneServiceLog,
+  isUncompletedScheduledServiceLog,
+  normalizeServiceDateISO,
+} from './serviceLogUtils';
 import { buildAlignedMediaMeta } from './trapUtils';
 import { logPasscodeAction } from './passcodeAuditLogger';
 
@@ -44,6 +49,7 @@ export interface AuditedPhoto {
   fileSizeLabel: string;
   previewUrl: string;
   captureDate: string; // YYYY-MM-DD
+  uploadedCaptureDate?: string; // Original YYYY-MM-DD extracted from uploaded photo
   captureTime: string; // HH:MM:SS
   time24: string; // HH:MM
   time12: string; // hh:mm AM/PM
@@ -52,6 +58,7 @@ export interface AuditedPhoto {
   cameraModel: string;
   gpsStatus: 'valid' | 'missing' | 'out_of_bounds';
   timestampSource: TimestampSource;
+  uploadedTimestampSource?: TimestampSource;
   matchSource: PhotoMatchSource;
   matchedClientId: string;
   matchedClient: Client | null;
@@ -564,6 +571,7 @@ export async function parseExifPhoto(
     fileSizeLabel: `${(file.size / 1024 / 1024).toFixed(2)} MB`,
     previewUrl,
     captureDate,
+    uploadedCaptureDate: captureDate,
     captureTime,
     time24,
     time12,
@@ -572,6 +580,7 @@ export async function parseExifPhoto(
     cameraModel,
     gpsStatus,
     timestampSource,
+    uploadedTimestampSource: timestampSource,
     matchSource,
     matchedClientId: matchedClient?.id || '',
     matchedClient,
@@ -635,23 +644,29 @@ export function propagateSessionClients(
 /**
  * Classifies existing Firestore service_logs for the given client + effective date into:
  * - `doneLog`: an existing log already marked DONE/completed (MUST NEVER be overwritten)
- * - `scheduledLogs`: existing non-done/scheduled Firestore docs on that same day that
- *   should be overwritten in-place when saving via Bulk Photo Audit to avoid 2 logs on one day.
+ * - `scheduledLogs`: existing empty/uncompleted scheduled Firestore docs on the EXACT same day
+ *   as the uploaded image/photo(s), so saving overwrites only a matching-date scheduled entry.
  */
 export function classifyExistingDayLogs(
   clientId: string,
   serviceDate: string,
-  logs: ServiceLog[]
+  logs: ServiceLog[],
+  uploadedPhotos?: Pick<
+    AuditedPhoto,
+    'captureDate' | 'uploadedCaptureDate' | 'uploadedTimestampSource'
+  >[]
 ): { doneLog?: ServiceLog; scheduledLogs: ServiceLog[] } {
   const cleanClientId = (clientId || '').trim();
-  const cleanDate = (serviceDate || '').trim();
+  const cleanDate = normalizeServiceDateISO(serviceDate) || (serviceDate || '').trim();
   if (!cleanClientId || !cleanDate) return { scheduledLogs: [] };
 
   const matchingDocs = logs.filter((log) => {
     if (!log || log.isSynthesized) return false;
     if (!log.id || log.id.startsWith('synth_log_')) return false;
     if ((log.clientId || '').trim() !== cleanClientId) return false;
-    return getEffectiveServiceLogDate(log) === cleanDate;
+    const effectiveLogDate =
+      normalizeServiceDateISO(getEffectiveServiceLogDate(log)) || getEffectiveServiceLogDate(log);
+    return effectiveLogDate === cleanDate;
   });
 
   const doneLog = matchingDocs.find((log) => isMarkedDoneServiceLog(log));
@@ -659,12 +674,34 @@ export function classifyExistingDayLogs(
     return { doneLog, scheduledLogs: [] };
   }
 
-  const priorityRank = (log: ServiceLog) => {
-    const s = (log.status || '').toString().trim().toLowerCase();
-    if (s === 'rescheduled' || s === 'scheduled' || s === 'pending') return 0;
-    return 1;
-  };
-  const scheduledLogs = [...matchingDocs].sort((a, b) => priorityRank(a) - priorityRank(b));
+  // Overwriting an uncompleted scheduled entry -> done is ONLY allowed when the uploaded
+  // photo(s) themselves belong to this exact same normalized YYYY-MM-DD date.
+  if (uploadedPhotos !== undefined) {
+    if (uploadedPhotos.length === 0) {
+      return { doneLog: undefined, scheduledLogs: [] };
+    }
+    const allPhotosMatchSameDate = uploadedPhotos.every((photo) => {
+      const activePhotoDate = normalizeServiceDateISO(photo.captureDate);
+      if (!activePhotoDate || activePhotoDate !== cleanDate) return false;
+      const originalPhotoDate = normalizeServiceDateISO(
+        photo.uploadedCaptureDate || photo.captureDate
+      );
+      if (
+        (photo.uploadedTimestampSource === 'exif' ||
+          photo.uploadedTimestampSource === 'filename') &&
+        originalPhotoDate &&
+        originalPhotoDate !== cleanDate
+      ) {
+        return false;
+      }
+      return true;
+    });
+    if (!allPhotosMatchSameDate) {
+      return { doneLog: undefined, scheduledLogs: [] };
+    }
+  }
+
+  const scheduledLogs = matchingDocs.filter((log) => isUncompletedScheduledServiceLog(log));
   return { doneLog: undefined, scheduledLogs };
 }
 
@@ -764,13 +801,14 @@ export function buildVisitClustersAndAssignRoles(
       const prev = prevDraftMap.get(clusterId);
       const targetDate = prev?.serviceDate || firstPhoto.captureDate;
 
-      // Classify existing Firestore logs on same client + effective date:
+      // Classify existing Firestore logs on same client + effective date matching the uploaded photos:
       // - Marked DONE log => strict conflict blocker (never overwrite)
-      // - Uncompleted scheduled/non-done log => overwrite in-place on save
+      // - Uncompleted scheduled log on the EXACT uploaded photo date => overwrite in-place on save
       const { doneLog: conflictingLog, scheduledLogs } = classifyExistingDayLogs(
         firstPhoto.matchedClientId,
         targetDate,
-        existingServiceLogs
+        existingServiceLogs,
+        cluster
       );
       const scheduledLog = !conflictingLog ? scheduledLogs[0] : undefined;
 
@@ -1182,6 +1220,10 @@ export async function saveDraftVisitToFirestore(
     console.warn('Live service_logs check failed during Bulk Photo Audit save; using in-memory logs:', err);
   }
 
+  const visitPhotos = visit.photoIds
+    .map((id) => photoMap.get(id))
+    .filter((p): p is AuditedPhoto => !!p);
+
   const candidateSourceLogs = usedLiveSnapshot
     ? clientLogsForCheck
     : [
@@ -1193,7 +1235,8 @@ export async function saveDraftVisitToFirestore(
   const { doneLog: liveDoneLog, scheduledLogs } = classifyExistingDayLogs(
     visit.clientId,
     visit.serviceDate,
-    candidateSourceLogs
+    candidateSourceLogs,
+    visitPhotos
   );
 
   if (liveDoneLog) {
@@ -1201,6 +1244,16 @@ export async function saveDraftVisitToFirestore(
       `A service log marked DONE already exists for ${visit.clientName} (${visit.serviceDate}) and cannot be overwritten. Use Compare & Edit Existing or Skip.`
     );
   }
+
+  const primaryScheduledDoc = scheduledLogs[0];
+  const normalizedVisitDate = normalizeServiceDateISO(visit.serviceDate) || visit.serviceDate;
+  const preserveOriginalSlotDate =
+    primaryScheduledDoc?.id &&
+    (primaryScheduledDoc.status || '').toString().trim().toLowerCase() === 'rescheduled' &&
+    normalizeServiceDateISO(primaryScheduledDoc.originalDate) &&
+    normalizeServiceDateISO(primaryScheduledDoc.originalDate) !== normalizedVisitDate
+      ? normalizeServiceDateISO(primaryScheduledDoc.originalDate)
+      : '';
 
   const client = clients.find((c) => c.id === visit.clientId) || null;
   const beforePhotos = visit.beforePhotoIds
@@ -1268,8 +1321,11 @@ export async function saveDraftVisitToFirestore(
       clientId: visit.clientId,
       clientName: client?.name || visit.clientName,
       ...(client?.location ? { locationName: client.location.slice(0, 400) } : {}),
-      originalDate: visit.serviceDate,
-      rescheduledDate: '',
+      originalDate: preserveOriginalSlotDate || normalizedVisitDate,
+      rescheduledDate: preserveOriginalSlotDate ? normalizedVisitDate : '',
+      ...(primaryScheduledDoc?.serviceRequestId
+        ? { serviceRequestId: primaryScheduledDoc.serviceRequestId }
+        : {}),
       status: visit.status as ServiceLogStatus,
       comments: visit.comments.trim().slice(0, 10000),
       updatedAt: new Date().toISOString(),
@@ -1345,7 +1401,6 @@ export async function saveDraftVisitToFirestore(
     );
   }
 
-  const primaryScheduledDoc = scheduledLogs[0];
   let savedDocId = '';
   let action: 'created' | 'overwritten' = 'created';
 
@@ -1357,19 +1412,11 @@ export async function saveDraftVisitToFirestore(
 
     // Remove any extra empty uncompleted duplicate docs on the exact same client+date
     for (const extraDoc of scheduledLogs.slice(1)) {
-      if (!extraDoc.id || isMarkedDoneServiceLog(extraDoc)) continue;
-      const hasAnyMediaOrSig =
-        (extraDoc.beforeMedia && extraDoc.beforeMedia.length > 0) ||
-        (extraDoc.afterMedia && extraDoc.afterMedia.length > 0) ||
-        Boolean(extraDoc.beforePicture) ||
-        Boolean(extraDoc.afterPicture) ||
-        Boolean(extraDoc.clientSignature);
-      if (!hasAnyMediaOrSig) {
-        try {
-          await deleteDoc(doc(db, 'service_logs', extraDoc.id));
-        } catch (delErr) {
-          console.warn('Could not clean up extra empty scheduled log:', extraDoc.id, delErr);
-        }
+      if (!extraDoc.id || !isUncompletedScheduledServiceLog(extraDoc)) continue;
+      try {
+        await deleteDoc(doc(db, 'service_logs', extraDoc.id));
+      } catch (delErr) {
+        console.warn('Could not clean up extra empty scheduled log:', extraDoc.id, delErr);
       }
     }
   } else {
@@ -1380,7 +1427,7 @@ export async function saveDraftVisitToFirestore(
 
   // Update client's mostRecentVisit if newer
   if (visit.status === 'done' && client?.id) {
-    const executedDate = finalPayload.originalDate;
+    const executedDate = normalizedVisitDate || finalPayload.originalDate;
     const currentRecent = client.mostRecentVisit || '';
     if (!currentRecent || executedDate > currentRecent) {
       await updateDoc(doc(db, 'clients', client.id), {

@@ -253,3 +253,29 @@ export function isMarkedDoneServiceLog(log: ServiceLog | null | undefined): bool
   );
 }
 
+/**
+ * Determines whether a Firestore `service_logs` record is an empty/uncompleted
+ * scheduled entry eligible to be overwritten when logging completed service on the same date.
+ */
+export function isUncompletedScheduledServiceLog(log: ServiceLog | null | undefined): boolean {
+  if (!log || log.isSynthesized) return false;
+  if (typeof log.id === 'string' && log.id.startsWith('synth_log_')) return false;
+  if (isMarkedDoneServiceLog(log)) return false;
+
+  const status = (log.status || '').toString().trim().toLowerCase();
+  if (status !== 'rescheduled' && status !== 'scheduled' && status !== 'pending') {
+    return false;
+  }
+
+  const hasAnyMediaOrSig =
+    (Array.isArray(log.beforeMedia) && log.beforeMedia.length > 0) ||
+    (Array.isArray(log.afterMedia) && log.afterMedia.length > 0) ||
+    (Array.isArray(log.damagePhotos) && log.damagePhotos.length > 0) ||
+    Boolean(log.beforePicture) ||
+    Boolean(log.afterPicture) ||
+    Boolean(log.clientSignature);
+
+  return !hasAnyMediaOrSig;
+}
+
+

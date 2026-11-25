@@ -244,6 +244,22 @@
           "type": "string",
           "description": "Operational remarks by staff."
         },
+        "serviceRequestId": {
+          "type": "string",
+          "description": "Linked ServiceRequest ID if dispatched from a client or staff service request."
+        },
+        "assignedVehicleId": {
+          "type": "string",
+          "description": "Assigned fleet vehicle ID."
+        },
+        "assignedVehiclePlate": {
+          "type": "string",
+          "description": "Assigned fleet vehicle plate number."
+        },
+        "assignedDriverName": {
+          "type": "string",
+          "description": "Assigned driver or technician name."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
@@ -599,9 +615,14 @@
       "properties": {
         "clientId": { "type": "string" },
         "clientName": { "type": "string" },
-        "requestType": { "type": "string" },
+        "serviceType": { "type": "string" },
+        "priority": { "type": "string", "enum": ["regular", "urgent", "emergency"] },
+        "preferredDate": { "type": "string", "format": "date" },
         "status": { "type": "string" },
-        "details": { "type": "string" }
+        "notes": { "type": "string" },
+        "adminNotes": { "type": "string" },
+        "linkedServiceLogId": { "type": "string" },
+        "completedAt": { "type": "string", "format": "date-time" }
       }
     },
     "client_report": {
@@ -1009,6 +1030,45 @@
         "updatedBy": { "type": "string", "maxLength": 200 }
       },
       "required": ["recipientEmail", "updatedAt"]
+    },
+    "fleet_vehicle": {
+      "title": "Fleet Vehicle & Driver Assignment",
+      "description": "Service vehicle registration, tank capacity, status, and default assigned driver.",
+      "type": "object",
+      "properties": {
+        "plateNumber": { "type": "string", "maxLength": 40 },
+        "name": { "type": "string", "maxLength": 200 },
+        "type": { "type": "string", "maxLength": 80 },
+        "capacityLiters": { "type": "number" },
+        "assignedDriverId": { "type": "string", "maxLength": 150 },
+        "assignedDriverName": { "type": "string", "maxLength": 200 },
+        "assignedDriverPhone": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["active", "maintenance", "retired"] },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["plateNumber", "name", "status"]
+    },
+    "daily_trip_route": {
+      "title": "Cloud-Synced Daily Field Route",
+      "description": "Shared daily stop sequence, added/removed overrides, and vehicle/driver assignment keyed by YYYY-MM-DD.",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "format": "date" },
+        "orderIds": { "type": "array", "items": { "type": "string" } },
+        "addedIds": { "type": "array", "items": { "type": "string" } },
+        "removedIds": { "type": "array", "items": { "type": "string" } },
+        "assignedVehicleId": { "type": "string", "maxLength": 150 },
+        "assignedVehiclePlate": { "type": "string", "maxLength": 80 },
+        "assignedVehicleName": { "type": "string", "maxLength": 200 },
+        "assignedDriverId": { "type": "string", "maxLength": 150 },
+        "assignedDriverName": { "type": "string", "maxLength": 200 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 200 }
+      },
+      "required": ["date", "orderIds", "addedIds", "removedIds"]
     }
   },
   "firestore": {
@@ -1163,6 +1223,14 @@
     "/email_archive_settings/{settingId}": {
       "schema": "email_archive_setting",
       "description": "Shared email archive target address and SMTP automation preferences."
+    },
+    "/fleet_vehicles/{vehicleId}": {
+      "schema": "fleet_vehicle",
+      "description": "Service fleet vehicles and default driver assignments."
+    },
+    "/daily_trip_routes/{routeId}": {
+      "schema": "daily_trip_route",
+      "description": "Shared cloud-synced daily GPS stop sequence and vehicle/driver dispatch assignment."
     }
   }
 }

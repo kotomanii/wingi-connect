@@ -426,6 +426,7 @@ export default function PhotoMetadataInspector({
       return {
         ...p,
         captureDate: nextDate,
+        ...(newDate ? { uploadedCaptureDate: nextDate, uploadedTimestampSource: 'manual' as const } : {}),
         time24: t24,
         captureTime: newTime ? `${t24}:00` : p.captureTime,
         time12: formatTime12From24(t24),
@@ -579,20 +580,20 @@ export default function PhotoMetadataInspector({
 
   const handleChangeVisit = (visitId: string, patch: Partial<DraftServiceVisit>) => {
     const targetVisit = draftVisits.find((v) => v.id === visitId);
+    let nextPhotosSnapshot = photos;
     if ('serviceDate' in patch && patch.serviceDate && targetVisit) {
       const idSet = new Set(targetVisit.photoIds);
       const nextDate = patch.serviceDate;
-      setPhotos((prevPhotos) =>
-        prevPhotos.map((p) =>
-          idSet.has(p.id)
-            ? {
-                ...p,
-                captureDate: nextDate,
-                timestampSource: 'manual' as const,
-              }
-            : p
-        )
+      nextPhotosSnapshot = photos.map((p) =>
+        idSet.has(p.id)
+          ? {
+              ...p,
+              captureDate: nextDate,
+              timestampSource: 'manual' as const,
+            }
+          : p
       );
+      setPhotos(nextPhotosSnapshot);
     }
 
     setDraftVisits((prev) =>
@@ -600,10 +601,14 @@ export default function PhotoMetadataInspector({
         if (v.id !== visitId) return v;
         const nextVisit: DraftServiceVisit = { ...v, ...patch, saveError: undefined };
         if ('clientId' in patch || 'serviceDate' in patch) {
+          const visitPhotos = nextVisit.photoIds
+            .map((pid) => nextPhotosSnapshot.find((p) => p.id === pid))
+            .filter((p): p is AuditedPhoto => !!p);
           const { doneLog, scheduledLogs } = classifyExistingDayLogs(
             nextVisit.clientId,
             nextVisit.serviceDate,
-            serviceLogs
+            serviceLogs,
+            visitPhotos
           );
           nextVisit.existingConflictLog = doneLog;
           nextVisit.existingScheduledLog = !doneLog ? scheduledLogs[0] : undefined;

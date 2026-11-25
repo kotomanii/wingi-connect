@@ -125,6 +125,10 @@ export interface ServiceLog {
   notifyClient?: boolean;
   damagePhotos?: string[]; // Multiple base64 or URL photos of damage/issues detected during the visit
   damageMediaMeta?: VisitMediaMeta[];
+  serviceRequestId?: string;
+  assignedVehicleId?: string;
+  assignedVehiclePlate?: string;
+  assignedDriverName?: string;
 }
 
 export interface VisitMediaMeta {
@@ -225,6 +229,8 @@ export interface ServiceRequest {
   assignedTechnician?: string;
   assignedVehicle?: string;
   trapCapacity?: string;
+  linkedServiceLogId?: string;
+  completedAt?: string;
 }
 
 export type BillingStatus = 'paid' | 'unpaid' | 'late';
@@ -352,6 +358,7 @@ export interface UserProfile {
   name: string;
   role: UserRole;
   email: string;
+  phone?: string;
   avatarColor: string;
   passcode?: string; // Customizable dynamic PIN code for dynamic auth
   password?: string;
@@ -770,5 +777,36 @@ export interface EmployeeTabPermissionsProfile {
   permissions: Record<string, EmployeeTabPermissionRule>; // keyed by tabId e.g. { expenses: { status: 'unlocked', accessType: 'temporary', durationDays: 10, expiresAt: '...' } }
   updatedAt: string;
   updatedBy: string;
+}
+
+export interface FleetVehicle {
+  id?: string;
+  plateNumber: string;
+  name: string;
+  type?: string;
+  capacityLiters?: number;
+  assignedDriverId?: string;
+  assignedDriverName?: string;
+  assignedDriverPhone?: string;
+  status: 'active' | 'maintenance' | 'retired';
+  notes?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface DailyTripRoute {
+  id?: string;
+  date: string;
+  orderIds: string[];
+  addedIds: string[];
+  removedIds: string[];
+  assignedVehicleId?: string;
+  assignedVehiclePlate?: string;
+  assignedVehicleName?: string;
+  assignedDriverId?: string;
+  assignedDriverName?: string;
+  notes?: string;
+  updatedAt?: string;
+  updatedBy?: string;
 }
 

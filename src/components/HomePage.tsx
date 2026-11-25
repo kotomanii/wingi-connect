@@ -290,6 +290,7 @@ export default function HomePage({
       id: docId,
       requestNumber: newReqNumber,
       isNewClient: true,
+      clientId: 'public_inquiry',
       clientName: reqEstName.trim(),
       contactPerson: reqContactPerson.trim() || reqEstName.trim(),
       contactPhone: reqPhone.trim(),
@@ -297,7 +298,7 @@ export default function HomePage({
       serviceType: reqServiceType,
       trapCapacity: reqTrapCapacity,
       preferredDate: reqPreferredDate,
-      preferredTime: reqPreferredTime,
+      preferredTimeSlot: reqPreferredTime,
       notes: reqNotes.trim(),
       status: 'pending',
       priority: reqServiceType.toLowerCase().includes('emergency') ? 'emergency' : 'regular',
@@ -569,16 +570,9 @@ export default function HomePage({
             >
               {isAr ? 'متابعة طلب' : 'Track Request'}
             </button>
-            <button
-              type="button"
-              onClick={onSelectEmployeePortal}
-              className="hover:text-slate-950 dark:hover:text-white hover:underline underline-offset-4 transition cursor-pointer whitespace-nowrap shrink-0"
-            >
-              {isAr ? 'دخول الموظفين' : 'Staff Login'}
-            </button>
           </nav>
 
-          {/* Zone 3: Language / Theme + Primary Client Portal CTA */}
+          {/* Zone 3: Language / Theme + Client Portal + Highlighted Staff Login */}
           <div className="flex items-center justify-end gap-1 sm:gap-2 shrink-0">
             <div data-tour="guest-language-toggle" className="flex items-center p-0.5 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shrink-0">
               <button
@@ -632,6 +626,16 @@ export default function HomePage({
               <Building2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
               <span className="sm:hidden">{isAr ? 'العملاء' : 'Portal'}</span>
               <span className="hidden sm:inline">{isAr ? 'دخول العملاء' : 'Client Portal'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onSelectEmployeePortal}
+              className="inline-flex items-center gap-1 sm:gap-1.5 min-h-[36px] sm:min-h-[40px] px-2.5 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-xs font-extrabold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl transition cursor-pointer shadow-sm ring-2 ring-indigo-500/25 whitespace-nowrap shrink-0"
+            >
+              <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span className="sm:hidden">{isAr ? 'الموظفين' : 'Staff'}</span>
+              <span className="hidden sm:inline">{isAr ? 'دخول الموظفين' : 'Staff Login'}</span>
             </button>
           </div>
         </div>
@@ -816,16 +820,16 @@ export default function HomePage({
               </span>
             </button>
 
-            <div className="pt-1 text-center">
+            <div className="pt-1.5">
               <button
                 type="button"
                 data-tour="guest-employee-portal"
                 onClick={onSelectEmployeePortal}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white underline-offset-4 hover:underline transition cursor-pointer py-2 px-3"
+                className="w-full inline-flex items-center justify-center gap-2 min-h-[46px] px-4 py-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-200 dark:border-indigo-700 hover:border-indigo-400 text-xs sm:text-sm font-bold text-indigo-700 dark:text-indigo-200 shadow-xs transition cursor-pointer active:scale-[0.99]"
               >
-                <Users className="w-3.5 h-3.5" />
+                <Users className="w-4 h-4 shrink-0" />
                 <span>{isAr ? 'هل أنت من فريق عمل وينجي؟ دخول بوابة الموظفين' : 'Wingi team member? Open Staff Portal'}</span>
-                <ArrowRight className={`w-3.5 h-3.5 ${isRtl ? 'rotate-180' : ''}`} />
+                <ArrowRight className={`w-4 h-4 shrink-0 ${isRtl ? 'rotate-180' : ''}`} />
               </button>
             </div>
           </div>

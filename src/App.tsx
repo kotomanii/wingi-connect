@@ -54,9 +54,7 @@ import {
   isPushSupported,
   subscribeDeviceToPush,
   syncExistingPushSubscription,
-  getPushCompatibilityDetails,
-  checkDevicePushSubscription,
-  getNotificationPermission
+  checkDevicePushSubscription
 } from './utils/pushNotifications';
 import PasswordDeleteConfirmModal from './components/PasswordDeleteConfirmModal';
 import { AppToastDetail, showAppToast } from './utils/appToast';
@@ -258,6 +256,7 @@ export default function App() {
       clientId: q.logPayload.clientId,
       clientName: q.logPayload.clientName,
       originalDate: q.logPayload.originalDate,
+      rescheduledDate: q.logPayload.rescheduledDate,
       status: q.logPayload.status as any,
       comments: q.logPayload.comments,
       updatedAt: q.logPayload.updatedAt,
@@ -273,16 +272,28 @@ export default function App() {
       clientSignature: q.logPayload.clientSignature,
       signedAt: q.logPayload.signedAt,
       isSigned: (q.logPayload as any).isSigned,
+      unsignedReasonCategory: q.logPayload.unsignedReasonCategory,
+      unsignedReasonDetails: q.logPayload.unsignedReasonDetails,
       hasIssue: (q.logPayload as any).hasIssue,
       issueTypes: (q.logPayload as any).issueTypes,
       issueSeverity: (q.logPayload as any).issueSeverity,
       issueDetails: (q.logPayload as any).issueDetails,
       notifyManagement: (q.logPayload as any).notifyManagement,
       notifyClient: (q.logPayload as any).notifyClient,
+      damagePhotos: q.logPayload.damagePhotos,
+      damageMediaMeta: q.logPayload.damageMediaMeta,
       isOfflineQueued: true
     } as any));
 
-    return [...serviceLogs, ...offlineLogs];
+    const overriddenKeys = new Set(
+      offlineLogs.map((l) => `${l.clientId}_${(l.originalDate || '').split('T')[0].trim()}`)
+    );
+    return [
+      ...offlineLogs,
+      ...serviceLogs.filter(
+        (l) => !overriddenKeys.has(`${l.clientId}_${(l.originalDate || '').split('T')[0].trim()}`)
+      ),
+    ];
   }, [serviceLogs, queuedCount]);
   const [selectedClient, setSelectedClient] = useState<Client | null>(null);
   const [isPublicCertificateDoc, setIsPublicCertificateDoc] = useState<boolean>(() => {
@@ -511,14 +522,6 @@ export default function App() {
   const [isServiceRequestModalOpen, setIsServiceRequestModalOpen] = useState<boolean>(false);
   const [isDevicePushModalOpen, setIsDevicePushModalOpen] = useState<boolean>(false);
   const [isStaffPushSubscribed, setIsStaffPushSubscribed] = useState<boolean>(false);
-  const [isEnablingStaffPush, setIsEnablingStaffPush] = useState<boolean>(false);
-  const [dismissedStaffPushBanner, setDismissedStaffPushBanner] = useState<boolean>(() => {
-    try {
-      return sessionStorage.getItem('wingi_staff_push_banner_dismissed') === 'true';
-    } catch {
-      return false;
-    }
-  });
   const [isTourModalOpen, setIsTourModalOpen] = useState<boolean>(() => {
     return !isDeviceTourRemembered('employee');
   });
@@ -3201,67 +3204,6 @@ export default function App() {
             </div>
           </div>
         )}
-        {/* 1-Tap Browser Notification Opt-In Banner (No Home Screen Install Required on Android/Desktop) */}
-        {!isStaffPushSubscribed &&
-          !dismissedStaffPushBanner &&
-          getNotificationPermission() !== 'denied' &&
-          getPushCompatibilityDetails().canSubscribeInBrowserTab && (
-            <div className="no-print bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-              <div className="flex items-start sm:items-center gap-3">
-                <div className="p-2 rounded-xl bg-indigo-600 text-white shrink-0">
-                  <Bell className="w-4 h-4" />
-                </div>
-                <div className="space-y-0.5 text-start">
-                  <p className="text-xs font-extrabold text-slate-900 dark:text-white">
-                    {language === 'ar'
-                      ? 'فعّل إشعارات المتصفح الفورية (بدون تثبيت التطبيق)'
-                      : 'Enable Instant Browser Alerts (No App Install Needed)'}
-                  </p>
-                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                    {language === 'ar'
-                      ? 'استلم تنبيهات طلبات العملاء، الرسائل، والحوادث على جهازك حتى عند إغلاق المتصفح.'
-                      : 'Receive client requests, messages, and incident alerts on your device even when the browser is closed.'}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                <button
-                  type="button"
-                  disabled={isEnablingStaffPush}
-                  onClick={async () => {
-                    setIsEnablingStaffPush(true);
-                    const res = await subscribeDeviceToPush({
-                      role: currentUser?.role || 'technician',
-                      userId: currentUser?.id || currentUser?.email,
-                      userName: currentUser?.name,
-                      userEmail: currentUser?.email
-                    });
-                    setIsEnablingStaffPush(false);
-                    if (res.success) {
-                      setIsStaffPushSubscribed(true);
-                    } else {
-                      setIsDevicePushModalOpen(true);
-                    }
-                  }}
-                  className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition cursor-pointer shadow-xs"
-                >
-                  {isEnablingStaffPush
-                    ? (language === 'ar' ? 'جاري التفعيل...' : 'Enabling...')
-                    : (language === 'ar' ? 'تفعيل الإشعارات' : 'Enable Alerts')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDismissedStaffPushBanner(true);
-                    try { sessionStorage.setItem('wingi_staff_push_banner_dismissed', 'true'); } catch {}
-                  }}
-                  className="px-2.5 py-2 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 text-xs font-semibold cursor-pointer"
-                >
-                  {language === 'ar' ? 'لاحقاً' : 'Later'}
-                </button>
-              </div>
-            </div>
-          )}
 
         {/* Streamlined 7-Workspace Operations Navigation Bar */}
         <div ref={opsTabsBarRef} data-tour="emp-nav-tabs" className="flex flex-col gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 sm:p-3.5 shadow-xs no-print scroll-mt-6">
@@ -3630,17 +3572,6 @@ export default function App() {
               </div>
             </div>
 
-            {isTabAllowed('reports_vat_export') && (
-              <button
-                type="button"
-                onClick={() => { setExportCenterInitialTab('clients'); setIsExportCenterOpen(true); }}
-                className="px-3 py-1.5 rounded-xl text-[11px] font-extrabold uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1.5 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 whitespace-nowrap shrink-0"
-                title={language === 'ar' ? 'مركز تصدير التقارير والضريبة' : 'Reports & VAT Export Center'}
-              >
-                <Download className="w-3.5 h-3.5 shrink-0" />
-                <span>{language === 'ar' ? 'التقارير والضريبة' : 'Reports & VAT'}</span>
-              </button>
-            )}
           </div>
 
           {/* Unified 7-Workspace Tab Strip */}

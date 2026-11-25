@@ -584,7 +584,7 @@ function triggerListeners(collectionName: string, data: any[]) {
 }
 
 // --- TRANSPARENT WRAPPER API ---
-export { collection, doc, query, where, orderBy, limit } from 'firebase/firestore';
+export { collection, doc, query, where, orderBy, limit, writeBatch } from 'firebase/firestore';
 
 export async function getDoc(docRef: any) {
   if (isFallbackActive()) {
@@ -835,6 +835,30 @@ export async function strictSetDocToCloud(docRef: any, data: any, options?: any)
     markCloudReachable();
   } catch (err: any) {
     recordFirestoreSyncError(err, OperationType.WRITE, `${path}/${docId}`);
+    throw err;
+  }
+}
+
+export async function strictAddDocToCloud(collectionRef: any, data: any) {
+  const path = collectionRef.path || collectionRef._path?.segments?.[0] || String(collectionRef);
+  try {
+    const res = await originalAddDoc(collectionRef, data);
+    markCloudReachable();
+    return res;
+  } catch (err: any) {
+    recordFirestoreSyncError(err, OperationType.CREATE, path);
+    throw err;
+  }
+}
+
+export async function strictUpdateDocToCloud(docRef: any, data: any): Promise<void> {
+  const docId = docRef.id || docRef._key?.path?.segments?.slice(-1)[0] || '';
+  const path = docRef.parent?.path || docRef._key?.path?.segments?.slice(0, -1).join('/') || '';
+  try {
+    await originalUpdateDoc(docRef, data);
+    markCloudReachable();
+  } catch (err: any) {
+    recordFirestoreSyncError(err, OperationType.UPDATE, `${path}/${docId}`);
     throw err;
   }
 }

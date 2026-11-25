@@ -149,7 +149,7 @@ service cloud.firestore {
 
     function isValidServiceLog(data) {
       return data is map
-        && data.keys().size() >= 3 && data.keys().size() <= 40
+        && data.keys().size() >= 3 && data.keys().size() <= 46
         && data.keys().hasAll(['clientId', 'originalDate', 'status'])
         && isReqStr(data, 'clientId', 1, 150)
         && isOptStr(data, 'clientName', 300)
@@ -182,7 +182,11 @@ service cloud.firestore {
         && isOptStr(data, 'issueSeverity', 32)
         && isOptStr(data, 'issueDetails', 5000)
         && isOptBool(data, 'notifyManagement')
-        && isOptBool(data, 'notifyClient');
+        && isOptBool(data, 'notifyClient')
+        && isOptStr(data, 'serviceRequestId', 150)
+        && isOptStr(data, 'assignedVehicleId', 150)
+        && isOptStr(data, 'assignedVehiclePlate', 80)
+        && isOptStr(data, 'assignedDriverName', 200);
     }
 
     function isValidBillingRecord(data) {
@@ -424,14 +428,28 @@ service cloud.firestore {
 
     function isValidServiceRequest(data) {
       return data is map
-        && data.keys().size() >= 4 && data.keys().size() <= 28
+        && data.keys().size() >= 4 && data.keys().size() <= 32
         && data.keys().hasAll(['clientId', 'clientName', 'serviceType', 'status'])
         && isReqStr(data, 'clientId', 1, 150)
         && isReqStr(data, 'clientName', 1, 300)
         && isReqStr(data, 'serviceType', 1, 200)
         && data.status in ['pending', 'booked', 'scheduled', 'in-progress', 'en-route', 'completed', 'rejected', 'cancelled']
+        && isOptStr(data, 'branchName', 250)
+        && isOptStr(data, 'location', 500)
+        && isOptStr(data, 'priority', 32)
+        && isOptStr(data, 'preferredDate', 40)
+        && isOptStr(data, 'preferredTimeSlot', 120)
+        && isOptStr(data, 'contactPerson', 200)
+        && isOptStr(data, 'contactPhone', 80)
         && isOptStr(data, 'notes', 10000)
-        && isOptStr(data, 'adminNotes', 10000);
+        && isOptStr(data, 'adminNotes', 10000)
+        && isOptStr(data, 'assignedTechnician', 200)
+        && isOptStr(data, 'assignedVehicle', 200)
+        && isOptStr(data, 'trapCapacity', 80)
+        && isOptStr(data, 'linkedServiceLogId', 150)
+        && isOptStr(data, 'completedAt', 64)
+        && isOptStr(data, 'createdAt', 64)
+        && isOptStr(data, 'updatedAt', 64);
     }
 
     function isValidClientReport(data) {
@@ -663,6 +681,44 @@ service cloud.firestore {
         && isOptStr(data, 'lastFullSnapshotAt', 64)
         && isOptStr(data, 'lastFullSnapshotBy', 200)
         && isReqStr(data, 'updatedAt', 4, 64)
+        && isOptStr(data, 'updatedBy', 200);
+    }
+
+    function isValidFleetVehicle(data) {
+      return data is map
+        && data.keys().size() >= 3 && data.keys().size() <= 16
+        && data.keys().hasAll(['plateNumber', 'name', 'status'])
+        && isReqStr(data, 'plateNumber', 1, 40)
+        && isReqStr(data, 'name', 1, 200)
+        && isOptStr(data, 'type', 80)
+        && isOptNum(data, 'capacityLiters')
+        && isOptStr(data, 'assignedDriverId', 150)
+        && isOptStr(data, 'assignedDriverName', 200)
+        && isOptStr(data, 'assignedDriverPhone', 64)
+        && data.status in ['active', 'maintenance', 'retired']
+        && isOptStr(data, 'notes', 2000)
+        && isOptStr(data, 'createdAt', 64)
+        && isOptStr(data, 'updatedAt', 64);
+    }
+
+    function isValidDailyTripRoute(data) {
+      return data is map
+        && data.keys().size() >= 4 && data.keys().size() <= 16
+        && data.keys().hasAll(['date', 'orderIds', 'addedIds', 'removedIds'])
+        && isReqStr(data, 'date', 4, 40)
+        && isOptList(data, 'orderIds', 400)
+        && (!( 'orderIds' in data ) || data.orderIds == null || data.orderIds.size() == 0 || data.orderIds[0] is string)
+        && isOptList(data, 'addedIds', 400)
+        && (!( 'addedIds' in data ) || data.addedIds == null || data.addedIds.size() == 0 || data.addedIds[0] is string)
+        && isOptList(data, 'removedIds', 400)
+        && (!( 'removedIds' in data ) || data.removedIds == null || data.removedIds.size() == 0 || data.removedIds[0] is string)
+        && isOptStr(data, 'assignedVehicleId', 150)
+        && isOptStr(data, 'assignedVehiclePlate', 80)
+        && isOptStr(data, 'assignedVehicleName', 200)
+        && isOptStr(data, 'assignedDriverId', 150)
+        && isOptStr(data, 'assignedDriverName', 200)
+        && isOptStr(data, 'notes', 2000)
+        && isOptStr(data, 'updatedAt', 64)
         && isOptStr(data, 'updatedBy', 200);
     }
 
@@ -937,6 +993,20 @@ service cloud.firestore {
       allow list: if isBoundedListQuery();
       allow create, update: if isValidId(settingId) && isValidEmailArchiveSetting(incoming());
       allow delete: if false;
+    }
+
+    match /fleet_vehicles/{vehicleId} {
+      allow get: if isValidId(vehicleId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(vehicleId) && isValidFleetVehicle(incoming());
+      allow delete: if isValidId(vehicleId);
+    }
+
+    match /daily_trip_routes/{routeId} {
+      allow get: if isValidId(routeId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(routeId) && isValidDailyTripRoute(incoming());
+      allow delete: if isValidId(routeId);
     }
 
     // Connection probe only

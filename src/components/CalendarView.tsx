@@ -1,15 +1,13 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { db, collection, addDoc, updateDoc, doc, setDoc, query, where, getDocs, deleteDoc, onSnapshot } from '../firebase';
-import { Client, OffDay, ServiceLog } from '../types';
-import { UserProfile } from '../types';
-import { getQueuedServiceLogs, QueuedServiceLog } from '../utils/OfflineSync';
-import { getTrapShortBadge, resolveMediaTrapInfo } from '../utils/trapUtils';
+import { db, collection, addDoc, updateDoc, doc, setDoc, query, where, getDocs, onSnapshot } from '../firebase';
+import { Client, OffDay, ServiceLog, UserProfile } from '../types';
+import { getQueuedServiceLogs, saveQueuedServiceLogs, QueuedServiceLog } from '../utils/OfflineSync';
 import { useLanguage } from '../utils/LanguageContext';
-import { Calendar, User, Clock, CheckCircle, XCircle, RefreshCw, X, AlertTriangle, CalendarOff, MessageSquare, Check, FileText, Download, Route, MapPin, Sparkles, ClipboardList, Search, Plus, ChevronLeft, ChevronRight, Grid, List, Maximize2, Phone, Navigation, Trash2, Eye, Info } from 'lucide-react';
+import { Calendar, User, Clock, CheckCircle, XCircle, RefreshCw, X, AlertTriangle, CalendarOff, MessageSquare, Check, FileText, Download, Route, MapPin, Sparkles, ClipboardList, Search, Plus, ChevronLeft, ChevronRight, Grid, List, Maximize2, Phone, Navigation, Trash2, Eye } from 'lucide-react';
 import WingiLogo from './WingiLogo';
+import OfficialComplianceCertificateSheet from './OfficialComplianceCertificateSheet';
 import { downloadElementAsPdf, sendWhatsAppWithPdf } from '../utils/pdfGenerator';
 import { canViewFinancials } from '../utils/roleUtils';
-import TemplateStudio from './TemplateStudio';
 import { MunicipalLogBookModal } from './MunicipalLogBookModal';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 import { showAppToast } from '../utils/appToast';
@@ -21,22 +19,14 @@ import {
   compareServiceLogsByDateDesc,
   normalizeServiceDateISO,
 } from '../utils/serviceLogUtils';
+import {
+  computeScheduledVisits,
+  parseLocalDate,
+  formatLocalDateStr,
+  batchCommitOperations,
+  BatchMutationOp,
+} from '../utils/scheduleEngine';
 import ServiceLogModal, { ServiceLogModalTarget } from './ServiceLogModal';
-
-// Safe date-only local parsing helper to prevent negative offset timezone shift bugs
-const parseLocalDate = (dateStr: string | null | undefined): Date => {
-  if (!dateStr) return new Date();
-  const parts = dateStr.split('T')[0].split('-');
-  if (parts.length === 3) {
-    const y = parseInt(parts[0], 10);
-    const m = parseInt(parts[1], 10);
-    const d = parseInt(parts[2], 10);
-    if (!isNaN(y) && !isNaN(m) && !isNaN(d)) {
-      return new Date(y, m - 1, d);
-    }
-  }
-  return new Date(dateStr);
-};
 
 function optimizeDayRoute(items: ScheduledClean[]): ScheduledClean[] {
   if (items.length <= 1) return items;
@@ -98,6 +88,7 @@ interface ScheduledClean {
   client: Client;
   isOffDay: boolean;
   offDayReason?: string;
+  isOffDayShifted?: boolean;
   status: 'pending' | 'done' | 'cancelled' | 'rescheduled';
   log?: ServiceLog;
   isRecurringSlot?: boolean;
@@ -138,14 +129,32 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       afterMediaMeta: item.logPayload.afterMediaMeta,
       beforePicture: item.logPayload.beforePicture,
       afterPicture: item.logPayload.afterPicture,
+      isSigned: item.logPayload.isSigned,
       clientSigneeName: item.logPayload.clientSigneeName,
       clientSignature: item.logPayload.clientSignature,
       signedAt: item.logPayload.signedAt,
+      unsignedReasonCategory: item.logPayload.unsignedReasonCategory,
+      unsignedReasonDetails: item.logPayload.unsignedReasonDetails,
       rescheduledDate: item.logPayload.rescheduledDate,
+      hasIssue: item.logPayload.hasIssue,
+      issueTypes: item.logPayload.issueTypes,
+      issueSeverity: item.logPayload.issueSeverity,
+      issueDetails: item.logPayload.issueDetails,
+      notifyManagement: item.logPayload.notifyManagement,
+      notifyClient: item.logPayload.notifyClient,
+      damagePhotos: item.logPayload.damagePhotos,
+      damageMediaMeta: item.logPayload.damageMediaMeta,
       ...( { isOfflinePending: true } as any ),
     }));
-    const overridden = new Set(queuedAsLogs.map((l) => `${l.clientId}_${l.originalDate}`));
-    return [...queuedAsLogs, ...serviceLogs.filter((l) => !overridden.has(`${l.clientId}_${l.originalDate}`))];
+    const overridden = new Set(
+      queuedAsLogs.map((l) => `${l.clientId}_${normalizeServiceDateISO(l.originalDate) || l.originalDate}`)
+    );
+    return [
+      ...queuedAsLogs,
+      ...serviceLogs.filter(
+        (l) => !overridden.has(`${l.clientId}_${normalizeServiceDateISO(l.originalDate) || l.originalDate}`)
+      ),
+    ];
   }, [serviceLogs, offlineServiceLogs]);
 
   // Only visits that have actually been saved and logged (excludes schedule-only / rescheduled slots)
@@ -155,7 +164,6 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
   // Tab and Logs Filtering states
   const [activeTab, setActiveTab] = useState<'schedule' | 'editor' | 'logs'>('schedule');
-  const [showTemplateStudioModal, setShowTemplateStudioModal] = useState(false);
   const [showMunicipalLogBookModal, setShowMunicipalLogBookModal] = useState(false);
   const [logSearchQuery, setLogSearchQuery] = useState('');
 
@@ -165,7 +173,6 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
   const [logEndDate, setLogEndDate] = useState<string>('');
 
   // Monthly Schedule Customizer & Editor states
-  const [showMonthlyCustomizer, setShowMonthlyCustomizer] = useState(false);
   const [showCalendarDocModal, setShowCalendarDocModal] = useState(false);
   const [customizerViewMode, setCustomizerViewMode] = useState<'grid' | 'list'>('grid');
   const [customizerMonth, setCustomizerMonth] = useState<string>(() => {
@@ -297,24 +304,38 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
         return;
       }
 
-      let deletedCount = 0;
-      for (const docSnap of docsToDelete) {
-        await deleteDoc(doc(db, 'service_logs', docSnap.id));
-        deletedCount++;
-      }
+      const ops: BatchMutationOp[] = [];
+      const nowIso = new Date().toISOString();
+      docsToDelete.forEach((docSnap) => {
+        ops.push({ type: 'delete', ref: doc(db, 'service_logs', docSnap.id) });
+        const srId = (docSnap.data() as any)?.serviceRequestId;
+        if (srId) {
+          ops.push({
+            type: 'update',
+            ref: doc(db, 'service_requests', srId),
+            data: { status: 'cancelled', updatedAt: nowIso },
+          });
+        }
+      });
 
+      await batchCommitOperations(ops);
+      const remainingQueue = getQueuedServiceLogs().filter((qItem) => qItem.logPayload?.status === 'done');
+      saveQueuedServiceLogs(remainingQueue);
+      setOfflineServiceLogs(remainingQueue);
+
+      const deletedCount = docsToDelete.length;
       await handleSaveTimetableToCloud(true);
       window.dispatchEvent(new Event('wingi_force_refresh'));
 
       setCustomScheduleSuccess(
         language === 'ar'
           ? `تم بنجاح حذف الجداول غير المكتملة (${deletedCount} سجل) نهائياً من النظام ونشر التحديث!`
-          : `Successfully deleted uncompleted schedules (${deletedCount} records) permanently from the system and published!`
+          : `Successfully cleared ${deletedCount} uncompleted schedules from the system and published!`
       );
     } catch (err) {
-      console.error('Error deleting all schedules:', err);
+      console.error('Error deleting uncompleted schedules:', err);
       setCustomScheduleSuccess(
-        language === 'ar' ? 'فشل حذف الجداول غير المكتملة.' : 'Failed to delete all schedules.'
+        language === 'ar' ? 'فشل حذف الجداول غير المكتملة.' : 'Failed to clear uncompleted schedules.'
       );
     } finally {
       setIsDeletingAutoSchedules(false);
@@ -343,9 +364,9 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
   }, [fullScreenDayDate, activeTab]);
 
   const [addCustomClientId, setAddCustomClientId] = useState<string>('');
-  const [addCustomDate, setAddCustomDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
-  const [addCustomTimeIn, setAddCustomTimeIn] = useState<string>('00:00');
-  const [addCustomTimeOut, setAddCustomTimeOut] = useState<string>('08:00');
+  const [addCustomDate, setAddCustomDate] = useState<string>(() => getLocalDateStr());
+  const [addCustomTimeIn, setAddCustomTimeIn] = useState<string>('09:00');
+  const [addCustomTimeOut, setAddCustomTimeOut] = useState<string>('11:00');
   const [addCustomComments, setAddCustomComments] = useState<string>('');
   const [isSavingCustomVisit, setIsSavingCustomVisit] = useState(false);
   const [customScheduleSuccess, setCustomScheduleSuccess] = useState<string | null>(null);
@@ -353,8 +374,8 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
   // Quick Reschedule / Shift Visit Modal state
   const [rescheduleTarget, setRescheduleTarget] = useState<ScheduledClean | null>(null);
   const [rescheduleDate, setRescheduleDate] = useState<string>('');
-  const [rescheduleTimeIn, setRescheduleTimeIn] = useState<string>('00:00');
-  const [rescheduleTimeOut, setRescheduleTimeOut] = useState<string>('08:00');
+  const [rescheduleTimeIn, setRescheduleTimeIn] = useState<string>('09:00');
+  const [rescheduleTimeOut, setRescheduleTimeOut] = useState<string>('11:00');
   const [rescheduleComments, setRescheduleComments] = useState<string>('');
   const [isSavingReschedule, setIsSavingReschedule] = useState(false);
   const [showRescheduleDeleteConfirm, setShowRescheduleDeleteConfirm] = useState(false);
@@ -419,8 +440,6 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
   const [scheduleFilter, setScheduleFilter] = useState<'today' | 'tomorrow' | 'date' | 'weekly' | 'monthly' | 'all'>('today');
   const [customFilterDate, setCustomFilterDate] = useState<string>('');
 
-  const [jobCardTrapFilter, setJobCardTrapFilter] = useState<number | 'all'>('all');
-
   // Photo Inspector / Lightbox Modal state
   const [photoInspectorModal, setPhotoInspectorModal] = useState<{
     isOpen: boolean;
@@ -440,10 +459,6 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
   const [jobCardViewMode, setJobCardViewMode] = useState<'client' | 'accountant'>('client');
   const [jobCardLang, setJobCardLang] = useState<'en' | 'ar'>('en');
 
-  // Generate list of scheduled cleans in the next 180 days to support rich filtering
-  const activeClients = clients.filter((c) => c.status === 'active');
-  const upcomingCleans: ScheduledClean[] = [];
-
   const today = new Date();
   today.setHours(0, 0, 0, 0);
 
@@ -451,149 +466,28 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
   sevenDaysAgo.setDate(today.getDate() - 7);
 
   const endLimit = new Date();
-  endLimit.setDate(today.getDate() + 180); // 180-day pool for rich filtering
+  endLimit.setDate(today.getDate() + 180);
 
-  activeClients.forEach((client) => {
-    const effectiveStartDate = client.startDate || client.mostRecentVisit;
-    if (!effectiveStartDate) return;
+  const [custYearStr, custMonthStr] = customizerMonth.split('-');
+  const custYearNum = parseInt(custYearStr, 10) || today.getFullYear();
+  const custMonthNum = parseInt(custMonthStr, 10) || (today.getMonth() + 1);
+  const custMonthStart = new Date(custYearNum, custMonthNum - 1, 1);
+  const custMonthEnd = new Date(custYearNum, custMonthNum, 0);
 
-    const start = client.mostRecentVisit ? parseLocalDate(client.mostRecentVisit) : parseLocalDate(effectiveStartDate);
-    const end = client.endDate ? parseLocalDate(client.endDate) : endLimit;
-    const consumedLogIds = new Set<string>();
-    const generatedIdsForClient = new Set<string>();
+  let computeStart = custMonthStart < sevenDaysAgo ? custMonthStart : sevenDaysAgo;
+  let computeEnd = custMonthEnd > endLimit ? custMonthEnd : endLimit;
+  if (scheduleFilter === 'date' && customFilterDate) {
+    const customD = parseLocalDate(customFilterDate);
+    if (customD < computeStart) computeStart = customD;
+    if (customD > computeEnd) computeEnd = customD;
+  }
 
-    // Loop to generate dates
-    let currentCleanDate = new Date(start);
-    let daysInterval = 7;
-
-    const freqNum = parseInt(client.frequency, 10);
-    if (!isNaN(freqNum)) {
-      daysInterval = Math.max(1, Math.round(30 / freqNum));
-    } else {
-      daysInterval = 7;
-    }
-
-    let iterations = 0;
-    while (currentCleanDate <= end && currentCleanDate <= endLimit && iterations < 50) {
-      // YYYY-MM-DD format
-      const yyyy = currentCleanDate.getFullYear();
-      const mm = String(currentCleanDate.getMonth() + 1).padStart(2, '0');
-      const dd = String(currentCleanDate.getDate()).padStart(2, '0');
-      const dateStr = `${yyyy}-${mm}-${dd}`;
-
-      // Find if this specific instance has a custom log registered
-      const existingLog = combinedServiceLogs.find(
-        (log) => log.clientId === client.id && log.originalDate === dateStr
-      );
-      if (existingLog?.id) {
-        consumedLogIds.add(existingLog.id);
-      }
-
-      if (existingLog?.status === 'cancelled') {
-        currentCleanDate.setDate(currentCleanDate.getDate() + daysInterval);
-        iterations++;
-        continue;
-      }
-
-      // Include this date if it is in the next 180 days, the past 7 days, OR has an existing log
-      if (currentCleanDate >= sevenDaysAgo || existingLog) {
-        // Find if this date is a registered company holiday/off-day
-        const companyOffDay = offDays.find((day) => day.date === dateStr);
-
-        let finalDate = new Date(currentCleanDate);
-        let finalDateStr = dateStr;
-        let finalStatus: 'pending' | 'done' | 'cancelled' | 'rescheduled' = 'pending';
-
-        if (existingLog) {
-          finalStatus = existingLog.status;
-          if (existingLog.rescheduledDate && (existingLog.status === 'rescheduled' || existingLog.status === 'done')) {
-            finalDateStr = existingLog.rescheduledDate;
-            finalDate = parseLocalDate(existingLog.rescheduledDate);
-          }
-        }
-
-        // Adjust off-day flag based on the actual occurrence date
-        let actualOffDay = offDays.find((day) => day.date === finalDateStr);
-
-        // OFF DAY SYNCHRONIZATION POLICY:
-        // When an off day is registered in Logistics & Off-days, NO work must be scheduled on this day.
-        // If a pending/recurring visit falls on an off day, automatically shift it to the next working day.
-        if (actualOffDay && (!existingLog || (existingLog.status as string) === 'pending')) {
-          let shiftedDate = new Date(finalDate);
-          let safeGuard = 0;
-          while (safeGuard < 30) {
-            shiftedDate.setDate(shiftedDate.getDate() + 1);
-            const yyyy = shiftedDate.getFullYear();
-            const mm = String(shiftedDate.getMonth() + 1).padStart(2, '0');
-            const dd = String(shiftedDate.getDate()).padStart(2, '0');
-            const shiftedStr = `${yyyy}-${mm}-${dd}`;
-            if (!offDays.some((d) => d.date === shiftedStr)) {
-              finalDate = shiftedDate;
-              finalDateStr = shiftedStr;
-              if (finalStatus === 'pending') {
-                finalStatus = 'rescheduled';
-              }
-              break;
-            }
-            safeGuard++;
-          }
-        }
-
-        // Re-check off day status for the final date
-        const isTargetOffDay = offDays.some((day) => day.date === finalDateStr);
-        const slotId = `${client.id}-${dateStr}`;
-        generatedIdsForClient.add(slotId);
-
-        upcomingCleans.push({
-          id: slotId,
-          originalDateStr: dateStr,
-          currentDateStr: finalDateStr,
-          date: finalDate,
-          client: client,
-          isOffDay: isTargetOffDay,
-          offDayReason: companyOffDay?.reason || actualOffDay?.reason,
-          status: finalStatus,
-          log: existingLog,
-          isRecurringSlot: true,
-        });
-      }
-
-      currentCleanDate.setDate(currentCleanDate.getDate() + daysInterval);
-      iterations++;
-    }
-
-    // Include any custom/manually logged visits from the database that don't align with the generated calendar loop (or are extra logs)
-    const generatedDatesForClient = new Set(upcomingCleans.filter(uc => uc.client.id === client.id).map(uc => uc.originalDateStr));
-    const clientLogs = combinedServiceLogs.filter(log => log.clientId === client.id);
-    clientLogs.forEach(log => {
-      if (!log.originalDate) return;
-      const alreadyConsumed = log.id
-        ? consumedLogIds.has(log.id)
-        : generatedDatesForClient.has(log.originalDate);
-      if (!alreadyConsumed) {
-        const effectiveDateStr = (log.rescheduledDate && (log.status === 'rescheduled' || log.status === 'done'))
-          ? log.rescheduledDate
-          : log.originalDate;
-        const logDate = parseLocalDate(effectiveDateStr);
-        const actualOffDay = offDays.find((day) => day.date === effectiveDateStr);
-        const baseId = `${client.id}-${log.originalDate}`;
-        const uniqueId = generatedIdsForClient.has(baseId) && log.id ? `${baseId}-${log.id}` : baseId;
-        generatedIdsForClient.add(uniqueId);
-
-        upcomingCleans.push({
-          id: uniqueId,
-          originalDateStr: log.originalDate,
-          currentDateStr: effectiveDateStr,
-          date: logDate,
-          client: client,
-          isOffDay: !!actualOffDay,
-          offDayReason: actualOffDay?.reason,
-          status: log.status,
-          log: log,
-          isRecurringSlot: false,
-        });
-      }
-    });
+  const upcomingCleans: ScheduledClean[] = computeScheduledVisits({
+    clients,
+    serviceLogs: combinedServiceLogs,
+    offDays,
+    rangeStart: computeStart,
+    rangeEnd: computeEnd,
   });
 
   // Group by date string to optimize routes for same-day scheduled clients
@@ -664,6 +558,13 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     const itemDate = new Date(scheduled.date);
     itemDate.setHours(0, 0, 0, 0);
 
+    if (scheduleFilter === 'date') {
+      if (!customFilterDate) return false;
+      const targetDate = parseLocalDate(customFilterDate);
+      targetDate.setHours(0, 0, 0, 0);
+      return itemDate.getTime() === targetDate.getTime();
+    }
+
     const startOfCurrentMonth = new Date(today.getFullYear(), today.getMonth(), 1);
     startOfCurrentMonth.setHours(0, 0, 0, 0);
 
@@ -679,12 +580,6 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       const tomorrow = new Date(today);
       tomorrow.setDate(today.getDate() + 1);
       return itemDate.getTime() === tomorrow.getTime();
-    }
-    if (scheduleFilter === 'date') {
-      if (!customFilterDate) return false;
-      const targetDate = new Date(customFilterDate);
-      targetDate.setHours(0, 0, 0, 0);
-      return itemDate.getTime() === targetDate.getTime();
     }
     if (scheduleFilter === 'weekly') {
       const endOfWeek = new Date(today);
@@ -757,7 +652,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
         return language === 'ar' ? "الجدول الشهري" : "MONTHLY SCHEDULE";
       case 'date':
         if (customFilterDate) {
-          const d = new Date(customFilterDate);
+          const d = parseLocalDate(customFilterDate);
           const formatted = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).toUpperCase();
           return language === 'ar' ? `جدول تاريخ ${formatted}` : `${formatted} SCHEDULE`;
         }
@@ -765,11 +660,6 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       default:
         return language === 'ar' ? "توقعات الـ 30 يوماً التفاعلية" : "Interactive 30-Day Forecast";
     }
-  };
-
-  const isVideoUrl = (url?: string) => {
-    if (!url) return false;
-    return url.startsWith('data:video/') || url.endsWith('.mp4') || url.endsWith('.mov') || url.endsWith('.webm') || url.endsWith('.ogg');
   };
 
   const getServiceColor = (type: string) => {
@@ -794,20 +684,8 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     }
   };
 
-  const getServiceLabelAr = (srv: string) => {
-    switch (srv) {
-      case 'GTC': return 'تنظيف مصائد الدهون (GTC)';
-      case 'GTC & MAINTENANCE': return 'تنظيف مصائد الدهون والصيانة';
-      case 'GTC & DRAINAIGE MAINTENANCE': return 'تنظيف مصائد الدهون وصيانة الصرف الصحي';
-      case 'DRAINAIGE MAINTENANCE': return 'صيانة الصرف الصحي';
-      case 'MAINTENANCE': return 'الصيانة';
-      default: return srv;
-    }
-  };
-
   // Open reusable 3-step ServiceLogModal for the selected item
   const handleItemClick = (service: ScheduledClean) => {
-    setJobCardTrapFilter('all');
     setSelectedService(service);
     setLogModalTarget({
       ...service,
@@ -880,8 +758,8 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     if (e) e.stopPropagation();
     setRescheduleTarget(clean);
     setRescheduleDate(clean.originalDateStr);
-    setRescheduleTimeIn(clean.log?.timeIn || '00:00');
-    setRescheduleTimeOut(clean.log?.timeOut || '08:00');
+    setRescheduleTimeIn(clean.log?.timeIn || '09:00');
+    setRescheduleTimeOut(clean.log?.timeOut || '11:00');
     setRescheduleComments(clean.log?.comments || '');
   };
 
@@ -962,14 +840,23 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     };
   };
 
-  // Shared deletion execution for a single visit/log (used after passcode verification succeeds)
-  const performVisitDeletion = async (visit: ScheduledClean, reason?: string) => {
+  // Build atomic batch operations for deleting a single visit/log
+  const buildVisitDeletionOps = async (
+    visit: ScheduledClean,
+    reason?: string
+  ): Promise<{ ops: BatchMutationOp[]; removedOfflineIds: string[] }> => {
     const targetClientId = visit.client.id || '';
     const targetDateStr = visit.originalDateStr;
     const serviceLogsRef = collection(db, 'service_logs');
+    const ops: BatchMutationOp[] = [];
+    const removedOfflineIds: string[] = [];
+    const nowIso = new Date().toISOString();
 
     let docIdToSave = visit.log?.id || null;
-    if (docIdToSave && (docIdToSave.startsWith('synth_log_') || docIdToSave.startsWith('offline_temp_log_'))) {
+    if (docIdToSave && docIdToSave.startsWith('offline_temp_log_')) {
+      removedOfflineIds.push(docIdToSave);
+      docIdToSave = null;
+    } else if (docIdToSave && docIdToSave.startsWith('synth_log_')) {
       docIdToSave = null;
     }
 
@@ -985,13 +872,19 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       }
     }
 
-    if (!visit.isRecurringSlot && docIdToSave) {
-      // Custom/manual service log doc: delete permanently from Firestore
-      await deleteDoc(doc(db, 'service_logs', docIdToSave));
-      return;
+    if (visit.log?.serviceRequestId) {
+      ops.push({
+        type: 'update',
+        ref: doc(db, 'service_requests', visit.log.serviceRequestId),
+        data: { status: 'cancelled', updatedAt: nowIso },
+      });
     }
 
-    // Recurring contract slot: mark as cancelled so the recurring schedule generator does not re-emit it
+    if (!visit.isRecurringSlot && docIdToSave) {
+      ops.push({ type: 'delete', ref: doc(db, 'service_logs', docIdToSave) });
+      return { ops, removedOfflineIds };
+    }
+
     const logPayload: Omit<ServiceLog, 'id'> = {
       clientId: targetClientId,
       clientName: visit.client.name,
@@ -999,14 +892,26 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       status: 'cancelled',
       comments: reason
         ? `[Schedule Slot Removed] ${reason}`
-        : (language === 'ar' ? 'تم حذف السجل من محرر الجدول الشهري' : 'Log deleted from monthly schedule editor'),
-      updatedAt: new Date().toISOString(),
+        : '[Schedule Slot Removed] Deleted from schedule editor',
+      updatedAt: nowIso,
     };
 
     if (docIdToSave) {
-      await updateDoc(doc(db, 'service_logs', docIdToSave), logPayload as any);
+      ops.push({ type: 'update', ref: doc(db, 'service_logs', docIdToSave), data: logPayload });
     } else {
-      await addDoc(serviceLogsRef, logPayload);
+      ops.push({ type: 'set', ref: doc(serviceLogsRef), data: logPayload });
+    }
+
+    return { ops, removedOfflineIds };
+  };
+
+  const performVisitDeletion = async (visit: ScheduledClean, reason?: string) => {
+    const { ops, removedOfflineIds } = await buildVisitDeletionOps(visit, reason);
+    await batchCommitOperations(ops);
+    if (removedOfflineIds.length > 0) {
+      const nextQueue = getQueuedServiceLogs().filter((q) => !removedOfflineIds.includes(q.id || ''));
+      saveQueuedServiceLogs(nextQueue);
+      setOfflineServiceLogs(nextQueue);
     }
   };
 
@@ -1061,7 +966,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     }
   };
 
-  // Bulk Delete Selected Visits/Logs (single passcode prompt + full audit log)
+  // Bulk Delete Selected Visits/Logs (single passcode prompt + atomic batch commit)
   const handleBulkDeleteSelected = async (targetVisits: ScheduledClean[]) => {
     if (!targetVisits || targetVisits.length === 0) return;
     setIsBulkProcessing(true);
@@ -1099,8 +1004,19 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       });
       if (!confirmed) return;
 
-      for (const v of targetVisits) {
-        await performVisitDeletion(v);
+      const allOps: BatchMutationOp[] = [];
+      const removedOfflineSet = new Set<string>();
+      const prepared = await Promise.all(targetVisits.map((v) => buildVisitDeletionOps(v)));
+      prepared.forEach(({ ops, removedOfflineIds }) => {
+        allOps.push(...ops);
+        removedOfflineIds.forEach((id) => removedOfflineSet.add(id));
+      });
+
+      await batchCommitOperations(allOps);
+      if (removedOfflineSet.size > 0) {
+        const nextQueue = getQueuedServiceLogs().filter((q) => !removedOfflineSet.has(q.id || ''));
+        saveQueuedServiceLogs(nextQueue);
+        setOfflineServiceLogs(nextQueue);
       }
 
       await handleSaveTimetableToCloud(true);
@@ -1137,45 +1053,51 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     setIsBulkProcessing(true);
     try {
       const serviceLogsRef = collection(db, 'service_logs');
-      for (const visit of bulkShiftTargets) {
-        const targetClientId = visit.client.id || '';
-        const targetDateStr = visit.originalDateStr;
-        let docIdToSave = visit.log?.id || null;
-        if (docIdToSave && (docIdToSave.startsWith('synth_log_') || docIdToSave.startsWith('offline_temp_log_'))) {
-          docIdToSave = null;
-        }
+      const ops: BatchMutationOp[] = [];
+      const nowIso = new Date().toISOString();
 
-        if (!docIdToSave && targetClientId && targetDateStr) {
-          const q = query(
-            serviceLogsRef,
-            where('clientId', '==', targetClientId),
-            where('originalDate', '==', targetDateStr)
-          );
-          const snapshot = await getDocs(q);
-          if (!snapshot.empty) {
-            docIdToSave = snapshot.docs[0].id;
+      await Promise.all(
+        bulkShiftTargets.map(async (visit) => {
+          const targetClientId = visit.client.id || '';
+          const targetDateStr = visit.originalDateStr;
+          let docIdToSave = visit.log?.id || null;
+          if (docIdToSave && (docIdToSave.startsWith('synth_log_') || docIdToSave.startsWith('offline_temp_log_'))) {
+            docIdToSave = null;
           }
-        }
 
-        const logPayload: Omit<ServiceLog, 'id'> = {
-          clientId: targetClientId,
-          clientName: visit.client.name,
-          originalDate: targetDateStr,
-          status: 'rescheduled',
-          rescheduledDate: bulkShiftDate,
-          timeIn: bulkShiftUpdateTime ? bulkShiftTimeIn : (visit.log?.timeIn || '00:00'),
-          timeOut: bulkShiftUpdateTime ? bulkShiftTimeOut : (visit.log?.timeOut || '08:00'),
-          comments: bulkShiftComments.trim() || visit.log?.comments || '',
-          updatedAt: new Date().toISOString(),
-        };
+          if (!docIdToSave && targetClientId && targetDateStr) {
+            const q = query(
+              serviceLogsRef,
+              where('clientId', '==', targetClientId),
+              where('originalDate', '==', targetDateStr)
+            );
+            const snapshot = await getDocs(q);
+            if (!snapshot.empty) {
+              docIdToSave = snapshot.docs[0].id;
+            }
+          }
 
-        if (docIdToSave) {
-          await updateDoc(doc(db, 'service_logs', docIdToSave), logPayload as any);
-        } else {
-          await addDoc(serviceLogsRef, logPayload);
-        }
-      }
+          const logPayload: Omit<ServiceLog, 'id'> = {
+            clientId: targetClientId,
+            clientName: visit.client.name,
+            originalDate: targetDateStr,
+            status: 'rescheduled',
+            rescheduledDate: bulkShiftDate,
+            timeIn: bulkShiftUpdateTime ? bulkShiftTimeIn : (visit.log?.timeIn || '09:00'),
+            timeOut: bulkShiftUpdateTime ? bulkShiftTimeOut : (visit.log?.timeOut || '11:00'),
+            comments: bulkShiftComments.trim() || visit.log?.comments || '',
+            updatedAt: nowIso,
+          };
 
+          if (docIdToSave) {
+            ops.push({ type: 'update', ref: doc(db, 'service_logs', docIdToSave), data: logPayload });
+          } else {
+            ops.push({ type: 'set', ref: doc(serviceLogsRef), data: logPayload });
+          }
+        })
+      );
+
+      await batchCommitOperations(ops);
       await handleSaveTimetableToCloud(true);
       const shiftedCount = bulkShiftTargets.length;
       setShowBulkShiftModal(false);
@@ -1315,70 +1237,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     }
   };
 
-  // Function to delete routing group schedule and auto-generated visits from database
-  const handlePurgeAutoGeneratedSchedules = async () => {
-    const actor: UserProfile = currentUser || {
-      id: 'calendar_usr',
-      name: 'Schedule Operations',
-      email: '',
-      role: (userRole as any) || 'owner',
-      avatarColor: 'bg-indigo-600'
-    };
-
-    setIsDeletingAutoSchedules(true);
-    setCustomScheduleSuccess(null);
-
-    try {
-      const serviceLogsRef = collection(db, 'service_logs');
-      const snapshot = await getDocs(serviceLogsRef);
-      const docsToDelete = snapshot.docs.filter(docSnap => {
-        const data = docSnap.data();
-        const status = (data.status || 'pending').toString().toLowerCase();
-        return !(status === 'done' || status === 'completed' || data.isSigned || data.clientSignature);
-      });
-
-      const confirmed = await requestPasswordDeletion({
-        currentUser: actor,
-        actionType: 'SERVICE_LOG_DELETE',
-        entityType: 'service_log',
-        entityId: 'bulk_auto_generated',
-        entityLabel: `Uncompleted Auto-Generated Schedules (${docsToDelete.length} records)`,
-        changeSummary: `Purged ${docsToDelete.length} uncompleted auto-generated service schedules`,
-        beforeSnapshot: {
-          count: docsToDelete.length,
-          ids: docsToDelete.slice(0, 20).map(d => d.id)
-        }
-      });
-      if (!confirmed) {
-        setIsDeletingAutoSchedules(false);
-        return;
-      }
-
-      let deletedCount = 0;
-      for (const docSnap of docsToDelete) {
-        await deleteDoc(doc(db, 'service_logs', docSnap.id));
-        deletedCount++;
-      }
-
-      await handleSaveTimetableToCloud(true);
-      window.dispatchEvent(new Event('wingi_force_refresh'));
-
-      setCustomScheduleSuccess(
-        language === 'ar'
-          ? `تم حذف جدول المسارات وإزالة عدد ${deletedCount} جدول وموعد غير مكتمل بنجاح!`
-          : `Successfully purged ${deletedCount} uncompleted auto-generated schedules!`
-      );
-    } catch (err) {
-      console.error('Error purging auto-generated schedules:', err);
-      setCustomScheduleSuccess(
-        language === 'ar' ? 'فشل حذف الجداول التلقائية.' : 'Failed to delete auto-generated schedules.'
-      );
-    } finally {
-      setIsDeletingAutoSchedules(false);
-    }
-  };
-
-  // Option 2 Handler: Client-Specific Whole-Month Schedule Generator
+  // Client-Specific Whole-Month Schedule Generator
   const handleGenerateClientMonthlySchedule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!monthlyClientId) {
@@ -1437,9 +1296,12 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       const client = clients.find(c => c.id === monthlyClientId);
       const clientName = client?.name || 'Client';
       const serviceLogsRef = collection(db, 'service_logs');
+      const nowIso = new Date().toISOString();
 
-      for (const dateStr of generatedDates) {
-        const logPayload: Omit<ServiceLog, 'id'> = {
+      const ops: BatchMutationOp[] = generatedDates.map((dateStr) => ({
+        type: 'set',
+        ref: doc(serviceLogsRef),
+        data: {
           clientId: monthlyClientId,
           clientName: clientName,
           originalDate: dateStr,
@@ -1447,14 +1309,14 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
           rescheduledDate: dateStr,
           timeIn: monthlyTimeIn,
           timeOut: monthlyTimeOut,
-          comments: monthlyComments.trim() 
-            ? `[Monthly Auto-Schedule] ${monthlyComments.trim()}` 
+          comments: monthlyComments.trim()
+            ? `[Monthly Auto-Schedule] ${monthlyComments.trim()}`
             : `[Monthly Scheduled Visit]`,
-          updatedAt: new Date().toISOString(),
-        };
-        await addDoc(serviceLogsRef, logPayload);
-      }
+          updatedAt: nowIso,
+        },
+      }));
 
+      await batchCommitOperations(ops);
       await handleSaveTimetableToCloud(true);
 
       setCustomScheduleSuccess(
@@ -1524,43 +1386,23 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
         {userRole !== 'accountant' && (
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             {!isTechnician && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setShowMunicipalLogBookModal(true)}
-                  className="flex items-center gap-1.5 px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition shadow-sm cursor-pointer border border-emerald-400"
-                  title={language === 'ar' ? 'طباعة سجل صيانة ومتابعة مصائد الدهون المعتمد لدى بلدية مدينة العين' : 'Print official Al Ain Municipality Grease Trap Log Book'}
-                >
-                  <FileText className="w-3.5 h-3.5 text-emerald-200" />
-                  <span>{language === 'ar' ? 'سجل بلدية العين (Log Book)' : 'Municipal Log Book'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowTemplateStudioModal(true)}
-                  className="flex items-center gap-1.5 px-3.5 py-2.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition shadow-sm cursor-pointer"
-                  title="Open Invoice & Contract Template Studio in separate window"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-purple-200" />
-                  <span>{language === 'ar' ? 'أستوديو القوالب' : 'Template Studio'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('editor')}
-                  className="flex items-center gap-1.5 px-3.5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition shadow-sm cursor-pointer"
-                  title="Open dedicated Schedule Editor Window"
-                >
-                  <Grid className="w-3.5 h-3.5 text-indigo-100" />
-                  <span>{language === 'ar' ? 'تخصيص الجدول' : 'Customize'}</span>
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => setShowMunicipalLogBookModal(true)}
+                className="flex items-center gap-1.5 px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition shadow-sm cursor-pointer border border-emerald-400 whitespace-nowrap shrink-0"
+                title={language === 'ar' ? 'طباعة سجل صيانة ومتابعة مصائد الدهون المعتمد لدى بلدية مدينة العين' : 'Print official Al Ain Municipality Grease Trap Log Book'}
+              >
+                <FileText className="w-3.5 h-3.5 text-emerald-200" />
+                <span>{language === 'ar' ? 'سجل بلدية العين (Log Book)' : 'Municipal Log Book'}</span>
+              </button>
             )}
             <button
               type="button"
               onClick={handleAddNewLogClick}
-              className="flex items-center gap-1.5 px-4 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white rounded-xl text-[11px] font-black uppercase tracking-wider transition shadow-md cursor-pointer border border-blue-400"
+              className="flex items-center gap-1.5 px-4 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white rounded-xl text-[11px] font-black uppercase tracking-wider transition shadow-md cursor-pointer border border-blue-400 whitespace-nowrap shrink-0"
             >
               <Plus className="w-4 h-4 stroke-[3px]" />
-              <span>{language === 'ar' ? '+ إضافة سجل جديد' : '+ Add New Log'}</span>
+              <span>{language === 'ar' ? 'إضافة سجل جديد' : 'Add New Log'}</span>
             </button>
           </div>
         )}
@@ -2176,29 +2018,16 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                   </button>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2 w-full sm:w-auto">
-                  <button
-                    type="button"
-                    onClick={handlePurgeAutoGeneratedSchedules}
-                    disabled={isDeletingAutoSchedules}
-                    className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-[10px] font-black uppercase transition cursor-pointer bg-rose-600 hover:bg-rose-700 text-white shadow-xs"
-                    title="Delete routing group schedule and all auto-generated visits"
-                  >
-                    {isDeletingAutoSchedules ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
-                    <span>{language === 'ar' ? 'حذف التلقائية' : 'Auto Schedules'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleDeleteAllSchedules}
-                    disabled={isDeletingAutoSchedules}
-                    className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-[10px] font-black uppercase transition cursor-pointer bg-amber-600 hover:bg-amber-700 text-white shadow-xs"
-                    title="Delete all schedules permanently from system"
-                  >
-                    {isDeletingAutoSchedules ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
-                    <span>{language === 'ar' ? 'حذف الكل' : 'Delete All'}</span>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={handleDeleteAllSchedules}
+                  disabled={isDeletingAutoSchedules}
+                  className="flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl text-[10px] font-black uppercase transition cursor-pointer bg-rose-600 hover:bg-rose-700 text-white shadow-xs whitespace-nowrap shrink-0"
+                  title={language === 'ar' ? 'حذف جميع الجداول والمواعيد غير المكتملة' : 'Clear all uncompleted schedules permanently'}
+                >
+                  {isDeletingAutoSchedules ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                  <span>{language === 'ar' ? 'مسح غير المكتملة' : 'Clear Uncompleted'}</span>
+                </button>
               </div>
             </div>
 
@@ -2213,7 +2042,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
             {/* MODE 1: SINGLE VISIT */}
             {scheduleMakerMode === 'single' && (
-              <form onSubmit={handleSaveCustomVisit} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end animate-fade-in">
+              <form onSubmit={handleSaveCustomVisit} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end animate-fade-in">
                 <div className="lg:col-span-2">
                   <label className="block text-[10px] font-bold uppercase tracking-wider text-indigo-950 mb-1">
                     {language === 'ar' ? 'اختر العميل:' : 'Select Client:'}
@@ -2267,10 +2096,23 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                 </div>
 
                 <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-indigo-950 mb-1">
+                    {language === 'ar' ? 'ملاحظات (اختياري):' : 'Notes (Optional):'}
+                  </label>
+                  <input
+                    type="text"
+                    value={addCustomComments}
+                    onChange={(e) => setAddCustomComments(e.target.value)}
+                    placeholder={language === 'ar' ? 'تعليمات للفريق...' : 'Team notes...'}
+                    className="w-full px-3 py-2 bg-white border border-indigo-200 rounded-xl text-xs text-slate-800"
+                  />
+                </div>
+
+                <div>
                   <button
                     type="submit"
                     disabled={isSavingCustomVisit}
-                    className="w-full py-2 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition shadow-sm cursor-pointer flex items-center justify-center gap-1"
+                    className="w-full py-2 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition shadow-sm cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap"
                   >
                     {isSavingCustomVisit ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
                     <span>{language === 'ar' ? 'إضافة للجدول' : 'Add to Schedule'}</span>
@@ -2424,8 +2266,8 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                   </div>
                 </div>
 
-                <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2 border-t border-indigo-200">
-                  <div className="flex items-center gap-2 w-full sm:w-1/2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-indigo-200 items-center">
+                  <div className="flex items-center gap-2">
                     <input
                       type="time"
                       value={monthlyTimeIn}
@@ -2440,11 +2282,21 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                     />
                   </div>
 
-                  <div className="flex flex-col sm:flex-row items-center gap-2 w-full">
+                  <div>
+                    <input
+                      type="text"
+                      value={monthlyComments}
+                      onChange={(e) => setMonthlyComments(e.target.value)}
+                      placeholder={language === 'ar' ? 'ملاحظات الجدول الشهري (اختياري)...' : 'Monthly schedule notes (optional)...'}
+                      className="w-full px-3 py-1.5 bg-white border border-indigo-200 rounded-xl text-xs text-slate-800"
+                    />
+                  </div>
+
+                  <div className="lg:col-span-2 flex flex-col sm:flex-row items-center gap-2">
                     <button
                       type="submit"
                       disabled={isSavingMonthlySchedule}
-                      className="w-full sm:w-1/2 py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 shadow-sm"
+                      className="w-full sm:w-1/2 py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 shadow-sm whitespace-nowrap"
                     >
                       {isSavingMonthlySchedule ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Calendar className="w-4 h-4" />}
                       <span>{language === 'ar' ? 'توليد وجدولة الشهر بالكامل' : 'Generate Full Month Schedule'}</span>
@@ -2454,7 +2306,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                       type="button"
                       onClick={() => handleSaveTimetableToCloud()}
                       disabled={isSavingTimetableGlobal}
-                      className="w-full sm:w-1/2 py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 shadow-sm"
+                      className="w-full sm:w-1/2 py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 shadow-sm whitespace-nowrap"
                       title={language === 'ar' ? 'حفظ ونشر جدول المواعيد لجميع أجهزة الفنيين' : 'Save and broadcast timetable to all technicians'}
                     >
                       {isSavingTimetableGlobal ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
@@ -2510,7 +2362,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                   <button
                     type="button"
                     onClick={() => setShowCalendarDocModal(true)}
-                    className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[10px] font-bold uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer shadow-sm no-print"
+                    className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[10px] font-bold uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer shadow-sm no-print whitespace-nowrap shrink-0"
                     title="View Calendar Document"
                   >
                     <Eye className="w-3.5 h-3.5" />
@@ -2525,7 +2377,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                 const calMonth = parseInt(parts[1], 10) || (new Date().getMonth() + 1);
                 const daysInCalMonth = new Date(calYear, calMonth, 0).getDate();
                 const firstDayOfWeek = new Date(calYear, calMonth - 1, 1).getDay(); // 0 = Sun
-                const todayStr = new Date().toISOString().split('T')[0];
+                const todayStr = getLocalDateStr();
 
                 // Group filtered visits by date string
                 const visitsByDateMap: Record<string, ScheduledClean[]> = {};
@@ -3259,7 +3111,6 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
             status: target.status,
             log: target.log,
           });
-          setJobCardTrapFilter('all');
           setShowJobCardPreview(true);
         }}
         onSaveSuccess={() => {
@@ -3379,449 +3230,37 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
               </div>
             </div>
 
-            {/* Printable Document Area */}
-            <div id="job-card-print-area" className="flex-1 overflow-y-auto p-8 space-y-6 print:overflow-visible" dir={jobCardLang === 'ar' ? 'rtl' : 'ltr'}>
-              {/* Certificate Header with Company Logo */}
-              <div className="border-b-2 border-slate-900 pb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="flex items-center gap-3.5">
-                  <WingiLogo size="sm" showTagline={false} className="shrink-0" />
-                  <div className="space-y-0.5">
-                    <h1 className="text-xl font-black text-slate-900 tracking-tight leading-none uppercase">
-                      {jobCardLang === 'ar' ? 'وينجي لتنظيف مصائد الدهون' : 'Wingi solutions for grease traps cleaning'}
-                    </h1>
-                    <p className="text-[9px] font-bold uppercase tracking-widest text-indigo-600 leading-normal">
-                      {jobCardLang === 'ar' ? 'شهادة إرسال وإنجاز الخدمة الرسمية' : 'Official Service Dispatch Certificate'}
-                    </p>
-                    <p className="text-[8px] text-slate-400 font-bold uppercase tracking-widest leading-none mt-0.5">
-                      {jobCardLang === 'ar' ? 'الحلول الذكية لإدارة النفايات وحماية البيئة' : 'Smart Environmental & Waste Solutions'}
-                    </p>
-                  </div>
-                </div>
-                <div className={jobCardLang === 'ar' ? 'text-right sm:text-left' : 'text-left sm:text-right'}>
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-50 border border-emerald-200 text-emerald-800 text-[9px] font-extrabold uppercase tracking-widest rounded-full select-none">
-                    <Check className="w-3.5 h-3.5 stroke-[3px]" />
-                    <span>{jobCardLang === 'ar' ? 'تم اعتماد العمل وإنجازه' : 'Job Certified'}</span>
+            {/* Printable Document Area (Unified OfficialComplianceCertificateSheet) */}
+            <div id="job-card-print-area" className="flex-1 overflow-y-auto p-6 sm:p-8 space-y-5 print:overflow-visible bg-white" dir={jobCardLang === 'ar' ? 'rtl' : 'ltr'}>
+              {jobCardViewMode === 'accountant' && (
+                <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs font-mono">
+                  <span className="font-bold text-slate-600 uppercase tracking-wider font-sans">
+                    {jobCardLang === 'ar' ? 'بيان المحاسبة / الاشتراك:' : 'Accountant Ledger Summary:'}
                   </span>
-                  <p className="text-[10px] font-mono font-semibold text-slate-400 mt-1.5">
-                    {jobCardViewMode === 'accountant' 
-                      ? `${jobCardLang === 'ar' ? 'الرقم التعريفي للمستند' : 'ID'}: WNG-JC-${selectedService.id.replace('-', '').substring(0, 12).toUpperCase()}` 
-                      : `${jobCardLang === 'ar' ? 'مرجع العمل' : 'Job Ref'}: #WNG-${selectedService.id.substring(0, 8).toUpperCase()}`}
-                  </p>
-                </div>
-              </div>
-
-              {/* Service Status Ribbon banner */}
-              <div className="bg-slate-50 border border-slate-200 p-4.5 rounded-xl flex items-center gap-3.5">
-                <div className="w-10 h-10 rounded-full bg-emerald-600 text-white flex items-center justify-center font-black shadow-md shrink-0 select-none">
-                  ✓
-                </div>
-                <div>
-                  <h3 className="text-xs font-black text-slate-900 uppercase tracking-wide">
-                    {jobCardLang === 'ar' ? 'شهادة نظافة وسلامة مصيدة الدهون والمصارف' : 'Certificate of Grease Trap Cleanliness'}
-                  </h3>
-                  <p className="text-[10px] text-slate-500 leading-normal mt-0.5">
-                    {jobCardLang === 'ar' 
-                      ? 'تشهد هذه الوثيقة الرسمية بأن البنية التحتية لمصيدة الدهون والشبكة الملحقة بموقع العميل قد تم خدمتها، تفريغها، وتنظيفها بالكامل وفق أعلى بروتوكولات وشروط عمليات وينجي للحلول البيئية.' 
-                      : 'This document certifies that the commercial grease trap/drainage infrastructure on the client site has been thoroughly serviced, cleared, and validated under Wingi operations protocols.'}
-                  </p>
-                </div>
-              </div>
-
-              {/* Information Grid */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 border-b border-slate-100 pb-6">
-                {/* Client Information */}
-                <div className="space-y-2">
-                  <h4 className="text-[9px] font-bold uppercase tracking-widest text-indigo-600 border-b border-indigo-100 pb-1">
-                    {jobCardLang === 'ar' 
-                      ? (jobCardViewMode === 'accountant' ? 'بيانات موقع العميل وسجلات المحاسبة' : 'معلومات وموقع العميل') 
-                      : (jobCardViewMode === 'accountant' ? 'Client Location Metadata' : 'Client & Site Location')}
-                  </h4>
-                  <div className="space-y-1 text-xs">
-                    <p className="font-extrabold text-slate-800 uppercase tracking-wide">{selectedService.client.name}</p>
-                    <p className="text-slate-500 font-medium">{selectedService.client.location}</p>
-                    <p className="text-slate-400 font-medium">
-                      {jobCardLang === 'ar' ? 'الهاتف' : 'Phone'}: {[selectedService.client.phone, ...(selectedService.client.additionalPhones || [])].join(', ')}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Operations & Dispatch Information */}
-                <div className="space-y-2">
-                  <h4 className="text-[9px] font-bold uppercase tracking-widest text-indigo-600 border-b border-indigo-100 pb-1">
-                    {jobCardLang === 'ar' 
-                      ? (jobCardViewMode === 'accountant' ? 'تفاصيل إرسال وتوقيت العملية' : 'توقيت وجدول الخدمة') 
-                      : (jobCardViewMode === 'accountant' ? 'Service Dispatch Info' : 'Service Schedule & Timing')}
-                  </h4>
-                  <div className="grid grid-cols-2 gap-x-2 gap-y-1.5 text-[11px] text-slate-600">
-                    <div>
-                      <span className="block text-[8px] font-bold uppercase text-slate-400">
-                        {jobCardLang === 'ar' ? 'التاريخ المجدول' : 'Scheduled Date'}
-                      </span>
-                      <span className="font-mono font-bold text-slate-800">{formatDateTimeDDMMYYYY(selectedService.log?.originalDate || selectedService.originalDateStr, selectedService.log.timeIn)}</span>
-                    </div>
-                    <div>
-                      <span className="block text-[8px] font-bold uppercase text-slate-400">
-                        {jobCardLang === 'ar' ? 'تاريخ التنفيذ' : 'Execution Date'}
-                      </span>
-                      <span className="font-mono font-bold text-slate-800">
-                        {formatDateTimeDDMMYYYY(
-                          getEffectiveServiceLogDate(selectedService.log) ||
-                            selectedService.currentDateStr ||
-                            selectedService.originalDateStr,
-                          selectedService.log.timeOut || selectedService.log.timeIn
-                        )}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="block text-[8px] font-bold uppercase text-slate-400">
-                        {jobCardLang === 'ar' ? 'وقت الدخول' : 'Arrival (Time In)'}
-                      </span>
-                      <span className="font-mono font-semibold text-slate-800">{selectedService.log.timeIn || '00:00'}</span>
-                    </div>
-                    <div>
-                      <span className="block text-[8px] font-bold uppercase text-slate-400">
-                        {jobCardLang === 'ar' ? 'وقت الخروج' : 'Departure (Time Out)'}
-                      </span>
-                      <span className="font-mono font-semibold text-slate-800">{selectedService.log.timeOut || '08:00'}</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Service Type Details Section */}
-              <div className={`grid grid-cols-1 ${jobCardViewMode === 'accountant' ? 'md:grid-cols-2' : ''} gap-6 border-b border-slate-100 pb-6`}>
-                <div>
-                  <span className="block text-[8px] font-bold uppercase text-slate-400 mb-1">
-                    {jobCardLang === 'ar' ? 'فئة الخدمة المقدمة' : 'Service category'}
-                  </span>
-                  <span className={`inline-block text-[10px] font-extrabold tracking-widest uppercase px-3 py-1 border rounded-md select-none ${getServiceColor(selectedService.client.serviceType)}`}>
-                    {jobCardLang === 'ar' ? getServiceLabelAr(selectedService.client.serviceType) : getServiceLabel(selectedService.client.serviceType)}
-                  </span>
-                </div>
-                {jobCardViewMode === 'accountant' && (
-                  <div>
-                    <span className="block text-[8px] font-bold uppercase text-slate-400 mb-1">
-                      {jobCardLang === 'ar' ? 'سعر اشتراك الدورة الواحدة' : 'Subscription Price per Clean'}
+                  <div className="flex items-center gap-4 text-slate-800 font-bold">
+                    <span>
+                      {jobCardLang === 'ar' ? 'سعر الدورة:' : 'Subscription/Clean:'} د.إ {selectedService.client.pricePerClean || 0}
                     </span>
-                    <span className="text-sm font-extrabold text-slate-800 font-mono">
-                      د.إ {selectedService.client.pricePerClean}
+                    <span>
+                      {jobCardLang === 'ar' ? 'رقم المستند:' : 'Doc Ref:'} WNG-JC-{selectedService.id.replace('-', '').substring(0, 12).toUpperCase()}
                     </span>
                   </div>
-                )}
-              </div>
-
-              {/* Proof of Service (Before & After Pictures/Videos) */}
-              <div className="space-y-3">
-                {(() => {
-                  const rawBefore = Array.from(new Set([
-                    selectedService.log?.beforePicture,
-                    ...(selectedService.log?.beforeMedia || [])
-                  ].filter(Boolean))) as string[];
-
-                  const rawAfter = Array.from(new Set([
-                    selectedService.log?.afterPicture,
-                    ...(selectedService.log?.afterMedia || [])
-                  ].filter(Boolean))) as string[];
-
-                  const availableCardTraps = Array.from(new Set([
-                    ...(selectedService.log?.beforeMediaMeta || []).map(m => m.trapNumber).filter((n): n is number => !!n),
-                    ...(selectedService.log?.afterMediaMeta || []).map(m => m.trapNumber).filter((n): n is number => !!n),
-                  ])).sort((a, b) => a - b);
-
-                  const beforeImages = jobCardTrapFilter === 'all'
-                    ? rawBefore
-                    : rawBefore.filter((media, idx) => resolveMediaTrapInfo(selectedService.log, 'before', media, idx).trapNumber === jobCardTrapFilter);
-
-                  const afterImages = jobCardTrapFilter === 'all'
-                    ? rawAfter
-                    : rawAfter.filter((media, idx) => resolveMediaTrapInfo(selectedService.log, 'after', media, idx).trapNumber === jobCardTrapFilter);
-
-                  return (
-                    <>
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100 pb-1.5">
-                        <h4 className="text-[9px] font-bold uppercase tracking-widest text-indigo-600">
-                          {jobCardLang === 'ar' ? 'الصور والوسائط الرقمية لإثبات جودة الخدمة (قبل وبعد)' : 'Before & After Service Proof Media'}
-                        </h4>
-                        {availableCardTraps.length > 1 && (
-                          <div className="flex flex-wrap items-center gap-1 no-print">
-                            <button
-                              type="button"
-                              onClick={() => setJobCardTrapFilter('all')}
-                              className={`px-2 py-0.5 rounded-md text-[9px] font-black font-mono cursor-pointer transition ${
-                                jobCardTrapFilter === 'all' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                              }`}
-                            >
-                              {jobCardLang === 'ar' ? 'الكل' : 'All Traps'}
-                            </button>
-                            {availableCardTraps.map(tNum => (
-                              <button
-                                key={tNum}
-                                type="button"
-                                onClick={() => setJobCardTrapFilter(tNum)}
-                                className={`px-2 py-0.5 rounded-md text-[9px] font-black font-mono cursor-pointer transition ${
-                                  jobCardTrapFilter === tNum ? 'bg-amber-600 text-white' : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
-                                }`}
-                              >
-                                {jobCardLang === 'ar' ? `مصيدة #${tNum}` : `Trap #${tNum}`}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 font-sans">
-                        {/* Before */}
-                        <div className="border border-slate-200 rounded-xl p-3 bg-slate-50 flex flex-col space-y-2">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[9px] font-black uppercase text-amber-700 tracking-wide font-sans">
-                              {jobCardLang === 'ar' ? 'حالة الموقع قبل بدء العمل' : 'BEFORE OPERATIONS'} ({beforeImages.length})
-                            </span>
-                          </div>
-                          {beforeImages.length > 0 ? (
-                            <div className={`grid ${beforeImages.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2`}>
-                              {beforeImages.map((media, idx) => {
-                                const trapInfo = resolveMediaTrapInfo(selectedService.log, 'before', media, idx);
-                                return (
-                                  <div key={idx} className="h-44 sm:h-52 w-full bg-slate-900 border border-slate-200 rounded-lg overflow-hidden flex items-center justify-center p-1 relative">
-                                    {isVideoUrl(media) ? (
-                                      <video src={media} controls className="w-full h-full object-contain" />
-                                    ) : (
-                                      <img src={media} alt={`Before clean ${idx + 1}`} className="w-full h-full object-contain select-none" referrerPolicy="no-referrer" />
-                                    )}
-                                    {trapInfo.trapNumber && (
-                                      <span className="absolute top-1.5 left-1.5 bg-amber-600/95 text-white text-[8px] font-mono font-black px-1.5 py-0.5 rounded shadow">
-                                        {getTrapShortBadge(trapInfo.trapNumber, jobCardLang === 'ar', trapInfo.trapLabel)}
-                                      </span>
-                                    )}
-                                    <span className="absolute bottom-1.5 left-1.5 bg-slate-950/80 text-amber-300 text-[8px] font-mono font-black px-1.5 py-0.5 rounded">
-                                      BEFORE #{idx + 1}
-                                    </span>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          ) : (
-                            <div className="h-28 w-full bg-white border border-dashed border-slate-200 rounded-lg flex flex-col items-center justify-center text-slate-400">
-                              <span className="text-[10px] font-bold uppercase tracking-wider">
-                                {jobCardLang === 'ar' ? 'لا يوجد صور قبل العمل' : 'No proof uploaded'}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-
-                        {/* After */}
-                        <div className="border border-slate-200 rounded-xl p-3 bg-slate-50 flex flex-col space-y-2">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[9px] font-black uppercase text-emerald-700 tracking-wide font-sans">
-                              {jobCardLang === 'ar' ? 'حالة الموقع بعد اكتمال الخدمة' : 'AFTER OPERATIONS'} ({afterImages.length})
-                            </span>
-                          </div>
-                          {afterImages.length > 0 ? (
-                            <div className={`grid ${afterImages.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2`}>
-                              {afterImages.map((media, idx) => {
-                                const trapInfo = resolveMediaTrapInfo(selectedService.log, 'after', media, idx);
-                                return (
-                                  <div key={idx} className="h-44 sm:h-52 w-full bg-slate-900 border border-slate-200 rounded-lg overflow-hidden flex items-center justify-center p-1 relative">
-                                    {isVideoUrl(media) ? (
-                                      <video src={media} controls className="w-full h-full object-contain" />
-                                    ) : (
-                                      <img src={media} alt={`After clean ${idx + 1}`} className="w-full h-full object-contain select-none" referrerPolicy="no-referrer" />
-                                    )}
-                                    {trapInfo.trapNumber && (
-                                      <span className="absolute top-1.5 left-1.5 bg-emerald-600/95 text-white text-[8px] font-mono font-black px-1.5 py-0.5 rounded shadow">
-                                        {getTrapShortBadge(trapInfo.trapNumber, jobCardLang === 'ar', trapInfo.trapLabel)}
-                                      </span>
-                                    )}
-                                    <span className="absolute bottom-1.5 left-1.5 bg-slate-950/80 text-emerald-300 text-[8px] font-mono font-black px-1.5 py-0.5 rounded">
-                                      AFTER #{idx + 1}
-                                    </span>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          ) : (
-                            <div className="h-28 w-full bg-white border border-dashed border-slate-200 rounded-lg flex flex-col items-center justify-center text-slate-400">
-                              <span className="text-[10px] font-bold uppercase tracking-wider">
-                                {jobCardLang === 'ar' ? 'لا يوجد صور بعد العمل' : 'No proof uploaded'}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </>
-                  );
-                })()}
-              </div>
-
-              {/* Grease Trap Reported Issue Block */}
-              {selectedService.log.hasIssue && (
-                <div className="p-4 bg-rose-50 border-2 border-rose-300 rounded-2xl space-y-2.5 font-sans shadow-xs">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div className="p-1.5 bg-rose-600 text-white rounded-lg">
-                        <AlertTriangle className="w-4 h-4" />
-                      </div>
-                      <h4 className="text-[10px] font-black uppercase tracking-wider text-rose-900">
-                        {jobCardLang === 'ar' ? 'تقرير عطل / ملاحظة حرجة لمصيدة الدهون' : 'Grease Trap Issue Alert & Technical Notice'}
-                      </h4>
-                    </div>
-                    <span className="text-[9px] font-mono font-black uppercase px-2.5 py-0.5 rounded-full bg-rose-600 text-white">
-                      {(selectedService.log.issueSeverity || 'HIGH').toUpperCase()} {jobCardLang === 'ar' ? 'خطورة' : 'SEVERITY'}
-                    </span>
-                  </div>
-
-                  {selectedService.log.issueTypes && selectedService.log.issueTypes.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 pt-0.5">
-                      {selectedService.log.issueTypes.map((type, idx) => (
-                        <span key={idx} className="text-[9.5px] font-black bg-rose-100 text-rose-900 border border-rose-300 px-2.5 py-0.5 rounded-md">
-                          ⚠️ {type}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  {selectedService.log.issueDetails && (
-                    <p className="text-[11px] text-rose-950 font-medium leading-relaxed bg-white/80 p-2.5 rounded-xl border border-rose-200 shadow-2xs">
-                      {selectedService.log.issueDetails}
-                    </p>
-                  )}
-
-                  {/* Attached Damage Photos */}
-                  {selectedService.log.damagePhotos && selectedService.log.damagePhotos.length > 0 && (
-                    <div className="space-y-1.5 pt-1">
-                      <span className="text-[9px] font-black uppercase tracking-wider text-rose-900 block font-mono">
-                        {jobCardLang === 'ar' ? 'صور توثيق العطل المرفقة من الفني:' : 'Technician Attached Defect Photos:'}
-                      </span>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                        {selectedService.log.damagePhotos.map((photo, pIdx) => (
-                          <div 
-                            key={pIdx} 
-                            onClick={() => setPhotoInspectorModal({ isOpen: true, photoUrl: photo, caption: `Damage Inspection Photo #${pIdx + 1}` })}
-                            className="relative group rounded-xl overflow-hidden border border-rose-300 aspect-video shadow-2xs cursor-pointer hover:ring-2 hover:ring-rose-400 transition bg-black"
-                          >
-                            <img src={photo} alt={`Damage photo ${pIdx + 1}`} className="w-full h-full object-cover" />
-                            <span className="absolute bottom-1 left-1 px-1.5 py-0.5 bg-black/60 text-white text-[8px] font-mono rounded">
-                              #{pIdx + 1}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
                 </div>
               )}
 
-              {/* Remarks Section */}
-              {selectedService.log.comments && (
-                <div className="space-y-1.5">
-                  <h4 className="text-[9px] font-bold uppercase tracking-widest text-indigo-600 border-b border-indigo-100 pb-1">
-                    {jobCardLang === 'ar' ? 'ملاحظات وتوجيهات الأخصائي الفني' : 'Specialist Operations Remarks'}
-                  </h4>
-                  <p className="text-[11px] text-slate-700 leading-relaxed font-medium">
-                    {selectedService.log.comments}
-                  </p>
-                </div>
-              )}
-
-              {/* Verification Sign-offs Columns */}
-              <div className="grid grid-cols-2 gap-6 pt-4">
-                {/* Operations Dispatcher */}
-                <div className="border border-slate-200 rounded-xl p-4.5 bg-slate-50/50 flex flex-col justify-between h-40">
-                  <div>
-                    <h5 className="text-[9px] font-bold uppercase tracking-widest text-slate-500 border-b border-slate-200 pb-1">
-                      {jobCardLang === 'ar' ? 'مركز مراقبة العمليات والمطابقة' : 'OPERATIONS CONTROL CENTER'}
-                    </h5>
-                    <p className="text-[9px] font-extrabold text-emerald-700 uppercase mt-3 tracking-wide bg-emerald-50 border border-emerald-100 px-2 py-1 rounded-md text-center">
-                      {jobCardLang === 'ar' ? '✓ معتمد وموثق إلكترونياً' : '✓ ELECTRONICALLY APPROVED'}
-                    </p>
-                  </div>
-                  <div>
-                    <span className="block text-[8px] font-bold uppercase text-slate-400">
-                      {jobCardLang === 'ar' ? 'سجل نظام وينجي الرقمي الموحد' : 'Wingi Connect System Registry'}
-                    </span>
-                    <span className="text-[9px] font-mono text-slate-400">
-                      {jobCardLang === 'ar' ? 'توقيع وختم النظام المعتمد' : 'SYSTEM STAMP SIGNATURE'}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Client Verification Representative */}
-                <div className="border border-slate-200 rounded-xl p-4.5 bg-slate-50/50 flex flex-col justify-between h-40">
-                  <div>
-                    <h5 className="text-[9px] font-bold uppercase tracking-widest text-slate-500 border-b border-slate-200 pb-1">
-                      {jobCardLang === 'ar' ? 'ممثل موقع العميل المفوض' : 'CLIENT SITE REPRESENTATIVE'}
-                    </h5>
-                    {selectedService.log.isSigned !== false ? (
-                      <p className="text-[10px] font-extrabold text-slate-800 mt-2.5 uppercase tracking-wide">
-                        {selectedService.log.clientSigneeName || (jobCardLang === 'ar' ? 'تم التوقيع بنجاح' : 'Representative Signed')}
-                      </p>
-                    ) : (
-                      <p className="text-[9px] font-extrabold text-amber-700 mt-2 bg-amber-50 border border-amber-100 px-1.5 py-0.5 rounded text-center uppercase tracking-wide">
-                        {jobCardLang === 'ar' ? 'لم يتم التوقيع - تقرير معتمد' : 'Unsigned - System Approved'}
-                      </p>
-                    )}
-                  </div>
-                  
-                  <div className="flex flex-col items-center justify-center text-center">
-                    {selectedService.log.isSigned !== false && selectedService.log.clientSignature ? (
-                      <img src={selectedService.log.clientSignature} alt="Signature preview" className="max-h-16 object-contain" referrerPolicy="no-referrer" />
-                    ) : selectedService.log.isSigned === false ? (
-                      <div className="text-[9px] leading-tight text-amber-600 font-semibold">
-                        <span className="block text-[8px] font-black uppercase text-slate-600">{selectedService.log.unsignedReasonCategory}</span>
-                        {selectedService.log.unsignedReasonDetails && (
-                          <span className="block text-slate-400 italic font-medium mt-0.5">"{selectedService.log.unsignedReasonDetails}"</span>
-                        )}
-                      </div>
-                    ) : (
-                      <span className="text-[9px] text-slate-400 italic font-medium">
-                        {jobCardLang === 'ar' ? 'لم يتم تسجيل توقيع العميل' : 'No signature captured'}
-                      </span>
-                    )}
-                  </div>
-
-                  <div>
-                    <span className="block text-[8px] font-bold uppercase text-slate-400">
-                      {jobCardLang === 'ar' ? 'طابع وتوقيت الاعتماد والتحقق' : 'Sign-off Timestamp'}
-                    </span>
-                    <span className="text-[9px] font-mono text-slate-500">
-                      {selectedService.log.isSigned === false
-                        ? (jobCardLang === 'ar' ? 'إثبات غير موقع' : 'Unsigned proof')
-                        : (() => {
-                            const serviceIso = normalizeServiceDateISO(
-                              getEffectiveServiceLogDate(selectedService.log) ||
-                                selectedService.currentDateStr ||
-                                selectedService.originalDateStr
-                            );
-                            const signedIso = normalizeServiceDateISO(selectedService.log.signedAt);
-                            const displayTs =
-                              serviceIso && (!signedIso || signedIso !== serviceIso)
-                                ? serviceIso
-                                : selectedService.log.signedAt || serviceIso;
-                            return displayTs
-                              ? formatDateTimeDDMMYYYY(
-                                  displayTs,
-                                  selectedService.log.timeOut || selectedService.log.timeIn
-                                )
-                              : (jobCardLang === 'ar' ? 'غير متوفر' : 'N/A');
-                          })()}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Legal Note footer */}
-              <div className="border-t border-slate-200 pt-5 text-center">
-                <p className="text-[8px] font-bold uppercase tracking-widest text-slate-400 leading-normal">
-                  {jobCardLang === 'ar' 
-                    ? 'وينجي لتنظيف مصائد الدهون • حلول ذكية ومتكاملة لإدارة النفايات والبيئة والمصارف' 
-                    : 'Wingi For Grease Traps Cleaning • Smart Environmental & Waste Management Solutions'}
-                </p>
-                <p className="text-[8px] font-medium text-slate-400 mt-0.5">
-                  {jobCardLang === 'ar' 
-                    ? 'تم إنشاء هذا المستند تلقائياً عبر سجل نظام قاعدة بيانات فايرستور الآمن والمحمي.' 
-                    : 'Generated automatically on secure Firestore Cloud Platform.'}
-                </p>
-              </div>
+              <OfficialComplianceCertificateSheet
+                log={selectedService.log}
+                client={selectedService.client}
+                clients={clients}
+                lang={jobCardLang}
+                onPhotoClick={(src, title) =>
+                  setPhotoInspectorModal({
+                    isOpen: true,
+                    photoUrl: src,
+                    caption: title,
+                  })
+                }
+              />
             </div>
 
             {/* Document Action Footer bar */}
@@ -4320,7 +3759,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                         </button>
                       </div>
 
-                      <form onSubmit={handleSaveCustomVisit} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+                      <form onSubmit={handleSaveCustomVisit} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
                         <div className="lg:col-span-2">
                           <label className="block text-[10px] font-bold uppercase tracking-wider text-indigo-300 mb-1">
                             {language === 'ar' ? 'اختر العميل:' : 'Select Client:'}
@@ -4374,10 +3813,23 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                         </div>
 
                         <div>
+                          <label className="block text-[10px] font-bold uppercase tracking-wider text-indigo-300 mb-1">
+                            {language === 'ar' ? 'ملاحظات (اختياري):' : 'Notes (Optional):'}
+                          </label>
+                          <input
+                            type="text"
+                            value={addCustomComments}
+                            onChange={(e) => setAddCustomComments(e.target.value)}
+                            placeholder={language === 'ar' ? 'تعليمات للفريق...' : 'Team notes...'}
+                            className="w-full px-3 py-2 bg-slate-900 border border-indigo-700/80 rounded-xl text-xs text-white placeholder-slate-500"
+                          />
+                        </div>
+
+                        <div>
                           <button
                             type="submit"
                             disabled={isSavingCustomVisit}
-                            className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition shadow-sm cursor-pointer flex items-center justify-center gap-1"
+                            className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition shadow-sm cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap"
                           >
                             {isSavingCustomVisit ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
                             <span>{language === 'ar' ? 'حفظ الزيارة' : 'Save Visit'}</span>
@@ -4665,14 +4117,6 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
         </div>
       )}
 
-      {/* Standalone Window Overlay for Template Studio */}
-      {showTemplateStudioModal && (
-        <TemplateStudio
-          isOpenInWindow={true}
-          onCloseWindow={() => setShowTemplateStudioModal(false)}
-        />
-      )}
-
       {/* Al Ain Municipality Printable Client Log Book Modal */}
       {showMunicipalLogBookModal && (
         <MunicipalLogBookModal
@@ -4746,7 +4190,6 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                                 ${printContent.innerHTML}
                               </div>
 
-                              {/* Floating Sticky Close Button */}
                               <div class="no-print fixed bottom-6 right-6 z-50">
                                 <button onclick="window.close()" class="px-5 py-3 bg-slate-900/90 hover:bg-slate-950 text-white font-black text-xs rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-2 backdrop-blur-md cursor-pointer transition active:scale-95">
                                   <span>✕ Close Document / إغلاق المستند</span>
@@ -4786,12 +4229,10 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
             {/* Modal Body / Document Preview */}
             <div id="printable-calendar-doc-content" className="p-6 overflow-y-auto space-y-6 bg-slate-50 flex-1">
-              {/* Document Header Letterhead */}
-              <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs flex items-center justify-between">
+              {/* Document Header Letterhead with Official WingiLogo */}
+              <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs flex items-center justify-between gap-4">
                 <div className="flex items-center gap-4">
-                  <div className="w-14 h-14 bg-indigo-600 rounded-2xl flex items-center justify-center text-white shadow-lg font-bold text-xl">
-                    W
-                  </div>
+                  <WingiLogo size="sm" showTagline={false} className="shrink-0" />
                   <div>
                     <h2 className="text-lg font-extrabold text-slate-900 tracking-wide">
                       WINGI GTC & DRAINAGE MAINTENANCE SERVICES
@@ -4808,13 +4249,13 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                     </div>
                   </div>
                 </div>
-                <div className="text-right font-mono text-xs text-slate-500">
+                <div className="text-right font-mono text-xs text-slate-500 shrink-0">
                   <p>Generated: {formatDateTimeDDMMYYYY(new Date())}</p>
                   <p className="text-indigo-600 font-bold">Status: OFFICIAL SCHEDULE</p>
                 </div>
               </div>
 
-              {/* Render calendar grid form for customizerMonth */}
+              {/* Render calendar grid form using unified computeScheduledVisits for customizerMonth */}
               <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs">
                 {(() => {
                   const parts = customizerMonth.split('-');
@@ -4822,11 +4263,39 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                   const calMonth = parseInt(parts[1], 10) || (new Date().getMonth() + 1);
                   const firstDayOfMonth = new Date(calYear, calMonth - 1, 1).getDay();
                   const daysInMonth = new Date(calYear, calMonth, 0).getDate();
+                  const monthStart = new Date(calYear, calMonth - 1, 1);
+                  const monthEnd = new Date(calYear, calMonth - 1, daysInMonth);
+
+                  const monthEngineVisits = computeScheduledVisits({
+                    clients,
+                    serviceLogs: combinedServiceLogs,
+                    offDays,
+                    rangeStart: monthStart,
+                    rangeEnd: monthEnd,
+                  });
+
+                  const visitsByDay: Record<string, ScheduledClean[]> = {};
+                  monthEngineVisits.forEach((v) => {
+                    if (v.status === 'cancelled') return;
+                    if (!v.currentDateStr.startsWith(customizerMonth)) return;
+                    if (customizerClientId !== 'all' && v.client.id !== customizerClientId) return;
+                    if (customizerSearch) {
+                      const q = customizerSearch.toLowerCase();
+                      const hit =
+                        v.client.name.toLowerCase().includes(q) ||
+                        (v.client.id || '').toLowerCase().includes(q) ||
+                        (v.client.branchName || '').toLowerCase().includes(q);
+                      if (!hit) return;
+                    }
+                    if (!visitsByDay[v.currentDateStr]) visitsByDay[v.currentDateStr] = [];
+                    visitsByDay[v.currentDateStr].push(v);
+                  });
+
                   const dayNames = language === 'ar' 
                     ? ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت']
                     : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-                  const cells = [];
+                  const cells: (number | null)[] = [];
                   for (let i = 0; i < firstDayOfMonth; i++) {
                     cells.push(null);
                   }
@@ -4849,53 +4318,9 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                           if (dayNum === null) {
                             return <div key={`empty-${cellIdx}`} className="min-h-[110px] bg-slate-50/50 rounded-xl border border-slate-100 opacity-40"></div>;
                           }
-                          const dateStr = `${calYear}-${String(calMonth).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+                          const dateStr = formatLocalDateStr(new Date(calYear, calMonth - 1, dayNum));
                           const dayOff = offDays.find(o => o.date === dateStr);
-                          
-                          // Gather visits for this date
-                          const dayVisits: any[] = [];
-                          clients.forEach(client => {
-                            const clientLogs = serviceLogs.filter(l => l.clientId === client.id && l.originalDate === dateStr);
-                            const isOff = dayOff;
-                            if (isOff) return;
-
-                            const startD = parseLocalDate(client.startDate);
-                            const endD = parseLocalDate(client.endDate);
-                            const currD = parseLocalDate(dateStr);
-                            if (currD >= startD && currD <= endD) {
-                              const freq = parseInt(client.frequency || '1', 10);
-                              const dayOfWeek = currD.getDay();
-                              let isMatch = false;
-                              if (freq === 1 && (dayOfWeek === 1 || dayOfWeek === 4)) isMatch = true;
-                              else if (freq === 2 && dayOfWeek === 1) isMatch = true;
-                              else if (freq === 4) isMatch = true;
-                              else {
-                                const diffTime = Math.abs(currD.getTime() - startD.getTime());
-                                const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-                                const interval = freq === 7 ? 7 : (freq === 14 ? 14 : 7);
-                                if (diffDays % interval === 0) isMatch = true;
-                              }
-
-                              if (isMatch) {
-                                const existingLog = clientLogs.find(l => l.originalDate === dateStr);
-                                dayVisits.push({
-                                  client,
-                                  log: existingLog,
-                                  status: existingLog ? existingLog.status : 'pending'
-                                });
-                              }
-                            }
-
-                            clientLogs.forEach(log => {
-                              if (!dayVisits.some(v => v.client.id === client.id)) {
-                                dayVisits.push({
-                                  client,
-                                  log,
-                                  status: log.status
-                                });
-                              }
-                            });
-                          });
+                          const dayVisits = visitsByDay[dateStr] || [];
 
                           return (
                             <div key={dateStr} className={`min-h-[120px] p-2.5 rounded-2xl border flex flex-col justify-between ${dayOff ? 'bg-amber-50/60 border-amber-200' : 'bg-white border-slate-200 shadow-2xs'}`}>

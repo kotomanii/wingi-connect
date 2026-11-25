@@ -1,11 +1,13 @@
 import React, { useState, useEffect, Suspense } from 'react';
-import { db, collection, doc, addDoc, updateDoc, onSnapshot } from '../firebase';
+import { db, collection, doc, onSnapshot } from '../firebase';
 import { Client, OffDay, ServiceLog, ServiceRequest, ServiceRequestStatus, UserProfile } from '../types';
 import { Route, Calendar as CalendarIcon, Wrench, Plus, CheckCircle2, CheckCircle, MapPin, Phone, User, MessageSquare, Sparkles, CalendarOff, Download } from 'lucide-react';
 import { showAppToast } from '../utils/appToast';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import WingiLoader from './WingiLoader';
 import { getLocalDateStr } from '../utils/locationUtils';
+import { batchCommitOperations } from '../utils/scheduleEngine';
+import { normalizeServiceDateISO } from '../utils/serviceLogUtils';
 
 const CalendarView = lazyWithRetry(() => import('./CalendarView'));
 const TripView = lazyWithRetry(() => import('./TripView'));
@@ -110,18 +112,81 @@ export default function RouteScheduleOps({
   }, []);
 
   const handleUpdateRequestStatus = async (reqId: string, newStatus: ServiceRequestStatus) => {
+    if (!reqId) return;
     try {
       setUpdatingReqId(reqId);
-      const note = adminNotesInput[reqId] || '';
-      const reqRef = doc(db, 'service_requests', reqId);
-      await updateDoc(reqRef, {
-        status: newStatus,
-        updatedAt: new Date().toISOString(),
-        ...(note ? { adminNotes: note } : {})
-      });
-    } catch (err) {
+      const nowIso = new Date().toISOString();
+      const note = (adminNotesInput[reqId] || '').trim();
+      const targetReq = serviceRequests.find((r) => r.id === reqId);
+      const safeClientId = (targetReq?.clientId || '').trim() || `sr_client_${reqId}`;
+      const safeClientName = (targetReq?.clientName || '').trim() || 'Service Request Client';
+      const safeServiceType = (targetReq?.serviceType || '').trim() || 'Grease Trap Cleaning & Pumping';
+
+      const ops: Array<{ type: 'set' | 'update'; ref: any; data: any; merge?: boolean }> = [
+        {
+          type: 'set',
+          merge: true,
+          ref: doc(db, 'service_requests', reqId),
+          data: {
+            clientId: safeClientId,
+            clientName: safeClientName,
+            serviceType: safeServiceType,
+            status: newStatus,
+            updatedAt: nowIso,
+            ...(newStatus === 'completed' ? { completedAt: nowIso } : {}),
+            ...(note ? { adminNotes: note } : {}),
+          },
+        },
+      ];
+
+      // Two-way sync linked service log when completing or cancelling a dispatched request
+      const linkedLog = serviceLogs.find(
+        (l) => (targetReq?.linkedServiceLogId && l.id === targetReq.linkedServiceLogId) || l.serviceRequestId === reqId
+      );
+      if (linkedLog?.id) {
+        if (newStatus === 'cancelled' && linkedLog.status !== 'cancelled') {
+          ops.push({
+            type: 'update',
+            ref: doc(db, 'service_logs', linkedLog.id),
+            data: {
+              status: 'cancelled',
+              comments: `[Service Request Cancelled] ${note || linkedLog.comments || ''}`.trim().slice(0, 9500),
+              updatedAt: nowIso,
+            },
+          });
+        } else if (newStatus === 'completed' && linkedLog.status !== 'done') {
+          ops.push({
+            type: 'update',
+            ref: doc(db, 'service_logs', linkedLog.id),
+            data: {
+              status: 'done',
+              updatedAt: nowIso,
+            },
+          });
+        }
+      }
+
+      await batchCommitOperations(ops);
+      setServiceRequests((prev) =>
+        prev.map((r) =>
+          r.id === reqId
+            ? {
+                ...r,
+                status: newStatus,
+                updatedAt: nowIso,
+                ...(newStatus === 'completed' ? { completedAt: nowIso } : {}),
+                ...(note ? { adminNotes: note } : {}),
+              }
+            : r
+        )
+      );
+      showAppToast(
+        language === 'ar' ? 'تم تحديث حالة الطلب والمزامنة.' : `Request updated to ${newStatus}.`,
+        'success'
+      );
+    } catch (err: any) {
       console.error('Error updating service request:', err);
-      showAppToast('Failed to update request status.', 'error');
+      showAppToast(err?.message || 'Failed to update request status.', 'error');
     } finally {
       setUpdatingReqId(null);
     }
@@ -129,33 +194,99 @@ export default function RouteScheduleOps({
 
   const handleApproveAndSchedule = async (req: ServiceRequest) => {
     const reqId = req.id || '';
-    if (!reqId) return;
-    const chosenDate = scheduleDateInput[reqId] || req.preferredDate || getLocalDateStr();
-    const note = adminNotesInput[reqId] || '';
+    if (!reqId) {
+      showAppToast('Missing service request ID.', 'error');
+      return;
+    }
+
+    // Duplicate dispatch guard
+    const existingDispatch =
+      Boolean(req.linkedServiceLogId) ||
+      req.status === 'scheduled' ||
+      serviceLogs.some((l) => l.serviceRequestId === reqId);
+    if (existingDispatch) {
+      showAppToast(
+        language === 'ar' ? 'هذا الطلب مجدول مسبقاً في سجل الزيارات.' : 'This service request is already scheduled and linked to a visit log.',
+        'warning'
+      );
+      return;
+    }
+
+    const rawDate = scheduleDateInput[reqId] || req.preferredDate || getLocalDateStr();
+    const chosenDate = normalizeServiceDateISO(rawDate) || getLocalDateStr();
+    const note = (adminNotesInput[reqId] || '').trim();
     const nowIso = new Date().toISOString();
+
+    // Match client directory if request came from public/unlisted flow with matching name
+    const rawCid = (req.clientId || '').trim();
+    const matchedClient =
+      (rawCid && clients.find((c) => c.id === rawCid)) ||
+      clients.find((c) => c.name.toLowerCase().trim() === (req.clientName || '').toLowerCase().trim());
+
+    const resolvedClientId = (matchedClient?.id || rawCid || `sr_client_${reqId}`).slice(0, 145);
+    const resolvedClientName = ((matchedClient?.name || req.clientName || '').trim() || 'Service Request Client').slice(0, 290);
+    const resolvedServiceType = ((req.serviceType || '').trim() || 'Grease Trap Cleaning & Pumping').slice(0, 190);
+    const resolvedLocation = ((req.location || matchedClient?.location || 'Al Ain, UAE').trim()).slice(0, 380);
+    const logComments = (
+      note
+        ? `[Service Request ${reqId}] ${note}`
+        : `[Service Request ${reqId}] ${resolvedServiceType}${req.notes ? ` — ${req.notes}` : ''}`
+    ).slice(0, 9500);
 
     try {
       setUpdatingReqId(reqId);
-      // 1. Update service request status & assigned date
-      await updateDoc(doc(db, 'service_requests', reqId), {
-        status: 'scheduled',
-        preferredDate: chosenDate,
-        updatedAt: nowIso,
-        ...(note ? { adminNotes: note } : {})
-      });
+      const newLogRef = doc(collection(db, 'service_logs'));
 
-      // 2. Dispatch real visit record into service_logs so Monthly Schedule & GPS Trip show it immediately
-      await addDoc(collection(db, 'service_logs'), {
-        clientId: req.clientId,
-        clientName: req.clientName,
-        originalDate: chosenDate,
-        status: 'rescheduled',
-        rescheduledDate: chosenDate,
-        comments: note
-          ? `[Service Request ${reqId}] ${note}`
-          : `[Service Request ${reqId}] ${req.serviceType}${req.notes ? ` — ${req.notes}` : ''}`,
-        updatedAt: nowIso,
-      });
+      await batchCommitOperations([
+        {
+          type: 'set',
+          ref: newLogRef,
+          data: {
+            clientId: resolvedClientId,
+            clientName: resolvedClientName,
+            ...(resolvedLocation ? { locationName: resolvedLocation } : {}),
+            originalDate: chosenDate,
+            status: 'rescheduled',
+            rescheduledDate: chosenDate,
+            serviceRequestId: reqId.slice(0, 145),
+            comments: logComments,
+            updatedAt: nowIso,
+          },
+        },
+        {
+          type: 'set',
+          merge: true,
+          ref: doc(db, 'service_requests', reqId),
+          data: {
+            clientId: resolvedClientId,
+            clientName: resolvedClientName,
+            serviceType: resolvedServiceType,
+            status: 'scheduled',
+            preferredDate: chosenDate,
+            linkedServiceLogId: newLogRef.id,
+            updatedAt: nowIso,
+            ...(note ? { adminNotes: note.slice(0, 9500) } : {}),
+          },
+        },
+      ]);
+
+      setServiceRequests((prev) =>
+        prev.map((r) =>
+          r.id === reqId
+            ? {
+                ...r,
+                clientId: resolvedClientId,
+                clientName: resolvedClientName,
+                serviceType: resolvedServiceType,
+                status: 'scheduled',
+                preferredDate: chosenDate,
+                linkedServiceLogId: newLogRef.id,
+                updatedAt: nowIso,
+                ...(note ? { adminNotes: note } : {}),
+              }
+            : r
+        )
+      );
 
       try {
         sessionStorage.setItem('wingi_trip_target_date', chosenDate);
@@ -165,20 +296,20 @@ export default function RouteScheduleOps({
 
       showAppToast(
         language === 'ar'
-          ? `تمت جدولة الطلب للعميل ${req.clientName} بتاريخ ${chosenDate}`
-          : `Dispatched ${req.clientName} onto schedule & GPS Trip for ${chosenDate}`,
+          ? `تمت جدولة الطلب للعميل ${resolvedClientName} بتاريخ ${chosenDate}`
+          : `Dispatched ${resolvedClientName} onto Schedule & GPS Trip for ${chosenDate}`,
         'success'
       );
-    } catch (err) {
+    } catch (err: any) {
       console.error('Error dispatching service request:', err);
-      showAppToast('Failed to schedule service request.', 'error');
+      showAppToast(err?.message || 'Failed to schedule service request. Check permissions or network.', 'error');
     } finally {
       setUpdatingReqId(null);
     }
   };
 
   const handleViewOnTrip = (dateStr?: string) => {
-    const targetDate = dateStr || getLocalDateStr();
+    const targetDate = normalizeServiceDateISO(dateStr) || getLocalDateStr();
     try {
       sessionStorage.setItem('wingi_trip_target_date', targetDate);
     } catch {
@@ -274,13 +405,14 @@ export default function RouteScheduleOps({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+
           {canExportReports && (
             <button
               type="button"
               onClick={() => {
                 window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'schedule' } }));
               }}
-              className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-xs active:scale-95"
+              className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-xs active:scale-95 whitespace-nowrap shrink-0"
               title={language === 'ar' ? 'تصدير الجدول الشهري بالكامل (Excel / PDF)' : 'Export Full Monthly Schedule (Excel / PDF)'}
             >
               <Download className="w-3.5 h-3.5" />
@@ -291,7 +423,7 @@ export default function RouteScheduleOps({
           <button
             type="button"
             onClick={onOpenServiceRequestModal}
-            className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-xs active:scale-95"
+            className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-xs active:scale-95 whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4 font-bold" />
             <span>{language === 'ar' ? 'طلب خدمة جديد' : 'Request a Service'}</span>
@@ -331,14 +463,6 @@ export default function RouteScheduleOps({
                 </button>
               ))}
             </div>
-
-            <button
-              onClick={onOpenServiceRequestModal}
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-xs"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Create Request</span>
-            </button>
           </div>
 
           {/* Requests List */}
@@ -360,7 +484,7 @@ export default function RouteScheduleOps({
                     <div
                       key={req.id}
                       className={`bg-white dark:bg-slate-900 border rounded-3xl p-6 space-y-4 transition shadow-xs text-left ${
-                        req.status === 'pending'
+                        req.status === 'pending' || req.status === 'booked'
                           ? 'border-amber-300 bg-amber-50/20 dark:bg-amber-950/20 dark:border-amber-700'
                           : req.status === 'scheduled'
                           ? 'border-indigo-200 bg-indigo-50/20 dark:bg-indigo-950/20 dark:border-indigo-800'
@@ -470,11 +594,11 @@ export default function RouteScheduleOps({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          {req.status === 'pending' && (
+                          {(req.status === 'pending' || req.status === 'booked') && (
                             <>
                               <input
                                 type="date"
-                                value={scheduleDateInput[req.id || ''] || req.preferredDate || getLocalDateStr()}
+                                value={scheduleDateInput[req.id || ''] || normalizeServiceDateISO(req.preferredDate) || getLocalDateStr()}
                                 onChange={(e) => setScheduleDateInput(prev => ({ ...prev, [req.id || '']: e.target.value }))}
                                 className="px-2.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
                                 title={language === 'ar' ? 'تاريخ الجدولة' : 'Dispatch Date'}
@@ -483,10 +607,14 @@ export default function RouteScheduleOps({
                                 type="button"
                                 disabled={isUpdating}
                                 onClick={() => handleApproveAndSchedule(req)}
-                                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-xs disabled:opacity-50"
+                                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-xs disabled:opacity-50 whitespace-nowrap shrink-0"
                               >
                                 <CheckCircle2 className="w-4 h-4 text-amber-300" />
-                                <span>{language === 'ar' ? 'اعتماد وجدولة' : 'Approve & Schedule'}</span>
+                                <span>
+                                  {isUpdating
+                                    ? (language === 'ar' ? 'جاري الجدولة...' : 'Scheduling...')
+                                    : (language === 'ar' ? 'اعتماد وجدولة' : 'Approve & Schedule')}
+                                </span>
                               </button>
                             </>
                           )}
@@ -495,8 +623,16 @@ export default function RouteScheduleOps({
                             <>
                               <button
                                 type="button"
+                                onClick={() => handleSelectSubTab('schedule')}
+                                className="px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                              >
+                                <CalendarIcon className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                                <span>{language === 'ar' ? 'الجدول الشهري' : 'Schedule'}</span>
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => handleViewOnTrip(req.preferredDate)}
-                                className="px-3.5 py-2 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5"
+                                className="px-3.5 py-2 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
                               >
                                 <Route className="w-3.5 h-3.5" />
                                 <span>{language === 'ar' ? 'عرض في الرحلة' : 'View on Trip'}</span>
@@ -505,7 +641,7 @@ export default function RouteScheduleOps({
                                 type="button"
                                 disabled={isUpdating}
                                 onClick={() => handleUpdateRequestStatus(req.id || '', 'completed')}
-                                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-xs disabled:opacity-50"
+                                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-xs disabled:opacity-50 whitespace-nowrap shrink-0"
                               >
                                 <CheckCircle className="w-4 h-4" />
                                 <span>{language === 'ar' ? 'تم التنفيذ' : 'Mark Completed'}</span>
@@ -591,17 +727,6 @@ export default function RouteScheduleOps({
       {/* TAB CONTENT: 3. ROUTE ARRANGER & GPS */}
       {activeSubTab === 'routes' && allowedSubTabs.routes && (
         <div className="space-y-4">
-          {normalizedRole !== 'technician' && (
-            <div className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 p-4 rounded-2xl flex items-center justify-between text-xs text-emerald-900 dark:text-emerald-200">
-              <div className="flex items-center gap-2">
-                <Route className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span>
-                  <strong>GPS Route Arranger & Optimizer:</strong> Re-order daily site visits, optimize transit distances, and navigate teams using real-time Google Maps.
-                </span>
-              </div>
-            </div>
-          )}
-
           <Suspense fallback={<div className="min-h-[260px] flex items-center justify-center"><WingiLoader fullScreen={false} size="sm" /></div>}>
             <TripView
               clients={clients}

@@ -131,7 +131,6 @@ import {
   isPushSupported,
   subscribeDeviceToPush,
   syncExistingPushSubscription,
-  getPushCompatibilityDetails,
   checkDevicePushSubscription
 } from '../utils/pushNotifications';
 
@@ -316,13 +315,6 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
   const [isClientTourOpen, setIsClientTourOpen] = useState<boolean>(false);
   const [isClientTourForceReplay, setIsClientTourForceReplay] = useState<boolean>(false);
   const [isClientPushModalOpen, setIsClientPushModalOpen] = useState<boolean>(false);
-  const [dismissedPushBanner, setDismissedPushBanner] = useState<boolean>(() => {
-    try {
-      return sessionStorage.getItem('wingi_client_push_banner_dismissed') === 'true';
-    } catch {
-      return false;
-    }
-  });
 
   // Silently sync existing client push subscription if permission is already granted
   useEffect(() => {
@@ -3751,51 +3743,6 @@ const contractChunkCache = new Map<string, string>();
                 </button>
               </div>
             </div>
-
-            {/* 1-Tap Browser Notification Opt-In Banner (No App Install Needed on Android/Desktop) */}
-            {!isSubscribed && !dismissedPushBanner && pushSupported && pushPermission !== 'denied' && getPushCompatibilityDetails().canSubscribeInBrowserTab && (
-              <div className="bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-                <div className="flex items-start sm:items-center gap-3 text-start">
-                  <div className="p-2 rounded-xl bg-indigo-600 text-white shrink-0">
-                    <Bell className="w-4 h-4" />
-                  </div>
-                  <div className="space-y-0.5">
-                    <p className="text-xs font-extrabold text-slate-900 dark:text-white">
-                      {language === 'ar'
-                        ? 'فعّل إشعارات الجهاز الآن (بدون تثبيت التطبيق)'
-                        : 'Enable Real-Time Device Alerts (No App Install Needed)'}
-                    </p>
-                    <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                      {language === 'ar'
-                        ? 'استلم تنبيهات وصول الفريق، الفواتير، وشهادات النظافة حتى عند إغلاق المتصفح.'
-                        : 'Get instant lockscreen alerts for team dispatch, certificates, and invoices even when the browser is closed.'}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                  <button
-                    type="button"
-                    disabled={isSubscribing}
-                    onClick={handleSubscribePush}
-                    className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition cursor-pointer shadow-xs"
-                  >
-                    {isSubscribing
-                      ? (language === 'ar' ? 'جاري التفعيل...' : 'Enabling...')
-                      : (language === 'ar' ? 'تفعيل الإشعارات' : 'Enable Alerts')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDismissedPushBanner(true);
-                      try { sessionStorage.setItem('wingi_client_push_banner_dismissed', 'true'); } catch {}
-                    }}
-                    className="px-2.5 py-2 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 text-xs font-semibold cursor-pointer"
-                  >
-                    {language === 'ar' ? 'لاحقاً' : 'Later'}
-                  </button>
-                </div>
-              </div>
-            )}
 
             {/* Live Management Broadcast Announcement Banner for Clients */}
             {activeBroadcasts

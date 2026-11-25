@@ -1,9 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
 import ExifReader from 'exifreader';
-import { db, collection, addDoc, updateDoc, doc, query, where, getDocs, deleteDoc } from '../firebase';
+import { db, collection, updateDoc, doc, query, where, getDocs, deleteDoc, strictAddDocToCloud, strictUpdateDocToCloud } from '../firebase';
 import { Client, ServiceLog, ServiceLogStatus, VisitMediaMeta, UserProfile } from '../types';
 import { getQueuedServiceLogs, saveQueuedServiceLogs, QueuedServiceLog } from '../utils/OfflineSync';
 import { isAppOnlineNow } from '../utils/networkConnectivity';
+import { classifyFirestoreError } from '../utils/firestoreSyncState';
 import { getClientTrapCount, getTrapDisplayLabel, getTrapShortBadge, buildAlignedMediaMeta } from '../utils/trapUtils';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 import { showAppToast } from '../utils/appToast';
@@ -13,10 +14,27 @@ import { getCurrentHHMM, getLocalDateStr, getStopArrivalTime } from '../utils/lo
 import {
   getEffectiveServiceLogDate,
   isMarkedDoneServiceLog,
+  isUncompletedScheduledServiceLog,
   normalizeServiceDateISO,
   stripSchedulePlaceholderComment,
 } from '../utils/serviceLogUtils';
 import { recordStaffAction } from '../utils/staffActivityTracker';
+
+function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object') {
+    const cleaned: Record<string, any> = {};
+    for (const [k, v] of Object.entries(value as Record<string, any>)) {
+      if (v !== undefined) {
+        cleaned[k] = stripUndefinedDeep(v);
+      }
+    }
+    return cleaned as T;
+  }
+  return value;
+}
 import SearchableClientSelect from './SearchableClientSelect';
 import {
   User,
@@ -195,8 +213,9 @@ export default function ServiceLogModal({
       (target.client?.id ? getStopArrivalTime(target.currentDateStr || target.originalDateStr, target.client.id) : null);
 
     if (target.log) {
-      // When opening a scheduled/rescheduled visit to log service, default the form to 'done'
-      setLogStatus(target.log.status === 'rescheduled' ? 'done' : target.log.status);
+      // When opening a scheduled/rescheduled/pending visit to log service, normalize to a valid service_log status ('done' unless already 'cancelled')
+      const rawStatus = (target.log.status || '').toString().trim().toLowerCase();
+      setLogStatus(rawStatus === 'cancelled' ? 'cancelled' : 'done');
       setTimeIn(target.log.timeIn && target.log.timeIn !== '00:00' ? target.log.timeIn : recordedArrival || nowHHMM);
       setTimeOut(target.log.timeOut && target.log.timeOut !== '08:00' ? target.log.timeOut : nowHHMM);
       setRescheduledDate(target.log.rescheduledDate || '');
@@ -417,10 +436,11 @@ export default function ServiceLogModal({
 
   const extractPhotoSnappedTime = async (
     file: File
-  ): Promise<{ time24: string; time12: string; fullDateTime: string; fileName: string }> => {
+  ): Promise<{ time24: string; time12: string; fullDateTime: string; fileName: string; exifTimestampMs?: number }> => {
     let time24 = '';
     let time12 = '';
     let fullDateTime = '';
+    let exifTimestampMs: number | undefined = undefined;
 
     if (file.type.startsWith('image/')) {
       try {
@@ -430,6 +450,7 @@ export default function ServiceLogModal({
         if (dateDesc) {
           const parts = dateDesc.split(' ');
           if (parts.length === 2) {
+            const isoDatePart = parts[0].replace(/:/g, '-');
             const timeParts = parts[1].split(':');
             if (timeParts.length >= 2) {
               const hh = parseInt(timeParts[0], 10);
@@ -439,7 +460,10 @@ export default function ServiceLogModal({
                 const period = hh >= 12 ? 'PM' : 'AM';
                 const h12 = hh % 12 === 0 ? 12 : hh % 12;
                 time12 = `${h12.toString().padStart(2, '0')}:${mm.toString().padStart(2, '0')} ${period}`;
-                fullDateTime = formatDateTimeDDMMYYYY(parts[0].replace(/:/g, '-'), time24);
+                fullDateTime = formatDateTimeDDMMYYYY(isoDatePart, time24);
+                const parsedDt = parseLocalDate(isoDatePart);
+                parsedDt.setHours(hh, mm, 0, 0);
+                if (!isNaN(parsedDt.getTime())) exifTimestampMs = parsedDt.getTime();
               }
             }
           }
@@ -462,22 +486,33 @@ export default function ServiceLogModal({
         const h12 = hh % 12 === 0 ? 12 : hh % 12;
         time12 = `${h12.toString().padStart(2, '0')}:${mm.toString().padStart(2, '0')} ${period}`;
         fullDateTime = formatDateTimeDDMMYYYY(waMatch[1], time24);
+        const parsedDt = parseLocalDate(waMatch[1]);
+        parsedDt.setHours(hh, mm, 0, 0);
+        if (!isNaN(parsedDt.getTime())) exifTimestampMs = parsedDt.getTime();
       } else if (stdMatch) {
         const hh = parseInt(stdMatch[4], 10);
         const mm = parseInt(stdMatch[5], 10);
+        const dateStr = `${stdMatch[1]}-${stdMatch[2]}-${stdMatch[3]}`;
         time24 = `${hh.toString().padStart(2, '0')}:${mm.toString().padStart(2, '0')}`;
         const period = hh >= 12 ? 'PM' : 'AM';
         const h12 = hh % 12 === 0 ? 12 : hh % 12;
         time12 = `${h12.toString().padStart(2, '0')}:${mm.toString().padStart(2, '0')} ${period}`;
-        fullDateTime = formatDateTimeDDMMYYYY(`${stdMatch[1]}-${stdMatch[2]}-${stdMatch[3]}`, time24);
+        fullDateTime = formatDateTimeDDMMYYYY(dateStr, time24);
+        const parsedDt = parseLocalDate(dateStr);
+        parsedDt.setHours(hh, mm, 0, 0);
+        if (!isNaN(parsedDt.getTime())) exifTimestampMs = parsedDt.getTime();
       } else if (dashMatch) {
         const hh = parseInt(dashMatch[4], 10);
         const mm = parseInt(dashMatch[5], 10);
+        const dateStr = `${dashMatch[1]}-${dashMatch[2]}-${dashMatch[3]}`;
         time24 = `${hh.toString().padStart(2, '0')}:${mm.toString().padStart(2, '0')}`;
         const period = hh >= 12 ? 'PM' : 'AM';
         const h12 = hh % 12 === 0 ? 12 : hh % 12;
         time12 = `${h12.toString().padStart(2, '0')}:${mm.toString().padStart(2, '0')} ${period}`;
-        fullDateTime = formatDateTimeDDMMYYYY(`${dashMatch[1]}-${dashMatch[2]}-${dashMatch[3]}`, time24);
+        fullDateTime = formatDateTimeDDMMYYYY(dateStr, time24);
+        const parsedDt = parseLocalDate(dateStr);
+        parsedDt.setHours(hh, mm, 0, 0);
+        if (!isNaN(parsedDt.getTime())) exifTimestampMs = parsedDt.getTime();
       }
     }
 
@@ -492,7 +527,7 @@ export default function ServiceLogModal({
       fullDateTime = formatDateTimeDDMMYYYY(fileDate);
     }
 
-    return { time24, time12, fullDateTime, fileName: file.name };
+    return { time24, time12, fullDateTime, fileName: file.name, exifTimestampMs };
   };
 
   const targetCid = isNewLogForm ? newLogClientId : target?.client?.id;
@@ -521,7 +556,14 @@ export default function ServiceLogModal({
     const newMedia: string[] = [];
     const newMeta: VisitMediaMeta[] = [];
     const maxImgSize = 15 * 1024 * 1024;
-    const maxVidSize = 700 * 1024;
+    const maxVidSize = 380 * 1024;
+
+    const chosenVisitDateStr = normalizeServiceDateISO(isNewLogForm ? newLogDate : visitDate) || getLocalDateStr();
+    const fallbackVisitDt = parseLocalDate(chosenVisitDateStr);
+    const [hhFallback, mmFallback] = (type === 'after' ? (timeOut || timeIn || '12:00') : (timeIn || '12:00'))
+      .split(':')
+      .map((n) => parseInt(n, 10));
+    fallbackVisitDt.setHours(isNaN(hhFallback) ? 12 : hhFallback, isNaN(mmFallback) ? 0 : mmFallback, 0, 0);
 
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
@@ -533,15 +575,16 @@ export default function ServiceLogModal({
           isOpen: true,
           fileName: file.name,
           fileSizeMb: Number((file.size / (1024 * 1024)).toFixed(2)),
-          limitMb: isVideo ? 0.7 : 15,
+          limitMb: isVideo ? 0.38 : 15,
           isVideo,
         });
         continue;
       }
 
       const extracted = await extractPhotoSnappedTime(file);
+      const { exifTimestampMs, ...metaFields } = extracted;
       newMeta.push({
-        ...extracted,
+        ...metaFields,
         trapNumber: trapNum,
         ...(customTrapLabel ? { trapLabel: customTrapLabel } : {}),
       });
@@ -552,9 +595,10 @@ export default function ServiceLogModal({
         reader.readAsDataURL(file);
       });
 
+      const watermarkTimestampMs = exifTimestampMs ?? fallbackVisitDt.getTime();
       const processed = isVideo
         ? base64String
-        : await compressImage(base64String, 800, 0.6, file.lastModified, file.name, trapWatermarkTag);
+        : await compressImage(base64String, 800, 0.6, watermarkTimestampMs, file.name, trapWatermarkTag);
       newMedia.push(processed);
     }
 
@@ -586,18 +630,24 @@ export default function ServiceLogModal({
     const customLabel = activeClientForLog?.trapLabels?.[trapNumber - 1]?.trim();
     if (side === 'before') {
       const aligned = buildAlignedMediaMeta(beforeMedia, beforeMediaMeta);
+      const existingMeta = aligned[idx];
+      if (!existingMeta) return;
+      const { trapLabel: _removedBeforeLabel, ...restMeta } = existingMeta;
       aligned[idx] = {
-        ...aligned[idx],
+        ...restMeta,
         trapNumber,
-        ...(customLabel ? { trapLabel: customLabel } : { trapLabel: undefined }),
+        ...(customLabel ? { trapLabel: customLabel } : {}),
       };
       setBeforeMediaMeta(aligned);
     } else {
       const aligned = buildAlignedMediaMeta(afterMedia, afterMediaMeta);
+      const existingMeta = aligned[idx];
+      if (!existingMeta) return;
+      const { trapLabel: _removedAfterLabel, ...restMeta } = existingMeta;
       aligned[idx] = {
-        ...aligned[idx],
+        ...restMeta,
         trapNumber,
-        ...(customLabel ? { trapLabel: customLabel } : { trapLabel: undefined }),
+        ...(customLabel ? { trapLabel: customLabel } : {}),
       };
       setAfterMediaMeta(aligned);
     }
@@ -626,7 +676,14 @@ export default function ServiceLogModal({
     submitNextFlagRef.current = false;
 
     setIsSaving(true);
-    let docIdToSave = target.log?.id || null;
+    const existingOfflineQueueId =
+      target.log?.id && target.log.id.startsWith('offline_temp_log_') ? target.log.id : null;
+    let docIdToSave: string | null =
+      target.log?.id &&
+      !target.log.id.startsWith('synth_log_') &&
+      !target.log.id.startsWith('offline_temp_log_')
+        ? target.log.id
+        : null;
     const targetClientId = isNewLogForm ? newLogClientId : target.client.id || '';
     const chosenDateRaw = isNewLogForm ? newLogDate : visitDate;
     const effectiveInputDateStr =
@@ -666,31 +723,65 @@ export default function ServiceLogModal({
             ) || targetDateStr
           : effectiveInputDateStr;
 
-    let logPayload: Omit<ServiceLog, 'id'> | null = null;
+    let cleanPayload: Omit<ServiceLog, 'id'> | null = null;
 
     try {
       const serviceLogsRef = collection(db, 'service_logs');
 
-      if (!docIdToSave && targetClientId && targetDateStr) {
-        const q = query(serviceLogsRef, where('clientId', '==', targetClientId), where('originalDate', '==', targetDateStr));
+      let matchedExistingScheduledLog: ServiceLog | null = null;
+      const canonicalEffectiveVisitDate =
+        normalizeServiceDateISO(resolvedEffectiveVisitDate) ||
+        normalizeServiceDateISO(targetDateStr) ||
+        targetDateStr;
+      const canonicalOriginalTargetDate = normalizeServiceDateISO(targetDateStr) || targetDateStr;
+
+      if (!docIdToSave && targetClientId && (canonicalEffectiveVisitDate || canonicalOriginalTargetDate)) {
+        const q = query(serviceLogsRef, where('clientId', '==', targetClientId));
         const snapshot = await getDocs(q);
         if (!snapshot.empty) {
-          const existingCandidate = snapshot.docs.find((d) => {
-            const candidateData = { id: d.id, ...(d.data() as any) } as ServiceLog;
-            return !isNewLogForm || !isMarkedDoneServiceLog(candidateData);
+          const clientDocs = snapshot.docs.map(
+            (d) => ({ id: d.id, ...(d.data() as any) }) as ServiceLog
+          );
+          const sameSlotDocs = clientDocs.filter((candidate) => {
+            if (candidate.isSynthesized) return false;
+            const effDate =
+              normalizeServiceDateISO(getEffectiveServiceLogDate(candidate)) ||
+              getEffectiveServiceLogDate(candidate);
+            const origDate =
+              normalizeServiceDateISO(candidate.originalDate) || candidate.originalDate;
+            return (
+              (canonicalEffectiveVisitDate && effDate === canonicalEffectiveVisitDate) ||
+              (canonicalOriginalTargetDate && origDate === canonicalOriginalTargetDate)
+            );
           });
-          if (existingCandidate) {
+
+          const existingCandidate = isNewLogForm
+            ? sameSlotDocs.find((candidate) => isUncompletedScheduledServiceLog(candidate))
+            : sameSlotDocs.find((candidate) => !isMarkedDoneServiceLog(candidate)) ||
+              sameSlotDocs[0];
+
+          if (existingCandidate?.id) {
             docIdToSave = existingCandidate.id;
+            matchedExistingScheduledLog = existingCandidate;
           }
         }
       }
 
-      logPayload = {
+      const preserveMatchedRescheduledSlot =
+        !target.log &&
+        matchedExistingScheduledLog &&
+        (matchedExistingScheduledLog.status || '').toString().trim().toLowerCase() === 'rescheduled' &&
+        normalizeServiceDateISO(matchedExistingScheduledLog.originalDate) &&
+        normalizeServiceDateISO(matchedExistingScheduledLog.originalDate) !== canonicalEffectiveVisitDate
+          ? normalizeServiceDateISO(matchedExistingScheduledLog.originalDate)
+          : '';
+
+      const logPayload: Omit<ServiceLog, 'id'> = {
         clientId: targetClientId,
         clientName: isNewLogForm
           ? clients.find((c) => c.id === targetClientId)?.name || target.client.name
           : target.client.name,
-        originalDate: targetDateStr,
+        originalDate: preserveMatchedRescheduledSlot || targetDateStr,
         status: logStatus,
         comments: comments.trim(),
         updatedAt: new Date().toISOString(),
@@ -699,19 +790,27 @@ export default function ServiceLogModal({
       if (logStatus === 'done') {
         const todayLocal = getLocalDateStr();
         const canonicalVisitDate = normalizeServiceDateISO(resolvedEffectiveVisitDate) || resolvedEffectiveVisitDate;
+        const cappedBeforeMedia = beforeMedia.slice(0, 30);
+        const cappedAfterMedia = afterMedia.slice(0, 30);
+        const safeSignature =
+          clientSignature && clientSignature.length > 380000
+            ? clientSignature.slice(0, 380000)
+            : clientSignature;
         logPayload.timeIn = timeIn;
         logPayload.timeOut = timeOut;
-        logPayload.beforeMedia = beforeMedia;
-        logPayload.afterMedia = afterMedia;
-        logPayload.beforeMediaMeta = buildAlignedMediaMeta(beforeMedia, beforeMediaMeta);
-        logPayload.afterMediaMeta = buildAlignedMediaMeta(afterMedia, afterMediaMeta);
-        logPayload.beforePicture = beforeMedia.find((m) => m.startsWith('data:image/')) || beforeMedia[0] || '';
-        logPayload.afterPicture = afterMedia.find((m) => m.startsWith('data:image/')) || afterMedia[0] || '';
+        logPayload.beforeMedia = cappedBeforeMedia;
+        logPayload.afterMedia = cappedAfterMedia;
+        logPayload.beforeMediaMeta = buildAlignedMediaMeta(cappedBeforeMedia, beforeMediaMeta);
+        logPayload.afterMediaMeta = buildAlignedMediaMeta(cappedAfterMedia, afterMediaMeta);
+        logPayload.beforePicture =
+          cappedBeforeMedia.find((m) => m.startsWith('data:image/')) || cappedBeforeMedia[0] || '';
+        logPayload.afterPicture =
+          cappedAfterMedia.find((m) => m.startsWith('data:image/')) || cappedAfterMedia[0] || '';
         logPayload.isSigned = isSigned;
         if (isSigned) {
           logPayload.clientSigneeName = clientSigneeName.trim();
-          logPayload.clientSignature = clientSignature;
-          if (clientSignature) {
+          logPayload.clientSignature = safeSignature;
+          if (safeSignature) {
             if (target.log?.signedAt && normalizeServiceDateISO(target.log.signedAt) === canonicalVisitDate) {
               logPayload.signedAt = target.log.signedAt;
             } else if (canonicalVisitDate && canonicalVisitDate !== todayLocal) {
@@ -742,6 +841,8 @@ export default function ServiceLogModal({
             target.log?.rescheduledDate ||
             target.currentDateStr ||
             '';
+        } else if (preserveMatchedRescheduledSlot) {
+          logPayload.rescheduledDate = canonicalEffectiveVisitDate;
         } else {
           logPayload.rescheduledDate = '';
         }
@@ -749,13 +850,14 @@ export default function ServiceLogModal({
 
       logPayload.hasIssue = hasIssue;
       if (hasIssue) {
-        logPayload.issueTypes = issueTypes.length > 0 ? issueTypes : ['BLOCKAGE ON GREASE TRAP'];
+        const cappedDamageMedia = damageMedia.slice(0, 30);
+        logPayload.issueTypes = (issueTypes.length > 0 ? issueTypes : ['BLOCKAGE ON GREASE TRAP']).slice(0, 20);
         logPayload.issueSeverity = issueSeverity;
         logPayload.issueDetails = issueDetails.trim();
         logPayload.notifyManagement = notifyManagement;
         logPayload.notifyClient = notifyClient;
-        logPayload.damagePhotos = damageMedia;
-        logPayload.damageMediaMeta = damageMediaMeta;
+        logPayload.damagePhotos = cappedDamageMedia;
+        logPayload.damageMediaMeta = buildAlignedMediaMeta(cappedDamageMedia, damageMediaMeta);
       } else {
         logPayload.hasIssue = false;
         logPayload.issueTypes = [];
@@ -767,16 +869,82 @@ export default function ServiceLogModal({
         logPayload.damageMediaMeta = [];
       }
 
+      if (target.log?.serviceRequestId) {
+        logPayload.serviceRequestId = target.log.serviceRequestId;
+      }
+
+      // Enforce Firestore 1 MB document safety budget (< 880 KB JSON size) and strip undefined fields
+      if (logStatus === 'done') {
+        const estimateSize = (obj: any) => new Blob([JSON.stringify(obj)]).size;
+        if (estimateSize(stripUndefinedDeep(logPayload)) > 720 * 1024) {
+          logPayload.beforeMedia = await Promise.all(
+            (logPayload.beforeMedia || []).map((m) =>
+              m.startsWith('data:image/') ? compressImage(m, 640, 0.42) : Promise.resolve(m)
+            )
+          );
+          logPayload.afterMedia = await Promise.all(
+            (logPayload.afterMedia || []).map((m) =>
+              m.startsWith('data:image/') ? compressImage(m, 640, 0.42) : Promise.resolve(m)
+            )
+          );
+          logPayload.damagePhotos = await Promise.all(
+            (logPayload.damagePhotos || []).map((m) =>
+              m.startsWith('data:image/') ? compressImage(m, 640, 0.42) : Promise.resolve(m)
+            )
+          );
+          logPayload.beforePicture =
+            logPayload.beforeMedia.find((m) => m.startsWith('data:image/')) || logPayload.beforeMedia[0] || '';
+          logPayload.afterPicture =
+            logPayload.afterMedia.find((m) => m.startsWith('data:image/')) || logPayload.afterMedia[0] || '';
+        }
+        if (estimateSize(stripUndefinedDeep(logPayload)) > 820 * 1024) {
+          logPayload.beforeMedia = await Promise.all(
+            (logPayload.beforeMedia || []).map((m) =>
+              m.startsWith('data:image/') ? compressImage(m, 480, 0.34) : Promise.resolve(m)
+            )
+          );
+          logPayload.afterMedia = await Promise.all(
+            (logPayload.afterMedia || []).map((m) =>
+              m.startsWith('data:image/') ? compressImage(m, 480, 0.34) : Promise.resolve(m)
+            )
+          );
+          logPayload.damagePhotos = await Promise.all(
+            (logPayload.damagePhotos || []).map((m) =>
+              m.startsWith('data:image/') ? compressImage(m, 480, 0.34) : Promise.resolve(m)
+            )
+          );
+          logPayload.beforePicture =
+            logPayload.beforeMedia.find((m) => m.startsWith('data:image/')) || logPayload.beforeMedia[0] || '';
+          logPayload.afterPicture =
+            logPayload.afterMedia.find((m) => m.startsWith('data:image/')) || logPayload.afterMedia[0] || '';
+        }
+        if (estimateSize(stripUndefinedDeep(logPayload)) > 880 * 1024) {
+          showAppToast(
+            isAr
+              ? 'حجم الصور/الفيديو يتجاوز الحد الأقصى لسجل واحد (1 ميجابايت). يرجى تقليل عدد الملفات.'
+              : 'Uploaded photos/videos exceed Firestore 1 MB per-visit limit. Please remove a photo or video and save again.',
+            'warning'
+          );
+          setIsSaving(false);
+          return;
+        }
+      }
+
+      cleanPayload = stripUndefinedDeep(logPayload);
+
       const currentlyOnline = isAppOnlineNow();
 
       if (!currentlyOnline) {
         const queued = getQueuedServiceLogs();
         const queuedLogItem: QueuedServiceLog = {
-          id: `offline_temp_log_${Date.now()}`,
+          id: existingOfflineQueueId || `offline_temp_log_${Date.now()}`,
           docIdToSave,
-          logPayload: logPayload as any,
+          logPayload: cleanPayload as any,
         };
-        saveQueuedServiceLogs([...queued, queuedLogItem]);
+        const withoutExisting = existingOfflineQueueId
+          ? queued.filter((q) => q.id !== existingOfflineQueueId)
+          : queued;
+        saveQueuedServiceLogs([...withoutExisting, queuedLogItem]);
         showAppToast(
           isAr
             ? 'تم حفظ تقرير الخدمة محلياً لأنك غير متصل بالإنترنت. ستتم المزامنة تلقائياً فور عودة الاتصال.'
@@ -788,33 +956,71 @@ export default function ServiceLogModal({
         return;
       }
 
-      if (logStatus === 'done' && targetClientId) {
-        const targetClient = clients.find((c) => c.id === targetClientId);
-        if (targetClient) {
-          const executedDateStr = logPayload.rescheduledDate || targetDateStr;
-          const currentMostRecent = targetClient.mostRecentVisit || '';
-          if (!currentMostRecent || executedDateStr > currentMostRecent) {
-            await updateDoc(doc(db, 'clients', targetClientId), {
-              mostRecentVisit: executedDateStr,
-            });
+      // Persist service_logs to Firestore FIRST with strict error propagation
+      let savedLogId = docIdToSave || '';
+      if (docIdToSave) {
+        try {
+          await strictUpdateDocToCloud(doc(db, 'service_logs', docIdToSave), cleanPayload as any);
+        } catch (updateErr: any) {
+          const code = (updateErr?.code || '').toString().toLowerCase();
+          const msg = (updateErr?.message || '').toString().toLowerCase();
+          if (code === 'not-found' || msg.includes('no document to update')) {
+            const createdRef = await strictAddDocToCloud(serviceLogsRef, cleanPayload);
+            savedLogId = createdRef.id;
+          } else {
+            throw updateErr;
           }
+        }
+      } else {
+        const createdRef = await strictAddDocToCloud(serviceLogsRef, cleanPayload);
+        savedLogId = createdRef.id;
+      }
+
+      if (existingOfflineQueueId) {
+        saveQueuedServiceLogs(getQueuedServiceLogs().filter((q) => q.id !== existingOfflineQueueId));
+      }
+
+      // Non-blocking update to clients.mostRecentVisit AFTER service_logs has safely persisted
+      if (logStatus === 'done' && targetClientId) {
+        try {
+          const targetClient = clients.find((c) => c.id === targetClientId);
+          if (targetClient) {
+            const executedDateStr = cleanPayload.rescheduledDate || targetDateStr;
+            const currentMostRecent = targetClient.mostRecentVisit || '';
+            if (executedDateStr && (!currentMostRecent || executedDateStr > currentMostRecent)) {
+              await strictUpdateDocToCloud(doc(db, 'clients', targetClientId), {
+                mostRecentVisit: executedDateStr,
+              });
+            }
+          }
+        } catch (clientMetaErr) {
+          console.warn('Could not update client mostRecentVisit after saving service log:', clientMetaErr);
         }
       }
 
-      if (docIdToSave && !docIdToSave.startsWith('synth_log_')) {
-        await updateDoc(doc(db, 'service_logs', docIdToSave), logPayload as any);
-      } else {
-        await addDoc(serviceLogsRef, logPayload);
+      // Two-way sync linked service_request if present
+      if (target.log?.serviceRequestId && (logStatus === 'done' || logStatus === 'cancelled')) {
+        try {
+          const nowIso = new Date().toISOString();
+          await strictUpdateDocToCloud(doc(db, 'service_requests', target.log.serviceRequestId), {
+            status: logStatus === 'done' ? 'completed' : 'cancelled',
+            linkedServiceLogId: savedLogId,
+            ...(logStatus === 'done' ? { completedAt: nowIso } : {}),
+            updatedAt: nowIso,
+          });
+        } catch (syncErr) {
+          console.warn('Could not sync linked service request status:', syncErr);
+        }
       }
 
       recordStaffAction(
         currentUser,
         logStatus === 'rescheduled'
           ? 'Rescheduled Visit Date'
-          : docIdToSave && !docIdToSave.startsWith('synth_log_')
+          : docIdToSave
             ? 'Updated Service Log'
             : 'Saved Service Log',
-        `${logPayload.clientName} (${logPayload.rescheduledDate || targetDateStr})`,
+        `${cleanPayload.clientName} (${cleanPayload.rescheduledDate || targetDateStr})`,
         logStatus === 'rescheduled' ? 'service_reschedule' : 'service_log_save'
       );
 
@@ -830,17 +1036,26 @@ export default function ServiceLogModal({
       );
       onClose();
       onSaveSuccess?.({ clientId: targetClientId, dateStr: targetDateStr, status: logStatus, openNextStop });
-    } catch (err) {
-      console.warn('Network/Firestore error saving service log, queuing offline:', err);
-      if (logPayload) {
+    } catch (err: any) {
+      const classified = classifyFirestoreError(err);
+      const isTransientOffline =
+        classified.category === 'network' ||
+        classified.category === 'quota' ||
+        !isAppOnlineNow();
+
+      if (cleanPayload && isTransientOffline) {
+        console.warn('Network/Firestore unavailable saving service log, queuing offline:', err);
         try {
           const queued = getQueuedServiceLogs();
+          const withoutExisting = existingOfflineQueueId
+            ? queued.filter((q) => q.id !== existingOfflineQueueId)
+            : queued;
           saveQueuedServiceLogs([
-            ...queued,
+            ...withoutExisting,
             {
-              id: `offline_temp_log_${Date.now()}`,
+              id: existingOfflineQueueId || `offline_temp_log_${Date.now()}`,
               docIdToSave,
-              logPayload: logPayload as any,
+              logPayload: cleanPayload as any,
             },
           ]);
           showAppToast(
@@ -852,10 +1067,16 @@ export default function ServiceLogModal({
           onClose();
           onSaveSuccess?.({ clientId: targetClientId, dateStr: targetDateStr, status: logStatus, openNextStop });
         } catch {
-          showAppToast('Failed to save service log.', 'error');
+          showAppToast(isAr ? 'فشل حفظ سجل الزيارة.' : 'Failed to save service log.', 'error');
         }
       } else {
-        showAppToast('Failed to save service log.', 'error');
+        console.error('Firestore rejected service log write:', err);
+        showAppToast(
+          isAr
+            ? `تعذر حفظ سجل الزيارة في السحابة (${classified.code || 'خطأ'}). يرجى التحقق من البيانات والمحاولة مرة أخرى.`
+            : `Failed to save visit to cloud (${classified.code || 'error'}). Please check inputs or photo sizes and try again.`,
+          'error'
+        );
       }
     } finally {
       setIsSaving(false);
@@ -889,7 +1110,24 @@ export default function ServiceLogModal({
 
     setIsDeleting(true);
     try {
-      await deleteDoc(doc(db, 'service_logs', docIdToDelete));
+      if (docIdToDelete.startsWith('offline_temp_log_')) {
+        const remaining = getQueuedServiceLogs().filter((item) => item.id !== docIdToDelete);
+        saveQueuedServiceLogs(remaining);
+      } else {
+        await deleteDoc(doc(db, 'service_logs', docIdToDelete));
+      }
+
+      if (targetLog.serviceRequestId) {
+        try {
+          await updateDoc(doc(db, 'service_requests', targetLog.serviceRequestId), {
+            status: 'cancelled',
+            updatedAt: new Date().toISOString(),
+          });
+        } catch (syncErr) {
+          console.warn('Could not sync deleted log to service_requests:', syncErr);
+        }
+      }
+
       showAppToast(isAr ? 'تم حذف سجل الخدمة.' : 'Service log deleted.', 'success');
       onClose();
       onDeleted?.(docIdToDelete);

@@ -1,8 +1,24 @@
 import { useState, useEffect, useCallback } from 'react';
-import { db, collection, addDoc, updateDoc, doc, getDoc, query, where, getDocs } from '../firebase';
+import { db, collection, doc, getDoc, query, where, getDocs, strictAddDocToCloud, strictUpdateDocToCloud } from '../firebase';
 import { ConsumableExpense, ServiceLog } from '../types';
 import { isAppOnlineNow, subscribeConnectivity } from './networkConnectivity';
 import { getFastOfflineQueue, saveFastOfflineQueue } from './portalFastStorage';
+
+function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object') {
+    const cleaned: Record<string, any> = {};
+    for (const [k, v] of Object.entries(value as Record<string, any>)) {
+      if (v !== undefined) {
+        cleaned[k] = stripUndefinedDeep(v);
+      }
+    }
+    return cleaned as T;
+  }
+  return value;
+}
 
 export interface QueuedServiceLog {
   id?: string; // local temporary id
@@ -202,12 +218,11 @@ export async function syncOfflineQueueToFirestore(): Promise<{ syncedCount: numb
 
     for (const item of [...queue]) {
       try {
-        await addDoc(logsColl, {
+        const cleanVisitPayload = stripUndefinedDeep({
           ...item.logData,
-          syncedFromOffline: true,
-          offlineQueuedAt: item.queuedAt,
           updatedAt: new Date().toISOString()
         });
+        await strictAddDocToCloud(logsColl, cleanVisitPayload);
         removeQueuedVisit(item.localId);
         syncedCount++;
       } catch (err) {
@@ -270,7 +285,7 @@ export const syncQueuedData = async (
             cleanPayload[key] = val;
           }
         }
-        await addDoc(consumablesCol, cleanPayload);
+        await strictAddDocToCloud(consumablesCol, stripUndefinedDeep(cleanPayload));
         result.consumablesSynced++;
         if (onProgress) onProgress('consumables', result.consumablesSynced);
       } catch (err) {
@@ -308,28 +323,41 @@ export const syncQueuedData = async (
           }
         }
 
-        if (finalDocId && !finalDocId.startsWith('synth_log_')) {
-          if (item.logPayload.status === 'done') {
-            try {
-              const executedDateStr = item.logPayload.rescheduledDate || item.logPayload.originalDate;
-              const clientRef = doc(db, 'clients', item.logPayload.clientId);
-              const clientSnap: any = await getDoc(clientRef).catch(() => null);
-              const currentMostRecent =
-                clientSnap && typeof clientSnap.data === 'function'
-                  ? (clientSnap.data()?.mostRecentVisit as string) || ''
-                  : '';
-              if (executedDateStr && (!currentMostRecent || executedDateStr > currentMostRecent)) {
-                await updateDoc(clientRef, {
-                  mostRecentVisit: executedDateStr
-                });
-              }
-            } catch (ce) {
-              console.warn('Could not auto-update client last visit in sync:', ce);
+        const cleanLogPayload = stripUndefinedDeep(item.logPayload);
+
+        if (finalDocId && !finalDocId.startsWith('synth_log_') && !finalDocId.startsWith('offline_temp_log_')) {
+          try {
+            await strictUpdateDocToCloud(doc(db, 'service_logs', finalDocId), cleanLogPayload as any);
+          } catch (updateErr: any) {
+            const code = (updateErr?.code || '').toString().toLowerCase();
+            const msg = (updateErr?.message || '').toString().toLowerCase();
+            if (code === 'not-found' || msg.includes('no document to update')) {
+              await strictAddDocToCloud(logsCol, cleanLogPayload);
+            } else {
+              throw updateErr;
             }
           }
-          await updateDoc(doc(db, 'service_logs', finalDocId), item.logPayload as any);
         } else {
-          await addDoc(logsCol, item.logPayload);
+          await strictAddDocToCloud(logsCol, cleanLogPayload);
+        }
+
+        if (item.logPayload.status === 'done' && item.logPayload.clientId) {
+          try {
+            const executedDateStr = item.logPayload.rescheduledDate || item.logPayload.originalDate;
+            const clientRef = doc(db, 'clients', item.logPayload.clientId);
+            const clientSnap: any = await getDoc(clientRef).catch(() => null);
+            const currentMostRecent =
+              clientSnap && typeof clientSnap.data === 'function'
+                ? (clientSnap.data()?.mostRecentVisit as string) || ''
+                : '';
+            if (executedDateStr && (!currentMostRecent || executedDateStr > currentMostRecent)) {
+              await strictUpdateDocToCloud(clientRef, {
+                mostRecentVisit: executedDateStr
+              });
+            }
+          } catch (ce) {
+            console.warn('Could not auto-update client last visit in sync:', ce);
+          }
         }
 
         result.logsSynced++;
