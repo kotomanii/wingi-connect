@@ -346,6 +346,38 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     }
   };
 
+  const [dailyTripOrders, setDailyTripOrders] = useState<Record<string, string[]>>({});
+  const [tripLayoutVersion, setTripLayoutVersion] = useState(0);
+
+  useEffect(() => {
+    const unsubRoutes = onSnapshot(
+      collection(db, 'daily_trip_routes'),
+      (snap) => {
+        const nextOrders: Record<string, string[]> = {};
+        snap.forEach((docItem: any) => {
+          const data = docItem.data();
+          const rawKey = data?.date || docItem.id;
+          const dateKey = normalizeServiceDateISO(rawKey) || rawKey;
+          if (dateKey && Array.isArray(data?.orderIds) && data.orderIds.length > 0) {
+            nextOrders[dateKey] = data.orderIds;
+          }
+        });
+        setDailyTripOrders(nextOrders);
+      },
+      (err) => {
+        console.warn('Daily trip routes listener notice:', err);
+      }
+    );
+    const handleTripLayoutUpdate = () => setTripLayoutVersion((prev) => prev + 1);
+    window.addEventListener('wingi_trip_layout_updated', handleTripLayoutUpdate);
+    window.addEventListener('storage', handleTripLayoutUpdate);
+    return () => {
+      unsubRoutes();
+      window.removeEventListener('wingi_trip_layout_updated', handleTripLayoutUpdate);
+      window.removeEventListener('storage', handleTripLayoutUpdate);
+    };
+  }, []);
+
   useEffect(() => {
     const unsub = onSnapshot(doc(db, 'system_metadata', 'timetable_master'), () => {
       window.dispatchEvent(new Event('wingi_force_refresh'));
@@ -495,7 +527,28 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     includeInactiveManualLogs: true,
   });
 
-  // Group by date string to optimize routes for same-day scheduled clients
+  // Helper reading saved GPS Field Route Navigator stop sequence for a date (cloud first, then local layout cache)
+  const getSavedTripOrderIds = (dateStr: string): string[] => {
+    void tripLayoutVersion;
+    const norm = normalizeServiceDateISO(dateStr) || dateStr;
+    if (dailyTripOrders[norm] && dailyTripOrders[norm].length > 0) {
+      return dailyTripOrders[norm];
+    }
+    try {
+      const raw = localStorage.getItem(`wingi_trip_layout_v1_${norm}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed?.orderIds) && parsed.orderIds.length > 0) {
+          return parsed.orderIds;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return [];
+  };
+
+  // Group by date string to apply GPS Route Navigator custom sequence or Eco Route fallback
   const cleansByDate: Record<string, ScheduledClean[]> = {};
   upcomingCleans.forEach((clean) => {
     const dStr = clean.currentDateStr;
@@ -505,23 +558,30 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     cleansByDate[dStr].push(clean);
   });
 
-  // Optimize route for each date starting from the Al Ain Sanaiya Depot
-  const optimizedUpcomingCleans: ScheduledClean[] = [];
+  // Sort each date using saved GPS Route orderIds if available, falling back to shortest depot route
+  const orderedByDate: Record<string, ScheduledClean[]> = {};
   Object.keys(cleansByDate).forEach((dStr) => {
-    const optimizedDay = optimizeDayRoute(cleansByDate[dStr]);
-    optimizedUpcomingCleans.push(...optimizedDay);
+    const baseOptimized = optimizeDayRoute(cleansByDate[dStr]);
+    const savedOrderIds = getSavedTripOrderIds(dStr);
+    if (savedOrderIds.length > 0) {
+      const orderIndexMap = new Map<string, number>();
+      savedOrderIds.forEach((cid, idx) => orderIndexMap.set(cid, idx));
+      orderedByDate[dStr] = [...baseOptimized].sort((a, b) => {
+        const cidA = a.client.id || '';
+        const cidB = b.client.id || '';
+        const idxA = orderIndexMap.has(cidA) ? (orderIndexMap.get(cidA) as number) : 999999;
+        const idxB = orderIndexMap.has(cidB) ? (orderIndexMap.get(cidB) as number) : 999999;
+        return idxA - idxB;
+      });
+    } else {
+      orderedByDate[dStr] = baseOptimized;
+    }
   });
 
-  // Finally, sort upcoming cleans chronologically by date
-  // For same-day items, keep their optimized route index sequence!
-  optimizedUpcomingCleans.sort((a, b) => {
-    const timeDiff = a.date.getTime() - b.date.getTime();
-    if (timeDiff !== 0) return timeDiff;
-    const group = cleansByDate[a.currentDateStr];
-    const indexA = group.findIndex(x => x.id === a.id);
-    const indexB = group.findIndex(x => x.id === b.id);
-    return indexA - indexB;
-  });
+  // Sort chronologically across dates while preserving each day's exact GPS Route / Eco Route sequence
+  const optimizedUpcomingCleans: ScheduledClean[] = Object.keys(orderedByDate)
+    .sort((dA, dB) => parseLocalDate(dA).getTime() - parseLocalDate(dB).getTime())
+    .flatMap((dStr) => orderedByDate[dStr]);
 
   // Compute automatic chronological Visit Number per client per calendar month (YYYY-MM)
   // e.g. cl101 first active visit in Nov -> Visit 1, second visit after it -> Visit 2, etc.
@@ -1736,12 +1796,16 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
             </div>
           </div>
 
-          {/* Compact Eco Route Hint */}
+          {/* Compact Route Order Hint */}
           {filteredCleans.length > 1 && (
             <div className="mb-3 px-3 py-1.5 bg-emerald-50/80 border border-emerald-200/80 rounded-lg flex items-center gap-2 text-[10px] font-bold text-emerald-800">
               <Route className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
               <span>
-                {language === 'ar'
+                {filteredCleans.some((c) => getSavedTripOrderIds(c.currentDateStr).length > 0)
+                  ? language === 'ar'
+                    ? 'مرتبة وفق تسلسل مخطط مسار GPS الميداني (وبأقصر مسافة تلقائياً للأيام غير المخصصة).'
+                    : 'Ordered to match your GPS Field Route Navigator stop sequence (auto-optimized where not customized).'
+                  : language === 'ar'
                   ? 'مرتبة تلقائياً حسب أقصر مسار من المستودع لتوفير الوقود والوقت.'
                   : 'Ordered automatically from Sanaiya Depot for shortest driving distance.'}
               </span>
@@ -1866,19 +1930,24 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                             </p>
                           )}
     
-                          {/* Same-day Optimized Routing Route Stop indicator */}
+                          {/* Same-day GPS Route / Optimized Routing Stop indicator */}
                           {(() => {
                             const sameDayCleans = filteredCleans.filter(c => c.currentDateStr === scheduled.currentDateStr);
                             if (sameDayCleans.length > 1) {
                               const stopIdx = sameDayCleans.findIndex(c => c.id === scheduled.id) + 1;
+                              const isCustomGpsOrder = getSavedTripOrderIds(scheduled.currentDateStr).length > 0;
                               return (
                                 <div className="mt-1 flex items-center gap-1.5 flex-wrap">
                                   <span className="text-[9px] bg-indigo-600 text-white font-mono px-2 py-0.5 rounded-md font-black uppercase tracking-wider flex items-center gap-1 shadow-sm">
                                     <Route className="w-3 h-3 text-indigo-200" />
                                     Stop #{stopIdx}
                                   </span>
-                                  <span className="text-[9px] text-emerald-700 font-bold bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-100">
-                                    Eco Route Active
+                                  <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${isCustomGpsOrder ? 'text-indigo-700 bg-indigo-50 border-indigo-200' : 'text-emerald-700 bg-emerald-50 border-emerald-100'}`}>
+                                    {isCustomGpsOrder
+                                      ? language === 'ar'
+                                        ? 'ترتيب مسار GPS'
+                                        : 'GPS Route Order'
+                                      : 'Eco Route Active'}
                                   </span>
                                 </div>
                               );

@@ -436,6 +436,16 @@ export default function TripView({
     setDoc(doc(db, 'daily_trip_routes', selectedDateStr), payload).catch((err) => {
       console.warn('Cloud trip route sync warning:', err);
     });
+
+    try {
+      window.dispatchEvent(
+        new CustomEvent('wingi_trip_layout_updated', {
+          detail: { dateStr: selectedDateStr, orderIds: nextLayout.orderIds || [] },
+        })
+      );
+    } catch {
+      // ignore
+    }
   };
 
   const handleVehicleSelectionChange = (nextVehicleId: string) => {
@@ -706,6 +716,15 @@ export default function TripView({
     });
     setHasCustomLayout(false);
     setLayoutRevision((prev) => prev + 1);
+    try {
+      window.dispatchEvent(
+        new CustomEvent('wingi_trip_layout_updated', {
+          detail: { dateStr: selectedDateStr, orderIds: [] },
+        })
+      );
+    } catch {
+      // ignore
+    }
     showAppToast(isAr ? 'تمت استعادة ترتيب الرحلة الافتراضي' : 'Route order reset to default schedule.', 'info');
   };
 
@@ -889,9 +908,16 @@ export default function TripView({
     const updated = newStops.map((s, i) => ({ ...s, sequence: i + 1 }));
     setStops(updated);
 
-    const layout = loadTripLayout(selectedDateStr);
-    layout.orderIds = updated.map((s) => s.clientId);
-    persistTripLayoutAndRoute(layout);
+    const baseLayout: TripLayoutConfig =
+      cloudRoute && cloudRoute.date === selectedDateStr
+        ? {
+            orderIds: [...(cloudRoute.orderIds || [])],
+            addedIds: [...(cloudRoute.addedIds || [])],
+            removedIds: [...(cloudRoute.removedIds || [])],
+          }
+        : loadTripLayout(selectedDateStr);
+    baseLayout.orderIds = updated.map((s) => s.clientId);
+    persistTripLayoutAndRoute(baseLayout);
     setHasCustomLayout(true);
   };
 
@@ -929,9 +955,16 @@ export default function TripView({
       const reindexed = sorted.map((s, i) => ({ ...s, sequence: i + 1 }));
       setStops(reindexed);
 
-      const layout = loadTripLayout(selectedDateStr);
-      layout.orderIds = reindexed.map((s) => s.clientId);
-      persistTripLayoutAndRoute(layout);
+      const baseLayout: TripLayoutConfig =
+        cloudRoute && cloudRoute.date === selectedDateStr
+          ? {
+              orderIds: [...(cloudRoute.orderIds || [])],
+              addedIds: [...(cloudRoute.addedIds || [])],
+              removedIds: [...(cloudRoute.removedIds || [])],
+            }
+          : loadTripLayout(selectedDateStr);
+      baseLayout.orderIds = reindexed.map((s) => s.clientId);
+      persistTripLayoutAndRoute(baseLayout);
       setHasCustomLayout(true);
       showAppToast(
         usedLiveGps
