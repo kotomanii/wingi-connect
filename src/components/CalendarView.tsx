@@ -31,6 +31,7 @@ import {
   sanitizeFirestoreWritePayload,
 } from '../utils/scheduleEngine';
 import ServiceLogModal, { ServiceLogModalTarget } from './ServiceLogModal';
+import ClientLookupInput from './ClientLookupInput';
 
 function optimizeDayRoute(items: ScheduledClean[]): ScheduledClean[] {
   if (items.length <= 1) return items;
@@ -2211,18 +2212,17 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                 <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-1">
                   {language === 'ar' ? 'تصفية حسب العميل:' : 'Filter Client:'}
                 </label>
-                <select
+                <ClientLookupInput
+                  clients={clients}
                   value={customizerClientId}
-                  onChange={(e) => setCustomizerClientId(e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="all">{language === 'ar' ? 'جميع العملاء (الكل)' : 'All Clients'}</option>
-                  {clients.map(c => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} {c.branchName ? `(${c.branchName})` : ''} - {c.id}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setCustomizerClientId}
+                  language={language}
+                  variant="light"
+                  emptyValue="all"
+                  emptyOptionLabel={language === 'ar' ? 'جميع العملاء (الكل)' : 'All Clients'}
+                  placeholder={language === 'ar' ? 'ابحث باسم العميل أو الفرع...' : 'Search client or All Clients...'}
+                  inputClassName="w-full pl-9 pr-14 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
               </div>
 
               <div>
@@ -2312,19 +2312,14 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                   <label className="block text-[10px] font-bold uppercase tracking-wider text-indigo-950 mb-1">
                     {language === 'ar' ? 'اختر العميل:' : 'Select Client:'}
                   </label>
-                  <select
-                    required
+                  <ClientLookupInput
+                    clients={clients}
                     value={addCustomClientId}
-                    onChange={(e) => setAddCustomClientId(e.target.value)}
-                    className="w-full px-3 py-2 bg-white border border-indigo-200 rounded-xl text-xs font-bold text-slate-800"
-                  >
-                    <option value="">{language === 'ar' ? '-- اختر عميل --' : '-- Select Client --'}</option>
-                    {clients.map(c => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} {c.branchName ? `(${c.branchName})` : ''} - {c.id}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setAddCustomClientId}
+                    language={language}
+                    variant="light"
+                    required
+                  />
                 </div>
 
                 <div>
@@ -2396,19 +2391,15 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                       <label className="block text-[10px] font-bold uppercase tracking-wider text-indigo-950 mb-1">
                         {language === 'ar' ? '1. اختر العميل:' : '1. Select Client:'}
                       </label>
-                      <select
-                        required
+                      <ClientLookupInput
+                        clients={clients}
                         value={monthlyClientId}
-                        onChange={(e) => setMonthlyClientId(e.target.value)}
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800"
-                      >
-                        <option value="">{language === 'ar' ? '-- اختر عميل محدد --' : '-- Select Specific Client --'}</option>
-                        {clients.map(c => (
-                          <option key={c.id} value={c.id}>
-                            {c.name} {c.branchName ? `(${c.branchName})` : ''} - {c.id}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={setMonthlyClientId}
+                        language={language}
+                        variant="light"
+                        required
+                        inputClassName="w-full pl-9 pr-14 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
                     </div>
 
                     <div>
@@ -4064,19 +4055,14 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                           <label className="block text-[10px] font-bold uppercase tracking-wider text-indigo-300 mb-1">
                             {language === 'ar' ? 'اختر العميل:' : 'Select Client:'}
                           </label>
-                          <select
-                            required
+                          <ClientLookupInput
+                            clients={clients}
                             value={addCustomClientId}
-                            onChange={(e) => setAddCustomClientId(e.target.value)}
-                            className="w-full px-3 py-2 bg-slate-900 border border-indigo-700/80 rounded-xl text-xs font-bold text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                          >
-                            <option value="">{language === 'ar' ? '-- اختر عميل --' : '-- Select Client --'}</option>
-                            {clients.map(c => (
-                              <option key={c.id} value={c.id}>
-                                {c.name} {c.branchName ? `(${c.branchName})` : ''} - {c.id}
-                              </option>
-                            ))}
-                          </select>
+                            onChange={setAddCustomClientId}
+                            language={language}
+                            variant="dark"
+                            required
+                          />
                         </div>
 
                         <div>
