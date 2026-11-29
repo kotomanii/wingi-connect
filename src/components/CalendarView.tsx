@@ -116,6 +116,22 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     };
   }, []);
 
+  const [optimisticScheduledLogs, setOptimisticScheduledLogs] = useState<ServiceLog[]>([]);
+
+  useEffect(() => {
+    setOptimisticScheduledLogs((prev) =>
+      prev.filter((opt) => {
+        const optEff = getEffectiveServiceLogDate(opt) || normalizeServiceDateISO(opt.originalDate) || opt.originalDate;
+        const matchedInCloud = serviceLogs.some((srv) => {
+          if (opt.id && srv.id === opt.id && !opt.id.startsWith('temp_')) return true;
+          const srvEff = getEffectiveServiceLogDate(srv) || normalizeServiceDateISO(srv.originalDate) || srv.originalDate;
+          return srv.clientId === opt.clientId && srvEff === optEff && srv.updatedAt === opt.updatedAt;
+        });
+        return !matchedInCloud;
+      })
+    );
+  }, [serviceLogs]);
+
   const combinedServiceLogs = useMemo<ServiceLog[]>(() => {
     const queuedAsLogs: ServiceLog[] = offlineServiceLogs.map((item) => ({
       id: item.id || `offline_temp_log_${Date.now()}`,
@@ -153,13 +169,28 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     const overridden = new Set(
       queuedAsLogs.map((l) => `${l.clientId}_${normalizeServiceDateISO(l.originalDate) || l.originalDate}`)
     );
+    const activeOptimistic = optimisticScheduledLogs.filter((opt) => {
+      const optEff = getEffectiveServiceLogDate(opt) || normalizeServiceDateISO(opt.originalDate) || opt.originalDate;
+      const inQueued = queuedAsLogs.some(
+        (q) => q.clientId === opt.clientId && (getEffectiveServiceLogDate(q) || q.originalDate) === optEff
+      );
+      const inCloud = serviceLogs.some(
+        (srv) =>
+          (opt.id && srv.id === opt.id && !opt.id.startsWith('temp_')) ||
+          (srv.clientId === opt.clientId &&
+            (getEffectiveServiceLogDate(srv) || srv.originalDate) === optEff &&
+            srv.updatedAt === opt.updatedAt)
+      );
+      return !inQueued && !inCloud;
+    });
     return [
+      ...activeOptimistic,
       ...queuedAsLogs,
       ...serviceLogs.filter(
         (l) => !overridden.has(`${l.clientId}_${normalizeServiceDateISO(l.originalDate) || l.originalDate}`)
       ),
     ];
-  }, [serviceLogs, offlineServiceLogs]);
+  }, [serviceLogs, offlineServiceLogs, optimisticScheduledLogs]);
 
   // Only visits that have actually been saved and logged (excludes schedule-only / rescheduled slots)
   const loggedServiceLogs = React.useMemo(() => {
@@ -385,8 +416,8 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       console.warn('Timetable master listener notice:', err);
     });
     const handleForceRefresh = () => {
-      setCustomScheduleSuccess(language === 'ar' ? 'تم تحديث الجدول بنجاح من السحابة' : 'Timetable updated successfully from cloud');
-      setTimeout(() => setCustomScheduleSuccess(null), 3000);
+      setCustomScheduleSuccess((prev) => prev || (language === 'ar' ? 'تم تحديث الجدول بنجاح من السحابة' : 'Timetable updated successfully from cloud'));
+      setTimeout(() => setCustomScheduleSuccess(null), 3500);
     };
     window.addEventListener('wingi_force_refresh', handleForceRefresh);
     return () => {
@@ -516,6 +547,16 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     const customD = parseLocalDate(customFilterDate);
     if (customD < computeStart) computeStart = customD;
     if (customD > computeEnd) computeEnd = customD;
+  }
+  if (fullScreenDayDate) {
+    const fullD = parseLocalDate(fullScreenDayDate);
+    if (fullD < computeStart) computeStart = fullD;
+    if (fullD > computeEnd) computeEnd = fullD;
+  }
+  if (addCustomDate) {
+    const addD = parseLocalDate(addCustomDate);
+    if (addD < computeStart) computeStart = addD;
+    if (addD > computeEnd) computeEnd = addD;
   }
 
   const upcomingCleans: ScheduledClean[] = computeScheduledVisits({
@@ -1311,7 +1352,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     }
   };
 
-  // Save Custom Visit in Monthly Schedule Customizer
+  // Save Custom Visit in Monthly Schedule Customizer / Day View
   const handleSaveCustomVisit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSavingCustomVisit) return;
@@ -1341,27 +1382,64 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
         updatedBy: currentUser?.name,
       });
 
+      if (result.savedLog && result.outcome !== 'already_done') {
+        setOptimisticScheduledLogs((prev) => {
+          const effTarget = result.dateStr;
+          const filtered = prev.filter(
+            (p) =>
+              !(
+                p.clientId === client.id &&
+                (getEffectiveServiceLogDate(p) || normalizeServiceDateISO(p.originalDate) || p.originalDate) === effTarget
+              )
+          );
+          return [result.savedLog, ...filtered];
+        });
+      }
+
       setOfflineServiceLogs(getQueuedServiceLogs());
       await handleSaveTimetableToCloud(true);
 
+      // Keep Calendar / Day View synced to the date of the added visit
+      if (result.dateStr && result.dateStr.length >= 7) {
+        const targetMonth = result.dateStr.slice(0, 7);
+        if (targetMonth !== customizerMonth && !fullScreenDayDate) {
+          setCustomizerMonth(targetMonth);
+        }
+        if (fullScreenDayDate && fullScreenDayDate !== result.dateStr) {
+          setFullScreenDayDate(result.dateStr);
+        }
+      }
+
       if (result.outcome === 'already_done') {
-        setCustomScheduleSuccess(
-          language === 'ar'
-            ? `توجد زيارة مكتملة وموثقة بالفعل للعميل ${client.name} بتاريخ ${result.dateStr} — لم يتم إنشاء تكرار.`
-            : `${client.name} already has a completed visit logged on ${result.dateStr} — duplicate skipped.`
-        );
+        const msg = language === 'ar'
+          ? `توجد زيارة مكتملة وموثقة بالفعل للعميل ${client.name} بتاريخ ${result.dateStr} — لم يتم إنشاء تكرار.`
+          : `${client.name} already has a completed visit logged on ${result.dateStr} — duplicate skipped.`;
+        setCustomScheduleSuccess(msg);
+        showAppToast(msg, 'info');
       } else if (result.outcome === 'updated') {
-        setCustomScheduleSuccess(
-          language === 'ar'
-            ? `تم تحديث ومزامنة موعد العميل ${client.name} بتاريخ ${result.dateStr} عبر الجدول الشهري ومحرر التقويم ومسار GPS (بدون تكرار).`
-            : `Updated & synced ${client.name} on ${result.dateStr} across Monthly Schedule, Schedule Editor & GPS Route (no duplicate created).`
-        );
+        const msg = language === 'ar'
+          ? `تم تحديث ومزامنة موعد العميل ${client.name} بتاريخ ${result.dateStr} عبر الجدول الشهري ومحرر التقويم ومسار GPS (بدون تكرار).`
+          : `Updated & synced ${client.name} on ${result.dateStr} across Monthly Schedule, Schedule Editor & GPS Route (no duplicate created).`;
+        setCustomScheduleSuccess(msg);
+        showAppToast(msg, 'success');
+        setShowDayAddForm(false);
+        setAddCustomClientId('');
+      } else if (result.outcome === 'queued') {
+        const msg = language === 'ar'
+          ? `تم حفظ موعد ${client.name} بتاريخ ${result.dateStr} محلياً وسيتم رفعه تلقائياً عند توفر الاتصال.`
+          : `Saved ${client.name} on ${result.dateStr} locally — will sync to cloud automatically.`;
+        setCustomScheduleSuccess(msg);
+        showAppToast(msg, 'success');
+        setShowDayAddForm(false);
+        setAddCustomClientId('');
       } else {
-        setCustomScheduleSuccess(
-          language === 'ar'
-            ? `تمت جدولة ونشر الموعد للعميل ${client.name} بتاريخ ${result.dateStr} ومزامنته مع مسار GPS والجدول الشهري.`
-            : `Scheduled & synced ${client.name} on ${result.dateStr} across Monthly Schedule, Schedule Editor & GPS Route.`
-        );
+        const msg = language === 'ar'
+          ? `تمت جدولة ونشر الموعد للعميل ${client.name} بتاريخ ${result.dateStr} ومزامنته مع مسار GPS والجدول الشهري.`
+          : `Scheduled & synced ${client.name} on ${result.dateStr} across Monthly Schedule, Schedule Editor & GPS Route.`;
+        setCustomScheduleSuccess(msg);
+        showAppToast(msg, 'success');
+        setShowDayAddForm(false);
+        setAddCustomClientId('');
       }
       setAddCustomComments('');
     } catch (err) {
@@ -2617,7 +2695,11 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                         return (
                           <div
                             key={dateStr}
-                            onClick={() => setFullScreenDayDate(dateStr)}
+                            onClick={() => {
+                              setAddCustomDate(dateStr);
+                              setFullScreenDayDate(dateStr);
+                              setShowDayAddForm(false);
+                            }}
                             className={`min-h-[110px] p-2.5 rounded-2xl border transition flex flex-col justify-between cursor-pointer group hover:border-indigo-400 hover:shadow-md ${
                               isToday
                                 ? 'bg-indigo-50/50 border-indigo-300 ring-2 ring-indigo-300/60 shadow-xs'
@@ -2645,7 +2727,9 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
+                                    setAddCustomDate(dateStr);
                                     setFullScreenDayDate(dateStr);
+                                    setShowDayAddForm(false);
                                   }}
                                   className="p-1 hover:bg-indigo-100 text-indigo-600 hover:text-indigo-800 rounded-lg transition cursor-pointer"
                                   title={language === 'ar' ? 'عرض الصفحة الكاملة' : 'Open Full Screen Page'}
@@ -2657,10 +2741,12 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     setAddCustomDate(dateStr);
+                                    setFullScreenDayDate(dateStr);
+                                    setShowDayAddForm(true);
                                     setCustomScheduleSuccess(null);
                                   }}
-                                  className="p-1 hover:bg-indigo-100 text-slate-400 hover:text-indigo-700 rounded-lg transition cursor-pointer"
-                                  title={`Add visit on ${dateStr}`}
+                                  className="p-1 hover:bg-emerald-100 text-slate-500 hover:text-emerald-700 rounded-lg transition cursor-pointer"
+                                  title={language === 'ar' ? `إضافة زيارة ليوم ${dateStr}` : `Add visit to ${dateStr}`}
                                 >
                                   <Plus className="w-3.5 h-3.5" />
                                 </button>
@@ -2815,6 +2901,20 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                           {language === 'ar' ? 'عرض الكل' : 'All Dates'}
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetD = editorDateFilter || `${customizerMonth}-01`;
+                          setAddCustomDate(targetD);
+                          setFullScreenDayDate(targetD);
+                          setShowDayAddForm(true);
+                          setCustomScheduleSuccess(null);
+                        }}
+                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[10px] font-extrabold uppercase tracking-wider cursor-pointer transition flex items-center gap-1 shadow-xs"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{language === 'ar' ? 'إضافة زيارة للتاريخ' : 'Add Visit to Date'}</span>
+                      </button>
                     </div>
 
                     {monthVisits.length > 0 && (
@@ -3932,6 +4032,19 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                       </span>
                     </div>
                   </div>
+
+                  {/* Feedback Banner inside Full-Screen Day View */}
+                  {customScheduleSuccess && (
+                    <div className="p-3.5 bg-emerald-950/90 border border-emerald-500/50 text-emerald-200 text-xs font-bold rounded-2xl flex items-center justify-between gap-3 animate-fade-in shadow-lg">
+                      <div className="flex items-center gap-2">
+                        <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0" />
+                        <span>{customScheduleSuccess}</span>
+                      </div>
+                      <button type="button" onClick={() => setCustomScheduleSuccess(null)} className="text-emerald-300 hover:text-white cursor-pointer">
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
 
                   {/* Inline Add Visit Form Drawer */}
                   {showDayAddForm && (

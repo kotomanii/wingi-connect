@@ -9,10 +9,12 @@ import {
   writeBatch,
   setDoc,
   updateDoc,
+  addDoc,
   deleteDoc,
   strictAddDocToCloud,
   strictUpdateDocToCloud,
   strictSetDocToCloud,
+  isFallbackActive,
 } from '../firebase';
 import { Client, OffDay, ServiceLog } from '../types';
 import { normalizeServiceDateISO } from './serviceLogUtils';
@@ -660,7 +662,8 @@ async function persistOfflineQueuedScheduleLog(
 }
 
 /**
- * Finds an existing log matching (clientId, dateStr) via either effective rescheduledDate or originalDate.
+ * Finds an existing log whose effective scheduled/completed date (or cancelled recurring stub)
+ * belongs to `(clientId, targetDateStr)`. Never hijacks a visit that was moved to a different date.
  */
 export async function findMatchingLogsForClientDate(
   clientId: string,
@@ -674,9 +677,15 @@ export async function findMatchingLogsForClientDate(
     if (!log || log.clientId !== clientId) return;
     const normOrig = normalizeServiceDateISO(log.originalDate) || log.originalDate;
     const normResched = log.rescheduledDate ? (normalizeServiceDateISO(log.rescheduledDate) || log.rescheduledDate) : '';
+    const statusLower = (log.status || '').toString().trim().toLowerCase();
+    const effectiveDate =
+      (statusLower === 'rescheduled' || statusLower === 'done') && normResched
+        ? normResched
+        : normOrig;
+
     const isHit =
-      normOrig === normTarget ||
-      normResched === normTarget;
+      effectiveDate === normTarget ||
+      (statusLower === 'cancelled' && normOrig === normTarget);
     if (!isHit) return;
     const key = log.id || `${log.clientId}__${normOrig}__${normResched}`;
     if (!matches.has(key)) matches.set(key, log);
@@ -711,7 +720,12 @@ export async function upsertScheduledVisitInCloud(params: {
   knownLogs?: ServiceLog[];
   updatedBy?: string;
   skipAlreadyDone?: boolean;
-}): Promise<{ outcome: 'created' | 'updated' | 'already_done' | 'queued'; docId: string; dateStr: string }> {
+}): Promise<{
+  outcome: 'created' | 'updated' | 'already_done' | 'queued';
+  docId: string;
+  dateStr: string;
+  savedLog: ServiceLog;
+}> {
   const {
     client,
     targetDateStr,
@@ -729,7 +743,7 @@ export async function upsertScheduledVisitInCloud(params: {
   const doneLog = matching.find((l) => (l.status || '').toLowerCase() === 'done');
   if (doneLog && skipAlreadyDone) {
     await syncDailyTripRouteMembership({ clientId: client.id, addDates: [normDate], updatedBy });
-    return { outcome: 'already_done', docId: doneLog.id || '', dateStr: normDate };
+    return { outcome: 'already_done', docId: doneLog.id || '', dateStr: normDate, savedLog: doneLog };
   }
 
   // Prefer updating an existing real doc for this date (rescheduled or previously cancelled slot)
@@ -760,38 +774,57 @@ export async function upsertScheduledVisitInCloud(params: {
   let savedId = '';
   let outcome: 'created' | 'updated' | 'queued' = 'created';
 
-  try {
+  if (isFallbackActive()) {
     if (candidate && isRealFirestoreLogId(candidate.id)) {
-      try {
-        await strictUpdateDocToCloud(doc(db, 'service_logs', candidate.id), logPayload);
-        savedId = candidate.id;
-        outcome = 'updated';
-      } catch (updateErr: any) {
-        if (updateErr?.code === 'not-found') {
-          const added = await strictAddDocToCloud(serviceLogsRef, logPayload);
-          savedId = added.id;
-          outcome = 'created';
-        } else {
-          throw updateErr;
-        }
-      }
+      await updateDoc(doc(db, 'service_logs', candidate.id), logPayload as any);
+      savedId = candidate.id;
+      outcome = 'updated';
     } else {
-      const added = await strictAddDocToCloud(serviceLogsRef, logPayload);
+      const added = await addDoc(serviceLogsRef, logPayload);
       savedId = added.id;
       outcome = 'created';
     }
-  } catch (err: any) {
-    const classified = classifyFirestoreError(err);
-    if (classified.category === 'network' || classified.category === 'quota') {
-      savedId = await persistOfflineQueuedScheduleLog(candidate?.id || null, logPayload);
-      outcome = 'queued';
-    } else {
-      throw err;
+    await persistOfflineQueuedScheduleLog(candidate?.id || null, logPayload);
+  } else {
+    try {
+      if (candidate && isRealFirestoreLogId(candidate.id)) {
+        try {
+          await strictUpdateDocToCloud(doc(db, 'service_logs', candidate.id), logPayload);
+          savedId = candidate.id;
+          outcome = 'updated';
+        } catch (updateErr: any) {
+          const code = updateErr?.code || '';
+          if (code === 'not-found' || code === 'permission-denied') {
+            const added = await strictAddDocToCloud(serviceLogsRef, logPayload);
+            savedId = added.id;
+            outcome = 'created';
+          } else {
+            throw updateErr;
+          }
+        }
+      } else {
+        const added = await strictAddDocToCloud(serviceLogsRef, logPayload);
+        savedId = added.id;
+        outcome = 'created';
+      }
+    } catch (err: any) {
+      const classified = classifyFirestoreError(err);
+      if (classified.category === 'network' || classified.category === 'quota') {
+        savedId = await persistOfflineQueuedScheduleLog(candidate?.id || null, logPayload);
+        outcome = 'queued';
+      } else {
+        throw err;
+      }
     }
   }
 
   await syncDailyTripRouteMembership({ clientId: client.id, addDates: [normDate], updatedBy });
-  return { outcome, docId: savedId, dateStr: normDate };
+  return {
+    outcome,
+    docId: savedId,
+    dateStr: normDate,
+    savedLog: { id: savedId || `temp_${Date.now()}`, ...logPayload },
+  };
 }
 
 /**
