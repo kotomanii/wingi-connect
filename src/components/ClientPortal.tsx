@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { db, handleFirestoreError, OperationType, collection, doc, getDoc, updateDoc, onSnapshot, query, where, setDoc, getDocs, limit, orderBy } from '../firebase';
-import { Client, CleaningFrequency, ServiceLog, BillingRecord, ServiceRequest, ServiceRequestPriority, ClientFeedback, ClientReport } from '../types';
+import { Client, CleaningFrequency, ServiceLog, BillingRecord, ServiceRequest, ServiceRequestPriority, ClientFeedback, ClientReport, OffDay } from '../types';
 import PhotoInspectionGallery, { InspectionPhotoItem } from './PhotoInspectionGallery';
 import ClientPortalSkeleton from './ClientPortalSkeleton';
 import ServiceMenuExporter from './ServiceMenuExporter';
@@ -116,6 +116,9 @@ import {
   generatePortalToken,
   getPortalAccessKey,
   generateSecurePortalUrl,
+  generateSecureFranchiseUrl,
+  verifyFranchiseAccessToken,
+  isIdentifierFranchiseMatch,
   verifyClientAccessCandidate,
   verifyClientCredentials,
   matchClientIdentifier,
@@ -303,8 +306,12 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
     }
     return false;
   });
-  const [isFranchiseBranchChosen, setIsFranchiseBranchChosen] = useState<boolean>(true);
-  const [branchSearchTerm, setBranchSearchTerm] = useState<string>('');
+  const [pendingFranchiseBanner, setPendingFranchiseBanner] = useState<{
+    franchiseKey: string;
+    displayName: string;
+    candidate: Client;
+  } | null>(null);
+  const [offDays, setOffDays] = useState<OffDay[]>([]);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'home' | 'overview' | 'schedules' | 'certificates' | 'services' | 'billing' | 'account' | 'request' | 'feedback' | 'report' | 'ai_assistant' | 'messages'>('home');
   const [rememberMe, setRememberMe] = useState<boolean>(() => {
@@ -482,26 +489,53 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
 
     if (activeClient.isFranchise && (activeClient.franchiseId || activeClient.franchiseName)) {
       try {
-        const branchQuery = activeClient.franchiseId
-          ? query(collection(db, 'clients'), where('franchiseId', '==', activeClient.franchiseId), limit(50))
-          : query(collection(db, 'clients'), where('franchiseName', '==', activeClient.franchiseName), limit(50));
-
-        const unsubBranches = onSnapshot(branchQuery, (snap) => {
-          if (isCancelled) return;
-          const list: Client[] = [];
-          snap.forEach((d) => {
-            const c = { id: d.id, ...(d.data() as Omit<Client, 'id'>) } as Client;
-            list.push(c);
-            saveFastClient(c);
+        const branchQueries = [];
+        if (activeClient.franchiseId) {
+          branchQueries.push(query(collection(db, 'clients'), where('franchiseId', '==', activeClient.franchiseId), limit(50)));
+        }
+        if (activeClient.franchiseName) {
+          branchQueries.push(query(collection(db, 'clients'), where('franchiseName', '==', activeClient.franchiseName), limit(50)));
+        }
+        const branchMaps = new Map<number, Client[]>();
+        branchQueries.forEach((bQuery, idx) => {
+          const unsubBranches = onSnapshot(bQuery, (snap) => {
+            if (isCancelled) return;
+            const rows: Client[] = [];
+            snap.forEach((d) => {
+              const c = { id: d.id, ...(d.data() as Omit<Client, 'id'>) } as Client;
+              rows.push(c);
+              saveFastClient(c);
+            });
+            branchMaps.set(idx, rows);
+            const merged = new Map<string, Client>();
+            branchMaps.forEach((arr) => arr.forEach((c) => { if (c.id) merged.set(c.id, c); }));
+            const mergedList = Array.from(merged.values());
+            if (mergedList.length > 0) setIsolatedBranches(mergedList);
           });
-          if (list.length > 0) setIsolatedBranches(list);
+          unsubs.push(unsubBranches);
         });
-        unsubs.push(unsubBranches);
       } catch (e) {
         console.warn('Franchise branch scoped listener error:', e);
       }
     } else {
       setIsolatedBranches([]);
+    }
+
+    try {
+      const offDaysQuery = query(collection(db, 'off_days'), limit(200));
+      const unsubOffDays = onSnapshot(
+        offDaysQuery,
+        (snap) => {
+          if (isCancelled) return;
+          const rows: OffDay[] = [];
+          snap.forEach((d) => rows.push({ id: d.id, ...(d.data() as Omit<OffDay, 'id'>) }));
+          setOffDays(rows);
+        },
+        (err) => console.warn('Scoped off_days listener warning:', err)
+      );
+      unsubs.push(unsubOffDays);
+    } catch (e) {
+      console.warn('off_days listener error:', e);
     }
 
     return () => {
@@ -522,12 +556,19 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
       }
     }).catch(() => {});
 
+    const activeFId = (activeClient.franchiseId || '').trim().toLowerCase();
+    const activeFName = (activeClient.franchiseName || '').trim().toLowerCase();
     const targetIds = Array.from(
       new Set([
         cid,
         ...isolatedBranches.map((b) => b.id).filter(Boolean),
         ...(clients || [])
-          .filter((c) => activeClient.isFranchise && activeClient.franchiseId && c.franchiseId === activeClient.franchiseId)
+          .filter((c) => {
+            if (!activeClient.isFranchise || !c.isFranchise) return false;
+            if (activeFId && c.franchiseId && c.franchiseId.trim().toLowerCase() === activeFId) return true;
+            if (activeFName && c.franchiseName && c.franchiseName.trim().toLowerCase() === activeFName) return true;
+            return false;
+          })
           .map((c) => c.id),
       ].filter(Boolean))
     ) as string[];
@@ -570,7 +611,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
       isCancelled = true;
       unsubs.forEach((u) => u());
     };
-  }, [activeClient?.id, activeClient?.isFranchise, activeClient?.franchiseId, isolatedBranches.length]);
+  }, [activeClient?.id, activeClient?.isFranchise, activeClient?.franchiseId, activeClient?.franchiseName, isolatedBranches.length]);
 
   const [realtimePortalLogs, setRealtimePortalLogs] = useState<ServiceLog[] | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -603,27 +644,49 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
     try {
       if (activeClient?.id) {
         const activeCid = (activeClient.id || '').trim();
-        const rawNum = activeCid.toUpperCase().replace(/^CL[-_\s]*/i, '').replace(/[-_\s]/g, '');
-        const possibleIds = Array.from(new Set([
-          activeCid,
-          activeCid.toUpperCase(),
-          activeCid.toLowerCase(),
-          activeCid.replace(/[-_\s]/g, ''),
-          rawNum,
-          `CL_${rawNum}`,
-          `CL-${rawNum}`,
-          `CL${rawNum}`
-        ].filter(Boolean))).slice(0, 10) as string[];
+        const seedIds = activeClient.isFranchise && franchiseBranchIds.length > 0 ? franchiseBranchIds : [activeCid];
+        const variantIds = Array.from(
+          new Set(
+            seedIds.flatMap((cid) => {
+              const clean = (cid || '').trim();
+              if (!clean) return [];
+              const rawNum = clean.toUpperCase().replace(/^CL[-_\s]*/i, '').replace(/[-_\s]/g, '');
+              return [
+                clean,
+                clean.toUpperCase(),
+                clean.toLowerCase(),
+                clean.replace(/[-_\s]/g, ''),
+                rawNum,
+                rawNum ? `CL_${rawNum}` : '',
+                rawNum ? `CL-${rawNum}` : '',
+                rawNum ? `CL${rawNum}` : '',
+              ].filter(Boolean);
+            })
+          )
+        ) as string[];
 
         const logsCol = collection(db, 'service_logs');
-        const queries: Promise<any>[] = [
-          getDocs(query(logsCol, where('clientId', 'in', possibleIds)))
-        ];
-
-        const targetName = (activeClient.branchName || activeClient.name || '').trim();
-        if (targetName) {
-          queries.push(getDocs(query(logsCol, where('clientName', '==', targetName))));
+        const queries: Promise<any>[] = [];
+        for (let i = 0; i < variantIds.length; i += 10) {
+          const chunk = variantIds.slice(i, i + 10);
+          queries.push(getDocs(query(logsCol, where('clientId', 'in', chunk), limit(300))));
         }
+
+        const candidateNames = activeClient.isFranchise
+          ? Array.from(
+              new Set(
+                franchiseBranches
+                  .flatMap((b) => [b.branchName, b.name, b.nameAr])
+                  .map((n) => (n || '').trim())
+                  .filter(Boolean)
+              )
+            ).slice(0, 12)
+          : Array.from(
+              new Set([activeClient.branchName, activeClient.name, activeClient.nameAr].map((n) => (n || '').trim()).filter(Boolean))
+            );
+        candidateNames.forEach((targetName) => {
+          queries.push(getDocs(query(logsCol, where('clientName', '==', targetName), limit(200))));
+        });
 
         const snapshots = await Promise.allSettled(queries);
         const fetchedMap = new Map<string, ServiceLog>();
@@ -890,6 +953,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
   const [editLat, setEditLat] = useState<number | undefined>(undefined);
   const [editLng, setEditLng] = useState<number | undefined>(undefined);
   const [editPasscode, setEditPasscode] = useState('');
+  const [applyPinToAllBranches, setApplyPinToAllBranches] = useState(false);
   const [accountSuccess, setAccountSuccess] = useState<string | null>(null);
   const [accountError, setAccountError] = useState<string | null>(null);
   const [isSavingAccount, setIsSavingAccount] = useState(false);
@@ -911,8 +975,10 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
   const [cardExpiry, setCardExpiry] = useState('');
   const [cardCvv, setCardCvv] = useState('');
 
-  // Certificate modal state
+  // Certificate & Inspector QR modal states (with non-mutating branch overrides for Franchise HQ mode)
   const [selectedCertificateLog, setSelectedCertificateLog] = useState<ServiceLog | null>(null);
+  const [certificateClientOverride, setCertificateClientOverride] = useState<Client | null>(null);
+  const [qrClientOverride, setQrClientOverride] = useState<Client | null>(null);
   const [docShareConfig, setDocShareConfig] = useState<{
     isOpen: boolean;
     title: string;
@@ -941,7 +1007,11 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
   const [galleryPhotos, setGalleryPhotos] = useState<InspectionPhotoItem[]>([]);
   const [galleryInitialIndex, setGalleryInitialIndex] = useState(0);
 
-  const openPhotoGallery = (log?: ServiceLog | null, clickedUrl?: string, customTitle?: string) => {
+  const openPhotoGallery = (log?: ServiceLog | null, clickedUrl?: string, customTitle?: string, targetClientOverride?: Client | null) => {
+    const resolvedBranch =
+      targetClientOverride ||
+      (log?.clientId ? effectiveClients.find((c) => c.id === log.clientId) : undefined) ||
+      activeClient;
     const items: InspectionPhotoItem[] = [];
     if (log) {
       const beforeList = Array.from(new Set([
@@ -964,8 +1034,8 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
           timestamp: svcDate ? `${svcDate} ${log.timeIn || '10:00'}` : undefined,
           gps: '📍 24.1302° N, 55.8023° E • Al Ain, UAE',
           logId: log.id,
-          clientName: activeClient?.name,
-          locationName: activeClient?.location,
+          clientName: resolvedBranch?.name,
+          locationName: resolvedBranch?.location,
           trapNumber: trapInfo.trapNumber,
           trapLabel: trapInfo.trapLabel
         });
@@ -981,8 +1051,8 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
           timestamp: svcDate ? `${svcDate} ${log.timeOut || '11:00'}` : undefined,
           gps: '📍 24.1302° N, 55.8023° E • Al Ain, UAE',
           logId: log.id,
-          clientName: activeClient?.name,
-          locationName: activeClient?.location,
+          clientName: resolvedBranch?.name,
+          locationName: resolvedBranch?.location,
           trapNumber: trapInfo.trapNumber,
           trapLabel: trapInfo.trapLabel
         });
@@ -995,7 +1065,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
         type: 'before',
         title: customTitle || (language === 'ar' ? 'صورة المعاينة' : 'Inspection Photograph'),
         logId: log?.id,
-        clientName: activeClient?.name
+        clientName: resolvedBranch?.name
       });
     }
 
@@ -1148,8 +1218,7 @@ const contractChunkCache = new Map<string, string>();
     }
   }, [activeClient?.id, activeClient?.contractFile]);
 
-  // Franchise features states
-  const [showAllBranchesLogs, setShowAllBranchesLogs] = useState(false);
+  // Franchise billing toggle state
   const [showAllBranchesBills, setShowAllBranchesBills] = useState(false);
 
   useEffect(() => {
@@ -1268,19 +1337,20 @@ const contractChunkCache = new Map<string, string>();
             }
           }
 
-          // Search Firestore by exact name / Arabic name before broader fallback
+          // Search Firestore by exact name / Arabic name / franchiseId / franchiseName
           if (!fetchedClient) {
-            const [nameSnap, nameArSnap] = await Promise.all([
+            const [nameSnap, nameArSnap, fIdSnap, fNameSnap] = await Promise.all([
               getDocs(query(collection(db, 'clients'), where('name', '==', cleanId), limit(5))).catch(() => null),
               getDocs(query(collection(db, 'clients'), where('nameAr', '==', cleanId), limit(5))).catch(() => null),
+              getDocs(query(collection(db, 'clients'), where('franchiseId', '==', cleanId), limit(5))).catch(() => null),
+              getDocs(query(collection(db, 'clients'), where('franchiseName', '==', cleanId), limit(5))).catch(() => null),
             ]);
-            nameSnap?.forEach(d => {
-              if (!fetchedClient) fetchedClient = { id: d.id, ...(d.data() as Omit<Client, 'id'>) };
+            const candidatePool: Client[] = [];
+            [nameSnap, nameArSnap, fIdSnap, fNameSnap].forEach((snap) => {
+              snap?.forEach((d) => candidatePool.push({ id: d.id, ...(d.data() as Omit<Client, 'id'>) }));
             });
-            if (!fetchedClient) {
-              nameArSnap?.forEach(d => {
-                if (!fetchedClient) fetchedClient = { id: d.id, ...(d.data() as Omit<Client, 'id'>) };
-              });
+            if (candidatePool.length > 0) {
+              fetchedClient = candidatePool.find((c) => matchClientPasscode(rawPasscode, c)) || candidatePool[0];
             }
           }
 
@@ -1315,13 +1385,23 @@ const contractChunkCache = new Map<string, string>();
         saveFastClient(targetClient);
         // Authenticate client
         const secureToken = generatePortalToken(targetClient);
+        const enterFranchiseOverview =
+          Boolean(targetClient.isFranchise) &&
+          (Boolean(pendingFranchiseBanner) || isIdentifierFranchiseMatch(rawIdentifier, targetClient));
+
         setActiveClient(targetClient);
         setActiveTab('home');
-        setIsFranchiseBranchChosen(true);
+        setIsFranchiseOverviewMode(enterFranchiseOverview);
+        setPendingFranchiseBanner(null);
 
         if (typeof window !== 'undefined') {
           sessionStorage.setItem('wingi_portal_auth_token', secureToken);
           sessionStorage.setItem('wingi_portal_verified_client_id', targetClient.id);
+          if (enterFranchiseOverview) {
+            sessionStorage.setItem('wingi_portal_franchise_overview_mode', 'true');
+          } else {
+            sessionStorage.removeItem('wingi_portal_franchise_overview_mode');
+          }
           if (rememberMe) {
             localStorage.setItem('wingi_portal_remember_client_id', targetClient.id);
             localStorage.setItem('wingi_portal_client_id', targetClient.id);
@@ -1410,22 +1490,142 @@ const contractChunkCache = new Map<string, string>();
       )?.trim();
 
       const franchiseParam = (
-        searchParams.get('franchise') || 
-        searchParams.get('franchiseId') || 
-        searchParams.get('franchiseName') || 
-        hashParams.get('franchise') || 
-        hashParams.get('franchiseId') || 
+        searchParams.get('franchise') ||
+        searchParams.get('franchiseId') ||
+        searchParams.get('franchiseName') ||
+        hashParams.get('franchise') ||
+        hashParams.get('franchiseId') ||
         hashParams.get('franchiseName')
       )?.trim();
 
-      if (franchiseParam) {
-        setIsFranchiseOverviewMode(true);
-        try {
-          sessionStorage.setItem('wingi_portal_franchise_overview_mode', 'true');
-        } catch (_) {}
+      // 1. Handle Franchise HQ Direct Links (?portal=1&franchise=...&token=...)
+      if (franchiseParam && !targetClientId) {
+        const fKeyLower = franchiseParam.toLowerCase();
+        let candidateList = [...(effectiveClients || [])];
+        if (candidateList.length === 0) {
+          try {
+            const cached = localStorage.getItem('wingi_cached_clients');
+            if (cached) {
+              const parsed = JSON.parse(cached);
+              if (Array.isArray(parsed)) candidateList = parsed;
+            }
+          } catch (_) {}
+        }
+
+        const filterMatchingBranches = (pool: Client[]) =>
+          pool.filter((c) => {
+            if (!c.isFranchise) return false;
+            const fid = (c.franchiseId || '').trim().toLowerCase();
+            const fname = (c.franchiseName || '').trim().toLowerCase();
+            return (fid && fid === fKeyLower) || (fname && fname === fKeyLower);
+          });
+
+        let matchedBranches = filterMatchingBranches(candidateList);
+
+        // Firestore lookup if new device / empty local memory
+        if (matchedBranches.length === 0) {
+          try {
+            const [fIdSnap, fNameSnap] = await Promise.all([
+              getDocs(query(collection(db, 'clients'), where('franchiseId', '==', franchiseParam), limit(50))).catch(() => null),
+              getDocs(query(collection(db, 'clients'), where('franchiseName', '==', franchiseParam), limit(50))).catch(() => null),
+            ]);
+            const fsMap = new Map<string, Client>();
+            [fIdSnap, fNameSnap].forEach((snap) => {
+              snap?.forEach((d) => fsMap.set(d.id, { id: d.id, ...(d.data() as Omit<Client, 'id'>) }));
+            });
+
+            // Bounded case-insensitive fallback scan if direct exact query returned nothing
+            if (fsMap.size === 0) {
+              const broadSnap = await getDocs(query(collection(db, 'clients'), limit(500))).catch(() => null);
+              broadSnap?.forEach((d) => {
+                const c = { id: d.id, ...(d.data() as Omit<Client, 'id'>) } as Client;
+                if (
+                  c.isFranchise &&
+                  ((c.franchiseId || '').trim().toLowerCase() === fKeyLower ||
+                    (c.franchiseName || '').trim().toLowerCase() === fKeyLower)
+                ) {
+                  fsMap.set(d.id, c);
+                }
+              });
+            }
+            matchedBranches = Array.from(fsMap.values());
+          } catch (err) {
+            console.warn('Franchise direct link Firestore lookup error:', err);
+          }
+        }
+
+        if (!isCancelled) {
+          if (matchedBranches.length > 0) {
+            matchedBranches.forEach((b) => saveFastClient(b));
+            setIsolatedBranches(matchedBranches);
+            const repBranch =
+              matchedBranches.find((b) => b.billingResponsible === 'franchise_level') || matchedBranches[0];
+
+            const savedTabSessionId = sessionStorage.getItem('wingi_portal_verified_client_id');
+            const alreadyVerifiedSession =
+              Boolean(isEmployeeAuth) ||
+              (savedTabSessionId && matchedBranches.some((b) => b.id === savedTabSessionId));
+
+            const isFranchiseTokenValid = tokenParam
+              ? verifyFranchiseAccessToken(tokenParam, franchiseParam, matchedBranches)
+              : false;
+
+            if (isFranchiseTokenValid || alreadyVerifiedSession) {
+              saveFastClient(repBranch);
+              setActiveClient(repBranch);
+              setIsFranchiseOverviewMode(true);
+              setPendingFranchiseBanner(null);
+              sessionStorage.setItem('wingi_portal_franchise_overview_mode', 'true');
+              sessionStorage.setItem('wingi_portal_auth_token', generatePortalToken(repBranch));
+              sessionStorage.setItem('wingi_portal_verified_client_id', repBranch.id);
+              if (localStorage.getItem('wingi_portal_remember_me') !== 'false') {
+                localStorage.setItem('wingi_portal_remember_client_id', repBranch.id);
+                localStorage.setItem('wingi_portal_client_id', repBranch.id);
+              }
+
+              await recordPortalLoginAttempt({
+                loginMethod: 'unique_link',
+                identifierAttempted: `FRANCHISE:${franchiseParam}`,
+                matchedClientId: repBranch.id,
+                clientName: repBranch.franchiseName || repBranch.name,
+                status: 'SUCCESS',
+              });
+            } else {
+              // Untokenized or mismatched token -> show Franchise HQ prompt & require 4-digit PIN
+              setIsFranchiseOverviewMode(true);
+              setPendingFranchiseBanner({
+                franchiseKey: franchiseParam,
+                displayName: repBranch.franchiseName || franchiseParam,
+                candidate: repBranch,
+              });
+              setSelectedLoginCandidate(repBranch);
+              setClientIdentifierInput(repBranch.franchiseName || repBranch.franchiseId || franchiseParam);
+              if (tokenParam) {
+                setPortalAuthError(
+                  language === 'ar'
+                    ? 'رمز الأمان في رابط الامتياز غير صالح أو منتهي. يرجى إدخال رمز الدخول المكون من 4 أرقام للمتابعة.'
+                    : 'This franchise HQ security token is invalid or expired. Please enter your 4-digit PIN to continue.'
+                );
+                await recordPortalLoginAttempt({
+                  loginMethod: 'unique_link',
+                  identifierAttempted: `FRANCHISE:${franchiseParam}`,
+                  status: 'FAILED',
+                  failureReason: 'TOKEN_MISMATCH',
+                });
+              }
+            }
+          } else {
+            setPortalAuthError(
+              language === 'ar'
+                ? 'لم يتم العثور على سجل امتياز مطابق لهذا الرابط المباشر. يرجى تسجيل الدخول ببيانات المنشأة أدناه.'
+                : 'No franchise network found for this direct link. Please sign in with your credentials below.'
+            );
+          }
+        }
+        return;
       }
 
-      // If a Direct Unique Link is being used
+      // 2. If a Direct Unique Client Link is being used
       if (targetClientId || tokenParam) {
         let matched: Client | null = null;
         let candidateList = clients || [];
@@ -1439,7 +1639,7 @@ const contractChunkCache = new Map<string, string>();
           } catch (_) {}
         }
 
-        // 1. Search in candidate list or fast IndexedDB cache by Client ID
+        // Search in candidate list or fast IndexedDB cache by Client ID
         if (targetClientId) {
           matched = candidateList.find(c => (c.id || '').toUpperCase() === targetClientId.toUpperCase()) || null;
           if (!matched) {
@@ -1447,7 +1647,7 @@ const contractChunkCache = new Map<string, string>();
           }
         }
 
-        // 2. Direct single-document Firestore query if not loaded yet (no full collection download)
+        // Direct single-document Firestore query if not loaded yet (no full collection download)
         if (!matched && targetClientId) {
           try {
             const [d1, d2] = await Promise.all([
@@ -1464,7 +1664,7 @@ const contractChunkCache = new Map<string, string>();
           } catch (_) {}
         }
 
-        // 3. Match by token if targetClientId was not in URL
+        // Match by token if targetClientId was not in URL
         if (!matched && tokenParam) {
           matched = candidateList.find(c => {
             const genToken = generatePortalToken(c).toUpperCase();
@@ -1479,8 +1679,10 @@ const contractChunkCache = new Map<string, string>();
             if (isTokenValid) {
               saveFastClient(matched);
               setActiveClient(matched);
-              setIsFranchiseBranchChosen(true);
+              setIsFranchiseOverviewMode(false);
+              setPendingFranchiseBanner(null);
               const secureToken = generatePortalToken(matched);
+              sessionStorage.removeItem('wingi_portal_franchise_overview_mode');
               sessionStorage.setItem('wingi_portal_auth_token', secureToken);
               sessionStorage.setItem('wingi_portal_verified_client_id', matched.id);
               if (localStorage.getItem('wingi_portal_remember_me') !== 'false') {
@@ -1617,31 +1819,82 @@ const contractChunkCache = new Map<string, string>();
     }
   }, [activeClient?.id]);
 
-  // Real-time Service Requests Listener for active client
+  // Find all franchise branches belonging to the same franchise (canonical source of truth)
+  const franchiseBranches = React.useMemo(() => {
+    if (!activeClient || !activeClient.isFranchise) return [];
+
+    const fName = (activeClient.franchiseName || '').trim().toLowerCase();
+    const fId = (activeClient.franchiseId || '').trim().toLowerCase();
+
+    const list = effectiveClients.filter(c => {
+      if (!c.isFranchise) return false;
+      if (fId && c.franchiseId && c.franchiseId.trim().toLowerCase() === fId) return true;
+      if (fName && c.franchiseName && c.franchiseName.trim().toLowerCase() === fName) return true;
+      return false;
+    });
+
+    return list.length > 0 ? list : [activeClient];
+  }, [effectiveClients, activeClient]);
+
+  const franchiseBranchIds = React.useMemo(() => {
+    if (activeClient?.isFranchise && franchiseBranches.length > 0) {
+      return Array.from(new Set(franchiseBranches.map(c => c.id).filter(Boolean))) as string[];
+    }
+    return activeClient?.id ? [activeClient.id] : [];
+  }, [activeClient?.isFranchise, activeClient?.id, franchiseBranches]);
+
+  const handleSelectBranch = (branch: Client) => {
+    setActiveClient(branch);
+    if (typeof window !== 'undefined') {
+      sessionStorage.setItem('wingi_portal_verified_client_id', branch.id || '');
+      sessionStorage.setItem('wingi_portal_auth_token', generatePortalToken(branch));
+      localStorage.setItem('wingi_portal_client_id', branch.id || '');
+    }
+  };
+
+  // Real-time Service Requests Listener (scoped across all franchise branches when activeClient.isFranchise)
   useEffect(() => {
     if (!activeClient?.id) return;
-    try {
-      const q = query(
-        collection(db, 'service_requests'),
-        where('clientId', '==', activeClient.id)
-      );
-      const unsub = onSnapshot(q, (snapshot) => {
-        const list: ServiceRequest[] = [];
-        snapshot.forEach((docSnap) => {
-          list.push({ id: docSnap.id, ...docSnap.data() } as ServiceRequest);
-        });
-        // Sort newest first
-        list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-        setServiceRequests(list);
-      }, (err) => {
-        console.warn('Firestore service_requests onSnapshot error:', err);
-        handleFirestoreError(err, OperationType.GET, 'service_requests');
-      });
-      return () => unsub();
-    } catch (e) {
-      console.error('Error setting up service_requests listener:', e);
+    let isCancelled = false;
+    const targetIds = activeClient.isFranchise && franchiseBranchIds.length > 0 ? franchiseBranchIds : [activeClient.id];
+    const chunks: string[][] = [];
+    for (let i = 0; i < targetIds.length; i += 10) {
+      chunks.push(targetIds.slice(i, i + 10));
     }
-  }, [activeClient?.id]);
+    const chunkMaps = new Map<number, ServiceRequest[]>();
+    const unsubs: (() => void)[] = [];
+
+    const flush = () => {
+      if (isCancelled) return;
+      const merged = new Map<string, ServiceRequest>();
+      chunkMaps.forEach((arr) => arr.forEach((item) => { if (item.id) merged.set(item.id, item); }));
+      const list = Array.from(merged.values()).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      setServiceRequests(list);
+    };
+
+    chunks.forEach((chunkIds, idx) => {
+      try {
+        const q = query(collection(db, 'service_requests'), where('clientId', 'in', chunkIds), limit(200));
+        const unsub = onSnapshot(q, (snapshot) => {
+          const rows: ServiceRequest[] = [];
+          snapshot.forEach((docSnap) => rows.push({ id: docSnap.id, ...docSnap.data() } as ServiceRequest));
+          chunkMaps.set(idx, rows);
+          flush();
+        }, (err) => {
+          console.warn('Firestore service_requests onSnapshot error:', err);
+          handleFirestoreError(err, OperationType.GET, 'service_requests');
+        });
+        unsubs.push(unsub);
+      } catch (e) {
+        console.error('Error setting up service_requests listener:', e);
+      }
+    });
+
+    return () => {
+      isCancelled = true;
+      unsubs.forEach((u) => u());
+    };
+  }, [activeClient?.id, activeClient?.isFranchise, franchiseBranchIds.join('|')]);
 
   // Real-time Client Feedback Listener
   useEffect(() => {
@@ -1649,7 +1902,8 @@ const contractChunkCache = new Map<string, string>();
     try {
       const q = query(
         collection(db, 'client_feedback'),
-        where('clientId', '==', activeClient.id)
+        where('clientId', '==', activeClient.id),
+        limit(100)
       );
       const unsub = onSnapshot(q, (snapshot) => {
         const list: ClientFeedback[] = [];
@@ -1667,81 +1921,63 @@ const contractChunkCache = new Map<string, string>();
     }
   }, [activeClient?.id]);
 
-  // Real-time Client Incident Reports Listener
+  // Real-time Client Incident Reports Listener (scoped across all franchise branches when activeClient.isFranchise)
   useEffect(() => {
     if (!activeClient?.id) return;
-    try {
-      const q = query(
-        collection(db, 'client_reports'),
-        where('clientId', '==', activeClient.id)
-      );
-      const unsub = onSnapshot(q, (snapshot) => {
-        const list: ClientReport[] = [];
-        snapshot.forEach((docSnap) => {
-          list.push({ id: docSnap.id, ...docSnap.data() } as ClientReport);
-        });
-        list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-        setClientReports(list);
-      }, (err) => {
-        console.warn('Firestore client_reports error:', err);
-      });
-      return () => unsub();
-    } catch (e) {
-      console.error('Error listening to client_reports:', e);
+    let isCancelled = false;
+    const targetIds = activeClient.isFranchise && franchiseBranchIds.length > 0 ? franchiseBranchIds : [activeClient.id];
+    const chunks: string[][] = [];
+    for (let i = 0; i < targetIds.length; i += 10) {
+      chunks.push(targetIds.slice(i, i + 10));
     }
-  }, [activeClient?.id]);
+    const chunkMaps = new Map<number, ClientReport[]>();
+    const unsubs: (() => void)[] = [];
 
-  // Find all franchise branches belonging to the same franchise
-  const franchiseBranches = React.useMemo(() => {
-    if (!activeClient || !activeClient.isFranchise) return [];
+    const flush = () => {
+      if (isCancelled) return;
+      const merged = new Map<string, ClientReport>();
+      chunkMaps.forEach((arr) => arr.forEach((item) => { if (item.id) merged.set(item.id, item); }));
+      const list = Array.from(merged.values()).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      setClientReports(list);
+    };
 
-    const fName = (activeClient.franchiseName || '').trim().toLowerCase();
-    const fId = (activeClient.franchiseId || '').trim().toLowerCase();
-
-    const list = effectiveClients.filter(c => {
-      if (!c.isFranchise) return false;
-      if (fId && c.franchiseId && c.franchiseId.trim().toLowerCase() === fId) return true;
-      if (fName && c.franchiseName && c.franchiseName.trim().toLowerCase() === fName) return true;
-      return false;
+    chunks.forEach((chunkIds, idx) => {
+      try {
+        const q = query(collection(db, 'client_reports'), where('clientId', 'in', chunkIds), limit(200));
+        const unsub = onSnapshot(q, (snapshot) => {
+          const rows: ClientReport[] = [];
+          snapshot.forEach((docSnap) => rows.push({ id: docSnap.id, ...docSnap.data() } as ClientReport));
+          chunkMaps.set(idx, rows);
+          flush();
+        }, (err) => {
+          console.warn('Firestore client_reports error:', err);
+        });
+        unsubs.push(unsub);
+      } catch (e) {
+        console.error('Error listening to client_reports:', e);
+      }
     });
 
-    return list.length > 0 ? list : [activeClient];
-  }, [effectiveClients, activeClient]);
+    return () => {
+      isCancelled = true;
+      unsubs.forEach((u) => u());
+    };
+  }, [activeClient?.id, activeClient?.isFranchise, franchiseBranchIds.join('|')]);
 
-  const filteredBranches = React.useMemo(() => {
-    if (!branchSearchTerm.trim()) return franchiseBranches;
-    const term = branchSearchTerm.toLowerCase().trim();
-    return franchiseBranches.filter(b => 
-      (b.branchName && b.branchName.toLowerCase().includes(term)) ||
-      (b.name && b.name.toLowerCase().includes(term)) ||
-      (b.nameAr && b.nameAr.includes(term)) ||
-      (b.id && b.id.toLowerCase().includes(term)) ||
-      (b.location && b.location.toLowerCase().includes(term))
-    );
-  }, [franchiseBranches, branchSearchTerm]);
+  // Single-branch scoped views for branch-level tabs (keeping full arrays available for FranchiseOverviewDashboard)
+  const branchServiceRequests = React.useMemo(() => {
+    if (!activeClient?.id) return [];
+    const activeIdUpper = activeClient.id.trim().toUpperCase();
+    return serviceRequests.filter((r) => (r.clientId || '').trim().toUpperCase() === activeIdUpper);
+  }, [serviceRequests, activeClient?.id]);
 
-  const handleSelectBranch = (branch: Client) => {
-    setActiveClient(branch);
-    setIsFranchiseBranchChosen(true);
-    if (typeof window !== 'undefined') {
-      sessionStorage.setItem('wingi_portal_franchise_branch_chosen', branch.id || 'true');
-      localStorage.setItem('wingi_portal_client_id', branch.id || '');
-    }
-  };
+  const branchClientReports = React.useMemo(() => {
+    if (!activeClient?.id) return [];
+    const activeIdUpper = activeClient.id.trim().toUpperCase();
+    return clientReports.filter((r) => (r.clientId || '').trim().toUpperCase() === activeIdUpper);
+  }, [clientReports, activeClient?.id]);
 
-  const handleLogoutFromBranch = () => {
-    setIsFranchiseBranchChosen(false);
-    if (typeof window !== 'undefined') {
-      sessionStorage.removeItem('wingi_portal_franchise_branch_chosen');
-    }
-  };
-
-  const franchiseBranchIds = React.useMemo(() => {
-    return activeClient?.isFranchise && activeClient?.franchiseId
-      ? effectiveClients.filter(c => c.isFranchise && c.franchiseId === activeClient.franchiseId).map(c => c.id).filter(Boolean) as string[]
-      : [activeClient?.id || ''];
-  }, [activeClient?.isFranchise, activeClient?.franchiseId, activeClient?.id, effectiveClients]);
-
+  // Strictly matches logs belonging to the currently selected activeClient branch
   const isLogForActiveClient = React.useCallback((log: ServiceLog) => {
     if (!activeClient || !log) return false;
 
@@ -1751,30 +1987,11 @@ const contractChunkCache = new Map<string, string>();
     const logCid = (log.clientId || '').trim().toUpperCase();
     const logCidRawNum = logCid.replace(/^CL[-_\s]*/i, '').replace(/[-_\s]/g, '');
 
-    // 1. Direct or normalized ID matching for THIS specific active branch
     if (logCid && activeCid) {
       if (logCid === activeCid) return true;
       if (logCidRawNum && activeCidRawNum && logCidRawNum === activeCidRawNum) return true;
     }
 
-    // 2. Franchise Client Matching ONLY IF showAllBranchesLogs is explicitly enabled
-    if (activeClient.isFranchise && showAllBranchesLogs) {
-      if (franchiseBranchIds && franchiseBranchIds.length > 0) {
-        const matchesBranch = franchiseBranchIds.some(bid => {
-          const bCid = bid.trim().toUpperCase();
-          const bRawNum = bCid.replace(/^CL[-_\s]*/i, '').replace(/[-_\s]/g, '');
-          return logCid === bCid || (logCidRawNum && bRawNum && logCidRawNum === bRawNum);
-        });
-        if (matchesBranch) return true;
-      }
-      if (activeClient.franchiseId) {
-        const fid = activeClient.franchiseId.trim().toUpperCase();
-        const fRawNum = fid.replace(/^CL[-_\s]*/i, '').replace(/[-_\s]/g, '');
-        if (logCid === fid || (logCidRawNum && fRawNum && logCidRawNum === fRawNum)) return true;
-      }
-    }
-
-    // If log.clientId is present and points to a DIFFERENT known client branch, reject it
     if (logCid && activeCid && logCid !== activeCid) {
       const isOtherKnownBranch = effectiveClients.some(c => {
         if (c.id === activeClient.id) return false;
@@ -1785,43 +2002,58 @@ const contractChunkCache = new Map<string, string>();
       if (isOtherKnownBranch) return false;
     }
 
-    // 3. Client Name / Branch Name matching (for logs without explicit clientId)
     const logName = (log.clientName || '').trim().toLowerCase();
     if (logName) {
       const activeBranchName = (activeClient.branchName || '').trim().toLowerCase();
       const activeName = (activeClient.name || '').trim().toLowerCase();
       const activeNameAr = (activeClient.nameAr || '').trim().toLowerCase();
 
-      // If activeClient has a specific branch name, check for branch name in logName
       if (activeBranchName) {
         if (logName.includes(activeBranchName) || activeBranchName.includes(logName)) {
           return true;
         }
-
-        // Rejection check: if logName mentions another branch's name, reject it
         const otherBranchNames = franchiseBranches
           .filter(b => b.id !== activeClient.id && b.branchName)
           .map(b => b.branchName!.trim().toLowerCase());
-        
         const matchesOtherBranch = otherBranchNames.some(obName => obName.length > 2 && logName.includes(obName));
         if (matchesOtherBranch) {
           return false;
         }
       }
 
-      // Exact name match
-      if (activeName && logName === activeName) {
-        return true;
-      }
-      if (activeNameAr && logName === activeNameAr) {
-        return true;
-      }
+      if (activeName && logName === activeName) return true;
+      if (activeNameAr && logName === activeNameAr) return true;
     }
 
     return false;
-  }, [activeClient, franchiseBranchIds, showAllBranchesLogs, effectiveClients, franchiseBranches]);
+  }, [activeClient, effectiveClients, franchiseBranches]);
 
-  // Real-time Service Logs Listener for Client Portal
+  // Matches logs belonging to ANY branch of the franchise (so FranchiseOverviewDashboard always receives full multi-branch telemetry)
+  const isLogForFranchiseOrActiveClient = React.useCallback((log: ServiceLog) => {
+    if (isLogForActiveClient(log)) return true;
+    if (!activeClient?.isFranchise || !log) return false;
+
+    const logCid = (log.clientId || '').trim().toUpperCase();
+    const logCidRawNum = logCid.replace(/^CL[-_\s]*/i, '').replace(/[-_\s]/g, '');
+    if (logCid && franchiseBranchIds.some((bid) => {
+      const bCid = bid.trim().toUpperCase();
+      const bRawNum = bCid.replace(/^CL[-_\s]*/i, '').replace(/[-_\s]/g, '');
+      return logCid === bCid || (logCidRawNum && bRawNum && logCidRawNum === bRawNum);
+    })) {
+      return true;
+    }
+    const logName = (log.clientName || '').trim().toLowerCase();
+    if (logName) {
+      return franchiseBranches.some((b) => {
+        const bn = (b.branchName || '').trim().toLowerCase();
+        const nm = (b.name || '').trim().toLowerCase();
+        return (bn && logName === bn) || (nm && logName === nm);
+      });
+    }
+    return false;
+  }, [isLogForActiveClient, activeClient?.isFranchise, franchiseBranchIds, franchiseBranches]);
+
+  // Real-time Service Logs Listener for Client Portal (always hydrates all franchise branches when activeClient.isFranchise)
   useEffect(() => {
     if (!activeClient?.id) return;
     let isCancelled = false;
@@ -1832,7 +2064,6 @@ const contractChunkCache = new Map<string, string>();
 
       const resultMap = new Map<string, ServiceLog>();
 
-      // 1. Ultra-fast sub-10ms IndexedDB / Memory Cache Hydration
       const syncMem = getSyncMemoryLogs(activeCid);
       if (syncMem && syncMem.length > 0) {
         syncMem.forEach(l => { if (l.id) resultMap.set(l.id, l); });
@@ -1851,7 +2082,6 @@ const contractChunkCache = new Map<string, string>();
         }).catch(() => {});
       }
 
-      // 2. Hydrate from localStorage as secondary instant fallback
       if (!realtimePortalLogs || realtimePortalLogs.length === 0) {
         try {
           const cached = localStorage.getItem(`wingi_cached_service_logs_${activeCid}`) || localStorage.getItem('wingi_cached_service_logs');
@@ -1864,7 +2094,7 @@ const contractChunkCache = new Map<string, string>();
           }
         } catch (e) {}
       }
-      
+
       const buildVariantsForId = (cid: string) => {
         const clean = (cid || '').trim();
         if (!clean) return [];
@@ -1882,7 +2112,7 @@ const contractChunkCache = new Map<string, string>();
       };
 
       const idSeedList =
-        activeClient.isFranchise && showAllBranchesLogs && franchiseBranchIds.length > 0
+        activeClient.isFranchise && franchiseBranchIds.length > 0
           ? franchiseBranchIds
           : [activeCid];
 
@@ -1891,10 +2121,9 @@ const contractChunkCache = new Map<string, string>();
       const logsCol = collection(db, 'service_logs');
       const unsubscribers: (() => void)[] = [];
 
-      // Populate initial resultMap with parent serviceLogs prop items matching active client
       if (serviceLogs && serviceLogs.length > 0) {
         serviceLogs.forEach(l => {
-          if (l.id && isLogForActiveClient(l)) {
+          if (l.id && isLogForFranchiseOrActiveClient(l)) {
             resultMap.set(l.id, l);
           }
         });
@@ -1908,26 +2137,25 @@ const contractChunkCache = new Map<string, string>();
         const list = Array.from(resultMap.values());
         setRealtimePortalLogs(list);
         setIsSyncingLogs(false);
-        saveFastClientLogs(activeCid, list);
+        saveFastClientLogs(activeCid, list.filter(isLogForActiveClient));
         try {
           localStorage.setItem(`wingi_cached_service_logs_${activeCid}`, JSON.stringify(list));
         } catch (e) {}
       };
 
-      // Chunk possibleIds into batches of 10 (Firestore 'in' limit) so all ID formats & franchise branches load
       const idChunks: string[][] = [];
       for (let i = 0; i < possibleIds.length; i += 10) {
         idChunks.push(possibleIds.slice(i, i + 10));
       }
 
       idChunks.forEach((chunkIds) => {
-        const inQuery = query(logsCol, where('clientId', 'in', chunkIds));
+        const inQuery = query(logsCol, where('clientId', 'in', chunkIds), limit(300));
         getDocs(inQuery).then((snapshot) => {
           if (isCancelled) return;
           snapshot.forEach((docSnap) => {
             const data = docSnap.data() as Omit<ServiceLog, 'id'>;
             const logItem = { id: docSnap.id, ...data };
-            if (isLogForActiveClient(logItem)) {
+            if (isLogForFranchiseOrActiveClient(logItem)) {
               resultMap.set(docSnap.id, logItem);
             }
           });
@@ -1943,7 +2171,7 @@ const contractChunkCache = new Map<string, string>();
             snapshot.forEach((docSnap) => {
               const data = docSnap.data() as Omit<ServiceLog, 'id'>;
               const logItem = { id: docSnap.id, ...data };
-              if (isLogForActiveClient(logItem)) {
+              if (isLogForFranchiseOrActiveClient(logItem)) {
                 resultMap.set(docSnap.id, logItem);
               }
             });
@@ -1957,12 +2185,21 @@ const contractChunkCache = new Map<string, string>();
         unsubscribers.push(unsubIn);
       });
 
-      // Batch 2: Query by both client.name and client.branchName so logs stored by name sync immediately
-      const candidateNames = Array.from(
-        new Set([activeClient.name, activeClient.branchName, activeClient.nameAr].map((n) => (n || '').trim()).filter(Boolean))
-      );
+      const candidateNames = activeClient.isFranchise
+        ? Array.from(
+            new Set(
+              franchiseBranches
+                .flatMap((b) => [b.name, b.branchName, b.nameAr])
+                .map((n) => (n || '').trim())
+                .filter(Boolean)
+            )
+          ).slice(0, 12)
+        : Array.from(
+            new Set([activeClient.name, activeClient.branchName, activeClient.nameAr].map((n) => (n || '').trim()).filter(Boolean))
+          );
+
       candidateNames.forEach((targetName) => {
-        const nameQuery = query(logsCol, where('clientName', '==', targetName));
+        const nameQuery = query(logsCol, where('clientName', '==', targetName), limit(200));
         const unsubName = onSnapshot(
           nameQuery,
           (snapshot) => {
@@ -1970,7 +2207,7 @@ const contractChunkCache = new Map<string, string>();
             snapshot.forEach((docSnap) => {
               const data = docSnap.data() as Omit<ServiceLog, 'id'>;
               const logItem = { id: docSnap.id, ...data };
-              if (isLogForActiveClient(logItem)) {
+              if (isLogForFranchiseOrActiveClient(logItem)) {
                 resultMap.set(docSnap.id, logItem);
               }
             });
@@ -1983,7 +2220,6 @@ const contractChunkCache = new Map<string, string>();
         unsubscribers.push(unsubName);
       });
 
-      // Safety timeout to guarantee loader resolves even if Firestore takes time
       const timer = setTimeout(() => {
         if (!isCancelled) {
           setIsSyncingLogs(false);
@@ -1999,7 +2235,7 @@ const contractChunkCache = new Map<string, string>();
       console.error('Error listening to service_logs in ClientPortal:', e);
       setIsSyncingLogs(false);
     }
-  }, [activeClient?.id, isLogForActiveClient]);
+  }, [activeClient?.id, activeClient?.isFranchise, franchiseBranchIds.join('|'), isLogForFranchiseOrActiveClient]);
 
   // Submit Feedback Handler
   const handleSubmitFeedback = async (e: React.FormEvent) => {
@@ -2397,80 +2633,33 @@ const contractChunkCache = new Map<string, string>();
     setShowDropdown(false);
   };
 
-  const handlePortalLogin = (e: React.FormEvent) => {
-    e.preventDefault();
-    setSearchError(null);
-    const rawIdInput = clientIdInput.trim();
-
-    if (!rawIdInput) {
-      setSearchError(language === 'ar' ? 'يرجى إدخال معرّف العميل أو رقم الهاتف أو اسم المنشأة.' : 'Please enter your Client ID, Phone Number, or Branch Name.');
-      return;
-    }
-
-    const trimmedId = rawIdInput.toUpperCase();
-    const normalizedInputId = trimmedId.replace(/[-_\s]/g, '');
-    const digitsOnlyInput = rawIdInput.replace(/\D/g, '');
-    const isPhoneSearch = digitsOnlyInput.length >= 7;
-
-    // Find first client matching normalized ID, franchise ID, name, or phone number
-    const match = effectiveClients.find(c => {
-      // Check exact / normalized client ID
-      const targetId = (c.id || '').toUpperCase();
-      const targetIdNormalized = targetId.replace(/[-_\s]/g, '');
-      if (targetId === trimmedId || targetIdNormalized === normalizedInputId) {
-        return true;
-      }
-
-      // Check franchise ID
-      if (c.isFranchise && c.franchiseId) {
-        const targetFranchiseId = c.franchiseId.toUpperCase();
-        const targetFranchiseIdNormalized = targetFranchiseId.replace(/[-_\s]/g, '');
-        if (targetFranchiseId === trimmedId || targetFranchiseIdNormalized === normalizedInputId) {
-          return true;
-        }
-      }
-
-      // Check name / nameAr
-      if (c.name && c.name.toUpperCase().includes(trimmedId)) return true;
-      if (c.nameAr && c.nameAr.includes(rawIdInput)) return true;
-
-      // Check primary & additional phone numbers if the user enters a phone number
-      if (isPhoneSearch) {
-        const clientPhoneDigits = (c.phone || '').replace(/\D/g, '');
-        if (clientPhoneDigits.length >= 7 && (clientPhoneDigits.endsWith(digitsOnlyInput) || digitsOnlyInput.endsWith(clientPhoneDigits))) {
-          return true;
-        }
-
-        if (c.additionalPhones && c.additionalPhones.length > 0) {
-          const matchAltPhone = c.additionalPhones.some(p => {
-            const altPhoneDigits = (p || '').replace(/\D/g, '');
-            return altPhoneDigits.length >= 7 && (altPhoneDigits.endsWith(digitsOnlyInput) || digitsOnlyInput.endsWith(altPhoneDigits));
-          });
-          if (matchAltPhone) return true;
-        }
-      }
-
-      return false;
-    });
-
-    if (match) {
-      selectClient(match);
-    } else {
-      setSearchError(language === 'ar' ? 'لم يتم العثور على العميل. يرجى التأكد من المعرّف أو البحث باسم المنشأة.' : 'No client account found. Please verify your Client ID, Phone Number, or Name.');
-    }
-  };
-
   const handleLogout = () => {
     setActiveClient(null);
-    setIsFranchiseBranchChosen(false);
     setSelectedLoginCandidate(null);
+    setPendingFranchiseBanner(null);
+    setIsFranchiseOverviewMode(false);
+    setSelectedCertificateLog(null);
+    setCertificateClientOverride(null);
+    setQrClientOverride(null);
     if (typeof window !== 'undefined') {
+      sessionStorage.removeItem('wingi_portal_franchise_overview_mode');
       sessionStorage.removeItem('wingi_portal_franchise_branch_chosen');
       sessionStorage.removeItem('wingi_portal_auth_token');
       sessionStorage.removeItem('wingi_portal_verified_client_id');
       sessionStorage.removeItem('wingi_portal_magic_token');
       localStorage.removeItem('wingi_portal_client_id');
       localStorage.removeItem('wingi_portal_remember_client_id');
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('franchise');
+        url.searchParams.delete('franchiseId');
+        url.searchParams.delete('franchiseName');
+        url.searchParams.delete('client');
+        url.searchParams.delete('clientId');
+        url.searchParams.delete('cid');
+        url.searchParams.delete('token');
+        window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+      } catch (_) {}
     }
     setClientIdentifierInput('');
     setClientPasscodeInput('');
@@ -2487,67 +2676,6 @@ const contractChunkCache = new Map<string, string>();
     setPasscodeError(null);
   };
 
-  const handleUpdatePasscode = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeClient || !activeClient.id) return;
-    
-    const trimmed = newPasscode.trim();
-    if (!/^\d{4}$/.test(trimmed)) {
-      setPasscodeError('Error: Passcode must be exactly 4 digits (0-9).');
-      return;
-    }
-
-    // Check if passcode is unique among all clients (scoped Firestore query when global list not loaded)
-    let isPasscodeUnique = !effectiveClients.some(c => c.id !== activeClient.id && (c.passcode || '1111') === trimmed);
-    if (isPasscodeUnique) {
-      try {
-        const dupSnap = await getDocs(query(collection(db, 'clients'), where('passcode', '==', trimmed), limit(5)));
-        dupSnap.forEach((d) => {
-          if (d.id !== activeClient.id) isPasscodeUnique = false;
-        });
-      } catch (_) {}
-    }
-    if (!isPasscodeUnique) {
-      setPasscodeError('Error: This passcode is already in use by another client. Please choose a different 4-digit passcode.');
-      return;
-    }
-
-    setIsChangingPasscode(true);
-    setPasscodeError(null);
-    setPasscodeSuccess(null);
-
-    try {
-      if (activeClient.isFranchise && activeClient.franchiseId) {
-        // Find all branches of the same franchise and update them concurrently
-        const branches = effectiveClients.filter(
-          c => c.isFranchise && c.franchiseId === activeClient.franchiseId
-        );
-        const updatePromises = branches.map(b => {
-          const bRef = doc(db, 'clients', b.id);
-          return updateDoc(bRef, { passcode: trimmed });
-        });
-        await Promise.all(updatePromises);
-      } else {
-        const clientRef = doc(db, 'clients', activeClient.id);
-        await updateDoc(clientRef, {
-          passcode: trimmed
-        });
-      }
-      
-      // Update local activeClient state
-      const updatedClient = { ...activeClient, passcode: trimmed };
-      setActiveClient(updatedClient);
-      setNewPasscode('');
-      setPasscodeSuccess(`Success! Your franchise-wide passcode has been updated to ${trimmed}.`);
-    } catch (err) {
-      console.error('Failed to change passcode:', err);
-      setPasscodeError('Failed to update passcode. Please check your connection and try again.');
-      handleFirestoreError(err, OperationType.UPDATE, `clients/${activeClient.id}`);
-    } finally {
-      setIsChangingPasscode(false);
-    }
-  };
-
   const handleSaveAccountSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeClient || !activeClient.id) return;
@@ -2558,27 +2686,37 @@ const contractChunkCache = new Map<string, string>();
     const trimmedPasscode = editPasscode.trim().toUpperCase();
 
     if (!trimmedName || !trimmedPhone || !trimmedLocation || !trimmedPasscode) {
-      setAccountError('Error: All fields are required.');
+      setAccountError(language === 'ar' ? 'خطأ: جميع الحقول المطلوبة إلزامية.' : 'Error: All fields are required.');
       return;
     }
 
     if (!/^\d{4}$/.test(trimmedPasscode)) {
-      setAccountError('Error: Passcode must be exactly 4 digits (0-9).');
+      setAccountError(language === 'ar' ? 'خطأ: يجب أن يتكون رمز الدخول من 4 أرقام فقط (0-9).' : 'Error: Passcode must be exactly 4 digits (0-9).');
       return;
     }
 
-    // Check if passcode is unique among all other clients
-    let isPasscodeUnique = !effectiveClients.some(c => c.id !== activeClient.id && (c.passcode || '1111') === trimmedPasscode);
+    // Check passcode uniqueness outside sibling branches when updating across franchise or single branch
+    let isPasscodeUnique = !effectiveClients.some(c => {
+      if (c.id === activeClient.id) return false;
+      if (applyPinToAllBranches && franchiseBranchIds.includes(c.id || '')) return false;
+      return (c.passcode || '1111') === trimmedPasscode;
+    });
     if (isPasscodeUnique) {
       try {
         const dupSnap = await getDocs(query(collection(db, 'clients'), where('passcode', '==', trimmedPasscode), limit(5)));
         dupSnap.forEach((d) => {
-          if (d.id !== activeClient.id) isPasscodeUnique = false;
+          if (d.id !== activeClient.id && !(applyPinToAllBranches && franchiseBranchIds.includes(d.id))) {
+            isPasscodeUnique = false;
+          }
         });
       } catch (_) {}
     }
     if (!isPasscodeUnique) {
-      setAccountError('Error: This passcode is already in use by another client. Please choose a different 4-digit passcode.');
+      setAccountError(
+        language === 'ar'
+          ? 'هذا الرمز مستخدم بالفعل لدى منشأة أخرى. يرجى اختيار رمز مكون من 4 أرقام مختلفة.'
+          : 'Error: This passcode is already in use by another client. Please choose a different 4-digit passcode.'
+      );
       return;
     }
 
@@ -2600,28 +2738,35 @@ const contractChunkCache = new Map<string, string>();
 
       await updateDoc(clientRef, updateData);
 
-      if (activeClient.isFranchise && activeClient.franchiseId) {
-        // Sync passcode across all branches of the franchise
-        const otherBranches = effectiveClients.filter(
-          c => c.isFranchise && c.franchiseId === activeClient.franchiseId && c.id !== activeClient.id
+      // Only propagate passcode across sibling franchise branches when explicitly opted in
+      if (activeClient.isFranchise && applyPinToAllBranches && franchiseBranches.length > 1) {
+        const otherBranches = franchiseBranches.filter((b) => b.id && b.id !== activeClient.id);
+        await Promise.all(
+          otherBranches.map((b) => updateDoc(doc(db, 'clients', b.id!), { passcode: trimmedPasscode }))
         );
-        const updatePromises = otherBranches.map(b => {
-          const bRef = doc(db, 'clients', b.id);
-          return updateDoc(bRef, { passcode: trimmedPasscode });
-        });
-        await Promise.all(updatePromises);
       }
 
-      // Update local activeClient state
       const updatedClient = {
         ...activeClient,
         ...updateData,
       };
       setActiveClient(updatedClient);
-      setAccountSuccess('Your account details have been successfully saved.');
+      setAccountSuccess(
+        activeClient.isFranchise && applyPinToAllBranches && franchiseBranches.length > 1
+          ? language === 'ar'
+            ? 'تم حفظ بيانات الفرع وتطبيق رمز الدخول الجديد على جميع فروع الامتياز.'
+            : 'Branch details saved and new PIN applied across all franchise branches.'
+          : language === 'ar'
+            ? 'تم حفظ إعدادات هذا الفرع بنجاح.'
+            : 'Branch account settings have been saved successfully.'
+      );
     } catch (err) {
       console.error('Failed to update account settings:', err);
-      setAccountError('Failed to save settings. Please check your network connection and try again.');
+      setAccountError(
+        language === 'ar'
+          ? 'تعذر حفظ الإعدادات. يرجى التحقق من الاتصال بالإنترنت والمحاولة مجدداً.'
+          : 'Failed to save settings. Please check your network connection and try again.'
+      );
       handleFirestoreError(err, OperationType.UPDATE, `clients/${activeClient.id}`);
     } finally {
       setIsSavingAccount(false);
@@ -2972,22 +3117,8 @@ const contractChunkCache = new Map<string, string>();
 
   const getUpcomingVisits = () => {
     if (!activeClient) return [];
-    
-    if (activeClient.isFranchise && showAllBranchesLogs) {
-      // Collect from all branches
-      const allBranches = effectiveClients.filter(c => c.isFranchise && c.franchiseId === activeClient.franchiseId);
-      let allUpcoming: any[] = [];
-      allBranches.forEach(branch => {
-        const branchUpcoming = getUpcomingVisitsForClient(branch, effectiveServiceLogs);
-        allUpcoming = [...allUpcoming, ...branchUpcoming];
-      });
-      // Sort by date ascending
-      return allUpcoming.sort((a, b) => a.dateStr.localeCompare(b.dateStr));
-    } else {
-      // Current branch only
-      const upcoming = getUpcomingVisitsForClient(activeClient, effectiveServiceLogs);
-      return upcoming.sort((a, b) => a.dateStr.localeCompare(b.dateStr));
-    }
+    const upcoming = getUpcomingVisitsForClient(activeClient, effectiveServiceLogs);
+    return upcoming.sort((a, b) => a.dateStr.localeCompare(b.dateStr));
   };
 
   const renderUpcomingSchedule = () => {
@@ -3095,11 +3226,6 @@ const contractChunkCache = new Map<string, string>();
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className={`${seniorMode ? 'text-[#1E1E1C] dark:text-[#EFEAE2] text-sm md:text-base' : 'text-xs text-slate-700 group-hover:text-slate-900'} font-black transition`}>
                             {weekdayStr}, {formattedDate}</span>
-                          {activeClient?.isFranchise && showAllBranchesLogs && (
-                            <span className={`${seniorMode ? 'text-[10px] bg-amber-200 text-amber-950 border-2 border-amber-400' : 'text-[8px] bg-cyan-50 text-cyan-700 border border-cyan-200'} px-1.5 py-0.5 rounded font-mono font-bold uppercase`}>
-                              {visit.clientName}
-                            </span>
-                          )}
                         </div>
                         <div className={`flex items-center gap-2 ${textMutedClass} leading-none`}>
                           <Truck className={`${seniorMode ? 'w-4 h-4 text-amber-700' : 'w-3.5 h-3.5 text-slate-400'}`} />
@@ -3241,7 +3367,8 @@ const contractChunkCache = new Map<string, string>();
                     if (typeof window !== 'undefined') {
                       sessionStorage.removeItem('wingi_portal_franchise_overview_mode');
                       if (activeClient) {
-                        window.history.replaceState({}, '', `?client=${encodeURIComponent(activeClient.id)}`);
+                        const branchUrl = generateSecurePortalUrl(activeClient).replace(window.location.origin, '');
+                        window.history.replaceState({}, '', branchUrl || `?portal=1&client=${encodeURIComponent(activeClient.id)}`);
                       }
                     }
                   }}
@@ -3249,7 +3376,7 @@ const contractChunkCache = new Map<string, string>();
                 >
                   <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180 shrink-0" />
                   <span className="sm:hidden">{language === 'ar' ? 'الفرع' : 'Branch'}</span>
-                  <span className="hidden sm:inline">{language === 'ar' ? 'الرجوع للفرع' : 'Single Branch'}</span>
+                  <span className="hidden sm:inline">{language === 'ar' ? 'ملف الفرع' : 'Single Branch'}</span>
                 </button>
               ) : (
                 <button
@@ -3258,14 +3385,15 @@ const contractChunkCache = new Map<string, string>();
                     setIsFranchiseOverviewMode(true);
                     if (typeof window !== 'undefined') {
                       sessionStorage.setItem('wingi_portal_franchise_overview_mode', 'true');
-                      window.history.replaceState({}, '', `?franchise=${encodeURIComponent(activeClient.franchiseId || activeClient.franchiseName || '')}`);
+                      const hqUrl = generateSecureFranchiseUrl(activeClient).replace(window.location.origin, '');
+                      window.history.replaceState({}, '', hqUrl || `?portal=1&franchise=${encodeURIComponent(activeClient.franchiseId || activeClient.franchiseName || '')}`);
                     }
                   }}
                   className="flex-1 sm:flex-initial min-h-[36px] sm:min-h-[40px] px-2.5 sm:px-3 py-1.5 sm:py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
                   <Building2 className="w-3.5 h-3.5 shrink-0" />
-                  <span className="sm:hidden">{language === 'ar' ? 'كل الفروع' : 'Branches'}</span>
-                  <span className="hidden sm:inline">{language === 'ar' ? 'كل الفروع' : 'All Branches'}</span>
+                  <span className="sm:hidden">{language === 'ar' ? 'الإدارة العامة' : 'Franchise HQ'}</span>
+                  <span className="hidden sm:inline">{language === 'ar' ? 'لوحة الامتياز (كل الفروع)' : 'Franchise HQ (All Branches)'}</span>
                 </button>
               )
             )}
@@ -3342,6 +3470,23 @@ const contractChunkCache = new Map<string, string>();
             </div>
 
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-xl space-y-5">
+              {pendingFranchiseBanner && (
+                <div className="flex items-start gap-3 p-3.5 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-xs text-indigo-900 dark:text-indigo-200">
+                  <Building2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <div className="font-extrabold">
+                      {language === 'ar'
+                        ? `بوابة مالك الامتياز: ${pendingFranchiseBanner.displayName}`
+                        : `Franchise HQ Portal: ${pendingFranchiseBanner.displayName}`}
+                    </div>
+                    <p className="text-indigo-700 dark:text-indigo-300">
+                      {language === 'ar'
+                        ? 'أدخل رمز المرور المكون من 4 أرقام للوصول إلى جميع فروع الامتياز.'
+                        : 'Enter your 4-digit PIN below to open the consolidated dashboard across all branches.'}
+                    </p>
+                  </div>
+                </div>
+              )}
               <form onSubmit={handleCredentialsLogin} className="space-y-5">
                 {/* Step 1: Smart Phone / Restaurant Lookup */}
                 <div className="space-y-2">
@@ -3628,23 +3773,41 @@ const contractChunkCache = new Map<string, string>();
             franchiseName={activeClient.franchiseName || activeClient.name}
             franchiseId={activeClient.franchiseId || activeClient.id}
             branches={franchiseBranches}
-            allClients={effectiveClients}
             serviceLogs={effectiveServiceLogs}
             billingRecords={effectiveBillingRecords}
             serviceRequests={serviceRequests}
             clientReports={clientReports}
+            offDays={offDays}
             language={language}
+            seniorMode={seniorMode}
             onSelectBranch={(branch) => {
               handleSelectBranch(branch);
               setIsFranchiseOverviewMode(false);
               if (typeof window !== 'undefined') {
                 sessionStorage.removeItem('wingi_portal_franchise_overview_mode');
-                window.history.replaceState({}, '', `?client=${encodeURIComponent(branch.id)}`);
+                const branchUrl = generateSecurePortalUrl(branch).replace(window.location.origin, '');
+                window.history.replaceState({}, '', branchUrl || `?portal=1&client=${encodeURIComponent(branch.id)}`);
               }
             }}
             onOpenCertificate={(log, branch) => {
-              setActiveClient(branch);
+              setCertificateClientOverride(branch);
               setSelectedCertificateLog(log);
+            }}
+            onShowBranchQr={(branch) => {
+              setQrClientOverride(branch);
+              setShowInstantQrModal(true);
+            }}
+            onPayInvoice={(bill) => {
+              setSelectedInvoice(bill);
+              setPaymentSuccess(false);
+            }}
+            onRequestServiceForBranch={(branch) => {
+              handleSelectBranch(branch);
+              setIsFranchiseOverviewMode(false);
+              setActiveTab('request');
+              if (typeof window !== 'undefined') {
+                sessionStorage.removeItem('wingi_portal_franchise_overview_mode');
+              }
             }}
             onExitFranchise={handleLogout}
           />
@@ -3913,7 +4076,7 @@ const contractChunkCache = new Map<string, string>();
                       day: 'numeric'
                     })
                   : null;
-                const pendingRequestsCount = serviceRequests.filter((r) => r.status === 'pending').length;
+                const pendingRequestsCount = branchServiceRequests.filter((r) => r.status === 'pending').length;
                 const usingStarterPin = !activeClient.passcode || activeClient.passcode === '1234' || activeClient.passcode === '1111';
 
                 return (
@@ -4815,12 +4978,17 @@ const contractChunkCache = new Map<string, string>();
                               </span>
                               {activeClient.isFranchise && (
                                 <span className={`inline-block ${seniorMode ? 'bg-amber-200 border-2 border-amber-400 text-amber-950' : 'bg-cyan-950/90 text-cyan-400 border border-cyan-800/50'} text-[9px] font-extrabold uppercase px-2 py-0.5 rounded font-mono`}>
-                                  Branch: {branchNameForBill(mostRecentLog.clientId || '')}
+                                  {language === 'ar' ? 'الفرع:' : 'Branch:'} {branchNameForBill(mostRecentLog.clientId || '')}
                                 </span>
                               )}
                             </div>
                             <h3 className={fontScaleClass('text-lg font-black tracking-tight text-white', 'text-2xl font-black tracking-tight text-amber-950 dark:text-amber-300')}>WT-LOG-{mostRecentLog.id?.substring(0, 6).toUpperCase()}</h3>
-                            <p className="text-xs text-slate-300">Executed on: <strong className="text-white">{getEffectiveServiceLogDate(mostRecentLog) || mostRecentLog.originalDate}</strong> at <strong className="text-white">{mostRecentLog.timeIn || '08:30'}</strong>.</p>
+                            <p className="text-xs text-slate-300">
+                              {language === 'ar' ? 'تم التنفيذ بتاريخ:' : 'Executed on:'}{' '}
+                              <strong className="text-white">{getEffectiveServiceLogDate(mostRecentLog) || mostRecentLog.originalDate}</strong>{' '}
+                              {language === 'ar' ? 'الساعة' : 'at'}{' '}
+                              <strong className="text-white">{mostRecentLog.timeIn || '08:30'}</strong>.
+                            </p>
                           </div>
 
                           <div className="flex flex-wrap items-center gap-2.5">
@@ -4834,7 +5002,7 @@ const contractChunkCache = new Map<string, string>();
                                   type="button"
                                   onClick={() => setShowInstantQrModal(true)}
                                   className={`px-3.5 py-2.5 ${seniorMode ? 'bg-emerald-700 hover:bg-emerald-600 border-2 border-emerald-800' : 'bg-emerald-600 hover:bg-emerald-500'} text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer select-none flex items-center gap-1.5 font-mono shadow-md`}
-                                  title="Generate Instant QR for Municipal Health Inspectors"
+                                  title={language === 'ar' ? 'عرض رمز QR الفوري لمفتشي البلدية' : 'Generate Instant QR for Municipal Health Inspectors'}
                                 >
                                   <QrCode className="w-4 h-4 text-emerald-200" />
                                   <span>{language === 'ar' ? 'رمز QR البلدي' : 'Instant QR'}</span>
@@ -4846,7 +5014,7 @@ const contractChunkCache = new Map<string, string>();
                                   className={`px-4 py-2.5 ${seniorMode ? 'bg-amber-600 hover:bg-amber-500 border-2 border-amber-700' : 'bg-indigo-600 hover:bg-indigo-500'} text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer select-none flex items-center gap-1.5 font-mono shadow-md`}
                                 >
                                   <FileText className="w-4 h-4" />
-                                  View Certificate
+                                  {language === 'ar' ? 'معاينة الشهادة' : 'View Certificate'}
                                 </button>
                               </>
                             )}
@@ -4856,7 +5024,7 @@ const contractChunkCache = new Map<string, string>();
                         {/* Detailed feedback and specs for most recent */}
                         {mostRecentLog.comments && (
                           <div className={`space-y-1 text-left ${seniorMode ? 'bg-amber-100/30 dark:bg-[#1A1815] border-2 border-amber-300 dark:border-amber-900/60' : 'bg-slate-950/40 border border-slate-900/60'} p-3.5 rounded-xl`}>
-                            <span className={labelClass}>Technician Dispatch Feedback</span>
+                            <span className={labelClass}>{language === 'ar' ? 'ملاحظات الفني الميداني' : 'Technician Dispatch Feedback'}</span>
                             <p className={`${seniorMode ? 'text-slate-900 dark:text-[#EFEAE2] text-sm font-bold' : 'text-slate-300 text-xs'} leading-relaxed`}>"{mostRecentLog.comments}"</p>
                           </div>
                         )}
@@ -4892,7 +5060,7 @@ const contractChunkCache = new Map<string, string>();
                                 : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'
                             }`}
                           >
-                            Detailed View
+                            {language === 'ar' ? 'عرض تفصيلي' : 'Detailed View'}
                           </button>
                           <button
                             type="button"
@@ -4903,7 +5071,7 @@ const contractChunkCache = new Map<string, string>();
                                 : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'
                             }`}
                           >
-                            Brief Logs Tab
+                            {language === 'ar' ? 'سجل مختصر' : 'Brief Logs'}
                           </button>
                         </div>
                       </div>
@@ -5016,7 +5184,7 @@ const contractChunkCache = new Map<string, string>();
                                                 <span className={textMutedClass}>({getEffectiveServiceLogDate(log) || log.originalDate})</span>
                                                 {activeClient.isFranchise && (
                                                   <span className={`text-[8px] ${seniorMode ? 'bg-amber-200 text-amber-950 border border-amber-300' : 'bg-cyan-50 text-cyan-700 border border-cyan-200'} px-1.5 py-0.5 rounded font-mono font-bold uppercase tracking-wider`}>
-                                                    Branch: {branchNameForBill(log.clientId || '')}
+                                                    {language === 'ar' ? 'الفرع:' : 'Branch:'} {branchNameForBill(log.clientId || '')}
                                                   </span>
                                                 )}
                                               </div>
@@ -5028,7 +5196,7 @@ const contractChunkCache = new Map<string, string>();
                                                 onClick={() => setExpandedLogId(isLogExpanded ? null : log.id || '')}
                                                 className={`px-3 py-1.5 ${seniorMode ? 'bg-amber-100 hover:bg-amber-200 dark:bg-amber-950/60 dark:hover:bg-amber-950 border-2 border-amber-300 dark:border-amber-900 text-amber-950 dark:text-amber-300 text-xs' : 'bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-600 text-[9.5px]'} font-bold uppercase transition flex items-center gap-1 select-none`}
                                               >
-                                                {isLogExpanded ? 'Hide Details' : 'View Details'}
+                                                {isLogExpanded ? (language === 'ar' ? 'إخفاء التفاصيل' : 'Hide Details') : (language === 'ar' ? 'عرض التفاصيل' : 'View Details')}
                                                 {isLogExpanded ? <ChevronUp className="w-3.5 h-3.5 text-slate-400" /> : <ChevronDown className="w-3.5 h-3.5 text-slate-400" />}
                                               </button>
 
@@ -5036,7 +5204,7 @@ const contractChunkCache = new Map<string, string>();
                                                 type="button"
                                                 onClick={() => setSelectedCertificateLog(log)}
                                                 className={`p-1.5 ${seniorMode ? 'text-amber-800 hover:text-amber-600 dark:text-amber-400 dark:hover:text-amber-300' : 'text-indigo-500 hover:text-indigo-600'} transition`}
-                                                title="View certificate"
+                                                title={language === 'ar' ? 'معاينة الشهادة' : 'View certificate'}
                                               >
                                                 <FileText className="w-5 h-5" />
                                               </button>
@@ -5048,7 +5216,7 @@ const contractChunkCache = new Map<string, string>();
                                             <div className="pt-2 animate-fade-in text-left">
                                               {log.comments && (
                                                 <div className={`${seniorMode ? 'bg-amber-100/30 dark:bg-[#1A1815] border-2 border-amber-300 dark:border-amber-900/80' : 'bg-slate-50 border border-slate-200'} p-2.5 rounded-lg mb-2 text-left`}>
-                                                  <span className={labelClass}>Technician comments</span>
+                                                  <span className={labelClass}>{language === 'ar' ? 'ملاحظات الفني' : 'Technician comments'}</span>
                                                   <p className={`${seniorMode ? 'text-slate-950 dark:text-[#EFEAE2] text-xs font-bold' : 'text-slate-500 text-[10.5px]'}`}>"{log.comments}"</p>
                                                 </div>
                                               )}
@@ -5081,7 +5249,7 @@ const contractChunkCache = new Map<string, string>();
                             {filteredBriefLogs.length === 0 ? (
                               <div className={`text-center py-10 ${seniorMode ? 'bg-amber-50/10 border-2 border-dashed border-amber-300' : 'bg-slate-50 dark:bg-slate-900/10 border border-dashed border-slate-200 dark:border-slate-800'} rounded-2xl`}>
                                 <p className={`font-black uppercase tracking-widest ${seniorMode ? 'text-xs text-amber-950 dark:text-amber-300' : 'text-[10px] text-slate-500'}`}>
-                                  No compliance logs match the date range
+                                  {language === 'ar' ? 'لا توجد سجلات مطابقة للنطاق الزمني' : 'No compliance logs match the date range'}
                                 </p>
                               </div>
                             ) : (
@@ -5095,12 +5263,12 @@ const contractChunkCache = new Map<string, string>();
                                         ? 'bg-amber-100 border-amber-300 text-amber-950 font-black text-xs' 
                                         : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-400 text-[10px] uppercase font-mono font-bold'
                                     }`}>
-                                      <th className="p-4">Date</th>
-                                      <th className="p-4">Ticket ID</th>
-                                      {activeClient.isFranchise && <th className="p-4">Branch</th>}
-                                      <th className="p-4">Service Type</th>
-                                      <th className="p-4">Status</th>
-                                      <th className="p-4 text-right">Actions</th>
+                                      <th className="p-4">{language === 'ar' ? 'التاريخ' : 'Date'}</th>
+                                      <th className="p-4">{language === 'ar' ? 'المرجع' : 'Ticket ID'}</th>
+                                      {activeClient.isFranchise && <th className="p-4">{language === 'ar' ? 'الفرع' : 'Branch'}</th>}
+                                      <th className="p-4">{language === 'ar' ? 'نوع الخدمة' : 'Service Type'}</th>
+                                      <th className="p-4">{language === 'ar' ? 'الحالة' : 'Status'}</th>
+                                      <th className="p-4 text-right">{language === 'ar' ? 'إجراءات' : 'Actions'}</th>
                                     </tr>
                                   </thead>
                                   <tbody className={`divide-y ${
@@ -5135,7 +5303,7 @@ const contractChunkCache = new Map<string, string>();
                                               ? 'bg-green-50 text-green-700 border-green-200' 
                                               : 'bg-amber-50 text-amber-700 border-amber-200'
                                           }`}>
-                                            {log.status === 'done' ? 'Completed' : log.status}
+                                            {log.status === 'done' ? (language === 'ar' ? 'مكتمل' : 'Completed') : log.status}
                                           </span>
                                         </td>
                                         <td className="p-4 text-right">
@@ -5148,7 +5316,7 @@ const contractChunkCache = new Map<string, string>();
                                                 : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-600 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/40 dark:text-indigo-400 border border-indigo-200'
                                             }`}
                                           >
-                                            View Certificate
+                                            {language === 'ar' ? 'معاينة الشهادة' : 'View Certificate'}
                                           </button>
                                         </td>
                                       </tr>
@@ -5172,16 +5340,28 @@ const contractChunkCache = new Map<string, string>();
                   {/* Franchise Consolidated/Unified Billing Information */}
                   {activeClient.isFranchise && activeClient.billingResponsible === 'franchise_level' && (
                     <div className={`${seniorMode ? 'bg-amber-50 dark:bg-[#201D1A] border-2 border-amber-300 dark:border-amber-900' : 'bg-slate-900/10 border border-slate-900'} rounded-2xl p-4`}>
-                      <h4 className={fontScaleClass('text-xs font-bold text-white uppercase tracking-wider', 'text-sm font-black text-amber-950 dark:text-amber-300 uppercase tracking-wider')}>Unified Franchise Billing Active</h4>
-                      <p className={descClass}>Billing is configured at the franchise level. Invoices for all branches are consolidated here under your single login account.</p>
+                      <h4 className={fontScaleClass('text-xs font-bold text-white uppercase tracking-wider', 'text-sm font-black text-amber-950 dark:text-amber-300 uppercase tracking-wider')}>
+                        {language === 'ar' ? 'الفوترة الموحدة على مستوى الامتياز مفعّلة' : 'Unified Franchise Billing Active'}
+                      </h4>
+                      <p className={descClass}>
+                        {language === 'ar'
+                          ? 'تتم إدارة الفواتير على مستوى الامتياز، وجميع فواتير الفروع مجمّعة هنا تحت حساب واحد.'
+                          : 'Billing is configured at the franchise level. Invoices for all branches are consolidated here under your single login account.'}
+                      </p>
                     </div>
                   )}
 
                   {activeClient.isFranchise && activeClient.billingResponsible !== 'franchise_level' && (
                     <div className={`flex justify-between items-center ${seniorMode ? 'bg-amber-50 dark:bg-[#201D1A] border-2 border-amber-300 dark:border-amber-900' : 'bg-slate-900/30 border border-slate-900'} rounded-2xl p-4 gap-4`}>
-                      <div className="text-left">
-                        <h4 className={fontScaleClass('text-xs font-bold text-white uppercase tracking-wider', 'text-sm font-black text-amber-950 dark:text-amber-300 uppercase tracking-wider')}>Multi-Branch Consolidated Billing</h4>
-                        <p className={descClass}>Toggle to aggregate invoice statements for all branches of this franchise in one unified view.</p>
+                      <div className="text-start">
+                        <h4 className={fontScaleClass('text-xs font-bold text-white uppercase tracking-wider', 'text-sm font-black text-amber-950 dark:text-amber-300 uppercase tracking-wider')}>
+                          {language === 'ar' ? 'تجميع فواتير كافة فروع الامتياز' : 'Multi-Branch Consolidated Billing'}
+                        </h4>
+                        <p className={descClass}>
+                          {language === 'ar'
+                            ? 'فعّل هذا الخيار لعرض كشف الفواتير لجميع فروع الامتياز في جدول واحد.'
+                            : 'Toggle to aggregate invoice statements for all branches of this franchise in one unified view.'}
+                        </p>
                       </div>
                       <label className="relative inline-flex items-center cursor-pointer select-none shrink-0">
                         <input 
@@ -5191,19 +5371,21 @@ const contractChunkCache = new Map<string, string>();
                           className="sr-only peer"
                         />
                         <div className={`w-10 h-6 ${seniorMode ? 'bg-amber-200 peer-checked:bg-amber-600' : 'bg-slate-800 peer-checked:bg-cyan-600'} peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[4px] after:left-[4px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all`}></div>
-                        <span className={`ml-2 text-xs font-black uppercase tracking-wider ${seniorMode ? 'text-amber-950 dark:text-amber-300' : 'text-cyan-400'}`}>Consolidate Invoices</span>
+                        <span className={`ms-2 text-xs font-black uppercase tracking-wider ${seniorMode ? 'text-amber-950 dark:text-amber-300' : 'text-cyan-400'}`}>
+                          {language === 'ar' ? 'تجميع الفواتير' : 'Consolidate Invoices'}
+                        </span>
                       </label>
                     </div>
                   )}
 
                   <div className="flex flex-wrap justify-between items-center gap-2 pb-1">
                     <h3 className={labelClass}>
-                      Invoice History & Pay Outstanding Balance
+                      {language === 'ar' ? 'سجل الفواتير وسداد المستحقات' : 'Invoice History & Pay Outstanding Balance'}
                     </h3>
                     <div className="flex items-center gap-3">
                       {renderTabRefreshButton(language === 'ar' ? 'تحديث الفواتير' : 'Refresh Invoices')}
                       <span className={textMutedClass}>
-                        Showing {clientBills.length} Billing Invoices
+                        {language === 'ar' ? `عرض ${clientBills.length} فاتورة` : `Showing ${clientBills.length} Billing Invoices`}
                       </span>
                     </div>
                   </div>
@@ -5211,8 +5393,12 @@ const contractChunkCache = new Map<string, string>();
                   {clientBills.length === 0 ? (
                     <div className={`text-center py-16 ${seniorMode ? 'bg-amber-50/10 border-2 border-dashed border-amber-300' : 'bg-slate-50 border border-dashed border-slate-200'} rounded-3xl space-y-2`}>
                       <CreditCard className={`w-8 h-8 ${seniorMode ? 'text-amber-700' : 'text-slate-400'} mx-auto`} />
-                      <p className={`font-black uppercase tracking-widest ${seniorMode ? 'text-sm text-amber-950' : 'text-xs text-slate-500'}`}>No invoices registered</p>
-                      <p className={descClass}>Invoice lists are processed by Accounting department upon scheduled clean cycles.</p>
+                      <p className={`font-black uppercase tracking-widest ${seniorMode ? 'text-sm text-amber-950' : 'text-xs text-slate-500'}`}>
+                        {language === 'ar' ? 'لا توجد فواتير مسجلة' : 'No invoices registered'}
+                      </p>
+                      <p className={descClass}>
+                        {language === 'ar' ? 'يتم إصدار الفواتير عبر قسم المحاسبة وفق دورات الخدمة.' : 'Invoice lists are processed by Accounting department upon scheduled clean cycles.'}
+                      </p>
                     </div>
                   ) : (
                     <div className={`${seniorMode ? 'border-2 border-amber-300 bg-amber-50/20 dark:bg-[#1E1B18] dark:border-amber-900/60' : 'border border-slate-200 bg-white'} rounded-2xl overflow-hidden shadow-lg`}>
@@ -5220,14 +5406,14 @@ const contractChunkCache = new Map<string, string>();
                         <table className="w-full text-left border-collapse">
                           <thead>
                             <tr className={`border-b bg-slate-50 dark:bg-[#201D1A] ${seniorMode ? 'border-amber-300 text-xs text-amber-950 dark:text-amber-300' : 'border-slate-200 text-[9.5px] text-slate-500'} font-black uppercase tracking-widest font-mono`}>
-                              <th className="p-4">Reference</th>
-                              <th className="p-4">Billing Period</th>
-                              <th className="p-4">Due Date</th>
-                              <th className="p-4">Paid Date</th>
-                              <th className="p-4">Amount Due</th>
-                              <th className="p-4">Billing Term</th>
-                              <th className="p-4">Status</th>
-                              <th className="p-4 text-right">Actions</th>
+                              <th className="p-4">{language === 'ar' ? 'المرجع' : 'Reference'}</th>
+                              <th className="p-4">{language === 'ar' ? 'فترة الفوترة' : 'Billing Period'}</th>
+                              <th className="p-4">{language === 'ar' ? 'تاريخ الاستحقاق' : 'Due Date'}</th>
+                              <th className="p-4">{language === 'ar' ? 'تاريخ السداد' : 'Paid Date'}</th>
+                              <th className="p-4">{language === 'ar' ? 'المبلغ المستحق' : 'Amount Due'}</th>
+                              <th className="p-4">{language === 'ar' ? 'نوع السداد' : 'Billing Term'}</th>
+                              <th className="p-4">{language === 'ar' ? 'الحالة' : 'Status'}</th>
+                              <th className="p-4 text-right">{language === 'ar' ? 'إجراء' : 'Actions'}</th>
                             </tr>
                           </thead>
                           <tbody className={`divide-y ${seniorMode ? 'divide-amber-200/50 dark:divide-amber-900/40 text-sm' : 'divide-slate-200 text-xs'} font-medium text-slate-600 dark:text-slate-300`}>
@@ -5238,7 +5424,7 @@ const contractChunkCache = new Map<string, string>();
                                     <span className={`${seniorMode ? 'text-slate-900 dark:text-white font-black' : 'text-slate-700 font-semibold'}`}>WN-INV-{bill.id?.substring(0, 6).toUpperCase()}</span>
                                     {activeClient.isFranchise && (
                                       <span className={`text-[9px] font-black uppercase font-mono tracking-wider ${seniorMode ? 'text-amber-800 dark:text-amber-400' : 'text-cyan-600'}`}>
-                                        Branch: {branchNameForBill(bill.clientId || '')}
+                                        {language === 'ar' ? 'الفرع:' : 'Branch:'} {branchNameForBill(bill.clientId || '')}
                                       </span>
                                     )}
                                   </div>
@@ -5423,6 +5609,21 @@ const contractChunkCache = new Map<string, string>();
                               className="w-full min-h-[44px] pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm font-mono font-bold tracking-widest focus:border-indigo-500 focus:outline-none transition text-slate-900 dark:text-white"
                             />
                           </div>
+                          {activeClient.isFranchise && franchiseBranches.length > 1 && (
+                            <label className="mt-2 flex items-start gap-2.5 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={applyPinToAllBranches}
+                                onChange={(e) => setApplyPinToAllBranches(e.target.checked)}
+                                className="mt-0.5 rounded border-amber-400 text-indigo-600 focus:ring-indigo-500"
+                              />
+                              <span>
+                                {language === 'ar'
+                                  ? `تطبيق هذا الرمز أيضاً على كافة فروع الامتياز (${franchiseBranches.length} فروع). افتراضياً يتم تحديث هذا الفرع فقط.`
+                                  : `Apply this PIN to all branches in this franchise (${franchiseBranches.length} locations). By default, only this branch is updated.`}
+                              </span>
+                            </label>
+                          )}
                         </div>
                       </div>
 
@@ -5942,12 +6143,12 @@ const contractChunkCache = new Map<string, string>();
                           </p>
                         </div>
                         <span className="text-xs font-mono font-bold bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 rounded-full text-slate-600 dark:text-slate-300">
-                          {serviceRequests.length}
+                          {branchServiceRequests.length}
                         </span>
                       </div>
 
                       <div className="flex-1 overflow-y-auto max-h-[520px] space-y-3 pr-1">
-                        {serviceRequests.length === 0 ? (
+                        {branchServiceRequests.length === 0 ? (
                           <div className="text-center py-12 space-y-3 text-slate-400">
                             <Wrench className="w-10 h-10 mx-auto opacity-30 text-indigo-500" />
                             <p className="text-xs font-medium max-w-xs mx-auto">
@@ -5955,7 +6156,7 @@ const contractChunkCache = new Map<string, string>();
                             </p>
                           </div>
                         ) : (
-                          serviceRequests.map((req) => (
+                          branchServiceRequests.map((req) => (
                             <div
                               key={req.id}
                               className="p-4 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl space-y-2.5 hover:border-slate-300 transition shadow-2xs"
@@ -6471,12 +6672,12 @@ const contractChunkCache = new Map<string, string>();
                           <span>{language === 'ar' ? 'سجل متابعة البلاغات' : 'Active Incidents History'}</span>
                         </h4>
                         <span className="text-xs font-mono font-bold bg-rose-100 dark:bg-rose-950 text-rose-800 dark:text-rose-300 px-2.5 py-0.5 rounded-full">
-                          {clientReports.length}
+                          {branchClientReports.length}
                         </span>
                       </div>
 
                       <div className="flex-1 overflow-y-auto max-h-[500px] space-y-3 pr-1">
-                        {clientReports.length === 0 ? (
+                        {branchClientReports.length === 0 ? (
                           <div className="text-center py-12 space-y-3 text-slate-400">
                             <ShieldCheck className="w-10 h-10 mx-auto text-emerald-500 opacity-60" />
                             <p className="text-xs font-bold text-slate-600 dark:text-slate-300">
@@ -6484,7 +6685,7 @@ const contractChunkCache = new Map<string, string>();
                             </p>
                           </div>
                         ) : (
-                          clientReports.map((rep) => (
+                          branchClientReports.map((rep) => (
                             <div key={rep.id} className="p-4 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl space-y-2">
                               <div className="flex items-center justify-between">
                                 <span className="text-[10px] font-mono font-black text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950 px-2 py-0.5 rounded border border-rose-200 dark:border-rose-900">
@@ -6943,7 +7144,9 @@ const contractChunkCache = new Map<string, string>();
       )}
 
       {/* PRINTABLE DISPOSAL COMPLIANCE CERTIFICATE MODAL */}
-      {selectedCertificateLog && activeClient && (
+      {selectedCertificateLog && activeClient && (() => {
+        const certTargetClient = certificateClientOverride || activeClient;
+        return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4 overflow-y-auto animate-fade-in print:p-0 print:bg-white print:backdrop-blur-none">
           <div className="flex flex-col max-h-[95vh] w-full max-w-4xl bg-white border border-slate-100 rounded-3xl shadow-2xl overflow-hidden print:shadow-none print:border-none print:max-h-none print:bg-white print:text-black">
             
@@ -6959,7 +7162,7 @@ const contractChunkCache = new Map<string, string>();
                   type="button"
                   onClick={async () => {
                     const svcDate = getEffectiveServiceLogDate(selectedCertificateLog) || selectedCertificateLog.originalDate || 'clean';
-                    const filename = `Municipal_Certificate_${activeClient.name.replace(/[^a-zA-Z0-9]/g, '_')}_${svcDate}.pdf`;
+                    const filename = `Municipal_Certificate_${certTargetClient.name.replace(/[^a-zA-Z0-9]/g, '_')}_${svcDate}.pdf`;
                     await downloadElementAsPdf('certificate-print-area', filename);
                   }}
                   className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-black uppercase tracking-wider rounded-lg transition cursor-pointer select-none flex items-center gap-1.5 shadow-sm"
@@ -6972,7 +7175,10 @@ const contractChunkCache = new Map<string, string>();
                 {/* Instant QR Verification Modal Trigger */}
                 <button
                   type="button"
-                  onClick={() => setShowInstantQrModal(true)}
+                  onClick={() => {
+                    if (certificateClientOverride) setQrClientOverride(certificateClientOverride);
+                    setShowInstantQrModal(true);
+                  }}
                   className="px-3.5 py-1.5 bg-emerald-800 hover:bg-emerald-700 text-emerald-200 text-[10px] font-black uppercase tracking-wider rounded-lg transition cursor-pointer select-none flex items-center gap-1.5 shadow-sm border border-emerald-600"
                   title="Open Municipal QR Verification Code"
                 >
@@ -6992,7 +7198,7 @@ const contractChunkCache = new Map<string, string>();
                         <html dir="${language === 'ar' ? 'rtl' : 'ltr'}">
                           <head>
                             <base href="${window.location.origin}/" />
-                            <title>Certificate - ${activeClient.name}</title>
+                            <title>Certificate - ${certTargetClient.name}</title>
                             <meta name="viewport" content="width=device-width, initial-scale=1.0">
                             <script src="https://cdn.tailwindcss.com"></script>
                             <style>
@@ -7021,7 +7227,7 @@ const contractChunkCache = new Map<string, string>();
                                 </div>
                                 <h1 class="text-xs sm:text-sm font-extrabold text-slate-900 hidden md:block">🛡️ Official Municipal Certificate Document</h1>
                                 <div class="flex items-center gap-2">
-                                  {/* Share Button & Dropdown */}
+                                  <!-- Share Button & Dropdown -->
                                   <div class="relative inline-block text-left no-print">
                                     <button type="button" onclick="document.getElementById('share-dropdown').classList.toggle('hidden')" class="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
                                       <span>📤</span>
@@ -7064,7 +7270,7 @@ const contractChunkCache = new Map<string, string>();
                               ${printElem.innerHTML}
                             </div>
 
-                            {/* Floating Sticky Close Button */}
+                            <!-- Floating Sticky Close Button -->
                             <div class="no-print fixed bottom-6 right-6 z-50">
                               <button onclick="window.close()" class="px-5 py-3 bg-slate-900/90 hover:bg-slate-950 text-white font-black text-xs rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-2 backdrop-blur-md cursor-pointer transition active:scale-95">
                                 <span>✕</span>
@@ -7102,7 +7308,7 @@ const contractChunkCache = new Map<string, string>();
                       isOpen: true,
                       title: language === 'ar' ? 'شهادة إنجاز خدمة وتصريف مصائد الدهون' : 'Municipal Grease Trap Cleaning Certificate',
                       documentType: 'certificate',
-                      clientName: activeClient.name,
+                      clientName: certTargetClient.name,
                       refCode: certRef,
                       shareUrl: certUrl
                     });
@@ -7115,7 +7321,10 @@ const contractChunkCache = new Map<string, string>();
                 </button>
 
                 <button
-                  onClick={() => setSelectedCertificateLog(null)}
+                  onClick={() => {
+                    setSelectedCertificateLog(null);
+                    setCertificateClientOverride(null);
+                  }}
                   className="px-3 py-1.5 bg-rose-900/60 hover:bg-rose-800 border border-rose-700/60 text-rose-200 hover:text-white rounded-lg cursor-pointer transition flex items-center gap-1.5 text-xs font-bold"
                   title="Close Certificate Document"
                 >
@@ -7135,10 +7344,10 @@ const contractChunkCache = new Map<string, string>();
             <div id="certificate-print-area" className="flex-1 overflow-y-auto p-6 space-y-4 print:p-0 print:space-y-3 print:overflow-visible text-slate-900 bg-white text-left font-sans">
               <OfficialComplianceCertificateSheet
                 log={selectedCertificateLog}
-                client={activeClient}
+                client={certTargetClient}
                 clients={effectiveClients}
                 lang={language === 'ar' ? 'ar' : 'en'}
-                onPhotoClick={(imgSrc, title) => openPhotoGallery(selectedCertificateLog, imgSrc, title)}
+                onPhotoClick={(imgSrc, title) => openPhotoGallery(selectedCertificateLog, imgSrc, title, certTargetClient)}
               />
             </div>
 
@@ -7158,7 +7367,7 @@ const contractChunkCache = new Map<string, string>();
                       isOpen: true,
                       title: language === 'ar' ? 'شهادة إنجاز خدمة وتصريف مصائد الدهون' : 'Municipal Grease Trap Cleaning Certificate',
                       documentType: 'certificate',
-                      clientName: activeClient.name,
+                      clientName: certTargetClient.name,
                       refCode: certRef,
                       shareUrl: certUrl
                     });
@@ -7170,7 +7379,10 @@ const contractChunkCache = new Map<string, string>();
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSelectedCertificateLog(null)}
+                  onClick={() => {
+                    setSelectedCertificateLog(null);
+                    setCertificateClientOverride(null);
+                  }}
                   className="px-5 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-lg active:scale-95"
                 >
                   <XCircle className="w-4 h-4" />
@@ -7180,7 +7392,8 @@ const contractChunkCache = new Map<string, string>();
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* MODAL: PREMIUM CONTRACT PDF VIEW */}
       {showPdfModal && activeClient && (
@@ -7816,17 +8029,39 @@ const contractChunkCache = new Map<string, string>();
       />
 
       {/* Instant QR Verification & Municipal Compliance Modal */}
-      {activeClient && (
+      {activeClient && (() => {
+        const qrTargetClient = qrClientOverride || activeClient;
+        const qrTargetLogs = qrClientOverride
+          ? effectiveServiceLogs
+              .filter((l) => {
+                if (!isSavedAndLoggedVisit(l)) return false;
+                const lCid = (l.clientId || '').trim().toUpperCase();
+                const tCid = (qrTargetClient.id || '').trim().toUpperCase();
+                if (lCid && tCid) return lCid === tCid;
+                const lName = (l.clientName || '').trim().toLowerCase();
+                return Boolean(lName && (lName === (qrTargetClient.branchName || '').trim().toLowerCase() || lName === (qrTargetClient.name || '').trim().toLowerCase()));
+              })
+              .sort(compareServiceLogsByDateDesc)
+          : sortedLogs;
+        const qrLatestLog = qrTargetLogs[0] || null;
+        return (
         <InstantQrVerificationModal
           isOpen={showInstantQrModal}
-          onClose={() => setShowInstantQrModal(false)}
-          client={activeClient}
-          latestLog={mostRecentLog}
-          allLogs={sortedLogs}
+          onClose={() => {
+            setShowInstantQrModal(false);
+            setQrClientOverride(null);
+          }}
+          client={qrTargetClient}
+          latestLog={qrLatestLog}
+          allLogs={qrTargetLogs}
           language={language}
-          onViewCertificate={(log) => setSelectedCertificateLog(log)}
+          onViewCertificate={(log) => {
+            if (qrClientOverride) setCertificateClientOverride(qrClientOverride);
+            setSelectedCertificateLog(log);
+          }}
         />
-      )}
+        );
+      })()}
 
       {/* Lightbox Image Zoom Modal Fallback */}
       {lightboxImage && (

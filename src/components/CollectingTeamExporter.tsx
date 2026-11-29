@@ -495,7 +495,7 @@ export default function CollectingTeamExporter({
                 </div>
 
                 <div class="flex items-center gap-2">
-                  {/* Share Dropdown Button */}
+                  <!-- Share Dropdown Button -->
                   <div class="relative inline-block text-left no-print">
                     <button type="button" onclick="document.getElementById('share-dropdown').classList.toggle('hidden')" class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
                       <span>📤</span>
@@ -539,7 +539,7 @@ export default function CollectingTeamExporter({
               ${elem.innerHTML}
             </div>
 
-            {/* Floating Sticky Close Button */}
+            <!-- Floating Sticky Close Button -->
             <div class="no-print fixed bottom-6 right-6 z-50">
               <button onclick="window.close()" class="px-5 py-3 bg-slate-900/90 hover:bg-slate-950 text-white font-black text-xs rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-2 backdrop-blur-md cursor-pointer transition active:scale-95">
                 <span>✕</span>
@@ -661,7 +661,7 @@ export default function CollectingTeamExporter({
           <div class="printable-wrapper bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-sm print:p-0 print:border-none print:shadow-none">
             ${elem.innerHTML}
           </div>
-          {/* Floating Sticky Close Button */}
+          <!-- Floating Sticky Close Button -->
           <div class="no-print" style="position:fixed; bottom:24px; right:24px; z-index:9999;">
             <button onclick="window.close()" style="background:rgba(15,23,42,0.92); color:white; border:1px solid #475569; padding:12px 20px; border-radius:16px; font-weight:900; font-size:12px; cursor:pointer; box-shadow:0 10px 25px -5px rgba(0,0,0,0.5);">
               ✕ ${documentLang === 'ar' ? 'إغلاق المستند' : 'Close Document'}

@@ -4,7 +4,7 @@ import { Search, Phone, MapPin, Calendar, Clock, Edit3, Trash2, Filter, AlertCir
 import { getActualMostRecentVisit } from '../utils/visitHistory';
 import { useLanguage } from '../utils/LanguageContext';
 import { canViewFinancials } from '../utils/roleUtils';
-import { generateSecurePortalUrl } from '../utils/portalAuth';
+import { generateSecurePortalUrl, generateSecureFranchiseUrl } from '../utils/portalAuth';
 import WingiLoader from './WingiLoader';
 import ClientProfileModal from './ClientProfileModal';
 import WingiLogo from './WingiLogo';
@@ -136,7 +136,7 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
           <div class="a4-grid">
             ${cardsHtml}
           </div>
-          {/* Floating Sticky Close Button */}
+          <!-- Floating Sticky Close Button -->
           <div class="no-print" style="position:fixed; bottom:24px; right:24px; z-index:9999;">
             <button onclick="window.close()" style="background:rgba(15,23,42,0.92); color:white; border:1px solid #475569; padding:12px 20px; border-radius:16px; font-weight:900; font-size:12px; cursor:pointer; box-shadow:0 10px 25px -5px rgba(0,0,0,0.5);">
               ✕ Close Document / إغلاق المستند
@@ -687,7 +687,10 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                     </div>
 
                     {/* For franchise clients, also provide Franchise Owner HQ Link */}
-                    {client.isFranchise && (
+                    {client.isFranchise && (() => {
+                      const franchiseHqUrl = generateSecureFranchiseUrl(client);
+                      const relativeFranchiseHqUrl = franchiseHqUrl.replace(/^https?:\/\/[^/]+/, '') || `/?portal=1&franchise=${encodeURIComponent(client.franchiseId || client.franchiseName || '')}`;
+                      return (
                       <div className="pt-1 border-t border-indigo-100 mt-2 space-y-1.5">
                         <div className="flex items-center justify-between">
                           <span className="text-[10px] font-extrabold uppercase tracking-wider text-purple-900 font-mono flex items-center gap-1">
@@ -702,15 +705,14 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                           <input
                             type="text"
                             readOnly
-                            value={typeof window !== 'undefined' ? `${window.location.origin}/?portal=1&franchise=${encodeURIComponent(client.franchiseId || client.franchiseName || '')}` : `https://wingico.com/?portal=1&franchise=${encodeURIComponent(client.franchiseId || client.franchiseName || '')}`}
+                            value={franchiseHqUrl}
                             className="flex-1 bg-white border border-purple-200 rounded-lg px-2.5 py-1 text-[11px] font-mono text-slate-700 font-medium select-all truncate outline-none focus:ring-1 focus:ring-purple-500"
                           />
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              const url = `${window.location.origin}/?portal=1&franchise=${encodeURIComponent(client.franchiseId || client.franchiseName || '')}`;
-                              navigator.clipboard.writeText(url);
+                              navigator.clipboard.writeText(franchiseHqUrl);
                               setCopiedClientId(`f_${client.id}`);
                               setTimeout(() => setCopiedClientId(null), 2500);
                             }}
@@ -734,7 +736,7 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                             )}
                           </button>
                           <a
-                            href={`/?portal=1&franchise=${encodeURIComponent(client.franchiseId || client.franchiseName || '')}`}
+                            href={relativeFranchiseHqUrl}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="p-1.5 bg-white text-purple-600 hover:bg-purple-50 border border-purple-200 rounded-lg text-xs font-bold transition flex items-center justify-center shrink-0"
@@ -744,7 +746,8 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                           </a>
                         </div>
                       </div>
-                    )}
+                      );
+                    })()}
                   </div>
 
                   {/* Portal ID & Passcode Reference */}

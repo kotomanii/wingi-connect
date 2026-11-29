@@ -157,7 +157,7 @@ export const MunicipalLogBookModal: React.FC<MunicipalLogBookModalProps> = ({
               🛡️ ${docLanguage === 'en' ? 'Al Ain Municipality Approved Grease Trap Client Log Book' : 'سجل صيانة ومتابعة مصائد الدهون المعتمد (بلدية مدينة العين)'}
             </div>
             <div class="flex items-center gap-2">
-              {/* Share Button & Dropdown */}
+              <!-- Share Button & Dropdown -->
               <div class="relative inline-block text-left no-print">
                 <button type="button" onclick="document.getElementById('share-dropdown').classList.toggle('hidden')" class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
                   <span>📤</span>
@@ -203,7 +203,7 @@ export const MunicipalLogBookModal: React.FC<MunicipalLogBookModalProps> = ({
             ${content}
           </div>
 
-          {/* Floating Sticky Close Button */}
+          <!-- Floating Sticky Close Button -->
           <div class="no-print fixed bottom-6 right-6 z-50">
             <button onclick="window.close()" class="px-5 py-3 bg-slate-900/90 hover:bg-slate-950 text-white font-black text-xs rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-2 backdrop-blur-md cursor-pointer transition active:scale-95">
               <span>✕</span>

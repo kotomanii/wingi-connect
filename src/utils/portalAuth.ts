@@ -53,6 +53,81 @@ export function generateSecurePortalUrl(client: Client): string {
   return `${baseUrl}/?portal=1&client=${encodeURIComponent(clientId)}&token=${encodeURIComponent(token)}`;
 }
 
+/**
+ * Generates a secure portal token scoped to a franchise HQ key (franchiseId or franchiseName)
+ */
+export function generateFranchisePortalToken(franchiseKey: string, passcode?: string): string {
+  const cleanKey = (franchiseKey || '').trim();
+  if (!cleanKey) return '';
+  const normalizedSlug = cleanKey.toUpperCase().replace(/[^A-Z0-9]/g, '_') || 'HQ';
+  const hash = hashClientAuth(`FRANCHISE_${cleanKey.toUpperCase()}`, passcode);
+  return `wng_frn_${normalizedSlug}_${hash}`;
+}
+
+/**
+ * Builds the full secure Franchise HQ portal link URL (with cryptographic token)
+ */
+export function generateSecureFranchiseUrl(clientOrFranchise: {
+  franchiseId?: string;
+  franchiseName?: string;
+  passcode?: string;
+  id?: string;
+}): string {
+  const franchiseKey = (clientOrFranchise?.franchiseId || clientOrFranchise?.franchiseName || clientOrFranchise?.id || '').trim();
+  if (!franchiseKey) return '';
+  const baseUrl = typeof window !== 'undefined' ? window.location.origin : 'https://wingico.com';
+  const token = generateFranchisePortalToken(franchiseKey, clientOrFranchise?.passcode);
+  return `${baseUrl}/?portal=1&franchise=${encodeURIComponent(franchiseKey)}&token=${encodeURIComponent(token)}`;
+}
+
+/**
+ * Verifies a Franchise HQ access token against all branches belonging to that franchise
+ */
+export function verifyFranchiseAccessToken(token: string, franchiseKey: string, branches: Client[]): boolean {
+  const cleanToken = (token || '').trim().toUpperCase();
+  if (!cleanToken || !branches || branches.length === 0) return false;
+
+  const candidateKeys = Array.from(
+    new Set([
+      franchiseKey,
+      ...branches.flatMap((b) => [b.franchiseId || '', b.franchiseName || '', b.id || '']),
+    ].map((k) => k.trim()).filter(Boolean))
+  );
+
+  for (const branch of branches) {
+    for (const key of candidateKeys) {
+      const expected = generateFranchisePortalToken(key, branch.passcode).toUpperCase();
+      if (cleanToken === expected) return true;
+    }
+    const branchToken = generatePortalToken(branch).toUpperCase();
+    if (cleanToken === branchToken) return true;
+  }
+
+  return false;
+}
+
+/**
+ * Returns true if the identifier specifically targets a franchise-level key (franchiseId or exact/spaceless franchiseName)
+ */
+export function isIdentifierFranchiseMatch(identifier: string, client: Client): boolean {
+  if (!identifier || !client || !client.isFranchise) return false;
+  const raw = identifier.trim();
+  if (!raw) return false;
+  const upper = raw.toUpperCase();
+  const normalized = upper.replace(/[-_\s]/g, '');
+
+  if (client.franchiseId) {
+    const fId = client.franchiseId.trim().toUpperCase();
+    if (upper === fId || normalized === fId.replace(/[-_\s]/g, '')) return true;
+  }
+  if (client.franchiseName) {
+    const fNorm = normalizeLookupText(client.franchiseName);
+    const qNorm = normalizeLookupText(raw);
+    if (fNorm.compact && qNorm.compact && fNorm.compact === qNorm.compact) return true;
+  }
+  return false;
+}
+
 export interface ClientLookupSuggestion {
   client: Client;
   score: number;
@@ -439,6 +514,11 @@ export function matchClientIdentifier(identifier: string, client: Client): boole
   if (client.isFranchise && client.franchiseId) {
     const fId = client.franchiseId.toUpperCase();
     if (upper === fId || normalized === fId.replace(/[-_\s]/g, '')) return true;
+  }
+  if (client.isFranchise && client.franchiseName) {
+    const fNorm = normalizeLookupText(client.franchiseName);
+    if (fNorm.compact === qNorm.compact) return true;
+    if (qNorm.compact.length >= 4 && (fNorm.compact.includes(qNorm.compact) || qNorm.compact.includes(fNorm.compact))) return true;
   }
 
   // 5. Registered phone numbers (primary & additional registered phones)
