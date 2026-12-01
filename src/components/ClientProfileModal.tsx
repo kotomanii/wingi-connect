@@ -597,27 +597,27 @@ export default function ClientProfileModal({
         newLogStatus === 'rescheduled'
           ? normalizeServiceDateISO(newLogRescheduledDate) || newLogRescheduledDate || ''
           : '';
-      const trimmedSignee = newLogSignee.trim();
+      const trimmedSignee = newLogSignee.trim().slice(0, 200);
 
       await addDoc(logsColl, {
-        clientId: client.id,
-        clientName: client.name,
-        locationName: client.location || '',
-        originalDate: normalizedServiceDate,
+        clientId: client.id.slice(0, 150),
+        clientName: (client.name || 'Client').trim().slice(0, 300),
+        locationName: (client.location || '').trim().slice(0, 600),
+        originalDate: normalizedServiceDate.slice(0, 40),
         status: newLogStatus,
-        rescheduledDate: normalizedReschedDate,
-        timeIn: newLogTimeIn,
-        timeOut: newLogTimeOut,
-        comments: newLogComments.trim(),
+        rescheduledDate: normalizedReschedDate.slice(0, 40),
+        timeIn: newLogTimeIn.slice(0, 40),
+        timeOut: newLogTimeOut.slice(0, 40),
+        comments: newLogComments.trim().slice(0, 10000),
         isSigned: Boolean(trimmedSignee),
         clientSigneeName: trimmedSignee,
         signedAt: '',
         beforePicture: finalBeforeList[0] || '',
         afterPicture: finalAfterList[0] || '',
         isSynthesized: false,
-        ...(finalBeforeList.length > 0 ? { beforeMedia: finalBeforeList, beforeMediaMeta: newLogBeforeMeta } : {}),
-        ...(finalAfterList.length > 0 ? { afterMedia: finalAfterList, afterMediaMeta: newLogAfterMeta } : {}),
-        updatedAt: new Date().toISOString()
+        ...(finalBeforeList.length > 0 ? { beforeMedia: finalBeforeList.slice(0, 30), beforeMediaMeta: newLogBeforeMeta.slice(0, 30) } : {}),
+        ...(finalAfterList.length > 0 ? { afterMedia: finalAfterList.slice(0, 30), afterMediaMeta: newLogAfterMeta.slice(0, 30) } : {}),
+        updatedAt: new Date().toISOString().slice(0, 64)
       });
 
       const effectiveExecutedDate = normalizedReschedDate || normalizedServiceDate;

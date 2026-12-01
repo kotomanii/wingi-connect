@@ -678,13 +678,24 @@ export default function ServiceLogModal({
     setIsSaving(true);
     const existingOfflineQueueId =
       target.log?.id && target.log.id.startsWith('offline_temp_log_') ? target.log.id : null;
-    let docIdToSave: string | null =
-      target.log?.id &&
-      !target.log.id.startsWith('synth_log_') &&
-      !target.log.id.startsWith('offline_temp_log_')
-        ? target.log.id
-        : null;
-    const targetClientId = isNewLogForm ? newLogClientId : target.client.id || '';
+    const rawLogId = target.log?.id || '';
+    const isValidFirestoreDocId =
+      Boolean(rawLogId) &&
+      !rawLogId.startsWith('synth_log_') &&
+      !rawLogId.startsWith('offline_temp_log_') &&
+      !rawLogId.startsWith('temp_') &&
+      /^[a-zA-Z0-9_\-.:@]{1,200}$/.test(rawLogId);
+    let docIdToSave: string | null = isValidFirestoreDocId ? rawLogId : null;
+    const rawTargetClientId = (isNewLogForm ? newLogClientId : target.client.id || '').trim();
+    if (!rawTargetClientId) {
+      showAppToast(
+        isAr ? 'يرجى اختيار العميل قبل الحفظ.' : 'Please select a client before saving.',
+        'warning'
+      );
+      setIsSaving(false);
+      return;
+    }
+    const targetClientId = rawTargetClientId.slice(0, 150);
     const chosenDateRaw = isNewLogForm ? newLogDate : visitDate;
     const effectiveInputDateStr =
       normalizeServiceDateISO(chosenDateRaw) ||
@@ -776,15 +787,20 @@ export default function ServiceLogModal({
           ? normalizeServiceDateISO(matchedExistingScheduledLog.originalDate)
           : '';
 
+      const matchedClientName = isNewLogForm
+        ? clients.find((c) => c.id === targetClientId)?.name || target.client.name || 'Client'
+        : target.client.name || 'Client';
+      const safeOriginalDateRaw = (preserveMatchedRescheduledSlot || targetDateStr || getLocalDateStr()).trim();
+      const safeOriginalDate =
+        safeOriginalDateRaw.length >= 4 ? safeOriginalDateRaw.slice(0, 40) : getLocalDateStr();
+
       const logPayload: Omit<ServiceLog, 'id'> = {
         clientId: targetClientId,
-        clientName: isNewLogForm
-          ? clients.find((c) => c.id === targetClientId)?.name || target.client.name
-          : target.client.name,
-        originalDate: preserveMatchedRescheduledSlot || targetDateStr,
+        clientName: matchedClientName.trim().slice(0, 300),
+        originalDate: safeOriginalDate,
         status: logStatus,
-        comments: comments.trim(),
-        updatedAt: new Date().toISOString(),
+        comments: comments.trim().slice(0, 10000),
+        updatedAt: new Date().toISOString().slice(0, 64),
       };
 
       if (logStatus === 'done') {
@@ -796,8 +812,8 @@ export default function ServiceLogModal({
           clientSignature && clientSignature.length > 380000
             ? clientSignature.slice(0, 380000)
             : clientSignature;
-        logPayload.timeIn = timeIn;
-        logPayload.timeOut = timeOut;
+        logPayload.timeIn = (timeIn || '').slice(0, 40);
+        logPayload.timeOut = (timeOut || '').slice(0, 40);
         logPayload.beforeMedia = cappedBeforeMedia;
         logPayload.afterMedia = cappedAfterMedia;
         logPayload.beforeMediaMeta = buildAlignedMediaMeta(cappedBeforeMedia, beforeMediaMeta);
@@ -808,16 +824,16 @@ export default function ServiceLogModal({
           cappedAfterMedia.find((m) => m.startsWith('data:image/')) || cappedAfterMedia[0] || '';
         logPayload.isSigned = isSigned;
         if (isSigned) {
-          logPayload.clientSigneeName = clientSigneeName.trim();
+          logPayload.clientSigneeName = clientSigneeName.trim().slice(0, 200);
           logPayload.clientSignature = safeSignature;
           if (safeSignature) {
             if (target.log?.signedAt && normalizeServiceDateISO(target.log.signedAt) === canonicalVisitDate) {
-              logPayload.signedAt = target.log.signedAt;
+              logPayload.signedAt = target.log.signedAt.slice(0, 64);
             } else if (canonicalVisitDate && canonicalVisitDate !== todayLocal) {
               const sigTime = (timeOut || timeIn || '12:00').slice(0, 5);
-              logPayload.signedAt = `${canonicalVisitDate}T${sigTime}:00`;
+              logPayload.signedAt = `${canonicalVisitDate}T${sigTime}:00`.slice(0, 64);
             } else {
-              logPayload.signedAt = new Date().toISOString();
+              logPayload.signedAt = new Date().toISOString().slice(0, 64);
             }
           } else {
             logPayload.signedAt = '';
@@ -828,32 +844,36 @@ export default function ServiceLogModal({
           logPayload.clientSigneeName = '';
           logPayload.clientSignature = '';
           logPayload.signedAt = '';
-          logPayload.unsignedReasonCategory = unsignedReasonCategory;
-          logPayload.unsignedReasonDetails = unsignedReasonDetails.trim();
+          logPayload.unsignedReasonCategory = (unsignedReasonCategory || '').trim().slice(0, 300);
+          logPayload.unsignedReasonDetails = unsignedReasonDetails.trim().slice(0, 2000);
         }
       } else if (logStatus === 'rescheduled') {
-        logPayload.rescheduledDate = normalizeServiceDateISO(rescheduledDate) || rescheduledDate;
+        logPayload.rescheduledDate = (normalizeServiceDateISO(rescheduledDate) || rescheduledDate || '').slice(0, 40);
       }
       if (logStatus !== 'rescheduled') {
         if (keepRescheduledShift) {
-          logPayload.rescheduledDate =
+          logPayload.rescheduledDate = (
             normalizeServiceDateISO(target.log?.rescheduledDate || target.currentDateStr) ||
             target.log?.rescheduledDate ||
             target.currentDateStr ||
-            '';
+            ''
+          ).slice(0, 40);
         } else if (preserveMatchedRescheduledSlot) {
-          logPayload.rescheduledDate = canonicalEffectiveVisitDate;
+          logPayload.rescheduledDate = (canonicalEffectiveVisitDate || '').slice(0, 40);
         } else {
           logPayload.rescheduledDate = '';
         }
       }
 
+      const allowedSeverities: Array<'low' | 'medium' | 'high' | 'critical'> = ['low', 'medium', 'high', 'critical'];
+      const safeSeverity = allowedSeverities.includes(issueSeverity) ? issueSeverity : 'medium';
+
       logPayload.hasIssue = hasIssue;
       if (hasIssue) {
         const cappedDamageMedia = damageMedia.slice(0, 30);
         logPayload.issueTypes = (issueTypes.length > 0 ? issueTypes : ['BLOCKAGE ON GREASE TRAP']).slice(0, 20);
-        logPayload.issueSeverity = issueSeverity;
-        logPayload.issueDetails = issueDetails.trim();
+        logPayload.issueSeverity = safeSeverity;
+        logPayload.issueDetails = issueDetails.trim().slice(0, 5000);
         logPayload.notifyManagement = notifyManagement;
         logPayload.notifyClient = notifyClient;
         logPayload.damagePhotos = cappedDamageMedia;
@@ -870,7 +890,7 @@ export default function ServiceLogModal({
       }
 
       if (target.log?.serviceRequestId) {
-        logPayload.serviceRequestId = target.log.serviceRequestId;
+        logPayload.serviceRequestId = String(target.log.serviceRequestId).slice(0, 150);
       }
 
       // Enforce Firestore 1 MB document safety budget (< 880 KB JSON size) and strip undefined fields
@@ -911,6 +931,27 @@ export default function ServiceLogModal({
           logPayload.damagePhotos = await Promise.all(
             (logPayload.damagePhotos || []).map((m) =>
               m.startsWith('data:image/') ? compressImage(m, 480, 0.34) : Promise.resolve(m)
+            )
+          );
+          logPayload.beforePicture =
+            logPayload.beforeMedia.find((m) => m.startsWith('data:image/')) || logPayload.beforeMedia[0] || '';
+          logPayload.afterPicture =
+            logPayload.afterMedia.find((m) => m.startsWith('data:image/')) || logPayload.afterMedia[0] || '';
+        }
+        if (estimateSize(stripUndefinedDeep(logPayload)) > 840 * 1024) {
+          logPayload.beforeMedia = await Promise.all(
+            (logPayload.beforeMedia || []).map((m) =>
+              m.startsWith('data:image/') ? compressImage(m, 360, 0.28) : Promise.resolve(m)
+            )
+          );
+          logPayload.afterMedia = await Promise.all(
+            (logPayload.afterMedia || []).map((m) =>
+              m.startsWith('data:image/') ? compressImage(m, 360, 0.28) : Promise.resolve(m)
+            )
+          );
+          logPayload.damagePhotos = await Promise.all(
+            (logPayload.damagePhotos || []).map((m) =>
+              m.startsWith('data:image/') ? compressImage(m, 360, 0.28) : Promise.resolve(m)
             )
           );
           logPayload.beforePicture =

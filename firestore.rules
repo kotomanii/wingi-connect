@@ -149,11 +149,11 @@ service cloud.firestore {
 
     function isValidServiceLog(data) {
       return data is map
-        && data.keys().size() >= 3 && data.keys().size() <= 46
+        && data.keys().size() >= 3 && data.keys().size() <= 60
         && data.keys().hasAll(['clientId', 'originalDate', 'status'])
         && isReqStr(data, 'clientId', 1, 150)
         && isOptStr(data, 'clientName', 300)
-        && isOptStr(data, 'locationName', 400)
+        && isOptStr(data, 'locationName', 600)
         && isReqStr(data, 'originalDate', 4, 40)
         && data.status in ['done', 'cancelled', 'rescheduled']
         && isOptStr(data, 'rescheduledDate', 40)

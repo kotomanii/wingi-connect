@@ -242,7 +242,50 @@
         },
         "comments": {
           "type": "string",
+          "maxLength": 10000,
           "description": "Operational remarks by staff."
+        },
+        "locationName": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "Snapshot of client facility location/address."
+        },
+        "hasIssue": {
+          "type": "boolean",
+          "description": "Flag indicating if an equipment/drainage issue was reported."
+        },
+        "issueTypes": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Categorized list of reported grease trap or drainage issues."
+        },
+        "issueSeverity": {
+          "type": "string",
+          "enum": ["low", "medium", "high", "critical"],
+          "description": "Severity level of the reported issue."
+        },
+        "issueDetails": {
+          "type": "string",
+          "maxLength": 5000,
+          "description": "Detailed description of the issue."
+        },
+        "notifyManagement": {
+          "type": "boolean",
+          "description": "Whether management was alerted about the issue."
+        },
+        "notifyClient": {
+          "type": "boolean",
+          "description": "Whether the client portal was notified about the issue."
+        },
+        "damagePhotos": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Photos of damage or issues discovered during the visit."
+        },
+        "damageMediaMeta": {
+          "type": "array",
+          "items": { "type": "object" },
+          "description": "Per-photo metadata for damagePhotos."
         },
         "serviceRequestId": {
           "type": "string",
