@@ -4,6 +4,33 @@ import { formatInvoiceRef } from './invoiceUtils';
 
 const LOCAL_STORAGE_HISTORY_KEY = 'wingi_invoice_history_log';
 
+function stripUndefinedValuesDeep<T>(val: T): T {
+  if (Array.isArray(val)) {
+    return val.filter((v) => v !== undefined).map((v) => stripUndefinedValuesDeep(v)) as unknown as T;
+  }
+  if (val && typeof val === 'object') {
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(val as Record<string, any>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefinedValuesDeep(v);
+      }
+    }
+    return out as T;
+  }
+  return val;
+}
+
+function buildLightweightInvoiceSnapshot(snapshot?: Partial<BillingRecord>): Partial<BillingRecord> | undefined {
+  if (!snapshot) return undefined;
+  const {
+    clientSignature: _cs,
+    issuerSignature: _is,
+    history: _h,
+    ...rest
+  } = snapshot as any;
+  return stripUndefinedValuesDeep(rest) as Partial<BillingRecord>;
+}
+
 /**
  * Persists an invoice event in Firestore (`invoice_history` collection)
  * and appends it to the `billing_records` document's history array if applicable.
@@ -12,11 +39,26 @@ export async function saveInvoiceHistoryEvent(
   entry: Omit<InvoiceHistoryEntry, 'id'>,
   options: { updateInvoiceDoc?: boolean } = { updateInvoiceDoc: true }
 ): Promise<string | null> {
-  const nowIso = entry.timestamp || new Date().toISOString();
-  const cleanEntry: Omit<InvoiceHistoryEntry, 'id'> = {
+  const nowIso = (entry.timestamp || new Date().toISOString()).slice(0, 64);
+  const lightweightSnapshot = buildLightweightInvoiceSnapshot(entry.snapshot);
+  const cleanEntry: Omit<InvoiceHistoryEntry, 'id'> = stripUndefinedValuesDeep({
     ...entry,
-    timestamp: nowIso
-  };
+    invoiceId: String(entry.invoiceId || 'N/A').trim().slice(0, 150) || 'N/A',
+    ...(entry.invoiceRef !== undefined ? { invoiceRef: String(entry.invoiceRef).slice(0, 150) } : {}),
+    ...(entry.clientName !== undefined ? { clientName: String(entry.clientName).slice(0, 300) } : {}),
+    ...(entry.clientId !== undefined ? { clientId: String(entry.clientId).slice(0, 150) } : {}),
+    action: (String(entry.action || 'updated').trim().slice(0, 64) || 'updated') as InvoiceHistoryAction,
+    ...(entry.actionTitle !== undefined ? { actionTitle: String(entry.actionTitle).slice(0, 300) } : {}),
+    ...(entry.actionTitleAr !== undefined ? { actionTitleAr: String(entry.actionTitle).slice(0, 300) } : {}),
+    ...(entry.details !== undefined ? { details: String(entry.details).slice(0, 5000) } : {}),
+    ...(entry.detailsAr !== undefined ? { detailsAr: String(entry.detailsAr).slice(0, 5000) } : {}),
+    ...(typeof entry.amountDue === 'number' && Number.isFinite(entry.amountDue) ? { amountDue: entry.amountDue } : {}),
+    ...(typeof entry.amountPaid === 'number' && Number.isFinite(entry.amountPaid) ? { amountPaid: entry.amountPaid } : {}),
+    ...(entry.paymentMethod !== undefined ? { paymentMethod: String(entry.paymentMethod).slice(0, 64) } : {}),
+    ...(entry.performedBy !== undefined ? { performedBy: String(entry.performedBy).slice(0, 200) } : {}),
+    timestamp: nowIso,
+    ...(lightweightSnapshot ? { snapshot: lightweightSnapshot } : {}),
+  });
 
   let createdId: string | null = null;
 
@@ -30,11 +72,12 @@ export async function saveInvoiceHistoryEvent(
     if (options.updateInvoiceDoc && entry.invoiceId && !entry.invoiceId.startsWith('temp_')) {
       try {
         const invDocRef = doc(db, 'billing_records', entry.invoiceId);
-        // Note: we store clean serialized history item on invoice
-        const currentHistory = (entry.snapshot?.history || []) as InvoiceHistoryEntry[];
+        // Note: we store clean serialized history item on invoice without recursive nested snapshot
+        const { snapshot: _omitSnap, ...compactHistoryItem } = cleanEntry;
+        const currentHistory = Array.isArray(entry.snapshot?.history) ? entry.snapshot!.history! : [];
         const newHistoryList = [
           ...currentHistory,
-          { ...cleanEntry, id: createdId }
+          { ...compactHistoryItem, id: createdId }
         ].slice(-50); // Keep last 50 events on the invoice itself to stay lightweight
 
         await updateDoc(invDocRef, {

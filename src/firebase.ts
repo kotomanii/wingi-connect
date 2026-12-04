@@ -65,7 +65,11 @@ const useMemoryFallback =
 
 // Auto-detect long-polling handles cellular/CGNAT proxies smoothly without forcing broken
 // write-stream framing modes that can trigger PersistentWriteStream assertion da08.
-const transportConfig = { experimentalAutoDetectLongPolling: true };
+// ignoreUndefinedProperties prevents synchronous SDK rejections on optional undefined fields.
+const transportConfig = {
+  experimentalAutoDetectLongPolling: true,
+  ignoreUndefinedProperties: true,
+};
 
 let firestoreInstance: any;
 try {
@@ -586,6 +590,69 @@ function triggerListeners(collectionName: string, data: any[]) {
 // --- TRANSPARENT WRAPPER API ---
 export { collection, doc, query, where, orderBy, limit, writeBatch } from 'firebase/firestore';
 
+function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (
+    value &&
+    typeof value === 'object' &&
+    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)
+  ) {
+    const cleaned: Record<string, any> = {};
+    for (const [k, v] of Object.entries(value as Record<string, any>)) {
+      if (v !== undefined) {
+        cleaned[k] = stripUndefinedDeep(v);
+      }
+    }
+    return cleaned as T;
+  }
+  return value;
+}
+
+function applyLocalQueryFilters(items: any[], queryRef: any): any[] {
+  const filters = queryRef?._query?.filters || [];
+  if (!Array.isArray(filters) || filters.length === 0) return items;
+
+  const extractPrimitiveValue = (valObj: any): any => {
+    if (!valObj || typeof valObj !== 'object') return valObj;
+    if ('stringValue' in valObj) return valObj.stringValue;
+    if ('booleanValue' in valObj) return valObj.booleanValue;
+    if ('integerValue' in valObj) return Number(valObj.integerValue);
+    if ('doubleValue' in valObj) return Number(valObj.doubleValue);
+    if ('nullValue' in valObj) return null;
+    if ('arrayValue' in valObj && Array.isArray(valObj.arrayValue?.values)) {
+      return valObj.arrayValue.values.map(extractPrimitiveValue);
+    }
+    return valObj;
+  };
+
+  return items.filter((item) =>
+    filters.every((f: any) => {
+      const fieldName = f?.field?.segments?.[0];
+      if (!fieldName) return true;
+
+      const filterVal = extractPrimitiveValue(f.value);
+      const itemVal = item?.[fieldName];
+      const op = f.op;
+
+      if (op === '==') return itemVal === filterVal;
+      if (op === '!=') return itemVal !== filterVal;
+      if (op === '>') return itemVal > filterVal;
+      if (op === '>=') return itemVal >= filterVal;
+      if (op === '<') return itemVal < filterVal;
+      if (op === '<=') return itemVal <= filterVal;
+      if (op === 'array-contains') return Array.isArray(itemVal) && itemVal.includes(filterVal);
+      if (op === 'in') return Array.isArray(filterVal) && filterVal.includes(itemVal);
+      if (op === 'not-in') return Array.isArray(filterVal) && !filterVal.includes(itemVal);
+
+      return true;
+    })
+  );
+}
+
 export async function getDoc(docRef: any) {
   if (isFallbackActive()) {
     const path = docRef.path || docRef._path?.segments?.join('/') || String(docRef);
@@ -659,18 +726,19 @@ export async function getDocFromServer(docRef: any) {
 
 export async function addDoc(collectionRef: any, data: any) {
   const path = collectionRef.path || collectionRef._path?.segments?.[0] || String(collectionRef);
+  const safeData = stripUndefinedDeep(data);
   if (isFallbackActive()) {
     const collectionName = path;
     const items = getLocalCollection(collectionName);
     const newId = `${collectionName.replace(/s$/, '') || 'doc'}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-    const newItem = { id: newId, ...data };
+    const newItem = { id: newId, ...safeData };
     items.push(newItem);
     saveLocalCollection(collectionName, items);
     return { id: newId, path: `${collectionName}/${newId}` };
   }
 
   try {
-    const res = await originalAddDoc(collectionRef, data);
+    const res = await originalAddDoc(collectionRef, safeData);
     markCloudReachable();
     return res;
   } catch (err: any) {
@@ -685,7 +753,7 @@ export async function addDoc(collectionRef: any, data: any) {
     const collectionName = path;
     const items = getLocalCollection(collectionName);
     const newId = `${collectionName.replace(/s$/, '') || 'doc'}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-    const newItem = { id: newId, ...data };
+    const newItem = { id: newId, ...safeData };
     items.push(newItem);
     saveLocalCollection(collectionName, items);
     return { id: newId, path: `${collectionName}/${newId}` };
@@ -695,13 +763,14 @@ export async function addDoc(collectionRef: any, data: any) {
 export async function updateDoc(docRef: any, data: any) {
   const docId = docRef.id || docRef._key?.path?.segments?.slice(-1)[0] || '';
   const path = docRef.parent?.path || docRef._key?.path?.segments?.slice(0, -1).join('/') || '';
+  const safeData = stripUndefinedDeep(data);
   
   if (isFallbackActive()) {
     const collectionName = path;
     const items = getLocalCollection(collectionName);
     const updatedItems = items.map(item => {
       if (item.id === docId) {
-        return { ...item, ...data };
+        return { ...item, ...safeData };
       }
       return item;
     });
@@ -710,7 +779,7 @@ export async function updateDoc(docRef: any, data: any) {
   }
 
   try {
-    const res = await originalUpdateDoc(docRef, data);
+    const res = await originalUpdateDoc(docRef, safeData);
     markCloudReachable();
     return res;
   } catch (err: any) {
@@ -726,7 +795,7 @@ export async function updateDoc(docRef: any, data: any) {
     const items = getLocalCollection(collectionName);
     const updatedItems = items.map(item => {
       if (item.id === docId) {
-        return { ...item, ...data };
+        return { ...item, ...safeData };
       }
       return item;
     });
@@ -769,6 +838,7 @@ export async function deleteDoc(docRef: any) {
 export async function setDoc(docRef: any, data: any, options?: any) {
   const docId = docRef.id || docRef._key?.path?.segments?.slice(-1)[0] || '';
   const path = docRef.parent?.path || docRef._key?.path?.segments?.slice(0, -1).join('/') || '';
+  const safeData = stripUndefinedDeep(data);
 
   if (isFallbackActive()) {
     const collectionName = path;
@@ -779,21 +849,21 @@ export async function setDoc(docRef: any, data: any, options?: any) {
       updatedItems = items.map(item => {
         if (item.id === docId) {
           if (options?.merge) {
-            return { ...item, ...data };
+            return { ...item, ...safeData };
           }
-          return { id: docId, ...data };
+          return { id: docId, ...safeData };
         }
         return item;
       });
     } else {
-      updatedItems = [...items, { id: docId, ...data }];
+      updatedItems = [...items, { id: docId, ...safeData }];
     }
     saveLocalCollection(collectionName, updatedItems);
     return;
   }
 
   try {
-    const res = await originalSetDoc(docRef, data, options);
+    const res = await originalSetDoc(docRef, safeData, options);
     markCloudReachable();
     return res;
   } catch (err: any) {
@@ -813,14 +883,14 @@ export async function setDoc(docRef: any, data: any, options?: any) {
       updatedItems = items.map(item => {
         if (item.id === docId) {
           if (options?.merge) {
-            return { ...item, ...data };
+            return { ...item, ...safeData };
           }
-          return { id: docId, ...data };
+          return { id: docId, ...safeData };
         }
         return item;
       });
     } else {
-      updatedItems = [...items, { id: docId, ...data }];
+      updatedItems = [...items, { id: docId, ...safeData }];
     }
     saveLocalCollection(collectionName, updatedItems);
     return;
@@ -830,8 +900,9 @@ export async function setDoc(docRef: any, data: any, options?: any) {
 export async function strictSetDocToCloud(docRef: any, data: any, options?: any): Promise<void> {
   const docId = docRef.id || docRef._key?.path?.segments?.slice(-1)[0] || '';
   const path = docRef.parent?.path || docRef._key?.path?.segments?.slice(0, -1).join('/') || '';
+  const safeData = stripUndefinedDeep(data);
   try {
-    await originalSetDoc(docRef, data, options);
+    await originalSetDoc(docRef, safeData, options);
     markCloudReachable();
   } catch (err: any) {
     recordFirestoreSyncError(err, OperationType.WRITE, `${path}/${docId}`);
@@ -841,8 +912,9 @@ export async function strictSetDocToCloud(docRef: any, data: any, options?: any)
 
 export async function strictAddDocToCloud(collectionRef: any, data: any) {
   const path = collectionRef.path || collectionRef._path?.segments?.[0] || String(collectionRef);
+  const safeData = stripUndefinedDeep(data);
   try {
-    const res = await originalAddDoc(collectionRef, data);
+    const res = await originalAddDoc(collectionRef, safeData);
     markCloudReachable();
     return res;
   } catch (err: any) {
@@ -854,8 +926,9 @@ export async function strictAddDocToCloud(collectionRef: any, data: any) {
 export async function strictUpdateDocToCloud(docRef: any, data: any): Promise<void> {
   const docId = docRef.id || docRef._key?.path?.segments?.slice(-1)[0] || '';
   const path = docRef.parent?.path || docRef._key?.path?.segments?.slice(0, -1).join('/') || '';
+  const safeData = stripUndefinedDeep(data);
   try {
-    await originalUpdateDoc(docRef, data);
+    await originalUpdateDoc(docRef, safeData);
     markCloudReachable();
   } catch (err: any) {
     recordFirestoreSyncError(err, OperationType.UPDATE, `${path}/${docId}`);
@@ -868,42 +941,7 @@ export async function getDocs(queryRef: any) {
 
   if (isFallbackActive()) {
     const collectionName = path;
-    let currentData = getLocalCollection(collectionName);
-
-    // Parse and apply where filters if queryRef contains them
-    const filters = queryRef._query?.filters || [];
-    if (filters.length > 0) {
-      const extractPrimitiveValue = (valObj: any) => {
-        if (!valObj || typeof valObj !== 'object') return valObj;
-        if ('stringValue' in valObj) return valObj.stringValue;
-        if ('booleanValue' in valObj) return valObj.booleanValue;
-        if ('integerValue' in valObj) return Number(valObj.integerValue);
-        if ('doubleValue' in valObj) return Number(valObj.doubleValue);
-        if ('nullValue' in valObj) return null;
-        return valObj;
-      };
-
-      currentData = currentData.filter(item => {
-        return filters.every((f: any) => {
-          const fieldName = f.field?.segments?.[0];
-          if (!fieldName) return true;
-          
-          const filterVal = extractPrimitiveValue(f.value);
-          const itemVal = item[fieldName];
-          const op = f.op;
-          
-          if (op === '==') return itemVal === filterVal;
-          if (op === '!=') return itemVal !== filterVal;
-          if (op === '>') return itemVal > filterVal;
-          if (op === '>=') return itemVal >= filterVal;
-          if (op === '<') return itemVal < filterVal;
-          if (op === '<=') return itemVal <= filterVal;
-          if (op === 'array-contains') return Array.isArray(itemVal) && itemVal.includes(filterVal);
-          
-          return true;
-        });
-      });
-    }
+    const currentData = applyLocalQueryFilters(getLocalCollection(collectionName), queryRef);
 
     return {
       docs: currentData.map(item => ({
@@ -942,7 +980,7 @@ export async function getDocs(queryRef: any) {
       dispatchSafeEvent('wingi_offline_event');
     }
     const collectionName = path;
-    let currentData = getLocalCollection(collectionName);
+    const currentData = applyLocalQueryFilters(getLocalCollection(collectionName), queryRef);
     return {
       docs: currentData.map(item => ({
         id: item.id || 'id',

@@ -420,6 +420,28 @@ export interface BatchMutationOp {
   merge?: boolean;
 }
 
+export function sanitizeFirestoreWritePayload<T>(payload: T): T {
+  if (Array.isArray(payload)) {
+    return payload
+      .filter((v) => v !== undefined)
+      .map((v) => sanitizeFirestoreWritePayload(v)) as unknown as T;
+  }
+  if (
+    payload &&
+    typeof payload === 'object' &&
+    (Object.getPrototypeOf(payload) === Object.prototype || Object.getPrototypeOf(payload) === null)
+  ) {
+    const cleaned: Record<string, any> = {};
+    for (const [k, v] of Object.entries(payload as Record<string, any>)) {
+      if (v !== undefined) {
+        cleaned[k] = sanitizeFirestoreWritePayload(v);
+      }
+    }
+    return cleaned as T;
+  }
+  return payload;
+}
+
 /**
  * Commits a list of Firestore mutations in atomic writeBatch chunks (<= 400 ops each),
  * with transparent offline-fallback execution if Firestore network fallback is active.
@@ -436,12 +458,13 @@ export async function batchCommitOperations(
 
   if (isOfflineFallback) {
     for (const op of operations) {
+      const safeData = op.data ? sanitizeFirestoreWritePayload(op.data) : {};
       if (op.type === 'delete') {
         await deleteDoc(op.ref);
       } else if (op.type === 'update') {
-        await updateDoc(op.ref, op.data || {});
+        await updateDoc(op.ref, safeData);
       } else {
-        await setDoc(op.ref, op.data || {}, op.merge ? { merge: true } : undefined);
+        await setDoc(op.ref, safeData, op.merge ? { merge: true } : undefined);
       }
     }
     return;
@@ -452,14 +475,15 @@ export async function batchCommitOperations(
     try {
       const batch = writeBatch(db);
       for (const op of chunk) {
+        const safeData = op.data ? sanitizeFirestoreWritePayload(op.data) : {};
         if (op.type === 'delete') {
           batch.delete(op.ref);
         } else if (op.type === 'update') {
-          batch.update(op.ref, op.data || {});
+          batch.update(op.ref, safeData);
         } else if (op.merge) {
-          batch.set(op.ref, op.data || {}, { merge: true });
+          batch.set(op.ref, safeData, { merge: true });
         } else {
-          batch.set(op.ref, op.data || {});
+          batch.set(op.ref, safeData);
         }
       }
       await batch.commit();
@@ -471,26 +495,17 @@ export async function batchCommitOperations(
       }
       console.warn('Batch commit network/quota fallback to individual operations:', err);
       for (const op of chunk) {
+        const safeData = op.data ? sanitizeFirestoreWritePayload(op.data) : {};
         if (op.type === 'delete') {
           await deleteDoc(op.ref);
         } else if (op.type === 'update') {
-          await updateDoc(op.ref, op.data || {});
+          await updateDoc(op.ref, safeData);
         } else {
-          await setDoc(op.ref, op.data || {}, op.merge ? { merge: true } : undefined);
+          await setDoc(op.ref, safeData, op.merge ? { merge: true } : undefined);
         }
       }
     }
   }
-}
-
-export function sanitizeFirestoreWritePayload<T extends Record<string, any>>(payload: T): T {
-  const cleaned: Record<string, any> = {};
-  for (const [k, v] of Object.entries(payload)) {
-    if (v !== undefined) {
-      cleaned[k] = v;
-    }
-  }
-  return cleaned as T;
 }
 
 const TRIP_LAYOUT_STORAGE_PREFIX = 'wingi_trip_layout_v1_';
@@ -758,16 +773,22 @@ export async function upsertScheduledVisitInCloud(params: {
     ? normalizeServiceDateISO(candidate.originalDate) || candidate.originalDate
     : normDate;
 
+  const safeLocation = (candidate?.locationName || client.location || '').trim().slice(0, 600);
   const logPayload: Omit<ServiceLog, 'id'> = sanitizeFirestoreWritePayload({
-    clientId: client.id,
-    clientName: client.name || 'Client',
-    originalDate: candidateOrig,
+    clientId: (client.id || '').trim().slice(0, 150) || 'UNKNOWN',
+    clientName: (client.name || '').trim().slice(0, 300) || 'Client',
+    ...(safeLocation ? { locationName: safeLocation } : {}),
+    originalDate: (candidateOrig || normDate).trim().slice(0, 40),
     status: 'rescheduled',
-    rescheduledDate: normDate,
-    timeIn: timeIn || candidate?.timeIn || '09:00',
-    timeOut: timeOut || candidate?.timeOut || '11:00',
-    comments: comments || candidate?.comments || '[Custom Scheduled Visit]',
-    updatedAt: new Date().toISOString(),
+    rescheduledDate: normDate.trim().slice(0, 40),
+    timeIn: (timeIn || candidate?.timeIn || '09:00').slice(0, 40),
+    timeOut: (timeOut || candidate?.timeOut || '11:00').slice(0, 40),
+    comments: (comments || candidate?.comments || '[Custom Scheduled Visit]').slice(0, 10000),
+    ...(candidate?.serviceRequestId ? { serviceRequestId: String(candidate.serviceRequestId).slice(0, 150) } : {}),
+    ...(candidate?.assignedVehicleId ? { assignedVehicleId: String(candidate.assignedVehicleId).slice(0, 150) } : {}),
+    ...(candidate?.assignedVehiclePlate ? { assignedVehiclePlate: String(candidate.assignedVehiclePlate).slice(0, 80) } : {}),
+    ...(candidate?.assignedDriverName ? { assignedDriverName: String(candidate.assignedDriverName).slice(0, 200) } : {}),
+    updatedAt: new Date().toISOString().slice(0, 64),
   });
 
   const serviceLogsRef = collection(db, 'service_logs');
@@ -776,7 +797,7 @@ export async function upsertScheduledVisitInCloud(params: {
 
   if (isFallbackActive()) {
     if (candidate && isRealFirestoreLogId(candidate.id)) {
-      await updateDoc(doc(db, 'service_logs', candidate.id), logPayload as any);
+      await setDoc(doc(db, 'service_logs', candidate.id), logPayload as any);
       savedId = candidate.id;
       outcome = 'updated';
     } else {
@@ -788,20 +809,9 @@ export async function upsertScheduledVisitInCloud(params: {
   } else {
     try {
       if (candidate && isRealFirestoreLogId(candidate.id)) {
-        try {
-          await strictUpdateDocToCloud(doc(db, 'service_logs', candidate.id), logPayload);
-          savedId = candidate.id;
-          outcome = 'updated';
-        } catch (updateErr: any) {
-          const code = updateErr?.code || '';
-          if (code === 'not-found' || code === 'permission-denied') {
-            const added = await strictAddDocToCloud(serviceLogsRef, logPayload);
-            savedId = added.id;
-            outcome = 'created';
-          } else {
-            throw updateErr;
-          }
-        }
+        await strictSetDocToCloud(doc(db, 'service_logs', candidate.id), logPayload);
+        savedId = candidate.id;
+        outcome = 'updated';
       } else {
         const added = await strictAddDocToCloud(serviceLogsRef, logPayload);
         savedId = added.id;
@@ -892,16 +902,22 @@ export async function shiftScheduledVisitInCloud(params: {
     }
   }
 
+  const safeShiftLocation = (existingLog?.locationName || client.location || '').trim().slice(0, 600);
   const logPayload: Omit<ServiceLog, 'id'> = sanitizeFirestoreWritePayload({
-    clientId: client.id,
-    clientName: client.name,
-    originalDate: normOrig,
+    clientId: (client.id || '').trim().slice(0, 150) || 'UNKNOWN',
+    clientName: (client.name || '').trim().slice(0, 300) || 'Client',
+    ...(safeShiftLocation ? { locationName: safeShiftLocation } : {}),
+    originalDate: normOrig.trim().slice(0, 40),
     status: 'rescheduled',
-    rescheduledDate: normNewDate,
-    timeIn,
-    timeOut,
-    comments: comments.trim(),
-    updatedAt: new Date().toISOString(),
+    rescheduledDate: normNewDate.trim().slice(0, 40),
+    timeIn: (timeIn || '09:00').slice(0, 40),
+    timeOut: (timeOut || '11:00').slice(0, 40),
+    comments: comments.trim().slice(0, 10000),
+    ...(existingLog?.serviceRequestId ? { serviceRequestId: String(existingLog.serviceRequestId).slice(0, 150) } : {}),
+    ...(existingLog?.assignedVehicleId ? { assignedVehicleId: String(existingLog.assignedVehicleId).slice(0, 150) } : {}),
+    ...(existingLog?.assignedVehiclePlate ? { assignedVehiclePlate: String(existingLog.assignedVehiclePlate).slice(0, 80) } : {}),
+    ...(existingLog?.assignedDriverName ? { assignedDriverName: String(existingLog.assignedDriverName).slice(0, 200) } : {}),
+    updatedAt: new Date().toISOString().slice(0, 64),
   });
 
   let savedId = docIdToSave || '';
@@ -910,18 +926,8 @@ export async function shiftScheduledVisitInCloud(params: {
 
   try {
     if (docIdToSave) {
-      try {
-        await strictUpdateDocToCloud(doc(db, 'service_logs', docIdToSave), logPayload);
-        outcome = 'updated';
-      } catch (err: any) {
-        if (err?.code === 'not-found') {
-          const added = await strictAddDocToCloud(serviceLogsRef, logPayload);
-          savedId = added.id;
-          outcome = 'created';
-        } else {
-          throw err;
-        }
-      }
+      await strictSetDocToCloud(doc(db, 'service_logs', docIdToSave), logPayload);
+      outcome = 'updated';
     } else {
       const added = await strictAddDocToCloud(serviceLogsRef, logPayload);
       savedId = added.id;
@@ -1014,17 +1020,19 @@ export async function deleteScheduledVisitInCloud(params: {
     ops.push({ type: 'delete', ref: doc(db, 'service_logs', docIdToModify) });
   } else {
     const cancelPayload = sanitizeFirestoreWritePayload({
-      clientId: client.id,
-      clientName: client.name,
-      originalDate: normOrig,
+      clientId: (client.id || '').trim().slice(0, 150) || 'UNKNOWN',
+      clientName: (client.name || '').trim().slice(0, 300) || 'Client',
+      originalDate: normOrig.trim().slice(0, 40),
       status: 'cancelled' as const,
-      comments: reason
+      comments: (reason
         ? `[Schedule Slot Removed] ${reason}`
-        : '[Schedule Slot Removed] Deleted from schedule',
-      updatedAt: nowIso,
+        : '[Schedule Slot Removed] Deleted from schedule'
+      ).slice(0, 10000),
+      ...(existingLog?.serviceRequestId ? { serviceRequestId: String(existingLog.serviceRequestId).slice(0, 150) } : {}),
+      updatedAt: nowIso.slice(0, 64),
     });
     if (docIdToModify) {
-      ops.push({ type: 'update', ref: doc(db, 'service_logs', docIdToModify), data: cancelPayload });
+      ops.push({ type: 'set', ref: doc(db, 'service_logs', docIdToModify), data: cancelPayload });
     } else {
       ops.push({ type: 'set', ref: doc(serviceLogsRef), data: cancelPayload });
     }

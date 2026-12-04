@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Client, ServiceLog, BillingRecord, UserProfile, ServiceType, CleaningFrequency, ContractStatus, BillingStatus, ServiceLogStatus, ExtraService, VisitMediaMeta } from '../types';
-import { db, doc, updateDoc, deleteDoc, addDoc, collection, getDocs, onSnapshot } from '../firebase';
+import { db, doc, updateDoc, deleteDoc, addDoc, collection, getDocs, onSnapshot, strictAddDocToCloud, strictUpdateDocToCloud } from '../firebase';
 import { useLanguage } from '../utils/LanguageContext';
 import { generateSecurePortalUrl } from '../utils/portalAuth';
 import { WINGI_COMPANY_INFO } from '../utils/companyInfo';
@@ -590,18 +590,24 @@ export default function ClientProfileModal({
     setIsProcessing(true);
     try {
       const logsColl = collection(db, 'service_logs');
-      const finalBeforeList = newLogBeforeMedia.length > 0 ? newLogBeforeMedia : (newLogBeforeImg ? [newLogBeforeImg] : []);
-      const finalAfterList = newLogAfterMedia.length > 0 ? newLogAfterMedia : (newLogAfterImg ? [newLogAfterImg] : []);
+      const finalBeforeList = (newLogBeforeMedia.length > 0 ? newLogBeforeMedia : (newLogBeforeImg ? [newLogBeforeImg] : []))
+        .filter((m) => typeof m === 'string' && m.length <= 900000)
+        .slice(0, 30);
+      const finalAfterList = (newLogAfterMedia.length > 0 ? newLogAfterMedia : (newLogAfterImg ? [newLogAfterImg] : []))
+        .filter((m) => typeof m === 'string' && m.length <= 900000)
+        .slice(0, 30);
       const normalizedServiceDate = normalizeServiceDateISO(newLogDate) || newLogDate || getLocalDateStr();
       const normalizedReschedDate =
         newLogStatus === 'rescheduled'
           ? normalizeServiceDateISO(newLogRescheduledDate) || newLogRescheduledDate || ''
           : '';
       const trimmedSignee = newLogSignee.trim().slice(0, 200);
+      const pickImageCover = (arr: string[]) =>
+        arr.find((m) => (m.startsWith('data:image/') || /^https?:\/\//i.test(m)) && m.length <= 900000) || '';
 
-      await addDoc(logsColl, {
+      const newLogPayload: Record<string, any> = {
         clientId: client.id.slice(0, 150),
-        clientName: (client.name || 'Client').trim().slice(0, 300),
+        clientName: (client.name || 'Client').trim().slice(0, 300) || 'Client',
         locationName: (client.location || '').trim().slice(0, 600),
         originalDate: normalizedServiceDate.slice(0, 40),
         status: newLogStatus,
@@ -612,19 +618,33 @@ export default function ClientProfileModal({
         isSigned: Boolean(trimmedSignee),
         clientSigneeName: trimmedSignee,
         signedAt: '',
-        beforePicture: finalBeforeList[0] || '',
-        afterPicture: finalAfterList[0] || '',
+        beforePicture: pickImageCover(finalBeforeList),
+        afterPicture: pickImageCover(finalAfterList),
         isSynthesized: false,
-        ...(finalBeforeList.length > 0 ? { beforeMedia: finalBeforeList.slice(0, 30), beforeMediaMeta: newLogBeforeMeta.slice(0, 30) } : {}),
-        ...(finalAfterList.length > 0 ? { afterMedia: finalAfterList.slice(0, 30), afterMediaMeta: newLogAfterMeta.slice(0, 30) } : {}),
+        ...(finalBeforeList.length > 0 ? { beforeMedia: finalBeforeList, beforeMediaMeta: newLogBeforeMeta.slice(0, 30) } : {}),
+        ...(finalAfterList.length > 0 ? { afterMedia: finalAfterList, afterMediaMeta: newLogAfterMeta.slice(0, 30) } : {}),
         updatedAt: new Date().toISOString().slice(0, 64)
-      });
+      };
+
+      const utf8Bytes = (obj: any) => {
+        const str = JSON.stringify(obj);
+        return typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(str).length : str.length;
+      };
+      if (utf8Bytes(newLogPayload) > 840 * 1024) {
+        if (finalBeforeList.length > 0) newLogPayload.beforePicture = '';
+        if (finalAfterList.length > 0) newLogPayload.afterPicture = '';
+      }
+      if (utf8Bytes(newLogPayload) > 880 * 1024) {
+        throw new Error(isAr ? 'حجم الصور يتجاوز الحد الأقصى المسموح في السحابة (1 ميجابايت).' : 'Combined photos exceed cloud 1 MB limit. Please upload fewer photos.');
+      }
+
+      await strictAddDocToCloud(logsColl, newLogPayload);
 
       const effectiveExecutedDate = normalizedReschedDate || normalizedServiceDate;
       if (newLogStatus === 'done' && effectiveExecutedDate) {
         const currentMostRecent = client.mostRecentVisit || '';
         if (!currentMostRecent || effectiveExecutedDate > currentMostRecent) {
-          await updateDoc(doc(db, 'clients', client.id), {
+          await strictUpdateDocToCloud(doc(db, 'clients', client.id), {
             mostRecentVisit: effectiveExecutedDate
           }).catch(() => {});
         }
@@ -657,11 +677,12 @@ export default function ClientProfileModal({
     setIsProcessing(true);
     try {
       const docRef = doc(db, 'service_logs', rescheduleModalData.log.id);
-      await updateDoc(docRef, {
+      const nextResched = (normalizeServiceDateISO(rescheduleModalData.newDate) || rescheduleModalData.newDate || '').slice(0, 40);
+      await strictUpdateDocToCloud(docRef, {
         status: 'rescheduled',
-        rescheduledDate: rescheduleModalData.newDate,
-        comments: `${rescheduleModalData.log.comments ? rescheduleModalData.log.comments + ' | ' : ''}Rescheduled to ${rescheduleModalData.newDate}${rescheduleModalData.reason ? ' (' + rescheduleModalData.reason + ')' : ''} by ${currentUser.name}`,
-        updatedAt: new Date().toISOString()
+        rescheduledDate: nextResched,
+        comments: `${rescheduleModalData.log.comments ? rescheduleModalData.log.comments + ' | ' : ''}Rescheduled to ${nextResched}${rescheduleModalData.reason ? ' (' + rescheduleModalData.reason + ')' : ''} by ${currentUser.name}`.slice(0, 10000),
+        updatedAt: new Date().toISOString().slice(0, 64)
       });
       showNotice(isAr ? `تمت إعادة جدولة الزيارة إلى تاريخ ${rescheduleModalData.newDate} بنجاح` : `Visit rescheduled to ${rescheduleModalData.newDate} successfully!`, 'success');
       setRescheduleModalData(null);

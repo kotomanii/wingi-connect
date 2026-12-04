@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { db, collection, doc, getDoc, query, where, getDocs, strictAddDocToCloud, strictUpdateDocToCloud } from '../firebase';
+import { db, collection, doc, getDoc, query, where, getDocs, strictAddDocToCloud, strictSetDocToCloud, strictUpdateDocToCloud } from '../firebase';
 import { ConsumableExpense, ServiceLog } from '../types';
 import { isAppOnlineNow, subscribeConnectivity } from './networkConnectivity';
 import { getFastOfflineQueue, saveFastOfflineQueue } from './portalFastStorage';
@@ -325,18 +325,8 @@ export const syncQueuedData = async (
 
         const cleanLogPayload = stripUndefinedDeep(item.logPayload);
 
-        if (finalDocId && !finalDocId.startsWith('synth_log_') && !finalDocId.startsWith('offline_temp_log_')) {
-          try {
-            await strictUpdateDocToCloud(doc(db, 'service_logs', finalDocId), cleanLogPayload as any);
-          } catch (updateErr: any) {
-            const code = (updateErr?.code || '').toString().toLowerCase();
-            const msg = (updateErr?.message || '').toString().toLowerCase();
-            if (code === 'not-found' || msg.includes('no document to update')) {
-              await strictAddDocToCloud(logsCol, cleanLogPayload);
-            } else {
-              throw updateErr;
-            }
-          }
+        if (finalDocId && !finalDocId.startsWith('synth_log_') && !finalDocId.startsWith('offline_temp_log_') && /^[a-zA-Z0-9_\-.:@]{1,200}$/.test(finalDocId)) {
+          await strictSetDocToCloud(doc(db, 'service_logs', finalDocId), cleanLogPayload as any);
         } else {
           await strictAddDocToCloud(logsCol, cleanLogPayload);
         }

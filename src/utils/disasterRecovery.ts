@@ -798,7 +798,11 @@ export async function uploadLocalDeviceCacheToCloud(options: {
 
       try {
         const payload = sanitizeRecordForFirestore(colName, item);
-        await strictSetDocToCloud(doc(db, colName, docId), payload, { merge: true });
+        await strictSetDocToCloud(
+          doc(db, colName, docId),
+          payload,
+          mode === 'merge_missing' ? { merge: true } : undefined
+        );
         uploadedCount++;
         uploadedByCollection[colName] = (uploadedByCollection[colName] || 0) + 1;
       } catch (err: any) {

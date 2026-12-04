@@ -168,22 +168,26 @@ export async function recordStaffScreenOpen(
   };
   saveStaffSessionState(actor.id, nextState);
 
+  const safeName = (actor.name || '').trim().slice(0, 200) || 'Staff Member';
+  const safeRole = (actor.role || '').trim().slice(0, 40) || 'operator';
+  const safeScreens = nextScreens.slice(0, 20);
+  const safeActions = (nextState.recentActions || []).slice(0, 20);
+
   try {
     await enqueuePresenceWrite(actor.id, () =>
       setDoc(
         doc(db, 'online_presence', actor.id!),
         {
-          name: actor.name || 'Staff Member',
-          role: actor.role || 'operator',
+          name: safeName,
+          role: safeRole,
           status: 'online',
-          currentTab: label.slice(0, 120),
+          currentTab: (label || 'Dashboard').slice(0, 120),
           currentActivity: `Opened: ${label}`.slice(0, 280),
-          sessionStartedAt: nextState.sessionStartedAt,
-          openedScreens: nextScreens,
-          recentActions: nextState.recentActions,
-          lastActive: now,
-        },
-        { merge: true }
+          sessionStartedAt: (nextState.sessionStartedAt || now).slice(0, 64),
+          openedScreens: safeScreens,
+          recentActions: safeActions,
+          lastActive: now.slice(0, 64),
+        }
       )
     );
   } catch (err) {
@@ -238,21 +242,27 @@ export async function recordStaffAction(
   };
   saveStaffSessionState(actor.id, nextState);
 
+  const safeName = (actor.name || '').trim().slice(0, 200) || 'Staff Member';
+  const safeRole = (actor.role || '').trim().slice(0, 40) || 'operator';
+  const safeScreens = (nextState.openedScreens || []).slice(0, 20);
+  const safeActions = nextActions.slice(0, 20);
+  const currentTabLabel = (safeScreens[0]?.screenLabel || 'Dashboard').slice(0, 120);
+
   try {
     await enqueuePresenceWrite(actor.id, () =>
       setDoc(
         doc(db, 'online_presence', actor.id!),
         {
-          name: actor.name || 'Staff Member',
-          role: actor.role || 'operator',
+          name: safeName,
+          role: safeRole,
           status: 'online',
+          currentTab: currentTabLabel,
           currentActivity: `${actionTitle}${actionDetails ? `: ${actionDetails}` : ''}`.slice(0, 280),
-          sessionStartedAt: nextState.sessionStartedAt,
-          openedScreens: nextState.openedScreens,
-          recentActions: nextActions,
-          lastActive: now,
-        },
-        { merge: true }
+          sessionStartedAt: (nextState.sessionStartedAt || now).slice(0, 64),
+          openedScreens: safeScreens,
+          recentActions: safeActions,
+          lastActive: now.slice(0, 64),
+        }
       )
     );
   } catch (err) {

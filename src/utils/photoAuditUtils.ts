@@ -1,5 +1,5 @@
 import ExifReader from 'exifreader';
-import { db, collection, addDoc, updateDoc, deleteDoc, doc, getDocs, query, where } from '../firebase';
+import { db, collection, deleteDoc, doc, getDocs, query, where, strictAddDocToCloud, strictSetDocToCloud, strictUpdateDocToCloud } from '../firebase';
 import {
   Client,
   ServiceLog,
@@ -1405,8 +1405,8 @@ export async function saveDraftVisitToFirestore(
   let action: 'created' | 'overwritten' = 'created';
 
   if (primaryScheduledDoc?.id) {
-    // Overwrite the empty/uncompleted scheduled doc in-place so the day has only ONE log marked done
-    await updateDoc(doc(db, 'service_logs', primaryScheduledDoc.id), finalPayload as any);
+    // Cleanly overwrite the empty/uncompleted scheduled doc in-place so legacy/stale fields cannot trigger permission-denied
+    await strictSetDocToCloud(doc(db, 'service_logs', primaryScheduledDoc.id), finalPayload as any);
     savedDocId = primaryScheduledDoc.id;
     action = 'overwritten';
 
@@ -1420,7 +1420,7 @@ export async function saveDraftVisitToFirestore(
       }
     }
   } else {
-    const docRef = await addDoc(collection(db, 'service_logs'), finalPayload);
+    const docRef = await strictAddDocToCloud(collection(db, 'service_logs'), finalPayload);
     savedDocId = docRef.id;
     action = 'created';
   }
@@ -1430,9 +1430,9 @@ export async function saveDraftVisitToFirestore(
     const executedDate = normalizedVisitDate || finalPayload.originalDate;
     const currentRecent = client.mostRecentVisit || '';
     if (!currentRecent || executedDate > currentRecent) {
-      await updateDoc(doc(db, 'clients', client.id), {
+      await strictUpdateDocToCloud(doc(db, 'clients', client.id), {
         mostRecentVisit: executedDate,
-      });
+      }).catch(() => {});
     }
   }
 
@@ -1495,7 +1495,7 @@ export async function updateExistingServiceLogInFirestore(
     ...updates,
     updatedAt: new Date().toISOString(),
   };
-  await updateDoc(doc(db, 'service_logs', logId), payload as any);
+  await strictUpdateDocToCloud(doc(db, 'service_logs', logId), payload as any);
 
   await logPasscodeAction({
     actionType: 'SERVICE_LOG_EDIT',

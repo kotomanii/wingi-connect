@@ -139,8 +139,25 @@ export default function SearchableClientSelect({
             setSearchTerm(e.target.value);
             setIsOpen(true);
           }}
-          className="w-full pl-9 pr-16 py-2.5 bg-white border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/15 focus:border-indigo-600 text-xs font-semibold text-slate-800 transition placeholder:text-slate-400/80"
-          required={required && !value}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              setIsOpen(false);
+              setSearchTerm(displayValue);
+              return;
+            }
+            if (e.key === 'Enter' && isOpen) {
+              e.preventDefault();
+              if (filteredClients.length > 0 && filteredClients[0].id) {
+                handleSelect(filteredClients[0].id);
+              } else if (filteredCustoms.length > 0) {
+                handleSelect(filteredCustoms[0].id);
+              }
+            }
+          }}
+          className={`w-full pl-9 pr-16 py-2.5 bg-white border rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/15 focus:border-indigo-600 text-xs font-semibold text-slate-800 transition placeholder:text-slate-400/80 ${
+            required && !value ? 'border-amber-300' : 'border-slate-200'
+          }`}
         />
 
         {/* Interactive Buttons Right */}

@@ -1443,17 +1443,20 @@ export default function App() {
       try {
         const sessionState = getStaffSessionState(currentUser.id);
         const label = formatTabLabel(activeMainTab);
+        const nowIso = new Date().toISOString().slice(0, 64);
+        const safeName = (currentUser.name || '').trim().slice(0, 200) || 'Staff Member';
+        const safeRole = (currentUser.role || '').trim().slice(0, 40) || 'operator';
         await setDoc(presenceRef, {
-          name: currentUser.name,
-          role: currentUser.role,
-          lastActive: new Date().toISOString(),
-          sessionStartedAt: sessionState.sessionStartedAt,
-          currentTab: label.slice(0, 120),
-          openedScreens: sessionState.openedScreens,
-          recentActions: sessionState.recentActions,
-          currentActivity: statusValue === 'offline' ? 'Offline' : `Opened: ${label}`,
+          name: safeName,
+          role: safeRole,
+          lastActive: nowIso,
+          sessionStartedAt: (sessionState.sessionStartedAt || nowIso).slice(0, 64),
+          currentTab: (label || 'Dashboard').slice(0, 120),
+          openedScreens: (sessionState.openedScreens || []).slice(0, 20),
+          recentActions: (sessionState.recentActions || []).slice(0, 20),
+          currentActivity: (statusValue === 'offline' ? 'Offline' : `Opened: ${label}`).slice(0, 280),
           status: statusValue
-        }, { merge: true });
+        });
       } catch (err) {
         console.warn('Failed to update online presence:', err);
       }

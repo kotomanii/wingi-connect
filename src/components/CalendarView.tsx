@@ -972,19 +972,21 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       return { ops, removedOfflineIds };
     }
 
-    const logPayload: Omit<ServiceLog, 'id'> = {
-      clientId: targetClientId,
-      clientName: visit.client.name,
-      originalDate: targetDateStr,
+    const logPayload: Omit<ServiceLog, 'id'> = sanitizeFirestoreWritePayload({
+      clientId: targetClientId.slice(0, 150) || 'UNKNOWN',
+      clientName: (visit.client.name || '').trim().slice(0, 300) || 'Client',
+      originalDate: targetDateStr.trim().slice(0, 40),
       status: 'cancelled',
-      comments: reason
+      comments: (reason
         ? `[Schedule Slot Removed] ${reason}`
-        : '[Schedule Slot Removed] Deleted from schedule editor',
-      updatedAt: nowIso,
-    };
+        : '[Schedule Slot Removed] Deleted from schedule editor'
+      ).slice(0, 10000),
+      ...(visit.log?.serviceRequestId ? { serviceRequestId: String(visit.log.serviceRequestId).slice(0, 150) } : {}),
+      updatedAt: nowIso.slice(0, 64),
+    });
 
     if (docIdToSave) {
-      ops.push({ type: 'update', ref: doc(db, 'service_logs', docIdToSave), data: logPayload });
+      ops.push({ type: 'set', ref: doc(db, 'service_logs', docIdToSave), data: logPayload });
     } else {
       ops.push({ type: 'set', ref: doc(serviceLogsRef), data: logPayload });
     }
@@ -1223,20 +1225,26 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
             });
           }
 
+          const safeShiftLocation = (visit.log?.locationName || visit.client.location || '').trim().slice(0, 600);
           const logPayload = sanitizeFirestoreWritePayload({
-            clientId: targetClientId,
-            clientName: visit.client.name,
-            originalDate: targetDateStr,
+            clientId: targetClientId.slice(0, 150) || 'UNKNOWN',
+            clientName: (visit.client.name || '').trim().slice(0, 300) || 'Client',
+            ...(safeShiftLocation ? { locationName: safeShiftLocation } : {}),
+            originalDate: targetDateStr.trim().slice(0, 40),
             status: 'rescheduled',
-            rescheduledDate: normDestDate,
-            timeIn: bulkShiftUpdateTime ? bulkShiftTimeIn : (visit.log?.timeIn || '09:00'),
-            timeOut: bulkShiftUpdateTime ? bulkShiftTimeOut : (visit.log?.timeOut || '11:00'),
-            comments: bulkShiftComments.trim() || visit.log?.comments || '',
-            updatedAt: nowIso,
+            rescheduledDate: normDestDate.trim().slice(0, 40),
+            timeIn: (bulkShiftUpdateTime ? bulkShiftTimeIn : (visit.log?.timeIn || '09:00')).slice(0, 40),
+            timeOut: (bulkShiftUpdateTime ? bulkShiftTimeOut : (visit.log?.timeOut || '11:00')).slice(0, 40),
+            comments: (bulkShiftComments.trim() || visit.log?.comments || '').slice(0, 10000),
+            ...(visit.log?.serviceRequestId ? { serviceRequestId: String(visit.log.serviceRequestId).slice(0, 150) } : {}),
+            ...(visit.log?.assignedVehicleId ? { assignedVehicleId: String(visit.log.assignedVehicleId).slice(0, 150) } : {}),
+            ...(visit.log?.assignedVehiclePlate ? { assignedVehiclePlate: String(visit.log.assignedVehiclePlate).slice(0, 80) } : {}),
+            ...(visit.log?.assignedDriverName ? { assignedDriverName: String(visit.log.assignedDriverName).slice(0, 200) } : {}),
+            updatedAt: nowIso.slice(0, 64),
           });
 
           if (docIdToSave) {
-            ops.push({ type: 'update', ref: doc(db, 'service_logs', docIdToSave), data: logPayload });
+            ops.push({ type: 'set', ref: doc(db, 'service_logs', docIdToSave), data: logPayload });
           } else {
             ops.push({ type: 'set', ref: doc(serviceLogsRef), data: logPayload });
           }
@@ -1544,23 +1552,30 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
           ? (normalizeServiceDateISO(existingDoc.originalDate) || existingDoc.originalDate)
           : dateStr;
 
+        const safeMonthlyLoc = (existingDoc?.locationName || client?.location || '').trim().slice(0, 600);
         const payload = sanitizeFirestoreWritePayload({
-          clientId: monthlyClientId,
-          clientName: clientName,
-          originalDate: origDate,
+          clientId: monthlyClientId.slice(0, 150) || 'UNKNOWN',
+          clientName: clientName.trim().slice(0, 300) || 'Client',
+          ...(safeMonthlyLoc ? { locationName: safeMonthlyLoc } : {}),
+          originalDate: origDate.trim().slice(0, 40),
           status: 'rescheduled' as const,
-          rescheduledDate: dateStr,
-          timeIn: monthlyTimeIn,
-          timeOut: monthlyTimeOut,
-          comments: monthlyComments.trim()
+          rescheduledDate: dateStr.trim().slice(0, 40),
+          timeIn: monthlyTimeIn.slice(0, 40),
+          timeOut: monthlyTimeOut.slice(0, 40),
+          comments: (monthlyComments.trim()
             ? `[Monthly Auto-Schedule] ${monthlyComments.trim()}`
-            : `[Monthly Scheduled Visit]`,
-          updatedAt: nowIso,
+            : `[Monthly Scheduled Visit]`
+          ).slice(0, 10000),
+          ...(existingDoc?.serviceRequestId ? { serviceRequestId: String(existingDoc.serviceRequestId).slice(0, 150) } : {}),
+          ...(existingDoc?.assignedVehicleId ? { assignedVehicleId: String(existingDoc.assignedVehicleId).slice(0, 150) } : {}),
+          ...(existingDoc?.assignedVehiclePlate ? { assignedVehiclePlate: String(existingDoc.assignedVehiclePlate).slice(0, 80) } : {}),
+          ...(existingDoc?.assignedDriverName ? { assignedDriverName: String(existingDoc.assignedDriverName).slice(0, 200) } : {}),
+          updatedAt: nowIso.slice(0, 64),
         });
 
         syncedDates.push(dateStr);
-        if (existingDoc?.id) {
-          ops.push({ type: 'update', ref: doc(db, 'service_logs', existingDoc.id), data: payload });
+        if (existingDoc?.id && !existingDoc.id.startsWith('synth_log_') && !existingDoc.id.startsWith('offline_temp_log_')) {
+          ops.push({ type: 'set', ref: doc(db, 'service_logs', existingDoc.id), data: payload });
         } else {
           ops.push({ type: 'set', ref: doc(serviceLogsRef), data: payload });
         }

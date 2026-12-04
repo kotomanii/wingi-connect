@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import ExifReader from 'exifreader';
-import { db, collection, updateDoc, doc, query, where, getDocs, deleteDoc, strictAddDocToCloud, strictUpdateDocToCloud } from '../firebase';
+import { db, collection, updateDoc, doc, query, where, getDocs, deleteDoc, strictAddDocToCloud, strictSetDocToCloud, strictUpdateDocToCloud } from '../firebase';
 import { Client, ServiceLog, ServiceLogStatus, VisitMediaMeta, UserProfile } from '../types';
 import { getQueuedServiceLogs, saveQueuedServiceLogs, QueuedServiceLog } from '../utils/OfflineSync';
 import { isAppOnlineNow } from '../utils/networkConnectivity';
@@ -114,7 +114,7 @@ export default function ServiceLogModal({
   onDeleted,
 }: ServiceLogModalProps) {
   const isAr = language === 'ar';
-  const isReadOnly = userRole === 'accountant';
+  const isReadOnly = (userRole || '').toLowerCase() === 'accountant';
 
   // Stepper mode: 'step1' | 'step2' | 'step3' | 'all'
   const [activeStep, setActiveStep] = useState<'step1' | 'step2' | 'step3' | 'all'>('step1');
@@ -583,22 +583,38 @@ export default function ServiceLogModal({
 
       const extracted = await extractPhotoSnappedTime(file);
       const { exifTimestampMs, ...metaFields } = extracted;
+
+      const reader = new FileReader();
+      const base64String = await new Promise<string>((resolve) => {
+        reader.onloadend = () => resolve((reader.result as string) || '');
+        reader.readAsDataURL(file);
+      });
+      if (!base64String) continue;
+
+      const watermarkTimestampMs = exifTimestampMs ?? fallbackVisitDt.getTime();
+      let processed = isVideo
+        ? base64String
+        : await compressImage(base64String, 800, 0.6, watermarkTimestampMs, file.name, trapWatermarkTag);
+
+      if (!isVideo && processed.startsWith('data:image/') && processed.length > 900000) {
+        processed = await compressImage(base64String, 480, 0.38, watermarkTimestampMs, file.name, trapWatermarkTag);
+      }
+
+      if (processed.length > 900000) {
+        showAppToast(
+          isAr
+            ? `تعذر ضغط الملف "${file.name}" للحد المسموح في السحابة. يرجى اختيار صورة أصغر أو تنسيق JPG/PNG.`
+            : `Could not compress "${file.name}" within cloud storage limits. Please use a smaller JPG/PNG photo.`,
+          'warning'
+        );
+        continue;
+      }
+
       newMeta.push({
         ...metaFields,
         trapNumber: trapNum,
         ...(customTrapLabel ? { trapLabel: customTrapLabel } : {}),
       });
-
-      const reader = new FileReader();
-      const base64String = await new Promise<string>((resolve) => {
-        reader.onloadend = () => resolve(reader.result as string);
-        reader.readAsDataURL(file);
-      });
-
-      const watermarkTimestampMs = exifTimestampMs ?? fallbackVisitDt.getTime();
-      const processed = isVideo
-        ? base64String
-        : await compressImage(base64String, 800, 0.6, watermarkTimestampMs, file.name, trapWatermarkTag);
       newMedia.push(processed);
     }
 
@@ -750,9 +766,17 @@ export default function ServiceLogModal({
         const q = query(serviceLogsRef, where('clientId', '==', targetClientId));
         const snapshot = await getDocs(q);
         if (!snapshot.empty) {
-          const clientDocs = snapshot.docs.map(
-            (d) => ({ id: d.id, ...(d.data() as any) }) as ServiceLog
-          );
+          const clientDocs = snapshot.docs
+            .map((d) => ({ id: d.id, ...(d.data() as any) }) as ServiceLog)
+            .filter(
+              (candidate) =>
+                (candidate.clientId || '').trim() === targetClientId &&
+                Boolean(candidate.id) &&
+                !candidate.id!.startsWith('synth_log_') &&
+                !candidate.id!.startsWith('offline_temp_log_') &&
+                !candidate.id!.startsWith('temp_') &&
+                /^[a-zA-Z0-9_\-.:@]{1,200}$/.test(candidate.id!)
+            );
           const sameSlotDocs = clientDocs.filter((candidate) => {
             if (candidate.isSynthesized) return false;
             const effDate =
@@ -787,41 +811,49 @@ export default function ServiceLogModal({
           ? normalizeServiceDateISO(matchedExistingScheduledLog.originalDate)
           : '';
 
+      const existingSourceDoc = target.log || matchedExistingScheduledLog;
+      const matchedClientObj = clients.find((c) => c.id === targetClientId);
       const matchedClientName = isNewLogForm
-        ? clients.find((c) => c.id === targetClientId)?.name || target.client.name || 'Client'
-        : target.client.name || 'Client';
+        ? matchedClientObj?.name || target.client.name || 'Client'
+        : target.client.name || matchedClientObj?.name || 'Client';
       const safeOriginalDateRaw = (preserveMatchedRescheduledSlot || targetDateStr || getLocalDateStr()).trim();
       const safeOriginalDate =
         safeOriginalDateRaw.length >= 4 ? safeOriginalDateRaw.slice(0, 40) : getLocalDateStr();
 
       const logPayload: Omit<ServiceLog, 'id'> = {
         clientId: targetClientId,
-        clientName: matchedClientName.trim().slice(0, 300),
+        clientName: matchedClientName.trim().slice(0, 300) || 'Client',
         originalDate: safeOriginalDate,
         status: logStatus,
         comments: comments.trim().slice(0, 10000),
         updatedAt: new Date().toISOString().slice(0, 64),
       };
 
+      const resolvedLocationName = (existingSourceDoc?.locationName || matchedClientObj?.location || target.client.location || '').trim().slice(0, 600);
+      if (resolvedLocationName) {
+        logPayload.locationName = resolvedLocationName;
+      }
+
+      const pickCoverImage = (mediaList: string[]) =>
+        mediaList.find((m) => (m.startsWith('data:image/') || /^https?:\/\//i.test(m)) && m.length <= 900000) || '';
+
       if (logStatus === 'done') {
         const todayLocal = getLocalDateStr();
         const canonicalVisitDate = normalizeServiceDateISO(resolvedEffectiveVisitDate) || resolvedEffectiveVisitDate;
-        const cappedBeforeMedia = beforeMedia.slice(0, 30);
-        const cappedAfterMedia = afterMedia.slice(0, 30);
+        const cappedBeforeMedia = beforeMedia.filter((m) => typeof m === 'string' && m.length <= 900000).slice(0, 30);
+        const cappedAfterMedia = afterMedia.filter((m) => typeof m === 'string' && m.length <= 900000).slice(0, 30);
         const safeSignature =
           clientSignature && clientSignature.length > 380000
-            ? clientSignature.slice(0, 380000)
+            ? ''
             : clientSignature;
         logPayload.timeIn = (timeIn || '').slice(0, 40);
         logPayload.timeOut = (timeOut || '').slice(0, 40);
         logPayload.beforeMedia = cappedBeforeMedia;
         logPayload.afterMedia = cappedAfterMedia;
-        logPayload.beforeMediaMeta = buildAlignedMediaMeta(cappedBeforeMedia, beforeMediaMeta);
-        logPayload.afterMediaMeta = buildAlignedMediaMeta(cappedAfterMedia, afterMediaMeta);
-        logPayload.beforePicture =
-          cappedBeforeMedia.find((m) => m.startsWith('data:image/')) || cappedBeforeMedia[0] || '';
-        logPayload.afterPicture =
-          cappedAfterMedia.find((m) => m.startsWith('data:image/')) || cappedAfterMedia[0] || '';
+        logPayload.beforeMediaMeta = buildAlignedMediaMeta(cappedBeforeMedia, beforeMediaMeta).slice(0, 30);
+        logPayload.afterMediaMeta = buildAlignedMediaMeta(cappedAfterMedia, afterMediaMeta).slice(0, 30);
+        logPayload.beforePicture = pickCoverImage(cappedBeforeMedia);
+        logPayload.afterPicture = pickCoverImage(cappedAfterMedia);
         logPayload.isSigned = isSigned;
         if (isSigned) {
           logPayload.clientSigneeName = clientSigneeName.trim().slice(0, 200);
@@ -870,14 +902,14 @@ export default function ServiceLogModal({
 
       logPayload.hasIssue = hasIssue;
       if (hasIssue) {
-        const cappedDamageMedia = damageMedia.slice(0, 30);
+        const cappedDamageMedia = damageMedia.filter((m) => typeof m === 'string' && m.length <= 900000).slice(0, 30);
         logPayload.issueTypes = (issueTypes.length > 0 ? issueTypes : ['BLOCKAGE ON GREASE TRAP']).slice(0, 20);
         logPayload.issueSeverity = safeSeverity;
         logPayload.issueDetails = issueDetails.trim().slice(0, 5000);
         logPayload.notifyManagement = notifyManagement;
         logPayload.notifyClient = notifyClient;
         logPayload.damagePhotos = cappedDamageMedia;
-        logPayload.damageMediaMeta = buildAlignedMediaMeta(cappedDamageMedia, damageMediaMeta);
+        logPayload.damageMediaMeta = buildAlignedMediaMeta(cappedDamageMedia, damageMediaMeta).slice(0, 30);
       } else {
         logPayload.hasIssue = false;
         logPayload.issueTypes = [];
@@ -889,13 +921,27 @@ export default function ServiceLogModal({
         logPayload.damageMediaMeta = [];
       }
 
-      if (target.log?.serviceRequestId) {
-        logPayload.serviceRequestId = String(target.log.serviceRequestId).slice(0, 150);
+      if (existingSourceDoc?.serviceRequestId) {
+        logPayload.serviceRequestId = String(existingSourceDoc.serviceRequestId).trim().slice(0, 150);
+      }
+      if (existingSourceDoc?.assignedVehicleId) {
+        logPayload.assignedVehicleId = String(existingSourceDoc.assignedVehicleId).trim().slice(0, 150);
+      }
+      if (existingSourceDoc?.assignedVehiclePlate) {
+        logPayload.assignedVehiclePlate = String(existingSourceDoc.assignedVehiclePlate).trim().slice(0, 80);
+      }
+      if (existingSourceDoc?.assignedDriverName) {
+        logPayload.assignedDriverName = String(existingSourceDoc.assignedDriverName).trim().slice(0, 200);
       }
 
-      // Enforce Firestore 1 MB document safety budget (< 880 KB JSON size) and strip undefined fields
+      // Enforce Firestore 1 MB document safety budget (< 820 KB UTF-8 JSON size) and strip undefined fields
       if (logStatus === 'done') {
-        const estimateSize = (obj: any) => new Blob([JSON.stringify(obj)]).size;
+        const textEncoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+        const estimateSize = (obj: any) => {
+          const json = JSON.stringify(obj);
+          return textEncoder ? textEncoder.encode(json).length : json.length;
+        };
+
         if (estimateSize(stripUndefinedDeep(logPayload)) > 720 * 1024) {
           logPayload.beforeMedia = await Promise.all(
             (logPayload.beforeMedia || []).map((m) =>
@@ -912,52 +958,51 @@ export default function ServiceLogModal({
               m.startsWith('data:image/') ? compressImage(m, 640, 0.42) : Promise.resolve(m)
             )
           );
-          logPayload.beforePicture =
-            logPayload.beforeMedia.find((m) => m.startsWith('data:image/')) || logPayload.beforeMedia[0] || '';
-          logPayload.afterPicture =
-            logPayload.afterMedia.find((m) => m.startsWith('data:image/')) || logPayload.afterMedia[0] || '';
+          logPayload.beforePicture = pickCoverImage(logPayload.beforeMedia);
+          logPayload.afterPicture = pickCoverImage(logPayload.afterMedia);
+        }
+        if (estimateSize(stripUndefinedDeep(logPayload)) > 780 * 1024) {
+          logPayload.beforeMedia = await Promise.all(
+            (logPayload.beforeMedia || []).map((m) =>
+              m.startsWith('data:image/') ? compressImage(m, 480, 0.34) : Promise.resolve(m)
+            )
+          );
+          logPayload.afterMedia = await Promise.all(
+            (logPayload.afterMedia || []).map((m) =>
+              m.startsWith('data:image/') ? compressImage(m, 480, 0.34) : Promise.resolve(m)
+            )
+          );
+          logPayload.damagePhotos = await Promise.all(
+            (logPayload.damagePhotos || []).map((m) =>
+              m.startsWith('data:image/') ? compressImage(m, 480, 0.34) : Promise.resolve(m)
+            )
+          );
+          logPayload.beforePicture = pickCoverImage(logPayload.beforeMedia);
+          logPayload.afterPicture = pickCoverImage(logPayload.afterMedia);
         }
         if (estimateSize(stripUndefinedDeep(logPayload)) > 820 * 1024) {
           logPayload.beforeMedia = await Promise.all(
             (logPayload.beforeMedia || []).map((m) =>
-              m.startsWith('data:image/') ? compressImage(m, 480, 0.34) : Promise.resolve(m)
+              m.startsWith('data:image/') ? compressImage(m, 360, 0.28) : Promise.resolve(m)
             )
           );
           logPayload.afterMedia = await Promise.all(
             (logPayload.afterMedia || []).map((m) =>
-              m.startsWith('data:image/') ? compressImage(m, 480, 0.34) : Promise.resolve(m)
+              m.startsWith('data:image/') ? compressImage(m, 360, 0.28) : Promise.resolve(m)
             )
           );
           logPayload.damagePhotos = await Promise.all(
             (logPayload.damagePhotos || []).map((m) =>
-              m.startsWith('data:image/') ? compressImage(m, 480, 0.34) : Promise.resolve(m)
+              m.startsWith('data:image/') ? compressImage(m, 360, 0.28) : Promise.resolve(m)
             )
           );
-          logPayload.beforePicture =
-            logPayload.beforeMedia.find((m) => m.startsWith('data:image/')) || logPayload.beforeMedia[0] || '';
-          logPayload.afterPicture =
-            logPayload.afterMedia.find((m) => m.startsWith('data:image/')) || logPayload.afterMedia[0] || '';
+          logPayload.beforePicture = pickCoverImage(logPayload.beforeMedia);
+          logPayload.afterPicture = pickCoverImage(logPayload.afterMedia);
         }
-        if (estimateSize(stripUndefinedDeep(logPayload)) > 840 * 1024) {
-          logPayload.beforeMedia = await Promise.all(
-            (logPayload.beforeMedia || []).map((m) =>
-              m.startsWith('data:image/') ? compressImage(m, 360, 0.28) : Promise.resolve(m)
-            )
-          );
-          logPayload.afterMedia = await Promise.all(
-            (logPayload.afterMedia || []).map((m) =>
-              m.startsWith('data:image/') ? compressImage(m, 360, 0.28) : Promise.resolve(m)
-            )
-          );
-          logPayload.damagePhotos = await Promise.all(
-            (logPayload.damagePhotos || []).map((m) =>
-              m.startsWith('data:image/') ? compressImage(m, 360, 0.28) : Promise.resolve(m)
-            )
-          );
-          logPayload.beforePicture =
-            logPayload.beforeMedia.find((m) => m.startsWith('data:image/')) || logPayload.beforeMedia[0] || '';
-          logPayload.afterPicture =
-            logPayload.afterMedia.find((m) => m.startsWith('data:image/')) || logPayload.afterMedia[0] || '';
+        // Avoid duplicating the first base64 image in beforePicture/afterPicture if media arrays already hold it and budget is tight
+        if (estimateSize(stripUndefinedDeep(logPayload)) > 820 * 1024) {
+          if (logPayload.beforeMedia && logPayload.beforeMedia.length > 0) logPayload.beforePicture = '';
+          if (logPayload.afterMedia && logPayload.afterMedia.length > 0) logPayload.afterPicture = '';
         }
         if (estimateSize(stripUndefinedDeep(logPayload)) > 880 * 1024) {
           showAppToast(
@@ -997,21 +1042,10 @@ export default function ServiceLogModal({
         return;
       }
 
-      // Persist service_logs to Firestore FIRST with strict error propagation
+      // Persist service_logs cleanly with full overwrite (strictSetDocToCloud) so legacy/stale fields never trigger permission-denied
       let savedLogId = docIdToSave || '';
       if (docIdToSave) {
-        try {
-          await strictUpdateDocToCloud(doc(db, 'service_logs', docIdToSave), cleanPayload as any);
-        } catch (updateErr: any) {
-          const code = (updateErr?.code || '').toString().toLowerCase();
-          const msg = (updateErr?.message || '').toString().toLowerCase();
-          if (code === 'not-found' || msg.includes('no document to update')) {
-            const createdRef = await strictAddDocToCloud(serviceLogsRef, cleanPayload);
-            savedLogId = createdRef.id;
-          } else {
-            throw updateErr;
-          }
-        }
+        await strictSetDocToCloud(doc(db, 'service_logs', docIdToSave), cleanPayload as any);
       } else {
         const createdRef = await strictAddDocToCloud(serviceLogsRef, cleanPayload);
         savedLogId = createdRef.id;
@@ -1040,10 +1074,11 @@ export default function ServiceLogModal({
       }
 
       // Two-way sync linked service_request if present
-      if (target.log?.serviceRequestId && (logStatus === 'done' || logStatus === 'cancelled')) {
+      const linkedServiceReqId = existingSourceDoc?.serviceRequestId;
+      if (linkedServiceReqId && (logStatus === 'done' || logStatus === 'cancelled')) {
         try {
           const nowIso = new Date().toISOString();
-          await strictUpdateDocToCloud(doc(db, 'service_requests', target.log.serviceRequestId), {
+          await strictUpdateDocToCloud(doc(db, 'service_requests', linkedServiceReqId), {
             status: logStatus === 'done' ? 'completed' : 'cancelled',
             linkedServiceLogId: savedLogId,
             ...(logStatus === 'done' ? { completedAt: nowIso } : {}),
@@ -2293,8 +2328,8 @@ export default function ServiceLogModal({
                 <span>
                   {largeMediaWarning.isVideo
                     ? isAr
-                      ? 'مقاطع الفيديو يجب أن تكون أقل من 700 كيلوبايت (مقطع قصير لثوانٍ).'
-                      : 'Video clips must be under 700 KB.'
+                      ? 'مقاطع الفيديو يجب أن تكون أقل من 380 كيلوبايت (مقطع قصير لثوانٍ).'
+                      : 'Video clips must be under 380 KB.'
                     : isAr
                     ? 'يجب أن تكون الصور أقل من 15 ميجابايت.'
                     : 'Images must be under 15 MB.'}

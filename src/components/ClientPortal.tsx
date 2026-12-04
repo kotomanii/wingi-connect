@@ -2572,13 +2572,16 @@ const contractChunkCache = new Map<string, string>();
       if (statusValue === 'online' && (typeof navigator !== 'undefined' && !navigator.onLine)) return;
       if (statusValue === 'online' && typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       try {
+        const safeClientName = (activeClient.name || '').trim().slice(0, 200) || 'Client Portal User';
+        const tabCode = String(activeTabRef.current || 'overview').toUpperCase();
         await setDoc(presenceRef, {
-          name: activeClient.name,
+          name: safeClientName,
           role: 'client',
-          lastActive: new Date().toISOString(),
-          currentActivity: statusValue === 'offline' ? 'Offline' : `Tab: ${String(activeTabRef.current || 'overview').toUpperCase()}`,
+          lastActive: new Date().toISOString().slice(0, 64),
+          currentTab: tabCode.slice(0, 120),
+          currentActivity: (statusValue === 'offline' ? 'Offline' : `Tab: ${tabCode}`).slice(0, 280),
           status: statusValue
-        }, { merge: true });
+        });
       } catch (err) {
         console.warn('Failed to update client presence:', err);
       }
@@ -2606,13 +2609,16 @@ const contractChunkCache = new Map<string, string>();
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     const presenceRef = doc(db, 'online_presence', activeClient.id);
     const timer = setTimeout(() => {
+      const safeClientName = (activeClient.name || '').trim().slice(0, 200) || 'Client Portal User';
+      const tabCode = String(activeTab || 'overview').toUpperCase();
       void setDoc(presenceRef, {
-        name: activeClient.name,
+        name: safeClientName,
         role: 'client',
-        lastActive: new Date().toISOString(),
-        currentActivity: `Tab: ${String(activeTab || 'overview').toUpperCase()}`,
+        lastActive: new Date().toISOString().slice(0, 64),
+        currentTab: tabCode.slice(0, 120),
+        currentActivity: `Tab: ${tabCode}`.slice(0, 280),
         status: 'online'
-      }, { merge: true }).catch(() => {});
+      }).catch(() => {});
     }, 800);
     return () => clearTimeout(timer);
   }, [activeClient?.id, activeTab]);

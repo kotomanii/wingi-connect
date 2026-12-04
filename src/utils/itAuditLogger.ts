@@ -233,14 +233,15 @@ export async function getDeviceLocationInfo(facilityLocation?: string): Promise<
     }
   }
 
-  return {
-    latitude,
-    longitude,
-    accuracy,
+  const locInfo: LocationInfo = {
     approxLocation,
     timezone,
     locale
   };
+  if (typeof latitude === 'number') locInfo.latitude = latitude;
+  if (typeof longitude === 'number') locInfo.longitude = longitude;
+  if (typeof accuracy === 'number') locInfo.accuracy = accuracy;
+  return locInfo;
 }
 
 /**
@@ -373,8 +374,7 @@ export async function recordClientActivity(payload: {
         clientId: payload.clientId,
         clientName: payload.clientName,
         status: isOnline ? 'online' : 'offline',
-        loginAt: isOnline ? now : undefined,
-        logoutAt: !isOnline ? now : undefined,
+        ...(isOnline ? { loginAt: now } : { logoutAt: now }),
         lastActive: now,
         currentActivity: isOnline ? 'Client Logged In to Portal' : 'Logged Out / Offline',
         deviceType: deviceInfo.deviceType,
@@ -473,10 +473,10 @@ export async function recordPortalLoginAttempt(payload: {
     ipAddress,
     loginMethod: payload.loginMethod,
     identifierAttempted: payload.identifierAttempted,
-    matchedClientId: payload.matchedClientId,
-    clientName: payload.clientName,
+    ...(payload.matchedClientId ? { matchedClientId: payload.matchedClientId } : {}),
+    ...(payload.clientName ? { clientName: payload.clientName } : {}),
     status: payload.status,
-    failureReason: payload.failureReason,
+    ...(payload.failureReason ? { failureReason: payload.failureReason } : {}),
     deviceInfo: {
       deviceType: deviceInfo.deviceType,
       deviceModel: deviceInfo.deviceModel,
