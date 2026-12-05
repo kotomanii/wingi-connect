@@ -2,9 +2,16 @@ import { initializeApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  OAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  browserLocalPersistence,
+  setPersistence,
   signOut as firebaseSignOut,
   onAuthStateChanged,
+  type AuthProvider,
+  type User,
 } from 'firebase/auth';
 import { 
   getFirestore,
@@ -47,9 +54,38 @@ try {
 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
+try {
+  auth.useDeviceLanguage();
+} catch (_) {}
+
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.addScope('email');
+googleProvider.addScope('profile');
 googleProvider.setCustomParameters({ prompt: 'select_account' });
-export { signInWithPopup, firebaseSignOut, onAuthStateChanged };
+
+export const appleProvider = new OAuthProvider('apple.com');
+appleProvider.addScope('email');
+appleProvider.addScope('name');
+
+export async function ensureAuthPersistence(): Promise<void> {
+  try {
+    await setPersistence(auth, browserLocalPersistence);
+  } catch (_) {
+    // Embedded iframes or strict private windows may restrict IndexedDB/localStorage;
+    // Firebase Auth falls back to session/memory persistence automatically.
+  }
+}
+
+export {
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  firebaseSignOut,
+  onAuthStateChanged,
+  OAuthProvider,
+  type AuthProvider,
+  type User,
+};
 
 export const ACTIVE_FIREBASE_PROJECT_ID = firebaseConfig.projectId || '';
 export const ACTIVE_FIRESTORE_DATABASE_ID =

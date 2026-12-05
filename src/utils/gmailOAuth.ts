@@ -4,7 +4,7 @@ import {
   onAuthStateChanged,
   signInWithPopup,
 } from 'firebase/auth';
-import { auth } from '../firebase';
+import { auth, ensureAuthPersistence } from '../firebase';
 
 export const GMAIL_SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send';
 
@@ -80,6 +80,7 @@ export function subscribeGmailAuthState(cb: (state: GmailAuthState) => void): ()
 export async function connectGmailAccount(): Promise<GmailAuthState> {
   isGmailSigningIn = true;
   try {
+    await ensureAuthPersistence();
     const result = await signInWithPopup(auth, gmailProvider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
@@ -90,6 +91,22 @@ export async function connectGmailAccount(): Promise<GmailAuthState> {
     cachedConnectedAt = Date.now();
     notifyListeners();
     return getGmailAuthState();
+  } catch (err: any) {
+    const code = String(err?.code || '');
+    if (code === 'auth/popup-blocked') {
+      throw new Error('Popup blocked by your browser. Allow popups for this site or open the app in a standalone tab, then retry.');
+    }
+    if (code === 'auth/unauthorized-domain') {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+      throw new Error(`Domain "${host}" is not authorized in Firebase Console (Authentication -> Settings -> Authorized domains).`);
+    }
+    if (code === 'auth/operation-not-allowed') {
+      throw new Error('Google Sign-In provider is not enabled in Firebase Console (Authentication -> Sign-in method).');
+    }
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      throw new Error('Google sign-in popup was closed before finishing.');
+    }
+    throw err;
   } finally {
     isGmailSigningIn = false;
   }

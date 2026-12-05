@@ -363,6 +363,8 @@ export interface UserProfile {
   passcode?: string; // Customizable dynamic PIN code for dynamic auth
   password?: string;
   photo?: string; // Base64 or image URL profile photo
+  firebaseUid?: string; // Linked Firebase Auth UID (Google / Apple)
+  authProvider?: 'google' | 'apple' | 'password';
 }
 
 export interface PendingSignup {

@@ -1,5 +1,23 @@
-import React, { useState, useEffect } from 'react';
-import { db, auth, googleProvider, signInWithPopup, handleFirestoreError, OperationType, collection, addDoc, getDocs, query, where, onSnapshot, doc, updateDoc } from '../firebase';
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  db,
+  auth,
+  googleProvider,
+  appleProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  ensureAuthPersistence,
+  collection,
+  addDoc,
+  getDocs,
+  query,
+  where,
+  onSnapshot,
+  doc,
+  updateDoc,
+  type User,
+} from '../firebase';
 import { 
   Shield, 
   KeyRound, 
@@ -69,6 +87,8 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [appleLoading, setAppleLoading] = useState(false);
+  const [popupBlockedUrl, setPopupBlockedUrl] = useState<string | null>(null);
   const [clientIdentifierInput, setClientIdentifierInput] = useState('');
   const [clientPasscodeInput, setClientPasscodeInput] = useState('');
 
@@ -255,31 +275,37 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
     }
   };
 
-  // --- SIGN IN WITH GOOGLE (FIREBASE AUTH) ---
-  const handleGoogleSignIn = async () => {
-    setErrorMsg(null);
-    setInfoMsg(null);
-    setGoogleLoading(true);
-    try {
-      const result = await signInWithPopup(auth, googleProvider);
-      const fbUser = result.user;
-      const fbEmail = (fbUser.email || '').trim().toLowerCase();
-      if (!fbEmail) {
-        setErrorMsg(language === 'ar' ? 'لم يزودنا حساب Google ببريد إلكتروني صالح.' : 'Google account did not return an email address.');
-        return;
-      }
-      const canonicalNorm = getCanonicalEmail(fbEmail);
+  // --- FEDERATED SIGN IN (GOOGLE & APPLE) ---
+  const completeFederatedSignIn = useCallback(async (fbUser: User, providerType: 'google' | 'apple') => {
+    const providerLabel = providerType === 'apple' ? 'Apple' : 'Google';
+    const providerEmail =
+      fbUser.providerData?.find((p) => p?.email)?.email || '';
+    const fbEmail = (fbUser.email || providerEmail || '').trim().toLowerCase();
+    const providerDisplayName =
+      fbUser.providerData?.find((p) => p?.displayName)?.displayName || '';
+    const fbDisplayName = (fbUser.displayName || providerDisplayName || '').trim();
+    const canonicalNorm = fbEmail ? getCanonicalEmail(fbEmail) : '';
 
-      // 1. Check availableProfiles prop
-      const propMatch = availableProfiles?.find(
-        (p) => p.email && (p.email.trim().toLowerCase() === fbEmail || getCanonicalEmail(p.email) === canonicalNorm)
-      );
-      if (propMatch) {
-        onSignInSuccess({ ...propMatch, email: canonicalNorm || fbEmail, photo: propMatch.photo || fbUser.photoURL || undefined });
-        return;
-      }
+    // 1. Check availableProfiles prop (by email or previously linked Firebase UID)
+    const propMatch = availableProfiles?.find((p) => {
+      if (p.firebaseUid && p.firebaseUid === fbUser.uid) return true;
+      if (!fbEmail || !p.email) return false;
+      const pEmail = p.email.trim().toLowerCase();
+      return pEmail === fbEmail || getCanonicalEmail(pEmail) === canonicalNorm;
+    });
+    if (propMatch) {
+      onSignInSuccess({
+        ...propMatch,
+        email: canonicalNorm || fbEmail || propMatch.email,
+        photo: propMatch.photo || fbUser.photoURL || undefined,
+        firebaseUid: propMatch.firebaseUid || fbUser.uid,
+        authProvider: providerType,
+      });
+      return;
+    }
 
-      // 2. Check seed accounts
+    // 2. Check seed accounts
+    if (fbEmail) {
       const seedMatches = DEFAULT_SEED_ACCOUNTS.find(
         (s) => s.email.toLowerCase() === fbEmail || getCanonicalEmail(s.email) === canonicalNorm
       );
@@ -293,59 +319,257 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
           passcode: seedMatches.passcodeHash,
           password: seedMatches.passwordHash,
           photo: fbUser.photoURL || undefined,
+          firebaseUid: fbUser.uid,
+          authProvider: providerType,
         });
         return;
       }
+    }
 
-      // 3. Query Firestore user_profiles
+    // 3. Query Firestore user_profiles (exact email -> UID -> case-insensitive directory scan)
+    let matchedFirestoreProfile: UserProfile | null = null;
+    if (fbEmail) {
       const q = query(collection(db, 'user_profiles'), where('email', '==', canonicalNorm || fbEmail));
       const snap = await getDocs(q);
       if (!snap.empty) {
         const d = snap.docs[0];
-        const profile = { id: d.id, ...d.data() } as UserProfile;
-        onSignInSuccess({ ...profile, photo: profile.photo || fbUser.photoURL || undefined });
-        return;
+        matchedFirestoreProfile = { id: d.id, ...(d.data() as any) } as UserProfile;
       }
+    }
 
-      // 4. Registered owner safety check
-      if (isOwnerEmail(fbEmail)) {
-        onSignInSuccess({
-          id: 'owner_google_' + fbUser.uid,
-          name: fbUser.displayName || 'Ahmed Hussein',
-          role: 'owner',
-          email: canonicalNorm || fbEmail,
-          avatarColor: 'bg-indigo-600',
-          passcode: BOOTSTRAP_OWNER_PIN_HASH,
-          password: BOOTSTRAP_OWNER_PASSWORD_HASH,
-          photo: fbUser.photoURL || undefined,
-        });
-        return;
+    if (!matchedFirestoreProfile && fbUser.uid) {
+      const qUid = query(collection(db, 'user_profiles'), where('firebaseUid', '==', fbUser.uid));
+      const uidSnap = await getDocs(qUid);
+      if (!uidSnap.empty) {
+        const d = uidSnap.docs[0];
+        matchedFirestoreProfile = { id: d.id, ...(d.data() as any) } as UserProfile;
       }
+    }
 
-      // 5. Not yet authorized -> pre-fill Signup Clearance Appeal
-      const parts = (fbUser.displayName || '').trim().split(/\s+/);
-      setSignupFirstName(parts[0] || '');
-      setSignupLastName(parts.slice(1).join(' ') || '');
-      setSignupEmail(fbEmail);
-      setAuthState('signup');
+    if (!matchedFirestoreProfile) {
+      const allProfilesSnap = await getDocs(collection(db, 'user_profiles'));
+      allProfilesSnap.forEach((d: any) => {
+        if (matchedFirestoreProfile) return;
+        const data = d.data() || {};
+        const docEmail = String(data.email || '').trim().toLowerCase();
+        if (
+          (data.firebaseUid && data.firebaseUid === fbUser.uid) ||
+          (fbEmail && docEmail && (docEmail === fbEmail || getCanonicalEmail(docEmail) === canonicalNorm))
+        ) {
+          matchedFirestoreProfile = { id: d.id, ...data } as UserProfile;
+        }
+      });
+    }
+
+    if (matchedFirestoreProfile) {
+      if (!matchedFirestoreProfile.firebaseUid && matchedFirestoreProfile.id) {
+        updateDoc(doc(db, 'user_profiles', matchedFirestoreProfile.id), {
+          firebaseUid: fbUser.uid,
+          authProvider: providerType,
+          ...(fbUser.photoURL && !matchedFirestoreProfile.photo ? { photo: fbUser.photoURL } : {}),
+        }).catch(() => {});
+      }
+      onSignInSuccess({
+        ...matchedFirestoreProfile,
+        email: canonicalNorm || fbEmail || matchedFirestoreProfile.email,
+        photo: matchedFirestoreProfile.photo || fbUser.photoURL || undefined,
+        firebaseUid: matchedFirestoreProfile.firebaseUid || fbUser.uid,
+        authProvider: providerType,
+      });
+      return;
+    }
+
+    // 4. Registered owner safety check
+    if (fbEmail && isOwnerEmail(fbEmail)) {
+      onSignInSuccess({
+        id: `owner_${providerType}_` + fbUser.uid,
+        name: fbDisplayName || 'Ahmed Hussein',
+        role: 'owner',
+        email: canonicalNorm || fbEmail,
+        avatarColor: 'bg-indigo-600',
+        passcode: BOOTSTRAP_OWNER_PIN_HASH,
+        password: BOOTSTRAP_OWNER_PASSWORD_HASH,
+        photo: fbUser.photoURL || undefined,
+        firebaseUid: fbUser.uid,
+        authProvider: providerType,
+      });
+      return;
+    }
+
+    // 5. Not yet authorized -> pre-fill Signup Clearance Appeal
+    const parts = fbDisplayName.split(/\s+/).filter(Boolean);
+    setSignupFirstName(parts[0] || '');
+    setSignupLastName(parts.slice(1).join(' ') || '');
+    setSignupEmail(fbEmail);
+    setAuthState('signup');
+    if (fbEmail) {
       setInfoMsg(
         language === 'ar'
-          ? `تم التحقق من حساب Google (${fbEmail})، لكنه غير مسجل في دليل الشركة بعد. قدّم طلب التصريح أدناه.`
-          : `Google account verified (${fbEmail}), but not yet registered in the corporate directory. Submit an access appeal below.`
+          ? `تم التحقق من حساب ${providerLabel} (${fbEmail})، لكنه غير مسجل في دليل الشركة بعد. قدّم طلب التصريح أدناه.`
+          : `${providerLabel} account verified (${fbEmail}), but not yet registered in the corporate directory. Submit an access appeal below.`
       );
-    } catch (err: any) {
-      const code = String(err?.code || '');
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        return;
-      }
-      console.error('Google Sign-In failed:', err);
+    } else {
+      setInfoMsg(
+        language === 'ar'
+          ? `تم التحقق من هويتك عبر ${providerLabel}، لكنه لم يشارك البريد الإلكتروني. أدخل بريدك المؤسسي أدناه لتقديم طلب التصريح.`
+          : `${providerLabel} identity verified, but no email was shared. Enter your corporate email below to submit an access appeal.`
+      );
+    }
+  }, [availableProfiles, language, onSignInSuccess]);
+
+  const handleOAuthFailure = useCallback((err: any, providerType: 'google' | 'apple', wasInIframe: boolean) => {
+    const code = String(err?.code || '');
+    const providerLabel = providerType === 'apple' ? 'Apple' : 'Google';
+    const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+
+    if (code === 'auth/popup-closed-by-user') {
       setErrorMsg(
         language === 'ar'
-          ? `تعذر تسجيل الدخول عبر Google: ${err?.message || code || 'خطأ غير معروف'}`
-          : `Google Sign-In failed: ${err?.message || code || 'Unknown error'}`
+          ? `تم إغلاق نافذة تسجيل الدخول عبر ${providerLabel} قبل إكمال المصادقة.`
+          : `${providerLabel} sign-in window was closed before completing authentication.`
       );
+      return;
+    }
+
+    if (code === 'auth/cancelled-popup-request') {
+      setErrorMsg(
+        language === 'ar'
+          ? `تمت مقاطعة طلب تسجيل الدخول عبر ${providerLabel}. يرجى المحاولة بنقرة واحدة والسماح بالنوافذ المنبثقة.`
+          : `${providerLabel} sign-in was interrupted. Please click once and allow popups if prompted.`
+      );
+      return;
+    }
+
+    if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+      if (wasInIframe && typeof window !== 'undefined') {
+        setPopupBlockedUrl(window.location.href);
+      }
+      setErrorMsg(
+        language === 'ar'
+          ? `حظر المتصفح النافذة المنبثقة لتسجيل الدخول عبر ${providerLabel}. اسمح بالنوافذ المنبثقة لهذا الموقع أو افتح البوابة في علامة تبويب جديدة.`
+          : `Your browser blocked the ${providerLabel} sign-in popup. Allow popups for this site or open the portal in a new tab.`
+      );
+      return;
+    }
+
+    if (code === 'auth/unauthorized-domain') {
+      setErrorMsg(
+        language === 'ar'
+          ? `النطاق الحالي (${currentHost}) غير مصرح به في Firebase Console. أضفه ضمن Authentication -> Settings -> Authorized domains.`
+          : `Domain "${currentHost}" is not authorized in Firebase Console. Add it under Authentication -> Settings -> Authorized domains.`
+      );
+      return;
+    }
+
+    if (code === 'auth/operation-not-allowed') {
+      setErrorMsg(
+        language === 'ar'
+          ? `تسجيل الدخول عبر ${providerLabel} غير مفعّل بعد في Firebase Console (Authentication -> Sign-in method).`
+          : `${providerLabel} Sign-In is not enabled yet in Firebase Console (Authentication -> Sign-in method).`
+      );
+      return;
+    }
+
+    if (code === 'auth/account-exists-with-different-credential') {
+      setErrorMsg(
+        language === 'ar'
+          ? `هذا البريد الإلكتروني مسجل بالفعل بطريقة دخول أخرى. استخدم المزود الأصلي أو كلمة المرور.`
+          : `An account already exists with this email using a different sign-in method. Sign in with your original provider or password.`
+      );
+      return;
+    }
+
+    if (code === 'auth/network-request-failed') {
+      setErrorMsg(
+        language === 'ar'
+          ? `تعذر الاتصال بخدمة المصادقة لـ ${providerLabel}. تحقق من الإنترنت أو تعطيل حظر النوافذ/ملفات الارتباط.`
+          : `Network error reaching ${providerLabel} authentication. Check your connection and third-party cookie settings.`
+      );
+      return;
+    }
+
+    console.error(`${providerLabel} Sign-In failed:`, err);
+    setErrorMsg(
+      language === 'ar'
+        ? `تعذر تسجيل الدخول عبر ${providerLabel}: ${err?.message || code || 'خطأ غير معروف'}`
+        : `${providerLabel} Sign-In failed: ${err?.message || code || 'Unknown error'}`
+    );
+  }, [language]);
+
+  // Resume pending redirect login if popup fallback used signInWithRedirect
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const redirectResult = await getRedirectResult(auth);
+        if (!active || !redirectResult?.user) return;
+        const storedProvider = sessionStorage.getItem('wingi_oauth_redirect_provider') === 'apple' ? 'apple' : 'google';
+        sessionStorage.removeItem('wingi_oauth_redirect_provider');
+        if (storedProvider === 'apple') setAppleLoading(true);
+        else setGoogleLoading(true);
+        await completeFederatedSignIn(redirectResult.user, storedProvider);
+      } catch (err: any) {
+        if (!active) return;
+        const storedProvider = sessionStorage.getItem('wingi_oauth_redirect_provider') === 'apple' ? 'apple' : 'google';
+        sessionStorage.removeItem('wingi_oauth_redirect_provider');
+        handleOAuthFailure(err, storedProvider, false);
+      } finally {
+        if (active) {
+          setGoogleLoading(false);
+          setAppleLoading(false);
+        }
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [completeFederatedSignIn, handleOAuthFailure]);
+
+  const handleFederatedSignIn = async (providerType: 'google' | 'apple') => {
+    if (loading || googleLoading || appleLoading) return;
+    setErrorMsg(null);
+    setInfoMsg(null);
+    setPopupBlockedUrl(null);
+    if (providerType === 'apple') setAppleLoading(true);
+    else setGoogleLoading(true);
+
+    const isInIframe = (() => {
+      try {
+        return window.self !== window.top;
+      } catch {
+        return true;
+      }
+    })();
+
+    try {
+      await ensureAuthPersistence();
+      if (providerType === 'apple') {
+        appleProvider.setCustomParameters({ locale: language === 'ar' ? 'ar' : 'en' });
+      }
+      const provider = providerType === 'apple' ? appleProvider : googleProvider;
+      const result = await signInWithPopup(auth, provider);
+      await completeFederatedSignIn(result.user, providerType);
+    } catch (err: any) {
+      const code = String(err?.code || '');
+      if (
+        !isInIframe &&
+        (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')
+      ) {
+        try {
+          sessionStorage.setItem('wingi_oauth_redirect_provider', providerType);
+          const provider = providerType === 'apple' ? appleProvider : googleProvider;
+          await signInWithRedirect(auth, provider);
+          return;
+        } catch (redirectErr: any) {
+          sessionStorage.removeItem('wingi_oauth_redirect_provider');
+          handleOAuthFailure(redirectErr, providerType, isInIframe);
+          return;
+        }
+      }
+      handleOAuthFailure(err, providerType, isInIframe);
     } finally {
       setGoogleLoading(false);
+      setAppleLoading(false);
     }
   };
 
@@ -928,17 +1152,42 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
 
             {/* Error alerts */}
             {errorMsg && (
-              <div className="mb-4 p-3.5 bg-rose-500/15 border border-rose-500/25 text-rose-300 text-[11px] font-extrabold rounded-xl flex items-center gap-2 text-left animate-shake">
-                <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
-                <span className="leading-normal">{errorMsg}</span>
+              <div className={`mb-4 p-3.5 border text-[11px] font-extrabold rounded-xl flex flex-col gap-2 text-left animate-shake ${
+                theme === 'dark'
+                  ? 'bg-rose-500/15 border-rose-500/30 text-rose-200'
+                  : 'bg-rose-50 border-rose-200 text-rose-700'
+              }`}>
+                <div className="flex items-start gap-2">
+                  <AlertCircle className={`w-4 h-4 shrink-0 mt-0.5 ${theme === 'dark' ? 'text-rose-400' : 'text-rose-600'}`} />
+                  <span className="leading-normal select-text">{errorMsg}</span>
+                </div>
+                {popupBlockedUrl && (
+                  <a
+                    href={popupBlockedUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={`self-start inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition ${
+                      theme === 'dark'
+                        ? 'bg-rose-500/25 hover:bg-rose-500/40 text-white'
+                        : 'bg-rose-600 hover:bg-rose-700 text-white'
+                    }`}
+                  >
+                    <span>{language === 'ar' ? 'فتح في علامة تبويب جديدة' : 'Open in New Tab to Sign In'}</span>
+                    <ArrowRight className="w-3 h-3" />
+                  </a>
+                )}
               </div>
             )}
 
             {/* Info Alerts */}
             {infoMsg && (
-              <div className="mb-4 p-3 bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 text-[11px] font-bold rounded-xl flex items-center gap-1.5 text-left">
-                <CheckCircle2 className="w-4 h-4 text-indigo-400 shrink-0" />
-                <span>{infoMsg}</span>
+              <div className={`mb-4 p-3 border text-[11px] font-bold rounded-xl flex items-start gap-2 text-left ${
+                theme === 'dark'
+                  ? 'bg-indigo-500/15 border-indigo-500/30 text-indigo-200'
+                  : 'bg-indigo-50 border-indigo-200 text-indigo-700'
+              }`}>
+                <CheckCircle2 className={`w-4 h-4 shrink-0 mt-0.5 ${theme === 'dark' ? 'text-indigo-400' : 'text-indigo-600'}`} />
+                <span className="leading-normal">{infoMsg}</span>
               </div>
             )}
 
@@ -1019,7 +1268,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
 
                   <button
                     type="submit"
-                    disabled={loading || googleLoading}
+                    disabled={loading || googleLoading || appleLoading}
                     className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs uppercase tracking-widest rounded-xl transition flex items-center justify-center gap-2 cursor-pointer shadow-md disabled:opacity-60"
                   >
                     {loading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : 'Next'}
@@ -1034,28 +1283,50 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                     <div className={`flex-grow border-t ${theme === 'dark' ? 'border-slate-800' : 'border-slate-200'}`}></div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={handleGoogleSignIn}
-                    disabled={googleLoading || loading}
-                    className={`w-full py-3 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60 ${
-                      theme === 'dark'
-                        ? 'bg-slate-950 hover:bg-slate-800 border-slate-700 text-slate-100'
-                        : 'bg-white hover:bg-slate-50 border-slate-300 text-slate-800 shadow-xs'
-                    }`}
-                  >
-                    {googleLoading ? (
-                      <RefreshCw className="w-4 h-4 animate-spin text-indigo-500" />
-                    ) : (
-                      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                        <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/>
-                        <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"/>
-                        <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"/>
-                        <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"/>
-                      </svg>
-                    )}
-                    <span>{language === 'ar' ? 'تسجيل الدخول بحساب Google' : 'Continue with Google'}</span>
-                  </button>
+                  <div className="space-y-2.5">
+                    <button
+                      type="button"
+                      onClick={() => handleFederatedSignIn('google')}
+                      disabled={googleLoading || appleLoading || loading}
+                      className={`w-full py-3 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60 ${
+                        theme === 'dark'
+                          ? 'bg-slate-950 hover:bg-slate-800 border-slate-700 text-slate-100'
+                          : 'bg-white hover:bg-slate-50 border-slate-300 text-slate-800 shadow-xs'
+                      }`}
+                    >
+                      {googleLoading ? (
+                        <RefreshCw className="w-4 h-4 animate-spin text-indigo-500" />
+                      ) : (
+                        <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                          <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/>
+                          <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"/>
+                          <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"/>
+                          <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"/>
+                        </svg>
+                      )}
+                      <span>{language === 'ar' ? 'تسجيل الدخول بحساب Google' : 'Continue with Google'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleFederatedSignIn('apple')}
+                      disabled={appleLoading || googleLoading || loading}
+                      className={`w-full py-3 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60 ${
+                        theme === 'dark'
+                          ? 'bg-white hover:bg-slate-100 border-white text-slate-950 shadow-xs'
+                          : 'bg-slate-950 hover:bg-slate-900 border-slate-950 text-white shadow-xs'
+                      }`}
+                    >
+                      {appleLoading ? (
+                        <RefreshCw className={`w-4 h-4 animate-spin ${theme === 'dark' ? 'text-slate-900' : 'text-white'}`} />
+                      ) : (
+                        <svg className="w-4 h-4 shrink-0 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+                          <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09l.01-.01ZM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25Z"/>
+                        </svg>
+                      )}
+                      <span>{language === 'ar' ? 'تسجيل الدخول بحساب Apple' : 'Continue with Apple'}</span>
+                    </button>
+                  </div>
 
                   <div className={`pt-4 border-t flex justify-between items-center text-xs ${theme === 'dark' ? 'border-slate-800' : 'border-slate-100'}`}>
                     <span className={`font-bold ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>New user?</span>
