@@ -288,7 +288,7 @@ service cloud.firestore {
 
     function isValidUserProfile(data) {
       return data is map
-        && data.keys().size() >= 3 && data.keys().size() <= 20
+        && data.keys().size() >= 3 && data.keys().size() <= 28
         && data.keys().hasAll(['name', 'role', 'email'])
         && isReqStr(data, 'name', 1, 200)
         && isValidRole(data.role)
@@ -302,6 +302,12 @@ service cloud.firestore {
         && isOptMap(data, 'tabPermissions')
         && isOptStr(data, 'permissionsUpdatedAt', 64)
         && isOptStr(data, 'permissionsUpdatedBy', 200)
+        && isOptStr(data, 'firebaseUid', 150)
+        && isOptStr(data, 'authProvider', 32)
+        && isOptStr(data, 'linkedGoogleUid', 150)
+        && isOptStr(data, 'linkedGoogleEmail', 254)
+        && isOptStr(data, 'linkedAppleUid', 150)
+        && isOptStr(data, 'linkedAppleEmail', 254)
         && isOptStr(data, 'createdAt', 64)
         && isOptStr(data, 'updatedAt', 64);
     }

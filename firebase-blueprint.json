@@ -843,6 +843,12 @@
         "phone": { "type": "string" },
         "allowedTabs": { "type": "array", "items": { "type": "string" } },
         "tabPermissions": { "type": "object" },
+        "firebaseUid": { "type": "string" },
+        "authProvider": { "type": "string", "enum": ["google", "apple", "password"] },
+        "linkedGoogleUid": { "type": "string" },
+        "linkedGoogleEmail": { "type": "string" },
+        "linkedAppleUid": { "type": "string" },
+        "linkedAppleEmail": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "role", "email"]

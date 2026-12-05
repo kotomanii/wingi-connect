@@ -4,7 +4,7 @@ import {
   onAuthStateChanged,
   signInWithPopup,
 } from 'firebase/auth';
-import { auth, ensureAuthPersistence } from '../firebase';
+import { auth } from '../firebase';
 
 export const GMAIL_SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send';
 
@@ -80,7 +80,6 @@ export function subscribeGmailAuthState(cb: (state: GmailAuthState) => void): ()
 export async function connectGmailAccount(): Promise<GmailAuthState> {
   isGmailSigningIn = true;
   try {
-    await ensureAuthPersistence();
     const result = await signInWithPopup(auth, gmailProvider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {

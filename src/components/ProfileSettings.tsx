@@ -1,33 +1,43 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { db, doc, updateDoc } from '../firebase';
-import { UserProfile, UserRole } from '../types';
+import {
+  db,
+  doc,
+  updateDoc,
+  addDoc,
+  collection,
+  getDocs,
+  query,
+  where,
+  auth,
+  googleProvider,
+  appleProvider,
+  signInWithPopup,
+} from '../firebase';
+import { UserProfile } from '../types';
+import { getCanonicalEmail } from '../utils/userPrivacy';
 import { useLanguage } from '../utils/LanguageContext';
 import { encodeCanvasOptimized } from '../utils/imageUtils';
 import { 
   User, 
   Mail, 
   Key, 
-  Palette, 
   Check, 
   Save, 
   AlertCircle,
-  Settings,
   Shield,
-  Smartphone,
   Info,
   Sliders,
   Sparkles,
-  Volume2,
   Eye,
   EyeOff,
   CloudOff,
-  Layout,
   RefreshCw,
   Camera,
   Trash2,
   Upload,
-  Image as ImageIcon,
-  Receipt
+  Receipt,
+  Link2,
+  Unlink
 } from 'lucide-react';
 
 interface ProfileSettingsProps {
@@ -86,6 +96,8 @@ export default function ProfileSettings({
   const [showPin, setShowPin] = useState(false);
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
+  const [linkingProvider, setLinkingProvider] = useState<'google' | 'apple' | null>(null);
+  const [linkError, setLinkError] = useState<string | null>(null);
 
   // Drag and drop state
   const [isDragging, setIsDragging] = useState(false);
@@ -190,6 +202,173 @@ export default function ProfileSettings({
     }
   };
 
+  const isTemporaryProfileId = (id?: string) =>
+    !id ||
+    id.startsWith('seed_') ||
+    id.startsWith('owner_') ||
+    id.startsWith('linked_') ||
+    id === 'p1_alt';
+
+  // Resolve real Firestore user_profiles doc ID (handles seed/owner fallback sessions cleanly)
+  const persistUserProfilePatch = async (patch: Record<string, any>): Promise<string> => {
+    const canonicalEmail = getCanonicalEmail(currentUser.email) || currentUser.email.trim().toLowerCase();
+    let targetDocId = isTemporaryProfileId(currentUser.id) ? '' : currentUser.id;
+
+    if (!targetDocId && canonicalEmail) {
+      const snap = await getDocs(query(collection(db, 'user_profiles'), where('email', '==', canonicalEmail)));
+      if (!snap.empty) {
+        targetDocId = snap.docs[0].id;
+      }
+    }
+
+    if (targetDocId) {
+      await updateDoc(doc(db, 'user_profiles', targetDocId), patch);
+      return targetDocId;
+    }
+
+    const createdRef = await addDoc(collection(db, 'user_profiles'), {
+      name: currentUser.name,
+      email: canonicalEmail,
+      role: currentUser.role,
+      avatarColor: currentUser.avatarColor || 'bg-indigo-600',
+      ...(currentUser.passcode ? { passcode: currentUser.passcode } : {}),
+      ...(currentUser.password ? { password: currentUser.password } : {}),
+      ...(currentUser.photo ? { photo: currentUser.photo } : {}),
+      ...patch,
+      createdAt: new Date().toISOString(),
+    });
+    return createdRef.id;
+  };
+
+  // Link Google or Apple account to the currently signed-in Wingi profile
+  const handleLinkProvider = async (providerType: 'google' | 'apple') => {
+    if (linkingProvider) return;
+    setLinkError(null);
+    setLinkingProvider(providerType);
+    const provider = providerType === 'apple' ? appleProvider : googleProvider;
+    const providerLabel = providerType === 'apple' ? 'Apple' : 'Google';
+
+    try {
+      // Must call signInWithPopup synchronously in click stack (before any await) so Safari/Chrome allow the popup
+      const cred = await signInWithPopup(auth, provider);
+      const fbUser = cred.user;
+      const fbEmail = (
+        fbUser.email ||
+        fbUser.providerData?.find((p) => p?.email)?.email ||
+        ''
+      ).trim().toLowerCase();
+
+      const linkPatch: Partial<UserProfile> =
+        providerType === 'apple'
+          ? {
+              firebaseUid: fbUser.uid,
+              authProvider: 'apple',
+              linkedAppleUid: fbUser.uid,
+              ...(fbEmail ? { linkedAppleEmail: fbEmail } : {}),
+            }
+          : {
+              firebaseUid: fbUser.uid,
+              authProvider: 'google',
+              linkedGoogleUid: fbUser.uid,
+              ...(fbEmail ? { linkedGoogleEmail: fbEmail } : {}),
+            };
+
+      const resolvedDocId = await persistUserProfilePatch(linkPatch);
+      const updatedUser: UserProfile = {
+        ...currentUser,
+        id: resolvedDocId,
+        ...linkPatch,
+      };
+      onChangeCurrentUser(updatedUser);
+      onShowSuccessAlert(
+        language === 'ar' ? `تم ربط حساب ${providerLabel}` : `${providerLabel} Account Linked`,
+        language === 'ar'
+          ? `تم ربط حساب ${providerLabel}${fbEmail ? ` (${fbEmail})` : ''} بملفك في Wingi بنجاح. يمكنك الآن استخدام زر المتابعة عبر ${providerLabel} لتسجيل الدخول مباشرة.`
+          : `Your ${providerLabel} account${fbEmail ? ` (${fbEmail})` : ''} is now linked to your Wingi profile. You can use Continue with ${providerLabel} to sign in anytime.`
+      );
+    } catch (err: any) {
+      const code = String(err?.code || '');
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setLinkingProvider(null);
+        return;
+      }
+      if (code === 'auth/popup-blocked') {
+        setLinkError(
+          language === 'ar'
+            ? `قام المتصفح بحظر نافذة ${providerLabel} المنبثقة. يرجى السماح بالنوافذ المنبثقة لهذا الموقع والمحاولة مرة أخرى.`
+            : `${providerLabel} sign-in popup was blocked by your browser. Please allow popups for this site and try again.`
+        );
+      } else if (code === 'auth/operation-not-allowed') {
+        setLinkError(
+          language === 'ar'
+            ? `تسجيل الدخول عبر ${providerLabel} غير مفعّل بعد في مشروع Firebase لهذا التطبيق.`
+            : `${providerLabel} Sign-In is not yet enabled in the Firebase project for this app.`
+        );
+      } else if (code === 'auth/unauthorized-domain') {
+        setLinkError(
+          language === 'ar'
+            ? `هذا النطاق (${window.location.hostname}) غير مضاف إلى النطاقات المصرح بها في Firebase Auth.`
+            : `This domain (${window.location.hostname}) must be added to Authorized Domains in Firebase Authentication.`
+        );
+      } else {
+        setLinkError(
+          language === 'ar'
+            ? `تعذر ربط حساب ${providerLabel}: ${err?.message || code || 'خطأ غير معروف'}`
+            : `Could not link ${providerLabel} account: ${err?.message || code || 'Unknown error'}`
+        );
+      }
+    } finally {
+      setLinkingProvider(null);
+    }
+  };
+
+  const handleUnlinkProvider = async (providerType: 'google' | 'apple') => {
+    if (linkingProvider) return;
+    setLinkError(null);
+    setLinkingProvider(providerType);
+    const providerLabel = providerType === 'apple' ? 'Apple' : 'Google';
+
+    try {
+      const clearPatch: Partial<UserProfile> =
+        providerType === 'apple'
+          ? {
+              linkedAppleUid: '',
+              linkedAppleEmail: '',
+              ...(currentUser.authProvider === 'apple'
+                ? { authProvider: currentUser.linkedGoogleUid ? 'google' : 'password' }
+                : {}),
+            }
+          : {
+              linkedGoogleUid: '',
+              linkedGoogleEmail: '',
+              ...(currentUser.authProvider === 'google'
+                ? { authProvider: currentUser.linkedAppleUid ? 'apple' : 'password' }
+                : {}),
+            };
+
+      const resolvedDocId = await persistUserProfilePatch(clearPatch);
+      onChangeCurrentUser({
+        ...currentUser,
+        id: resolvedDocId,
+        ...clearPatch,
+      });
+      onShowSuccessAlert(
+        language === 'ar' ? `تم إلغاء ربط ${providerLabel}` : `${providerLabel} Unlinked`,
+        language === 'ar'
+          ? `تم فصل حساب ${providerLabel} عن ملفك الشخصي في Wingi.`
+          : `${providerLabel} sign-in has been unlinked from your Wingi profile.`
+      );
+    } catch (err: any) {
+      setLinkError(
+        language === 'ar'
+          ? `تعذر إلغاء ربط ${providerLabel}: ${err?.message || 'خطأ في الاتصال'}`
+          : `Failed to unlink ${providerLabel}: ${err?.message || 'Connection error'}`
+      );
+    } finally {
+      setLinkingProvider(null);
+    }
+  };
+
   // Handle Profile Settings Save
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -215,21 +394,20 @@ export default function ProfileSettings({
     }
 
     try {
-      // Sync to Firestore
-      const userRef = doc(db, 'user_profiles', currentUser.id);
       const updatedFields: Partial<UserProfile> = {
         name: name.trim(),
-        email: email.trim().toLowerCase(),
+        email: getCanonicalEmail(email.trim().toLowerCase()) || email.trim().toLowerCase(),
         avatarColor,
         ...(passcode ? { passcode } : {}),
-        photo: photo || '', // Update Firestore with base64 photo
+        photo: photo || '',
       };
 
-      await updateDoc(userRef, updatedFields);
+      const resolvedDocId = await persistUserProfilePatch(updatedFields);
 
       // Local state propagation
       const fullyUpdatedUser: UserProfile = {
         ...currentUser,
+        id: resolvedDocId,
         ...updatedFields,
       };
       
@@ -536,6 +714,157 @@ export default function ProfileSettings({
               </button>
             </div>
           </form>
+        </div>
+
+        {/* CONNECTED SIGN-IN METHODS (GOOGLE & APPLE LINKING) */}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/50 flex items-center justify-between">
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-white flex items-center gap-2">
+                <Link2 className="w-4 h-4 text-indigo-500" />
+                {language === 'ar' ? 'حسابات تسجيل الدخول المرتبطة (Google و Apple)' : 'Connected Sign-In Methods (Google & Apple)'}
+              </h3>
+              <p className="text-[10px] text-slate-400 dark:text-slate-400 font-bold uppercase tracking-widest mt-0.5">
+                {language === 'ar'
+                  ? 'اربط بريدك في Google أو Apple ID لتسجيل الدخول بنقرة واحدة حتى لو اختلف البريد'
+                  : 'Link your Google or Apple ID for 1-tap login even if they use a different email'}
+              </p>
+            </div>
+          </div>
+
+          <div className="p-6 space-y-4">
+            {linkError && (
+              <div className="p-3.5 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 rounded-xl text-rose-700 dark:text-rose-300 text-xs flex items-start gap-2.5 font-medium">
+                <AlertCircle className="w-4 h-4 shrink-0 text-rose-500 mt-0.5" />
+                <span>{linkError}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              {/* Google Account Card */}
+              {(() => {
+                const isGoogleLinked = Boolean(currentUser.linkedGoogleUid || currentUser.authProvider === 'google');
+                const linkedMail = currentUser.linkedGoogleEmail || (currentUser.authProvider === 'google' ? currentUser.email : '');
+                return (
+                  <div className={`p-4 rounded-xl border transition ${
+                    isGoogleLinked
+                      ? 'bg-emerald-50/60 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/60'
+                      : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-800'
+                  }`}>
+                    <div className="flex items-center justify-between gap-2 mb-2.5">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-8 h-8 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0">
+                          <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+                            <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+                            <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+                            <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
+                            <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
+                          </svg>
+                        </div>
+                        <div>
+                          <div className="text-xs font-bold text-slate-800 dark:text-white">Google</div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate max-w-[160px]">
+                            {isGoogleLinked ? (linkedMail || (language === 'ar' ? 'مرتبط' : 'Connected')) : (language === 'ar' ? 'غير مرتبط' : 'Not linked')}
+                          </div>
+                        </div>
+                      </div>
+                      {isGoogleLinked && (
+                        <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300">
+                          {language === 'ar' ? 'مرتبط' : 'Linked'}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={linkingProvider !== null}
+                        onClick={() => void handleLinkProvider('google')}
+                        className="flex-1 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold uppercase tracking-wider transition cursor-pointer disabled:opacity-50"
+                      >
+                        {linkingProvider === 'google'
+                          ? (language === 'ar' ? 'جاري الربط...' : 'Linking...')
+                          : isGoogleLinked
+                          ? (language === 'ar' ? 'تغيير حساب Google' : 'Switch Google')
+                          : (language === 'ar' ? 'ربط حساب Google' : 'Link Google')}
+                      </button>
+                      {isGoogleLinked && (
+                        <button
+                          type="button"
+                          disabled={linkingProvider !== null}
+                          onClick={() => void handleUnlinkProvider('google')}
+                          title={language === 'ar' ? 'إلغاء ربط Google' : 'Unlink Google'}
+                          className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition cursor-pointer disabled:opacity-50"
+                        >
+                          <Unlink className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Apple ID Card */}
+              {(() => {
+                const isAppleLinked = Boolean(currentUser.linkedAppleUid || currentUser.authProvider === 'apple');
+                const linkedMail = currentUser.linkedAppleEmail || (currentUser.authProvider === 'apple' ? currentUser.email : '');
+                return (
+                  <div className={`p-4 rounded-xl border transition ${
+                    isAppleLinked
+                      ? 'bg-emerald-50/60 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/60'
+                      : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-800'
+                  }`}>
+                    <div className="flex items-center justify-between gap-2 mb-2.5">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-8 h-8 rounded-lg bg-slate-950 text-white flex items-center justify-center shrink-0">
+                          <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z" />
+                          </svg>
+                        </div>
+                        <div>
+                          <div className="text-xs font-bold text-slate-800 dark:text-white">Apple ID</div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate max-w-[160px]">
+                            {isAppleLinked ? (linkedMail || (language === 'ar' ? 'مرتبط' : 'Connected')) : (language === 'ar' ? 'غير مرتبط' : 'Not linked')}
+                          </div>
+                        </div>
+                      </div>
+                      {isAppleLinked && (
+                        <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300">
+                          {language === 'ar' ? 'مرتبط' : 'Linked'}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={linkingProvider !== null}
+                        onClick={() => void handleLinkProvider('apple')}
+                        className="flex-1 px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-slate-950 dark:hover:bg-slate-800 text-white text-[10px] font-bold uppercase tracking-wider transition cursor-pointer disabled:opacity-50"
+                      >
+                        {linkingProvider === 'apple'
+                          ? (language === 'ar' ? 'جاري الربط...' : 'Linking...')
+                          : isAppleLinked
+                          ? (language === 'ar' ? 'تغيير Apple ID' : 'Switch Apple')
+                          : (language === 'ar' ? 'ربط Apple ID' : 'Link Apple')}
+                      </button>
+                      {isAppleLinked && (
+                        <button
+                          type="button"
+                          disabled={linkingProvider !== null}
+                          onClick={() => void handleUnlinkProvider('apple')}
+                          title={language === 'ar' ? 'إلغاء ربط Apple' : 'Unlink Apple'}
+                          className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition cursor-pointer disabled:opacity-50"
+                        >
+                          <Unlink className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
         </div>
 
         {/* ACCESS EXPLANATION BENTO */}

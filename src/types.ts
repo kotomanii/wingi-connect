@@ -365,6 +365,10 @@ export interface UserProfile {
   photo?: string; // Base64 or image URL profile photo
   firebaseUid?: string; // Linked Firebase Auth UID (Google / Apple)
   authProvider?: 'google' | 'apple' | 'password';
+  linkedGoogleUid?: string;
+  linkedGoogleEmail?: string;
+  linkedAppleUid?: string;
+  linkedAppleEmail?: string;
 }
 
 export interface PendingSignup {

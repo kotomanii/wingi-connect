@@ -76,6 +76,14 @@ export async function ensureAuthPersistence(): Promise<void> {
   }
 }
 
+export const ACTIVE_FIREBASE_PROJECT_ID = firebaseConfig.projectId || '';
+export const FIREBASE_AUTH_DOMAIN = firebaseConfig.authDomain || '';
+
+// Warm auth persistence on startup so signInWithPopup never loses browser user-gesture activation
+if (typeof window !== 'undefined') {
+  void ensureAuthPersistence();
+}
+
 export {
   signInWithPopup,
   signInWithRedirect,
@@ -86,8 +94,6 @@ export {
   type AuthProvider,
   type User,
 };
-
-export const ACTIVE_FIREBASE_PROJECT_ID = firebaseConfig.projectId || '';
 export const ACTIVE_FIRESTORE_DATABASE_ID =
   (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
   'ai-studio-d29c93eb-a8c2-4315-a34b-bc94b700b1b5';

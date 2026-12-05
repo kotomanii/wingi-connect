@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   db,
   auth,
@@ -7,7 +7,7 @@ import {
   signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
-  ensureAuthPersistence,
+  FIREBASE_AUTH_DOMAIN,
   collection,
   addDoc,
   getDocs,
@@ -75,8 +75,8 @@ const DEFAULT_SEED_ACCOUNTS = [
 
 export default function SignInGate({ availableProfiles, onSignInSuccess, onAccessClientPortal, onNavigateHome }: SignInGateProps) {
   const { language, setLanguage, t, isRtl, theme, setTheme } = useLanguage();
-  // Navigation states: 'signin_email' | 'signin_password' | 'signup' | 'pending_auth' | 'verify_otp' | 'reset_password'
-  const [authState, setAuthState] = useState<'signin_email' | 'signin_password' | 'signup' | 'pending_auth' | 'verify_otp' | 'reset_password'>('signin_email');
+  // Navigation states: 'signin_email' | 'signin_password' | 'link_account' | 'signup' | 'pending_auth' | 'verify_otp' | 'reset_password'
+  const [authState, setAuthState] = useState<'signin_email' | 'signin_password' | 'link_account' | 'signup' | 'pending_auth' | 'verify_otp' | 'reset_password'>('signin_email');
   const [loginPortalMode, setLoginPortalMode] = useState<'staff' | 'client'>('staff');
 
   // Input states
@@ -89,6 +89,17 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
   const [googleLoading, setGoogleLoading] = useState(false);
   const [appleLoading, setAppleLoading] = useState(false);
   const [popupBlockedUrl, setPopupBlockedUrl] = useState<string | null>(null);
+  const [pendingFederatedLink, setPendingFederatedLink] = useState<{
+    uid: string;
+    email: string;
+    displayName: string;
+    photoURL?: string;
+    provider: 'google' | 'apple';
+  } | null>(null);
+  const [linkEmail, setLinkEmail] = useState('');
+  const [linkPassword, setLinkPassword] = useState('');
+  const [showLinkPassword, setShowLinkPassword] = useState(false);
+  const redirectCheckedRef = useRef(false);
   const [clientIdentifierInput, setClientIdentifierInput] = useState('');
   const [clientPasscodeInput, setClientPasscodeInput] = useState('');
 
@@ -146,6 +157,10 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
     setErrorMsg(null);
     setInfoMsg(null);
     if (authState === 'signin_password') {
+      setAuthState('signin_email');
+    } else if (authState === 'link_account') {
+      setPendingFederatedLink(null);
+      setLinkPassword('');
       setAuthState('signin_email');
     } else if (authState === 'signup') {
       setAuthState('signin_email');
@@ -286,25 +301,108 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
     const fbDisplayName = (fbUser.displayName || providerDisplayName || '').trim();
     const canonicalNorm = fbEmail ? getCanonicalEmail(fbEmail) : '';
 
-    // 1. Check availableProfiles prop (by email or previously linked Firebase UID)
-    const propMatch = availableProfiles?.find((p) => {
+    const linkFields =
+      providerType === 'apple'
+        ? {
+            firebaseUid: fbUser.uid,
+            authProvider: 'apple' as const,
+            linkedAppleUid: fbUser.uid,
+            ...(fbEmail ? { linkedAppleEmail: fbEmail } : {}),
+          }
+        : {
+            firebaseUid: fbUser.uid,
+            authProvider: 'google' as const,
+            linkedGoogleUid: fbUser.uid,
+            ...(fbEmail ? { linkedGoogleEmail: fbEmail } : {}),
+          };
+
+    const matchesProfileRecord = (p: Partial<UserProfile>): boolean => {
+      if (providerType === 'apple' && p.linkedAppleUid && p.linkedAppleUid === fbUser.uid) return true;
+      if (providerType === 'google' && p.linkedGoogleUid && p.linkedGoogleUid === fbUser.uid) return true;
       if (p.firebaseUid && p.firebaseUid === fbUser.uid) return true;
-      if (!fbEmail || !p.email) return false;
+      if (!fbEmail) return false;
+      const linkedEmail =
+        providerType === 'apple'
+          ? (p.linkedAppleEmail || '').trim().toLowerCase()
+          : (p.linkedGoogleEmail || '').trim().toLowerCase();
+      if (linkedEmail && linkedEmail === fbEmail) return true;
+      if (!p.email) return false;
       const pEmail = p.email.trim().toLowerCase();
       return pEmail === fbEmail || getCanonicalEmail(pEmail) === canonicalNorm;
-    });
-    if (propMatch) {
+    };
+
+    // Always try locating the real Firestore user_profiles document so UID links persist across devices
+    let matchedFirestoreProfile: UserProfile | null = null;
+    try {
+      const uidField = providerType === 'apple' ? 'linkedAppleUid' : 'linkedGoogleUid';
+      const qLinkedUid = query(collection(db, 'user_profiles'), where(uidField, '==', fbUser.uid));
+      const linkedSnap = await getDocs(qLinkedUid);
+      if (!linkedSnap.empty) {
+        const d = linkedSnap.docs[0];
+        matchedFirestoreProfile = { id: d.id, ...(d.data() as any) } as UserProfile;
+      }
+
+      if (!matchedFirestoreProfile && fbEmail) {
+        const qEmail = query(collection(db, 'user_profiles'), where('email', '==', canonicalNorm || fbEmail));
+        const snap = await getDocs(qEmail);
+        if (!snap.empty) {
+          const d = snap.docs[0];
+          matchedFirestoreProfile = { id: d.id, ...(d.data() as any) } as UserProfile;
+        }
+      }
+
+      if (!matchedFirestoreProfile) {
+        const allProfilesSnap = await getDocs(collection(db, 'user_profiles'));
+        allProfilesSnap.forEach((d: any) => {
+          if (matchedFirestoreProfile) return;
+          const candidate = { id: d.id, ...(d.data() || {}) } as UserProfile;
+          if (matchesProfileRecord(candidate)) {
+            matchedFirestoreProfile = candidate;
+          }
+        });
+      }
+    } catch (lookupErr) {
+      console.warn('Federated Firestore profile lookup fallback:', lookupErr);
+    }
+
+    if (matchedFirestoreProfile) {
+      const needsLinkUpdate =
+        (providerType === 'apple' && matchedFirestoreProfile.linkedAppleUid !== fbUser.uid) ||
+        (providerType === 'google' && matchedFirestoreProfile.linkedGoogleUid !== fbUser.uid) ||
+        !matchedFirestoreProfile.firebaseUid;
+      if (needsLinkUpdate && matchedFirestoreProfile.id) {
+        updateDoc(doc(db, 'user_profiles', matchedFirestoreProfile.id), {
+          ...linkFields,
+          ...(fbUser.photoURL && !matchedFirestoreProfile.photo ? { photo: fbUser.photoURL } : {}),
+        }).catch(() => {});
+      }
       onSignInSuccess({
-        ...propMatch,
-        email: canonicalNorm || fbEmail || propMatch.email,
-        photo: propMatch.photo || fbUser.photoURL || undefined,
-        firebaseUid: propMatch.firebaseUid || fbUser.uid,
-        authProvider: providerType,
+        ...matchedFirestoreProfile,
+        ...linkFields,
+        photo: matchedFirestoreProfile.photo || fbUser.photoURL || undefined,
       });
       return;
     }
 
-    // 2. Check seed accounts
+    // 2. Check availableProfiles prop (by email or linked UID)
+    const propMatch = availableProfiles?.find((p) => matchesProfileRecord(p));
+    if (propMatch) {
+      if (propMatch.id && !propMatch.id.startsWith('seed_') && !propMatch.id.startsWith('owner_')) {
+        updateDoc(doc(db, 'user_profiles', propMatch.id), {
+          ...linkFields,
+          ...(fbUser.photoURL && !propMatch.photo ? { photo: fbUser.photoURL } : {}),
+        }).catch(() => {});
+      }
+      onSignInSuccess({
+        ...propMatch,
+        ...linkFields,
+        email: canonicalNorm || fbEmail || propMatch.email,
+        photo: propMatch.photo || fbUser.photoURL || undefined,
+      });
+      return;
+    }
+
+    // 3. Check seed accounts
     if (fbEmail) {
       const seedMatches = DEFAULT_SEED_ACCOUNTS.find(
         (s) => s.email.toLowerCase() === fbEmail || getCanonicalEmail(s.email) === canonicalNorm
@@ -319,64 +417,10 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
           passcode: seedMatches.passcodeHash,
           password: seedMatches.passwordHash,
           photo: fbUser.photoURL || undefined,
-          firebaseUid: fbUser.uid,
-          authProvider: providerType,
+          ...linkFields,
         });
         return;
       }
-    }
-
-    // 3. Query Firestore user_profiles (exact email -> UID -> case-insensitive directory scan)
-    let matchedFirestoreProfile: UserProfile | null = null;
-    if (fbEmail) {
-      const q = query(collection(db, 'user_profiles'), where('email', '==', canonicalNorm || fbEmail));
-      const snap = await getDocs(q);
-      if (!snap.empty) {
-        const d = snap.docs[0];
-        matchedFirestoreProfile = { id: d.id, ...(d.data() as any) } as UserProfile;
-      }
-    }
-
-    if (!matchedFirestoreProfile && fbUser.uid) {
-      const qUid = query(collection(db, 'user_profiles'), where('firebaseUid', '==', fbUser.uid));
-      const uidSnap = await getDocs(qUid);
-      if (!uidSnap.empty) {
-        const d = uidSnap.docs[0];
-        matchedFirestoreProfile = { id: d.id, ...(d.data() as any) } as UserProfile;
-      }
-    }
-
-    if (!matchedFirestoreProfile) {
-      const allProfilesSnap = await getDocs(collection(db, 'user_profiles'));
-      allProfilesSnap.forEach((d: any) => {
-        if (matchedFirestoreProfile) return;
-        const data = d.data() || {};
-        const docEmail = String(data.email || '').trim().toLowerCase();
-        if (
-          (data.firebaseUid && data.firebaseUid === fbUser.uid) ||
-          (fbEmail && docEmail && (docEmail === fbEmail || getCanonicalEmail(docEmail) === canonicalNorm))
-        ) {
-          matchedFirestoreProfile = { id: d.id, ...data } as UserProfile;
-        }
-      });
-    }
-
-    if (matchedFirestoreProfile) {
-      if (!matchedFirestoreProfile.firebaseUid && matchedFirestoreProfile.id) {
-        updateDoc(doc(db, 'user_profiles', matchedFirestoreProfile.id), {
-          firebaseUid: fbUser.uid,
-          authProvider: providerType,
-          ...(fbUser.photoURL && !matchedFirestoreProfile.photo ? { photo: fbUser.photoURL } : {}),
-        }).catch(() => {});
-      }
-      onSignInSuccess({
-        ...matchedFirestoreProfile,
-        email: canonicalNorm || fbEmail || matchedFirestoreProfile.email,
-        photo: matchedFirestoreProfile.photo || fbUser.photoURL || undefined,
-        firebaseUid: matchedFirestoreProfile.firebaseUid || fbUser.uid,
-        authProvider: providerType,
-      });
-      return;
     }
 
     // 4. Registered owner safety check
@@ -390,31 +434,32 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
         passcode: BOOTSTRAP_OWNER_PIN_HASH,
         password: BOOTSTRAP_OWNER_PASSWORD_HASH,
         photo: fbUser.photoURL || undefined,
-        firebaseUid: fbUser.uid,
-        authProvider: providerType,
+        ...linkFields,
       });
       return;
     }
 
-    // 5. Not yet authorized -> pre-fill Signup Clearance Appeal
+    // 5. No profile matched yet (common when Apple ID / Hide My Email differs from Wingi email)
+    // Offer direct "Link to Existing Wingi Account" with fallback to "Create Corporate Profile"
     const parts = fbDisplayName.split(/\s+/).filter(Boolean);
     setSignupFirstName(parts[0] || '');
     setSignupLastName(parts.slice(1).join(' ') || '');
     setSignupEmail(fbEmail);
-    setAuthState('signup');
-    if (fbEmail) {
-      setInfoMsg(
-        language === 'ar'
-          ? `تم التحقق من حساب ${providerLabel} (${fbEmail})، لكنه غير مسجل في دليل الشركة بعد. قدّم طلب التصريح أدناه.`
-          : `${providerLabel} account verified (${fbEmail}), but not yet registered in the corporate directory. Submit an access appeal below.`
-      );
-    } else {
-      setInfoMsg(
-        language === 'ar'
-          ? `تم التحقق من هويتك عبر ${providerLabel}، لكنه لم يشارك البريد الإلكتروني. أدخل بريدك المؤسسي أدناه لتقديم طلب التصريح.`
-          : `${providerLabel} identity verified, but no email was shared. Enter your corporate email below to submit an access appeal.`
-      );
-    }
+    setPendingFederatedLink({
+      uid: fbUser.uid,
+      email: fbEmail,
+      displayName: fbDisplayName,
+      photoURL: fbUser.photoURL || undefined,
+      provider: providerType,
+    });
+    setLinkEmail('');
+    setLinkPassword('');
+    setAuthState('link_account');
+    setInfoMsg(
+      language === 'ar'
+        ? `تم التحقق من حساب ${providerLabel}${fbEmail ? ` (${fbEmail})` : ''}، لكنه غير مرتبط بأي ملف موظف في Wingi بعد. أدخل بريدك وكلمة مرور Wingi لربطه مرة واحدة.`
+        : `${providerLabel} verified${fbEmail ? ` (${fbEmail})` : ''}, but it is not linked to a Wingi staff account yet. Enter your Wingi email and password once to link it.`
+    );
   }, [availableProfiles, language, onSignInSuccess]);
 
   const handleOAuthFailure = useCallback((err: any, providerType: 'google' | 'apple', wasInIframe: boolean) => {
@@ -446,8 +491,8 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
       }
       setErrorMsg(
         language === 'ar'
-          ? `حظر المتصفح النافذة المنبثقة لتسجيل الدخول عبر ${providerLabel}. اسمح بالنوافذ المنبثقة لهذا الموقع أو افتح البوابة في علامة تبويب جديدة.`
-          : `Your browser blocked the ${providerLabel} sign-in popup. Allow popups for this site or open the portal in a new tab.`
+          ? `حظر المتصفح النافذة المنبثقة لتسجيل الدخول عبر ${providerLabel}. يرجى السماح بالنوافذ المنبثقة للموقع (${currentHost}) ثم المحاولة مجدداً.`
+          : `Your browser blocked the ${providerLabel} sign-in popup on ${currentHost}. Please allow popups for this site and click Continue with ${providerLabel} again.`
       );
       return;
     }
@@ -496,8 +541,15 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
     );
   }, [language]);
 
-  // Resume pending redirect login if popup fallback used signInWithRedirect
+  const completeFederatedSignInRef = useRef(completeFederatedSignIn);
+  completeFederatedSignInRef.current = completeFederatedSignIn;
+  const handleOAuthFailureRef = useRef(handleOAuthFailure);
+  handleOAuthFailureRef.current = handleOAuthFailure;
+
+  // Resume pending redirect login only once on mount if same-origin redirect was used
   useEffect(() => {
+    if (redirectCheckedRef.current) return;
+    redirectCheckedRef.current = true;
     let active = true;
     (async () => {
       try {
@@ -507,12 +559,12 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
         sessionStorage.removeItem('wingi_oauth_redirect_provider');
         if (storedProvider === 'apple') setAppleLoading(true);
         else setGoogleLoading(true);
-        await completeFederatedSignIn(redirectResult.user, storedProvider);
+        await completeFederatedSignInRef.current(redirectResult.user, storedProvider);
       } catch (err: any) {
         if (!active) return;
         const storedProvider = sessionStorage.getItem('wingi_oauth_redirect_provider') === 'apple' ? 'apple' : 'google';
         sessionStorage.removeItem('wingi_oauth_redirect_provider');
-        handleOAuthFailure(err, storedProvider, false);
+        handleOAuthFailureRef.current(err, storedProvider, false);
       } finally {
         if (active) {
           setGoogleLoading(false);
@@ -523,7 +575,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
     return () => {
       active = false;
     };
-  }, [completeFederatedSignIn, handleOAuthFailure]);
+  }, []);
 
   const handleFederatedSignIn = async (providerType: 'google' | 'apple') => {
     if (loading || googleLoading || appleLoading) return;
@@ -541,18 +593,24 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
       }
     })();
 
+    const isSameAuthOrigin =
+      typeof window !== 'undefined' &&
+      Boolean(FIREBASE_AUTH_DOMAIN) &&
+      window.location.hostname === FIREBASE_AUTH_DOMAIN;
+
     try {
-      await ensureAuthPersistence();
-      if (providerType === 'apple') {
-        appleProvider.setCustomParameters({ locale: language === 'ar' ? 'ar' : 'en' });
-      }
+      // IMPORTANT: Call signInWithPopup synchronously (no await before it!) so Safari/Chrome
+      // preserves the user-gesture activation for the OAuth window and never reloads the page.
       const provider = providerType === 'apple' ? appleProvider : googleProvider;
       const result = await signInWithPopup(auth, provider);
       await completeFederatedSignIn(result.user, providerType);
     } catch (err: any) {
       const code = String(err?.code || '');
+      // Never auto-call signInWithRedirect on custom domains (wingico.com) or *.run.app:
+      // cross-origin redirect triggers third-party storage partitioning and simply reloads the page.
       if (
         !isInIframe &&
+        isSameAuthOrigin &&
         (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')
       ) {
         try {
@@ -570,6 +628,152 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
     } finally {
       setGoogleLoading(false);
       setAppleLoading(false);
+    }
+  };
+
+  const handleLinkExistingAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingFederatedLink) {
+      setAuthState('signin_email');
+      return;
+    }
+    setErrorMsg(null);
+    setInfoMsg(null);
+
+    const normEmail = linkEmail.trim().toLowerCase();
+    if (!normEmail || !normEmail.includes('@')) {
+      setErrorMsg(language === 'ar' ? 'يرجى إدخال بريد Wingi المؤسسي الصحيح.' : 'Please enter your valid Wingi corporate email.');
+      return;
+    }
+    if (!linkPassword) {
+      setErrorMsg(language === 'ar' ? 'يرجى إدخال كلمة المرور أو رمز PIN.' : 'Please enter your Wingi password or 4-digit PIN.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const canonicalNorm = getCanonicalEmail(normEmail);
+      const isOwner = isOwnerEmail(normEmail);
+      const propMatch = availableProfiles?.find(
+        (p) => p.email && (p.email.trim().toLowerCase() === normEmail || getCanonicalEmail(p.email) === canonicalNorm)
+      );
+      const seedMatch = DEFAULT_SEED_ACCOUNTS.find(
+        (s) => s.email.toLowerCase() === normEmail || getCanonicalEmail(s.email) === canonicalNorm
+      );
+
+      let matchedDocId = propMatch && !propMatch.id.startsWith('seed_') && !propMatch.id.startsWith('owner_') ? propMatch.id : '';
+      let storedData: Partial<UserProfile> | null = propMatch || null;
+
+      const snapExact = await getDocs(query(collection(db, 'user_profiles'), where('email', '==', canonicalNorm || normEmail))).catch(
+        () => ({ empty: true, docs: [] } as any)
+      );
+      if (!snapExact.empty) {
+        matchedDocId = snapExact.docs[0].id;
+        storedData = { id: matchedDocId, ...(snapExact.docs[0].data() as any) };
+      } else if (!matchedDocId) {
+        const allSnap = await getDocs(collection(db, 'user_profiles')).catch(() => ({ forEach: () => {} } as any));
+        allSnap.forEach((d: any) => {
+          if (matchedDocId) return;
+          const data = d.data() || {};
+          const docEmail = String(data.email || '').trim().toLowerCase();
+          if (docEmail && (docEmail === normEmail || getCanonicalEmail(docEmail) === canonicalNorm)) {
+            matchedDocId = d.id;
+            storedData = { id: d.id, ...data };
+          }
+        });
+      }
+
+      if (!storedData && !seedMatch) {
+        setErrorMsg(
+          language === 'ar'
+            ? 'لم يتم العثور على حساب Wingi بهذا البريد الإلكتروني. إذا كنت موظفاً جديداً، قدّم طلب إنشاء حساب أدناه.'
+            : 'No Wingi staff profile matches that email. If you are a new user, tap "Request New Account" below.'
+        );
+        return;
+      }
+
+      const storedPassword = storedData?.password || seedMatch?.passwordHash || BOOTSTRAP_STAFF_PASSWORD_HASH;
+      const storedPasscode = storedData?.passcode || seedMatch?.passcodeHash || '';
+      const isValid =
+        verifySecret(linkPassword, storedPassword) ||
+        verifySecret(linkPassword, storedPasscode) ||
+        (isOwner &&
+          (verifySecret(linkPassword, BOOTSTRAP_OWNER_PASSWORD_HASH) ||
+            verifySecret(linkPassword, BOOTSTRAP_OWNER_PIN_HASH)));
+
+      if (!isValid) {
+        setErrorMsg(
+          language === 'ar'
+            ? 'كلمة مرور Wingi أو رمز PIN غير صحيح. تعذر ربط الحساب.'
+            : 'Invalid Wingi password or PIN. Could not link account.'
+        );
+        return;
+      }
+
+      const providerLinkPatch =
+        pendingFederatedLink.provider === 'apple'
+          ? {
+              firebaseUid: pendingFederatedLink.uid,
+              authProvider: 'apple' as const,
+              linkedAppleUid: pendingFederatedLink.uid,
+              ...(pendingFederatedLink.email ? { linkedAppleEmail: pendingFederatedLink.email } : {}),
+            }
+          : {
+              firebaseUid: pendingFederatedLink.uid,
+              authProvider: 'google' as const,
+              linkedGoogleUid: pendingFederatedLink.uid,
+              ...(pendingFederatedLink.email ? { linkedGoogleEmail: pendingFederatedLink.email } : {}),
+            };
+
+      const resolvedName = storedData?.name || seedMatch?.name || pendingFederatedLink.displayName || 'Wingi Staff';
+      const resolvedRole = (storedData?.role || seedMatch?.role || 'technician') as UserRole;
+      const resolvedEmail = canonicalNorm || normEmail;
+      const resolvedColor = storedData?.avatarColor || 'bg-indigo-600';
+      const resolvedPhoto = storedData?.photo || pendingFederatedLink.photoURL || undefined;
+
+      if (matchedDocId) {
+        await updateDoc(doc(db, 'user_profiles', matchedDocId), {
+          ...providerLinkPatch,
+          ...(resolvedPhoto && !storedData?.photo ? { photo: resolvedPhoto } : {}),
+        }).catch(() => {});
+      } else {
+        const createdRef = await addDoc(collection(db, 'user_profiles'), {
+          name: resolvedName,
+          email: resolvedEmail,
+          role: resolvedRole,
+          avatarColor: resolvedColor,
+          passcode: storedPasscode,
+          password: storedPassword,
+          ...(resolvedPhoto ? { photo: resolvedPhoto } : {}),
+          ...providerLinkPatch,
+          createdAt: new Date().toISOString(),
+        }).catch(() => null);
+        if (createdRef?.id) {
+          matchedDocId = createdRef.id;
+        }
+      }
+
+      setPendingFederatedLink(null);
+      onSignInSuccess({
+        id: matchedDocId || `linked_${pendingFederatedLink.provider}_${pendingFederatedLink.uid}`,
+        name: resolvedName,
+        email: resolvedEmail,
+        role: resolvedRole,
+        avatarColor: resolvedColor,
+        passcode: storedPasscode,
+        password: storedPassword,
+        photo: resolvedPhoto,
+        ...providerLinkPatch,
+      });
+    } catch (err: any) {
+      console.error('Error linking federated account:', err);
+      setErrorMsg(
+        language === 'ar'
+          ? `فشل ربط الحساب: ${err?.message || 'خطأ في الاتصال'}`
+          : `Failed to link account: ${err?.message || 'Connection error'}`
+      );
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -607,9 +811,10 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
       let profileId = matchingProfile.id;
       let storedRole = matchingProfile.role;
       let storedName = matchingProfile.name;
+      let storedData: Record<string, any> | null = null;
 
       if (querySnapshot && !querySnapshot.empty) {
-        const storedData = querySnapshot.docs[0].data();
+        storedData = querySnapshot.docs[0].data() || {};
         profileId = querySnapshot.docs[0].id;
         if (storedData.password) storedPassword = storedData.password;
         if (storedData.passcode) storedPasscode = storedData.passcode;
@@ -625,13 +830,16 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
 
       if (isValidPassword) {
         onSignInSuccess({
+          ...matchingProfile,
+          ...(storedData || {}),
           id: profileId,
           name: storedName,
           email: canonicalNorm || normEmail,
           role: storedRole,
-          avatarColor: matchingProfile.avatarColor || 'bg-indigo-600',
+          avatarColor: storedData?.avatarColor || matchingProfile.avatarColor || 'bg-indigo-600',
           passcode: storedPasscode,
-          password: storedPassword
+          password: storedPassword,
+          photo: storedData?.photo || matchingProfile.photo,
         });
       } else {
         setErrorMsg('Authentication Denied: Invalid security password signature or passcode.');
@@ -1120,6 +1328,20 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                     <p className={`text-xs ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>Complete gateway clearance with your password keys</p>
                   </>
                 )}
+                {authState === 'link_account' && (
+                  <>
+                    <h3 className={`text-xl font-black ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
+                      {language === 'ar'
+                        ? `ربط حساب ${pendingFederatedLink?.provider === 'apple' ? 'Apple' : 'Google'} بحساب Wingi`
+                        : `Link ${pendingFederatedLink?.provider === 'apple' ? 'Apple' : 'Google'} to Wingi`}
+                    </h3>
+                    <p className={`text-xs ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>
+                      {language === 'ar'
+                        ? 'اربط هذا الحساب بحسابك المؤسسي الحالي لتسجيل الدخول بضغطة واحدة لاحقاً.'
+                        : 'Verify your existing Wingi corporate credentials once to connect 1-tap login.'}
+                    </p>
+                  </>
+                )}
                 {authState === 'signup' && (
                   <>
                     <h3 className={`text-xl font-black font-sans ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>Create Corporate Profile</h3>
@@ -1516,6 +1738,89 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                     {loading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : 'Log In'}
                     {!loading && <Unlock className="w-3.5 h-3.5 text-indigo-300" />}
                   </button>
+                </form>
+              )}
+
+              {/* 2B. LINK GOOGLE / APPLE ACCOUNT TO EXISTING WINGI ACCOUNT */}
+              {authState === 'link_account' && pendingFederatedLink && (
+                <form onSubmit={handleLinkExistingAccount} className="space-y-4 text-left animate-fade-in">
+                  <div className={`p-3 rounded-xl border text-xs flex items-center gap-2.5 ${
+                    theme === 'dark'
+                      ? 'bg-slate-950 border-slate-800 text-slate-200'
+                      : 'bg-slate-50 border-slate-200 text-slate-800'
+                  }`}>
+                    <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
+                    <div className="min-w-0">
+                      <span className="block font-bold truncate">
+                        {pendingFederatedLink.provider === 'apple' ? 'Apple ID Verified' : 'Google Account Verified'}
+                      </span>
+                      <span className="block text-[10px] text-slate-500 truncate">
+                        {pendingFederatedLink.email || `ID: ${pendingFederatedLink.uid.slice(0, 12)}...`}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-[8.5px] font-black uppercase tracking-widest text-slate-400">
+                      {language === 'ar' ? 'البريد الإلكتروني لحساب Wingi الحالي' : 'Existing Wingi Corporate Email'}
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      value={linkEmail}
+                      onChange={(e) => setLinkEmail(e.target.value)}
+                      placeholder="e.g. itzjustahmed@gmail.com or employee@wingico.com"
+                      className={gateInputClass}
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-[8.5px] font-black uppercase tracking-widest text-slate-400">
+                      {language === 'ar' ? 'كلمة مرور Wingi أو رمز PIN' : 'Wingi Password or 4-Digit PIN'}
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showLinkPassword ? 'text' : 'password'}
+                        required
+                        value={linkPassword}
+                        onChange={(e) => setLinkPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className={gateInputPasswordClass}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowLinkPassword(!showLinkPassword)}
+                        className={`absolute right-3 top-3.5 transition ${theme === 'dark' ? 'text-slate-500 hover:text-white' : 'text-slate-400 hover:text-slate-700'}`}
+                      >
+                        {showLinkPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs uppercase tracking-widest rounded-xl transition flex items-center justify-center gap-2 cursor-pointer shadow-md disabled:opacity-60"
+                  >
+                    {loading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : null}
+                    <span>{language === 'ar' ? 'ربط الحساب وتسجيل الدخول' : 'Link Account & Sign In'}</span>
+                  </button>
+
+                  <div className={`pt-3 border-t flex items-center justify-between text-xs ${theme === 'dark' ? 'border-slate-800' : 'border-slate-100'}`}>
+                    <span className={theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}>
+                      {language === 'ar' ? 'ليس لديك حساب موظف بعد؟' : 'No Wingi account yet?'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setErrorMsg(null);
+                        setAuthState('signup');
+                      }}
+                      className="text-indigo-500 hover:underline font-bold cursor-pointer"
+                    >
+                      {language === 'ar' ? 'طلب حساب جديد' : 'Request New Account'}
+                    </button>
+                  </div>
                 </form>
               )}
 
