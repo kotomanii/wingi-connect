@@ -2197,13 +2197,8 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
 
   // Vite integration
   if (process.env.NODE_ENV !== "production") {
-    const disableHmr =
-      process.env.DISABLE_HMR === "true" ||
-      Boolean(
-        process.env.K_SERVICE ||
-        process.env.K_REVISION ||
-        (process.env.APP_URL || "").includes(".run.app")
-      );
+    process.env.DISABLE_HMR = "true";
+    const disableHmr = true;
     const vite = await createViteServer({
       server: {
         middlewareMode: true,

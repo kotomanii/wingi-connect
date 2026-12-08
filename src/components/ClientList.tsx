@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Client, CleaningFrequency, ServiceType, ContractStatus, ServiceLog, BillingRecord, UserProfile } from '../types';
 import { Search, Phone, MapPin, Calendar, Clock, Edit3, Trash2, Filter, AlertCircle, Sparkles, Check, Info, FileText, MessageSquare, LayoutGrid, Grid, List, Building, Link as LinkIcon, Copy, ExternalLink, ShieldCheck, FolderOpen, Lock, Key, Download, FileSpreadsheet } from 'lucide-react';
 import { getActualMostRecentVisit } from '../utils/visitHistory';
+import { formatDateDDMMYYYY } from '../utils/dateFormat';
 import { useLanguage } from '../utils/LanguageContext';
 import { canViewFinancials } from '../utils/roleUtils';
 import { generateSecurePortalUrl, generateSecureFranchiseUrl } from '../utils/portalAuth';
@@ -905,7 +906,7 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                     <div className="flex items-center gap-3 text-slate-400">
                       <Clock className="w-4 h-4 text-slate-400 shrink-0" />
                       <span className="text-[11px]">
-                        Most Recent Visit: <span className="font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded">{getActualMostRecentVisit(client)}</span>
+                        Most Recent Visit: <span className="font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded">{formatDateDDMMYYYY(getActualMostRecentVisit(client), 'None')}</span>
                       </span>
                     </div>
                   </div>

@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { db, collection, onSnapshot, query, where, limit } from '../firebase';
-import { Bell, Truck, FileCheck, CreditCard, Radio, AlertTriangle, CheckCircle2, ChevronRight, Check, MessageSquare } from 'lucide-react';
+import { Bell, Truck, FileCheck, CreditCard, Radio, AlertTriangle, CheckCircle2, ChevronRight, Check, MessageSquare, X } from 'lucide-react';
 import { Client, ServiceLog, BillingRecord } from '../types';
 import { compareServiceLogsByDateDesc, getEffectiveServiceLogDate } from '../utils/serviceLogUtils';
+import { formatDateDDMMYYYY } from '../utils/dateFormat';
 
 interface ClientNotificationBellProps {
   client: Client;
@@ -69,15 +70,16 @@ export default function ClientNotificationBell({
     const sorted = [...serviceLogs].sort(compareServiceLogsByDateDesc);
     sorted.slice(0, 40).forEach((data) => {
       if (!data?.id) return;
-      const serviceDate = getEffectiveServiceLogDate(data) || data.originalDate || 'recent visit';
+      const rawServiceDate = getEffectiveServiceLogDate(data) || data.originalDate || '';
+      const formattedServiceDate = formatDateDDMMYYYY(rawServiceDate, '');
       list.push({
         id: `log_${data.id}`,
         type: 'certificate',
         title: 'Compliance Certificate & Service Completed',
         titleAr: 'شهادة المطابقة واكتمال الخدمة جاهزة',
-        message: `Service report signed for ${serviceDate}. Official municipality certificate ready for download.`,
+        message: `Service report signed for ${formattedServiceDate || 'recent visit'}. Official municipality certificate ready for download.`,
         messageAr: `تم اعتماد تقرير الخدمة وتوفير شهادة المطابقة الرسمية المعتمدة للتحميل.`,
-        timestamp: serviceDate !== 'recent visit' ? serviceDate : (data.signedAt || 'Recent'),
+        timestamp: formattedServiceDate || (data.signedAt || 'Recent'),
         targetTab: 'services',
         severity: 'success',
       });
@@ -141,8 +143,8 @@ export default function ClientNotificationBell({
             type: 'reschedule',
             title: 'Visit Rescheduled',
             titleAr: 'تم تحديث موعد الزيارة',
-            message: `Service visit for ${data.serviceType || 'Grease Trap'} has been rescheduled to ${data.preferredDate || 'next slot'}.`,
-            messageAr: `تم إعادة جدولة زيارة ${data.serviceType || 'مصيدة الدهون'} إلى تاريخ ${data.preferredDate || 'الموعد الجديد'}.`,
+            message: `Service visit for ${data.serviceType || 'Grease Trap'} has been rescheduled to ${formatDateDDMMYYYY(data.preferredDate, data.preferredDate || 'next slot')}.`,
+            messageAr: `تم إعادة جدولة زيارة ${data.serviceType || 'مصيدة الدهون'} إلى تاريخ ${formatDateDDMMYYYY(data.preferredDate, data.preferredDate || 'الموعد الجديد')}.`,
             timestamp: data.updatedAt || 'Recently',
             targetTab: 'request',
             severity: 'normal',
@@ -164,15 +166,16 @@ export default function ClientNotificationBell({
         const rawLogs = snapshot.docs.map((d) => ({ id: d.id, ...(d.data() as any) } as ServiceLog));
         rawLogs.sort(compareServiceLogsByDateDesc);
         const list: NotificationItem[] = rawLogs.map((data) => {
-          const serviceDate = getEffectiveServiceLogDate(data) || data.originalDate || 'recent visit';
+          const rawServiceDate = getEffectiveServiceLogDate(data) || data.originalDate || '';
+          const formattedServiceDate = formatDateDDMMYYYY(rawServiceDate, '');
           return {
             id: `log_${data.id}`,
             type: 'certificate',
             title: 'Compliance Certificate & Service Completed',
             titleAr: 'شهادة المطابقة واكتمال الخدمة جاهزة',
-            message: `Service report signed for ${serviceDate}. Official municipality certificate ready for download.`,
+            message: `Service report signed for ${formattedServiceDate || 'recent visit'}. Official municipality certificate ready for download.`,
             messageAr: `تم اعتماد تقرير الخدمة وتوفير شهادة المطابقة الرسمية المعتمدة للتحميل.`,
-            timestamp: serviceDate !== 'recent visit' ? serviceDate : (data.signedAt || 'Recent'),
+            timestamp: formattedServiceDate || (data.signedAt || 'Recent'),
             targetTab: 'services',
             severity: 'success',
           };
@@ -353,31 +356,42 @@ export default function ClientNotificationBell({
           <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-16 sm:top-full mt-2.5 w-auto sm:w-96 max-w-[calc(100vw-1.5rem)] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl z-[150] overflow-hidden animate-fade-in text-left">
             
             {/* Header */}
-            <div className="bg-slate-900 dark:bg-slate-950 p-4 text-white flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 bg-indigo-600 text-white rounded-xl font-bold">
+            <div className="bg-slate-900 dark:bg-slate-950 p-4 text-white flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="p-2 bg-indigo-600 text-white rounded-xl font-bold shrink-0">
                   <Bell className="w-4 h-4" />
                 </div>
-                <div>
-                  <h4 className="text-xs font-black uppercase tracking-wider text-white">
+                <div className="min-w-0">
+                  <h4 className="text-xs font-black uppercase tracking-wider text-white truncate">
                     {language === 'ar' ? 'التنبيهات والإشعارات' : 'Notifications & Alerts'}
                   </h4>
-                  <span className="text-[10px] font-mono text-indigo-300 font-bold">
+                  <span className="text-[10px] font-mono text-indigo-300 font-bold block truncate">
                     {unreadCount} {language === 'ar' ? 'إشعارات غير مقروءة' : 'Unread notifications'}
                   </span>
                 </div>
               </div>
 
-              {unreadCount > 0 && (
+              <div className="flex items-center gap-1.5 shrink-0">
+                {unreadCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={markAllAsRead}
+                    className="px-2.5 py-1 bg-white/10 hover:bg-white/20 text-white text-[9.5px] font-extrabold uppercase tracking-wider rounded-lg transition flex items-center gap-1 cursor-pointer"
+                  >
+                    <Check className="w-3 h-3 text-emerald-400" />
+                    <span>{language === 'ar' ? 'تحديد الكل كمقروء' : 'Mark Read'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={markAllAsRead}
-                  className="px-2.5 py-1 bg-white/10 hover:bg-white/20 text-white text-[9.5px] font-extrabold uppercase tracking-wider rounded-lg transition flex items-center gap-1 cursor-pointer"
+                  onClick={() => setIsOpen(false)}
+                  aria-label={language === 'ar' ? 'إغلاق الإشعارات' : 'Close notifications'}
+                  title={language === 'ar' ? 'إغلاق' : 'Close'}
+                  className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 hover:text-white flex items-center justify-center transition cursor-pointer shrink-0"
                 >
-                  <Check className="w-3 h-3 text-emerald-400" />
-                  <span>{language === 'ar' ? 'تحديد الكل كمقروء' : 'Mark Read'}</span>
+                  <X className="w-4 h-4" />
                 </button>
-              )}
+              </div>
             </div>
 
             {/* Device Background Push Notifications Setup Banner */}

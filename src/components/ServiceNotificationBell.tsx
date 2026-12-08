@@ -3,6 +3,7 @@ import { db, collection, onSnapshot, query, orderBy, limit } from '../firebase';
 import { ServiceRequest, ClientReport, BillingRecord, UserProfile, PendingSignup } from '../types';
 import { Bell, Wrench, Calendar, MapPin, ChevronRight, Plus, AlertOctagon, Radio, CreditCard, ShieldAlert, MessageSquare, UserPlus } from 'lucide-react';
 import { isOwnerOrIT, maskEmailForViewer } from '../utils/userPrivacy';
+import { formatDateDDMMYYYY } from '../utils/dateFormat';
 
 interface ServiceNotificationBellProps {
   onOpenRequestsTab: () => void;
@@ -210,8 +211,8 @@ export default function ServiceNotificationBell({
       category: 'request' as const,
       title: `${r.clientName} - ${r.serviceType}`,
       titleAr: `${r.clientName} - ${r.serviceType}`,
-      subtitle: `Preferred: ${r.preferredDate} • Priority: ${r.priority}`,
-      subtitleAr: `الموعد المطلوب: ${r.preferredDate} • الأولوية: ${r.priority}`,
+      subtitle: `Preferred: ${formatDateDDMMYYYY(r.preferredDate, r.preferredDate || 'Flexible')} • Priority: ${r.priority}`,
+      subtitleAr: `الموعد المطلوب: ${formatDateDDMMYYYY(r.preferredDate, r.preferredDate || 'مرن')} • الأولوية: ${r.priority}`,
       timestamp: r.createdAt || 'Recent',
       priority: r.priority as any,
       targetTab: 'route_schedule_ops'

@@ -79,6 +79,7 @@ export interface Client {
   monthlyAmountInclTax?: number; // Full monthly agreed amount including 5% UAE VAT
   monthlyAmountTyped?: number; // Exact amount entered by the user
   monthlyAmountTaxType?: 'tax_excluded' | 'tax_included'; // Specifies whether the typed amount includes or excludes UAE VAT
+  preferredLanguage?: 'en' | 'ar'; // Default portal interface language when signing into Client Portal
 }
 
 export type ServiceLogStatus = 'done' | 'cancelled' | 'rescheduled';

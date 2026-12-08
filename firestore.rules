@@ -146,7 +146,8 @@ service cloud.firestore {
         && isOptNum(data, 'monthlyAmountExclTax')
         && isOptNum(data, 'monthlyAmountInclTax')
         && isOptNum(data, 'monthlyAmountTyped')
-        && isOptStr(data, 'monthlyAmountTaxType', 40);
+        && isOptStr(data, 'monthlyAmountTaxType', 40)
+        && (!('preferredLanguage' in data) || data.preferredLanguage == null || data.preferredLanguage in ['en', 'ar']);
     }
 
     function isValidContractChunk(data) {

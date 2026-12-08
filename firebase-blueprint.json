@@ -118,6 +118,11 @@
         "profit": {
           "type": "number",
           "description": "Calculated net profit in AED."
+        },
+        "preferredLanguage": {
+          "type": "string",
+          "enum": ["en", "ar"],
+          "description": "Default Client Portal interface language when the client signs in."
         }
       },
       "required": ["name", "phone", "location", "frequency", "serviceType", "startDate", "endDate"]

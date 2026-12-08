@@ -87,3 +87,48 @@ export function formatDateTimeDDMMYYYY(
 
   return `${dd}-${mm}-${yyyy} ${hh}:${min}`;
 }
+
+/**
+ * Formats a date or timestamp into strict `DD-MM-YYYY` format (without time).
+ * Safely avoids UTC timezone shift bugs on YYYY-MM-DD strings.
+ */
+export function formatDateDDMMYYYY(
+  dateInput?: string | number | Date | null,
+  fallback = ''
+): string {
+  if (dateInput === undefined || dateInput === null) return fallback;
+  const raw = typeof dateInput === 'string' ? dateInput.trim() : dateInput;
+  if (raw === '') return fallback;
+
+  const pad = (n: number) => String(n).padStart(2, '0');
+
+  if (typeof raw === 'string') {
+    const ymdOnly = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s].*)?$/);
+    if (ymdOnly && !raw.endsWith('Z') && !/[+-]\d{2}:?\d{2}$/.test(raw)) {
+      const year = parseInt(ymdOnly[1], 10);
+      const month = parseInt(ymdOnly[2], 10);
+      const day = parseInt(ymdOnly[3], 10);
+      if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+        return `${pad(day)}-${pad(month)}-${year}`;
+      }
+    }
+
+    const dmyOnly = raw.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})(?:\s.*)?$/);
+    if (dmyOnly) {
+      const day = parseInt(dmyOnly[1], 10);
+      const month = parseInt(dmyOnly[2], 10);
+      const year = parseInt(dmyOnly[3], 10);
+      if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+        return `${pad(day)}-${pad(month)}-${year}`;
+      }
+    }
+  }
+
+  const parsed = raw instanceof Date ? raw : new Date(raw);
+  if (Number.isNaN(parsed.getTime())) {
+    return typeof dateInput === 'string' ? dateInput : fallback;
+  }
+
+  return `${pad(parsed.getDate())}-${pad(parsed.getMonth() + 1)}-${parsed.getFullYear()}`;
+}
+

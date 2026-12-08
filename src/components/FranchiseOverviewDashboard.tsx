@@ -33,6 +33,7 @@ import {
 } from '../utils/serviceLogUtils';
 import { computeScheduledVisits, getFrequencyIntervalDays } from '../utils/scheduleEngine';
 import { generateSecureFranchiseUrl, generateSecurePortalUrl } from '../utils/portalAuth';
+import { formatDateDDMMYYYY } from '../utils/dateFormat';
 
 interface FranchiseOverviewDashboardProps {
   franchiseName: string;
@@ -899,7 +900,7 @@ export const FranchiseOverviewDashboard: React.FC<FranchiseOverviewDashboardProp
                             {isAr ? 'آخر تنظيف' : 'Last Cleaned'}
                           </span>
                           <span className="font-mono font-bold text-slate-800 dark:text-slate-200 tabular-nums">
-                            {summary?.lastCleanedDate || '--'}
+                            {formatDateDDMMYYYY(summary?.lastCleanedDate, '--')}
                           </span>
                         </div>
                         <div>
@@ -907,7 +908,7 @@ export const FranchiseOverviewDashboard: React.FC<FranchiseOverviewDashboardProp
                             {isAr ? 'الزيارة القادمة' : 'Next Visit'}
                           </span>
                           <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400 tabular-nums">
-                            {summary?.nextVisitDate || '--'}
+                            {formatDateDDMMYYYY(summary?.nextVisitDate, '--')}
                           </span>
                         </div>
                         <div>
@@ -1132,7 +1133,7 @@ export const FranchiseOverviewDashboard: React.FC<FranchiseOverviewDashboardProp
                           </td>
 
                           <td className="p-3.5 font-mono font-semibold text-slate-800 dark:text-slate-200 tabular-nums whitespace-nowrap">
-                            {normalizeServiceDateISO(getEffectiveServiceLogDate(log)) || log.originalDate}
+                            {formatDateDDMMYYYY(normalizeServiceDateISO(getEffectiveServiceLogDate(log)) || log.originalDate)}
                           </td>
 
                           <td className="p-3.5 text-slate-600 dark:text-slate-400">
@@ -1270,7 +1271,7 @@ export const FranchiseOverviewDashboard: React.FC<FranchiseOverviewDashboardProp
                     {filteredScheduleItems.map((item) => (
                       <tr key={item.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition">
                         <td className="p-3 font-mono font-bold text-slate-900 dark:text-white tabular-nums whitespace-nowrap">
-                          {item.currentDateStr}
+                          {formatDateDDMMYYYY(item.currentDateStr)}
                           {item.isOffDayShifted && (
                             <span className="block text-[10px] font-sans font-normal text-amber-600 dark:text-amber-400">
                               {isAr ? 'تم ترحيل الموعد من يوم إجازة' : 'Shifted from off-day'}
@@ -1567,7 +1568,7 @@ export const FranchiseOverviewDashboard: React.FC<FranchiseOverviewDashboardProp
                             {branch ? (isAr && branch.nameAr ? branch.nameAr : branch.branchName || branch.name) : log.clientName}
                           </span>
                           <span className="font-mono text-[11px] text-slate-500 tabular-nums">
-                            {normalizeServiceDateISO(getEffectiveServiceLogDate(log)) || log.originalDate}
+                            {formatDateDDMMYYYY(normalizeServiceDateISO(getEffectiveServiceLogDate(log)) || log.originalDate)}
                           </span>
                         </div>
                         {log.issueTypes && log.issueTypes.length > 0 && (
@@ -1626,7 +1627,7 @@ export const FranchiseOverviewDashboard: React.FC<FranchiseOverviewDashboardProp
                           {req.serviceType}
                         </div>
                         <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-                          {req.preferredDate} {req.preferredTimeSlot ? `· ${req.preferredTimeSlot}` : ''}
+                          {formatDateDDMMYYYY(req.preferredDate)} {req.preferredTimeSlot ? `· ${req.preferredTimeSlot}` : ''}
                         </div>
                         {req.notes && (
                           <p className="text-xs text-slate-600 dark:text-slate-400">{req.notes}</p>

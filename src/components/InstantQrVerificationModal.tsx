@@ -23,7 +23,7 @@ import { Client, ServiceLog } from '../types';
 import { downloadElementAsPdf } from '../utils/pdfGenerator';
 import WingiLogo from './WingiLogo';
 import { showAppToast } from '../utils/appToast';
-import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
+import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { compareServiceLogsByDateDesc, getEffectiveServiceLogDate, isSavedAndLoggedVisit } from '../utils/serviceLogUtils';
 
 interface InstantQrVerificationModalProps {
@@ -223,7 +223,7 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
               >
                 {completedLogs.map((log, idx) => (
                   <option key={log.id || idx} value={log.id}>
-                    {getEffectiveServiceLogDate(log) || log.originalDate} ({log.status === 'done' ? 'Verified' : log.status})
+                    {formatDateDDMMYYYY(getEffectiveServiceLogDate(log) || log.originalDate)} ({log.status === 'done' ? 'Verified' : log.status})
                   </option>
                 ))}
               </select>

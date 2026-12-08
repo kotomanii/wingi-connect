@@ -18,7 +18,7 @@ import {
 } from '../utils/portalFastStorage';
 import { calculateClientBalance, shouldSkipMonthlyInvoiceForClient } from '../utils/clientBalanceUtils';
 import { getClientTrapCount, resolveMediaTrapInfo, getTrapShortBadge } from '../utils/trapUtils';
-import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
+import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { showAppToast } from '../utils/appToast';
 import { APP_VERSION } from '../version';
 import {
@@ -230,6 +230,23 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
   const [isolatedBranches, setIsolatedBranches] = useState<Client[]>([]);
   const [isolatedBillingRecords, setIsolatedBillingRecords] = useState<BillingRecord[]>([]);
   const [portalDirectoryClients, setPortalDirectoryClients] = useState<Client[]>([]);
+  const appliedPreferredLangClientIdRef = useRef<string | null>(null);
+
+  // Automatically apply the client's preferred portal language when entering their portal (unless manually overridden in-session)
+  useEffect(() => {
+    if (!activeClient?.id) return;
+    if (appliedPreferredLangClientIdRef.current === activeClient.id) return;
+    const pref = activeClient.preferredLanguage;
+    if (pref !== 'en' && pref !== 'ar') return;
+    try {
+      if (typeof window !== 'undefined' && sessionStorage.getItem(`wingi_portal_lang_manual_${activeClient.id}`) === 'true') {
+        appliedPreferredLangClientIdRef.current = activeClient.id;
+        return;
+      }
+    } catch (_) {}
+    appliedPreferredLangClientIdRef.current = activeClient.id;
+    setLanguage(pref);
+  }, [activeClient?.id, activeClient?.preferredLanguage, setLanguage]);
 
   // On foreign/fresh devices where parent app skipped downloading full company lists,
   // load a bounded public lookup directory so smart search & foreign-device login work smoothly.
@@ -954,6 +971,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
   const [editLat, setEditLat] = useState<number | undefined>(undefined);
   const [editLng, setEditLng] = useState<number | undefined>(undefined);
   const [editPasscode, setEditPasscode] = useState('');
+  const [editPreferredLanguage, setEditPreferredLanguage] = useState<'en' | 'ar'>('en');
   const [applyPinToAllBranches, setApplyPinToAllBranches] = useState(false);
   const [accountSuccess, setAccountSuccess] = useState<string | null>(null);
   const [accountError, setAccountError] = useState<string | null>(null);
@@ -1027,7 +1045,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
 
       beforeList.forEach((url, i) => {
         const trapInfo = resolveMediaTrapInfo(log, 'before', url, i);
-        const svcDate = getEffectiveServiceLogDate(log) || log.originalDate;
+        const svcDate = formatDateDDMMYYYY(getEffectiveServiceLogDate(log) || log.originalDate);
         items.push({
           url,
           type: 'before',
@@ -1044,7 +1062,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
 
       afterList.forEach((url, i) => {
         const trapInfo = resolveMediaTrapInfo(log, 'after', url, i);
-        const svcDate = getEffectiveServiceLogDate(log) || log.originalDate;
+        const svcDate = formatDateDDMMYYYY(getEffectiveServiceLogDate(log) || log.originalDate);
         items.push({
           url,
           type: 'after',
@@ -1390,6 +1408,16 @@ const contractChunkCache = new Map<string, string>();
           Boolean(targetClient.isFranchise) &&
           (Boolean(pendingFranchiseBanner) || isIdentifierFranchiseMatch(rawIdentifier, targetClient));
 
+        const preferredLang = targetClient.preferredLanguage;
+        if (typeof window !== 'undefined' && targetClient.id) {
+          sessionStorage.removeItem(`wingi_portal_lang_manual_${targetClient.id}`);
+        }
+        if (preferredLang === 'ar' || preferredLang === 'en') {
+          appliedPreferredLangClientIdRef.current = targetClient.id || null;
+          setLanguage(preferredLang);
+        }
+        const effectiveWelcomeLang = (preferredLang === 'ar' || preferredLang === 'en') ? preferredLang : language;
+
         setActiveClient(targetClient);
         setActiveTab('home');
         setIsFranchiseOverviewMode(enterFranchiseOverview);
@@ -1423,7 +1451,7 @@ const contractChunkCache = new Map<string, string>();
           status: 'SUCCESS'
         });
 
-        setPortalAuthSuccess(language === 'ar' 
+        setPortalAuthSuccess(effectiveWelcomeLang === 'ar' 
           ? `تم الدخول بنجاح! مرحباً بك في بوابة: ${targetClient.nameAr || targetClient.name}` 
           : `Welcome! Opening portal for ${targetClient.name}`);
         setPortalAuthError(null);
@@ -1773,6 +1801,7 @@ const contractChunkCache = new Map<string, string>();
       setEditLat(activeClient.latitude);
       setEditLng(activeClient.longitude);
       setEditPasscode(activeClient.passcode || '1111');
+      setEditPreferredLanguage(activeClient.preferredLanguage === 'ar' ? 'ar' : 'en');
       setAccountSuccess(null);
       setAccountError(null);
 
@@ -2366,7 +2395,7 @@ const contractChunkCache = new Map<string, string>();
             phone: activeClient.phone,
             contractStatus: activeClient.status,
             outstandingBalance: outstandingBalance,
-            nextServiceDate: getEffectiveServiceLogDate([...clientLogs].filter(isSavedAndLoggedVisit).sort(compareServiceLogsByDateDesc)[0]) || 'As per monthly schedule'
+            nextServiceDate: formatDateDDMMYYYY(getEffectiveServiceLogDate([...clientLogs].filter(isSavedAndLoggedVisit).sort(compareServiceLogsByDateDesc)[0]), 'As per monthly schedule')
           },
           language: language
         })
@@ -2538,7 +2567,7 @@ const contractChunkCache = new Map<string, string>();
         `• *العميل:* ${activeClient?.name}${branchInfo}\n` +
         `• *نوع الخدمة:* ${type}\n` +
         `• *الأولوية:* ${priority === 'emergency' ? '🚨 طوارئ عاجلة' : priority === 'urgent' ? '⚡ عاجل' : '📅 عادي'}\n` +
-        `• *التاريخ المطلوب:* ${date} (${timeSlot})\n` +
+        `• *التاريخ المطلوب:* ${formatDateDDMMYYYY(date, date)} (${timeSlot})\n` +
         `• *الموقع:* ${activeClient?.location || 'Al Ain'}\n` +
         `• *مسؤول التواصل:* ${reqContactPerson} (${reqContactPhone})\n` +
         (notes ? `• *ملاحظات:* ${notes}\n` : '') +
@@ -2548,7 +2577,7 @@ const contractChunkCache = new Map<string, string>();
         `• *Client Name:* ${activeClient?.name}${branchInfo}\n` +
         `• *Service Type:* ${type}\n` +
         `• *Priority Level:* ${priority === 'emergency' ? '🚨 EMERGENCY' : priority === 'urgent' ? '⚡ URGENT' : '📅 REGULAR'}\n` +
-        `• *Requested Date:* ${date} (${timeSlot})\n` +
+        `• *Requested Date:* ${formatDateDDMMYYYY(date, date)} (${timeSlot})\n` +
         `• *Site Location:* ${activeClient?.location || 'Al Ain'}\n` +
         `• *Site Contact:* ${reqContactPerson} (${reqContactPhone})\n` +
         (notes ? `• *Special Notes:* ${notes}\n` : '') +
@@ -2641,6 +2670,8 @@ const contractChunkCache = new Map<string, string>();
   };
 
   const handleLogout = () => {
+    const prevClientId = activeClient?.id;
+    appliedPreferredLangClientIdRef.current = null;
     setActiveClient(null);
     setSelectedLoginCandidate(null);
     setPendingFranchiseBanner(null);
@@ -2649,6 +2680,9 @@ const contractChunkCache = new Map<string, string>();
     setCertificateClientOverride(null);
     setQrClientOverride(null);
     if (typeof window !== 'undefined') {
+      if (prevClientId) {
+        sessionStorage.removeItem(`wingi_portal_lang_manual_${prevClientId}`);
+      }
       sessionStorage.removeItem('wingi_portal_franchise_overview_mode');
       sessionStorage.removeItem('wingi_portal_franchise_branch_chosen');
       sessionStorage.removeItem('wingi_portal_auth_token');
@@ -2738,6 +2772,7 @@ const contractChunkCache = new Map<string, string>();
         phone: trimmedPhone,
         location: trimmedLocation,
         passcode: trimmedPasscode,
+        preferredLanguage: editPreferredLanguage,
       };
 
       if (editLat !== undefined) updateData.latitude = Number(editLat);
@@ -2752,6 +2787,12 @@ const contractChunkCache = new Map<string, string>();
           otherBranches.map((b) => updateDoc(doc(db, 'clients', b.id!), { passcode: trimmedPasscode }))
         );
       }
+
+      if (typeof window !== 'undefined') {
+        sessionStorage.removeItem(`wingi_portal_lang_manual_${activeClient.id}`);
+      }
+      appliedPreferredLangClientIdRef.current = activeClient.id;
+      setLanguage(editPreferredLanguage);
 
       const updatedClient = {
         ...activeClient,
@@ -3130,155 +3171,118 @@ const contractChunkCache = new Map<string, string>();
 
   const renderUpcomingSchedule = () => {
     const upcomingVisits = getUpcomingVisits();
-    
+
     return (
-      <div className={`${cardClass} p-6 rounded-3xl space-y-4 shadow-sm`}>
+      <div className={`${cardClass} p-5 sm:p-6 rounded-3xl space-y-4`}>
         <div className="flex items-center gap-3">
-          <div className={`p-2.5 ${seniorMode ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-900 dark:text-amber-300 border-2 border-amber-300' : 'bg-indigo-50 text-indigo-600 border border-indigo-200'} rounded-xl`}>
-            <Calendar className={`w-5 h-5 ${seniorMode ? 'text-amber-800' : 'text-indigo-600'}`} />
+          <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+            <Calendar className="w-5 h-5" />
           </div>
           <div>
-            <h4 className={labelClass}>
-              {language === 'ar' ? 'الجدول الزمني للزيارات القادمة' : 'Upcoming Visit Schedule'}
-            </h4>
-            <h3 className={fontScaleClass('text-base font-extrabold mt-1 text-slate-900', 'text-xl font-black mt-1 text-[#1E1E1C] dark:text-[#EFEAE2]')}>
-              {language === 'ar' ? 'الزيارات المجدولة للـ 30 يوماً القادمة' : 'Next 30 Days Visit Schedule'}
+            <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+              {language === 'ar' ? 'الزيارات القادمة (خلال 30 يوماً)' : 'Upcoming Visits (Next 30 Days)'}
             </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {language === 'ar'
+                ? 'مواعيد التنظيف وسحب الشحوم المجدولة لموقعك'
+                : 'Your scheduled grease trap cleanings'}
+            </p>
           </div>
         </div>
 
-        <p className={descClass}>
-          {language === 'ar' 
-            ? 'عمليات سحب الشحوم المجدولة وفحوصات الامتثال المخطط لها لضمان توافق المنشأة مع معايير بلدية العين.' 
-            : 'Scheduled grease trap suctions and compliance inspections planned to ensure environmental safety standards.'}
-        </p>
-
         {upcomingVisits.length === 0 ? (
-          <div className={`p-6 ${seniorMode ? 'bg-amber-50/50 dark:bg-[#201D1A] border-2 border-dashed border-amber-300' : 'bg-slate-50 border border-dashed border-slate-200'} rounded-2xl text-center space-y-2`}>
-            <Clock className={`w-6 h-6 ${seniorMode ? 'text-amber-700' : 'text-slate-400'} mx-auto`} />
-            <p className={`font-black uppercase tracking-widest ${seniorMode ? 'text-sm text-amber-950 dark:text-amber-300' : 'text-xs text-slate-500'}`}>
-              {language === 'ar' ? 'لا توجد زيارات مجدولة في الـ 30 يوماً القادمة' : 'No scheduled visits in the next 30 days'}
+          <div className="p-6 bg-slate-50 dark:bg-slate-950/60 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl text-center space-y-3">
+            <Clock className="w-6 h-6 text-slate-400 mx-auto" />
+            <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
+              {language === 'ar' ? 'لا توجد زيارات مجدولة خلال 30 يوماً' : 'No visits scheduled in the next 30 days'}
             </p>
-            <p className={`${seniorMode ? 'text-xs font-bold text-slate-600 dark:text-slate-400' : 'text-[10px] text-slate-400'} max-w-xs mx-auto`}>
+            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xs mx-auto">
               {language === 'ar'
-                ? 'إذا كنت بحاجة إلى عملية شفط طارئة أو صيانة عاجلة للمصيدة، يرجى الاتصال بمركز الاتصال مباشرة.'
-                : 'If you require an emergency grease trap pumping or urgent service adjustment, please contact Al Ain dispatch directly.'}
+                ? 'تحتاج زيارة سريعة؟ اطلب موعداً من تبويب المساعدة أو اتصل بنا.'
+                : 'Need a cleaning sooner? Book a visit anytime or call dispatch.'}
             </p>
-            <div className="flex flex-wrap items-center justify-center gap-2.5 text-[10px] font-mono text-indigo-600 dark:text-indigo-400 font-bold pt-1">
-              <span>✉ info@wingico.com</span>
-              <span>•</span>
-              <span>🌐 wingico.com</span>
-              <span>•</span>
-              <span>📞 +971 54 305 6752</span>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setActiveTab('request')}
+                className="min-h-[40px] px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition cursor-pointer"
+              >
+                {language === 'ar' ? 'طلب موعد تنظيف' : 'Book a Visit'}
+              </button>
+              <a
+                href="tel:+971543056752"
+                className="min-h-[40px] px-4 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 rounded-xl text-xs font-bold transition no-underline flex items-center gap-1.5"
+              >
+                <Phone className="w-3.5 h-3.5" />
+                <span className="tabular-nums">+971 54 305 6752</span>
+              </a>
             </div>
           </div>
         ) : (
-          <div className="space-y-3 max-h-[350px] overflow-y-auto pr-1 scrollbar-thin">
+          <div className="space-y-3 max-h-[380px] overflow-y-auto pe-1">
             {upcomingVisits.map((visit: any, index: number) => {
               const visitDate = parseLocalDate(visit.dateStr);
               const dayNum = visitDate.getDate();
-              const monthStr = visitDate.toLocaleString('en-US', { month: 'short' }).toUpperCase();
-              const weekdayStr = language === 'ar' 
-                ? visitDate.toLocaleDateString('ar-AE', { weekday: 'long' })
-                : visitDate.toLocaleDateString('en-US', { weekday: 'long' });
-              
-              const formattedDate = language === 'ar'
-                ? visitDate.toLocaleDateString('ar-AE', { day: 'numeric', month: 'long', year: 'numeric' })
-                : visitDate.toLocaleDateString('en-US', { day: 'numeric', month: 'long', year: 'numeric' });
- 
+              const monthStr = visitDate.toLocaleString(language === 'ar' ? 'ar-AE' : 'en-US', { month: 'short' }).toUpperCase();
+              const weekdayStr = visitDate.toLocaleDateString(language === 'ar' ? 'ar-AE' : 'en-US', { weekday: 'short' });
+              const formattedDate = formatDateDDMMYYYY(visit.dateStr);
+
               const branchLogs = effectiveServiceLogs.filter(l => l.clientId === visit.clientId);
               const previousCompletedLog = branchLogs
                 .filter(log => log.status === 'done' && log.originalDate < visit.dateStr)
                 .sort((a, b) => b.originalDate.localeCompare(a.originalDate))[0];
 
+              const statusText =
+                visit.status === 'rescheduled'
+                  ? (language === 'ar' ? 'موعد معدّل' : 'Rescheduled')
+                  : visit.status === 'done'
+                    ? (language === 'ar' ? 'مكتمل' : 'Done')
+                    : visit.status === 'cancelled'
+                      ? (language === 'ar' ? 'ملغي' : 'Cancelled')
+                      : (language === 'ar' ? 'مجدول' : 'Scheduled');
+
+              const statusTone =
+                visit.status === 'done'
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : visit.status === 'rescheduled'
+                    ? 'text-sky-700 dark:text-sky-400'
+                    : visit.status === 'cancelled'
+                      ? 'text-rose-700 dark:text-rose-400'
+                      : 'text-amber-700 dark:text-amber-400';
+
               return (
-                <div 
-                  key={index} 
-                  className={`p-4 rounded-2xl flex flex-col gap-2 transition group shadow-sm ${
-                    seniorMode 
-                      ? 'bg-amber-50/50 hover:bg-amber-100/60 dark:bg-[#201D1A] dark:hover:bg-[#2A231C] border-2 border-amber-300 dark:border-amber-900 hover:border-amber-400' 
-                      : 'bg-slate-50 hover:bg-slate-100 border border-slate-200 hover:border-slate-300'
-                  }`}
+                <div
+                  key={index}
+                  className="p-3.5 sm:p-4 rounded-2xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-2"
                 >
-                  <div className="flex items-center justify-between gap-4 w-full">
-                    <div className="flex items-center gap-3.5">
-                      {/* Calendar Sheet Detail */}
-                      <div className={`w-14 h-14 rounded-xl ${seniorMode ? 'bg-amber-100 border-2 border-amber-400' : 'bg-white border border-slate-200'} overflow-hidden flex flex-col justify-between text-center shrink-0 shadow-sm transition`}>
-                        <div 
-                          className={`${
-                            seniorMode 
-                              ? 'bg-amber-800 text-white text-[10px]' 
-                              : (index === 0 || index === 1 || index === 2)
-                                ? ''
-                                : 'bg-indigo-600 text-white text-[8px]'
-                          } font-black tracking-widest py-0.5 uppercase font-mono`}
-                          style={
-                            index === 0 
-                              ? { color: '#131313', fontSize: '12px', backgroundColor: '#e5e4e4' } 
-                              : index === 1 
-                                ? { color: '#050505', fontSize: '12px', backgroundColor: '#e5e4e4' } 
-                                : index === 2 
-                                  ? { backgroundColor: '#e5e4e4', borderColor: '#e5e4e4', borderWidth: '1px', borderStyle: 'solid', fontSize: '12px', color: '#000000' } 
-                                  : undefined
-                          }
-                        >
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-12 h-12 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 overflow-hidden flex flex-col justify-between text-center shrink-0">
+                        <div className="bg-indigo-600 text-white text-[10px] font-bold py-0.5 uppercase">
                           {monthStr}
                         </div>
-                        <div className={`${seniorMode ? 'text-amber-950 text-lg' : 'text-slate-800 text-base'} font-black leading-none pb-1.5 pt-0.5`}>
+                        <div className="text-slate-900 dark:text-white text-base font-extrabold leading-none pb-1.5 tabular-nums">
                           {dayNum}
                         </div>
                       </div>
 
-                      <div className="text-left space-y-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className={`${seniorMode ? 'text-[#1E1E1C] dark:text-[#EFEAE2] text-sm md:text-base' : 'text-xs text-slate-700 group-hover:text-slate-900'} font-black transition`}>
-                            {weekdayStr}, {formattedDate}</span>
+                      <div className="min-w-0 text-start">
+                        <div className="text-sm font-bold text-slate-900 dark:text-white truncate tabular-nums">
+                          {weekdayStr}, {formattedDate}
                         </div>
-                        <div className={`flex items-center gap-2 ${textMutedClass} leading-none`}>
-                          <Truck className={`${seniorMode ? 'w-4 h-4 text-amber-700' : 'w-3.5 h-3.5 text-slate-400'}`} />
-                          <span>
-                            {language === 'ar' ? 'فترة الصباح: 00:00 - 08:00 ص' : 'Morning Slot (00:00 - 08:00 AM)'}
-                          </span>
-                          <span className="text-slate-400">•</span>
-                          <span>{activeClient?.serviceType || 'GTC'}</span>
+                        <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                          <span>{language === 'ar' ? 'الفترة الصباحية' : 'Morning (12 AM – 8 AM)'}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className={`font-bold ${statusTone}`}>{statusText}</span>
                         </div>
                       </div>
                     </div>
-
-                    {/* Status Badge */}
-                    <div className="shrink-0">
-                      {visit.status === 'rescheduled' ? (
-                        <span className={`px-2.5 py-1 ${seniorMode ? 'bg-sky-100 text-sky-950 border-2 border-sky-400 text-xs' : 'bg-sky-50 text-sky-700 border border-sky-200 text-[9px]'} font-black uppercase tracking-wider rounded-xl font-mono`}>
-                          {language === 'ar' ? 'مؤجل' : 'Rescheduled'}
-                        </span>
-                      ) : visit.status === 'done' ? (
-                        <span className={`px-2.5 py-1 ${seniorMode ? 'bg-emerald-100 text-emerald-950 border-2 border-emerald-400 text-xs' : 'bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px]'} font-black uppercase tracking-wider rounded-xl font-mono`}>
-                          {language === 'ar' ? 'مكتمل' : 'Completed'}
-                        </span>
-                      ) : visit.status === 'cancelled' ? (
-                        <span className={`px-2.5 py-1 ${seniorMode ? 'bg-rose-100 text-rose-950 border-2 border-rose-400 text-xs' : 'bg-rose-50 text-rose-700 border border-rose-200 text-[9px]'} font-black uppercase tracking-wider rounded-xl font-mono`}>
-                          {language === 'ar' ? 'ملغي' : 'Cancelled'}
-                        </span>
-                      ) : (
-                        <span className={`px-2.5 py-1 ${seniorMode ? 'bg-amber-100 text-amber-950 border-2 border-amber-400 text-xs' : 'bg-amber-50 text-amber-700 border border-amber-200 text-[9px]'} font-black uppercase tracking-wider rounded-xl font-mono whitespace-nowrap`}>
-                          {language === 'ar' ? 'معلق (بانتظار الإجراء)' : 'Pending Completion'}
-                        </span>
-                      )}
-                    </div>
                   </div>
 
-                  {/* Reassuring Footer: Previous Completed Service Log Info */}
                   {visit.status === 'pending' && previousCompletedLog && (
-                    <div className={`pt-2 border-t flex flex-wrap items-center gap-1.5 text-[11px] ${seniorMode ? 'border-amber-200/80 text-amber-900/90 font-bold' : 'border-slate-200 text-slate-500'}`}>
-                      <span className={`shrink-0 font-extrabold uppercase text-[9px] px-1.5 py-0.5 rounded border ${
-                        seniorMode ? 'bg-emerald-100 text-emerald-950 border-emerald-400' : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                      }`}>
-                        {language === 'ar' ? 'الخدمة السابقة' : 'Previous Service'}
-                      </span>
-                      <span>
-                        {language === 'ar' ? 'اكتملت بنجاح بتاريخ' : 'Completed successfully on'}{' '}
-                        <strong className="font-mono">{previousCompletedLog.originalDate}</strong>
-                      </span>
+                    <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                      {language === 'ar' ? 'آخر تنظيف مكتمل:' : 'Last visit done on'}{' '}
+                      <strong className="text-slate-700 dark:text-slate-200">{formatDateDDMMYYYY(previousCompletedLog.originalDate)}</strong>
                     </div>
                   )}
                 </div>
@@ -3342,7 +3346,12 @@ const contractChunkCache = new Map<string, string>();
             <div className="flex items-center p-0.5 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shrink-0">
               <button
                 type="button"
-                onClick={() => setLanguage('en')}
+                onClick={() => {
+                  if (activeClient?.id && typeof window !== 'undefined') {
+                    sessionStorage.setItem(`wingi_portal_lang_manual_${activeClient.id}`, 'true');
+                  }
+                  setLanguage('en');
+                }}
                 className={`min-h-[32px] sm:min-h-[36px] px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap ${
                   language === 'en'
                     ? 'bg-indigo-600 text-white shadow-sm'
@@ -3353,7 +3362,12 @@ const contractChunkCache = new Map<string, string>();
               </button>
               <button
                 type="button"
-                onClick={() => setLanguage('ar')}
+                onClick={() => {
+                  if (activeClient?.id && typeof window !== 'undefined') {
+                    sessionStorage.setItem(`wingi_portal_lang_manual_${activeClient.id}`, 'true');
+                  }
+                  setLanguage('ar');
+                }}
                 className={`min-h-[32px] sm:min-h-[36px] px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-bold rounded-lg transition cursor-pointer whitespace-nowrap ${
                   language === 'ar'
                     ? 'bg-indigo-600 text-white shadow-sm'
@@ -3458,47 +3472,46 @@ const contractChunkCache = new Map<string, string>();
       )}
 
       {/* Main Content Area */}
-      <main className={`flex-1 max-w-6xl mx-auto w-full px-4 py-6 sm:py-8 ${activeClient ? 'pb-24 md:pb-10' : ''} z-10 flex flex-col justify-center ${selectedCertificateLog ? 'no-print' : ''}`}>
+      <main className={`flex-1 max-w-6xl mx-auto w-full px-4 py-6 sm:py-8 ${activeClient ? 'pb-28 md:pb-10' : ''} z-10 flex flex-col justify-center ${selectedCertificateLog ? 'no-print' : ''}`}>
         {!activeClient ? (
-          /* 10/10 ONE-CARD CLIENT PORTAL LOGIN (SMART LOOKUP + 4-BOX PIN + AUTO-REMEMBER) */
-          <div className="w-full max-w-lg mx-auto space-y-6 animate-fade-in py-4">
-            <div className="text-center space-y-3">
+          /* ULTRA-SIMPLE 2-STEP CLIENT PORTAL LOGIN */
+          <div className="w-full max-w-md mx-auto space-y-5 animate-fade-in py-4">
+            <div className="text-center space-y-2.5">
               <div className="flex justify-center">
                 <WingiLogo size="lg" showTagline={false} isLink={false} />
               </div>
               <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
-                {language === 'ar' ? 'فتح بوابة المطعم أو المنشأة' : 'Open Your Restaurant Portal'}
+                {language === 'ar' ? 'الدخول إلى حسابك' : 'Sign In to Your Account'}
               </h2>
-              <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
+              <p className="text-sm text-slate-600 dark:text-slate-400 max-w-sm mx-auto leading-relaxed">
                 {language === 'ar'
-                  ? 'أدخل رقم هاتفك أو اسم المطعم مع الرمز المكون من 4 أرقام. سيتذكر هذا الجهاز حسابك تلقائياً بعد أول مرة.'
-                  : 'Enter your phone number or restaurant name and your 4-digit PIN. This device will remember you after your first login.'}
+                  ? 'ابحث عن اسم المطعم أو رقم الهاتف، ثم أدخل الرمز المكون من 4 أرقام.'
+                  : 'Type your restaurant name or phone, then enter your 4-digit PIN.'}
               </p>
             </div>
 
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-xl space-y-5">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 sm:p-7 shadow-xl space-y-5">
               {pendingFranchiseBanner && (
                 <div className="flex items-start gap-3 p-3.5 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-xs text-indigo-900 dark:text-indigo-200">
                   <Building2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
                   <div className="space-y-0.5">
                     <div className="font-extrabold">
-                      {language === 'ar'
-                        ? `بوابة مالك الامتياز: ${pendingFranchiseBanner.displayName}`
-                        : `Franchise HQ Portal: ${pendingFranchiseBanner.displayName}`}
+                      {pendingFranchiseBanner.displayName}
                     </div>
                     <p className="text-indigo-700 dark:text-indigo-300">
                       {language === 'ar'
-                        ? 'أدخل رمز المرور المكون من 4 أرقام للوصول إلى جميع فروع الامتياز.'
-                        : 'Enter your 4-digit PIN below to open the consolidated dashboard across all branches.'}
+                        ? 'أدخل الرمز المكون من 4 أرقام لفتح لوحة جميع الفروع.'
+                        : 'Enter your 4-digit PIN to open all branches.'}
                     </p>
                   </div>
                 </div>
               )}
+
               <form onSubmit={handleCredentialsLogin} className="space-y-5">
-                {/* Step 1: Smart Phone / Restaurant Lookup */}
+                {/* Step 1: Restaurant Name or Phone */}
                 <div className="space-y-2">
                   <label className="block text-sm font-bold text-slate-800 dark:text-slate-200">
-                    {language === 'ar' ? '1. رقم الهاتف أو اسم المطعم' : '1. Phone Number or Restaurant Name'}
+                    {language === 'ar' ? 'اسم المطعم أو رقم الهاتف' : 'Restaurant Name or Phone Number'}
                   </label>
                   <div className="relative">
                     <div className="absolute inset-y-0 start-0 flex items-center ps-3.5 pointer-events-none text-slate-400">
@@ -3512,7 +3525,7 @@ const contractChunkCache = new Map<string, string>();
                         setSelectedLoginCandidate(null);
                         if (portalAuthError) setPortalAuthError(null);
                       }}
-                      placeholder={language === 'ar' ? 'مثال: 0501234567 أو اسم المطعم' : 'e.g. 050 123 4567 or Restaurant Name'}
+                      placeholder={language === 'ar' ? 'اكتب اسم المطعم أو 050...' : 'Type restaurant name or 050...'}
                       className="w-full min-h-[48px] ps-10 pe-10 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-2xl text-slate-900 dark:text-white text-base font-medium placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition"
                       autoFocus
                     />
@@ -3532,16 +3545,12 @@ const contractChunkCache = new Map<string, string>();
                     )}
                   </div>
 
-                  {/* Selected Account Confirmation */}
                   {selectedLoginCandidate && (
                     <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs text-emerald-800 dark:text-emerald-200">
                       <div className="flex items-center gap-2 min-w-0">
                         <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                         <span className="font-bold truncate">
                           {language === 'ar' && selectedLoginCandidate.nameAr ? selectedLoginCandidate.nameAr : selectedLoginCandidate.name}
-                        </span>
-                        <span className="text-emerald-600/70 dark:text-emerald-300/70 truncate hidden sm:inline">
-                          · {selectedLoginCandidate.location}
                         </span>
                       </div>
                       <button
@@ -3557,14 +3566,12 @@ const contractChunkCache = new Map<string, string>();
                     </div>
                   )}
 
-                  {/* Live Smart Matching Restaurant Suggestions (Spaceless & Fuzzy Letter Order) */}
                   {matchingLoginCandidates.length > 0 && (
                     <div className="border border-slate-200 dark:border-slate-700 rounded-2xl overflow-hidden divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-800/95 shadow-lg">
-                      <div className="px-3.5 py-2 bg-slate-50 dark:bg-slate-900/80 text-[11px] font-bold text-slate-500 dark:text-slate-400 flex items-center justify-between">
-                        <span>{language === 'ar' ? 'أقرب المطاعم والمنشآت المطابقة' : 'Closest Matching Facilities'}</span>
-                        <span>{matchingLoginCandidates.length}</span>
+                      <div className="px-3.5 py-2 bg-slate-50 dark:bg-slate-900/80 text-xs font-bold text-slate-500 dark:text-slate-400">
+                        {language === 'ar' ? 'اضغط لاختيار مطعمك:' : 'Tap your restaurant:'}
                       </div>
-                      {matchingLoginCandidates.map(({ client: cand, matchType }) => (
+                      {matchingLoginCandidates.map(({ client: cand }) => (
                         <button
                           key={cand.id}
                           type="button"
@@ -3574,22 +3581,15 @@ const contractChunkCache = new Map<string, string>();
                             setPortalAuthError(null);
                             setTimeout(() => pinBoxRefs.current[0]?.focus(), 50);
                           }}
-                          className="w-full px-4 py-3 text-start hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition flex items-center justify-between gap-3 cursor-pointer min-h-[48px]"
+                          className="w-full px-4 py-3 text-start hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition flex items-center justify-between gap-3 cursor-pointer min-h-[50px]"
                         >
                           <div className="min-w-0">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                                {language === 'ar' && cand.nameAr ? cand.nameAr : cand.name}
-                                {cand.branchName ? ` (${cand.branchName})` : ''}
-                              </span>
-                              {matchType !== 'exact' && matchType !== 'id' && matchType !== 'phone' && (
-                                <span className="shrink-0 px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold">
-                                  {language === 'ar' ? 'أقرب تطابق' : 'Closest match'}
-                                </span>
-                              )}
+                            <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                              {language === 'ar' && cand.nameAr ? cand.nameAr : cand.name}
+                              {cand.branchName ? ` (${cand.branchName})` : ''}
                             </div>
-                            <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                              {cand.location} · {cand.phone} · ID: {cand.id}
+                            <div className="text-xs text-slate-500 dark:text-slate-400 truncate tabular-nums">
+                              {cand.location} · {cand.phone}
                             </div>
                           </div>
                           <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
@@ -3601,11 +3601,11 @@ const contractChunkCache = new Map<string, string>();
                   )}
                 </div>
 
-                {/* Step 2: 4 Big PIN Digit Boxes + Show/Hide PIN Toggle */}
+                {/* Step 2: 4-Digit PIN */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <label className="block text-sm font-bold text-slate-800 dark:text-slate-200">
-                      {language === 'ar' ? '2. رمز الدخول (4 أرقام)' : '2. Your 4-Digit PIN'}
+                      {language === 'ar' ? 'الرمز السري (4 أرقام)' : '4-Digit PIN'}
                     </label>
                     <button
                       type="button"
@@ -3615,8 +3615,8 @@ const contractChunkCache = new Map<string, string>();
                       {showLoginPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       <span>
                         {showLoginPasscode
-                          ? language === 'ar' ? 'إخفاء الرمز' : 'Hide PIN'
-                          : language === 'ar' ? 'إظهار الرمز' : 'Show PIN'}
+                          ? language === 'ar' ? 'إخفاء' : 'Hide'
+                          : language === 'ar' ? 'إظهار' : 'Show'}
                       </span>
                     </button>
                   </div>
@@ -3640,7 +3640,6 @@ const contractChunkCache = new Map<string, string>();
                             const rawVal = e.target.value.replace(/\s+/g, '').toUpperCase();
                             if (portalAuthError) setPortalAuthError(null);
                             if (rawVal.length > 1) {
-                              // Handle paste of full 4-digit PIN
                               const sliced = rawVal.slice(0, 4);
                               setClientPasscodeInput(sliced);
                               const focusIdx = Math.min(sliced.length, 3);
@@ -3671,8 +3670,8 @@ const contractChunkCache = new Map<string, string>();
                   </div>
                 </div>
 
-                {/* Step 3: Auto-Remember Device Toggle */}
-                <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 cursor-pointer select-none">
+                {/* Remember Device Toggle */}
+                <label className="flex items-center gap-3 px-3.5 py-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={rememberMe}
@@ -3683,21 +3682,13 @@ const contractChunkCache = new Map<string, string>();
                         localStorage.setItem('wingi_portal_remember_me', checked ? 'true' : 'false');
                       } catch {}
                     }}
-                    className="mt-0.5 w-5 h-5 rounded accent-emerald-600 cursor-pointer shrink-0"
+                    className="w-5 h-5 rounded accent-emerald-600 cursor-pointer shrink-0"
                   />
-                  <div className="text-start">
-                    <div className="text-sm font-bold text-slate-900 dark:text-white">
-                      {language === 'ar' ? 'تذكر هذا الجهاز تلقائياً' : 'Keep me signed in on this device'}
-                    </div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400">
-                      {language === 'ar'
-                        ? 'لن تحتاج لإدخال الرمز مرة أخرى في زياراتك القادمة.'
-                        : "You won't need to enter your PIN again next time you open the portal."}
-                    </div>
-                  </div>
+                  <span className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                    {language === 'ar' ? 'حفظ الدخول على هذا الهاتف' : 'Keep me signed in on this phone'}
+                  </span>
                 </label>
 
-                {/* Error Banner with Pre-filled WhatsApp Recovery */}
                 {portalAuthError && (
                   <div className="p-4 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 rounded-2xl space-y-3 text-rose-800 dark:text-rose-200 text-xs">
                     <div className="flex items-start gap-2">
@@ -3710,15 +3701,14 @@ const contractChunkCache = new Map<string, string>();
                       )}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="w-full min-h-[42px] px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 no-underline"
+                      className="w-full min-h-[44px] px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 no-underline"
                     >
                       <MessageCircle className="w-4 h-4" />
-                      <span>{language === 'ar' ? 'احصل على الرمز عبر واتساب الآن' : 'Get My PIN on WhatsApp'}</span>
+                      <span>{language === 'ar' ? 'اطلب الرمز عبر واتساب' : 'Get My PIN on WhatsApp'}</span>
                     </a>
                   </div>
                 )}
 
-                {/* Success Banner */}
                 {portalAuthSuccess && (
                   <div className="p-3.5 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 rounded-2xl flex items-center gap-2 text-emerald-800 dark:text-emerald-300 text-xs font-bold">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -3726,7 +3716,6 @@ const contractChunkCache = new Map<string, string>();
                   </div>
                 )}
 
-                {/* Primary Submit Button */}
                 <button
                   type="submit"
                   disabled={isVerifyingCredentials}
@@ -3735,38 +3724,32 @@ const contractChunkCache = new Map<string, string>();
                   {isVerifyingCredentials ? (
                     <>
                       <Loader2 className="w-5 h-5 animate-spin" />
-                      <span>{language === 'ar' ? 'جاري الفتح...' : 'Opening Portal...'}</span>
+                      <span>{language === 'ar' ? 'جاري الدخول...' : 'Signing In...'}</span>
                     </>
                   ) : (
                     <>
                       <ShieldCheck className="w-5 h-5" />
-                      <span>{language === 'ar' ? 'دخول إلى بوابة منشأتي' : 'Open My Portal'}</span>
+                      <span>{language === 'ar' ? 'دخول' : 'Open My Portal'}</span>
                     </>
                   )}
                 </button>
               </form>
             </div>
 
-            {/* Instant WhatsApp Recovery Bar */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-3">
-              <div className="text-center sm:text-start">
-                <div className="text-sm font-bold text-slate-900 dark:text-white">
-                  {language === 'ar' ? 'نسيت الرمز أو تحتاج رابط دخول مباشر؟' : 'Forgot your PIN or lost your direct link?'}
-                </div>
-                <div className="text-xs text-slate-500 dark:text-slate-400">
-                  {language === 'ar' ? 'فريقنا يرسل لك الرابط أو الرمز خلال ثوانٍ' : 'Our support team sends your direct link in seconds'}
-                </div>
-              </div>
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex items-center justify-between gap-3">
+              <span className="text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-300">
+                {language === 'ar' ? 'نسيت الرمز السري؟' : 'Forgot your PIN?'}
+              </span>
               <a
                 href={`https://wa.me/971543056752?text=${encodeURIComponent(
-                  `Hello Wingi Support, please send my Client Portal PIN or direct link${clientIdentifierInput ? ` for: ${clientIdentifierInput}` : ''}.`
+                  `Hello Wingi Support, please send my Client Portal PIN${clientIdentifierInput ? ` for: ${clientIdentifierInput}` : ''}.`
                 )}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="min-h-[44px] px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 no-underline shrink-0 whitespace-nowrap"
+                className="min-h-[44px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 no-underline shrink-0 whitespace-nowrap"
               >
                 <MessageCircle className="w-4 h-4" />
-                <span>{language === 'ar' ? 'تواصل عبر واتساب' : 'WhatsApp Help'}</span>
+                <span>{language === 'ar' ? 'واتساب الدعم' : 'WhatsApp Help'}</span>
               </a>
             </div>
 
@@ -3819,57 +3802,38 @@ const contractChunkCache = new Map<string, string>();
             onExitFranchise={handleLogout}
           />
         ) : (
-          /* FULL LOGGED-IN CUSTOMER DASHBOARD (BRANCH OR INDEPENDENT CLIENT) */
+          /* SIMPLE 4-SECTION CUSTOMER PORTAL */
           <div className="space-y-5">
-            {/* Clean Facility Header Banner Card (Icon + Client Name send user to Client Home page) */}
-            <div className={`${cardClass} p-4 sm:p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3.5 sm:gap-4 w-full max-w-full overflow-hidden`}>
-              <div className="flex flex-col gap-2.5 min-w-0 flex-1 w-full">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedCertificateLog(null);
-                    setShowServiceMenuModal(false);
-                    setActiveTab('home');
-                    if (typeof window !== 'undefined') {
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }
-                  }}
-                  title={language === 'ar' ? 'العودة إلى الرئيسية للعميل' : 'Go to Client Home'}
-                  className="group flex items-start sm:items-center gap-3 sm:gap-3.5 text-start w-full min-w-0 cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 transition"
-                >
-                  <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 group-hover:bg-emerald-100 dark:group-hover:bg-emerald-900/70 group-hover:border-emerald-400 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0 transition">
-                    <Building2 className="w-5 h-5 sm:w-6 sm:h-6" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
-                      <h2 className="text-[clamp(1.05rem,4.4vw,1.5rem)] leading-tight font-extrabold text-slate-900 dark:text-white group-hover:text-emerald-700 dark:group-hover:text-emerald-400 tracking-tight break-words [overflow-wrap:anywhere] transition-colors">
-                        {language === 'ar' && activeClient.nameAr
-                          ? activeClient.nameAr
-                          : activeClient.isFranchise && activeClient.branchName
-                            ? `${activeClient.name} (${activeClient.branchName})`
-                            : activeClient.name}
-                      </h2>
-                      {activeTab !== 'home' && (
-                        <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 dark:text-emerald-400 group-hover:underline shrink-0">
-                          <Home className="w-3.5 h-3.5" />
-                          <span>{language === 'ar' ? 'رئيسية العميل' : 'Client Home'}</span>
-                        </span>
-                      )}
+            {/* Compact Facility Header */}
+            <div className={`${cardClass} p-4 sm:p-5 rounded-3xl flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 w-full overflow-hidden`}>
+              <div className="flex flex-col gap-2 min-w-0 flex-1">
+                <div className="flex items-center gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('home')}
+                    className="w-11 h-11 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0 cursor-pointer"
+                    title={language === 'ar' ? 'الرئيسية' : 'Home'}
+                  >
+                    <Building2 className="w-5 h-5" />
+                  </button>
+                  <div className="min-w-0">
+                    <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white leading-tight truncate">
+                      {language === 'ar' && activeClient.nameAr
+                        ? activeClient.nameAr
+                        : activeClient.isFranchise && activeClient.branchName
+                          ? `${activeClient.name} (${activeClient.branchName})`
+                          : activeClient.name}
+                    </h2>
+                    <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      <span className="truncate">{activeClient.location}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="tabular-nums whitespace-nowrap">{activeClient.phone}</span>
                     </div>
                   </div>
-                </button>
-
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400 sm:ps-[62px] min-w-0">
-                  <span className="break-words [overflow-wrap:anywhere] min-w-0">{activeClient.location}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums whitespace-nowrap">{activeClient.phone}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums whitespace-nowrap">ID: {activeClient.id}</span>
                 </div>
 
-                {/* Franchise Branch Switcher (only shown for multi-branch accounts) */}
                 {activeClient.isFranchise && franchiseBranches.length > 1 && (
-                  <div className="flex items-center gap-2 pt-0.5 sm:ps-[62px] w-full min-w-0">
+                  <div className="sm:ps-14">
                     <select
                       id="portal-branch-selector"
                       value={activeClient.id}
@@ -3877,7 +3841,7 @@ const contractChunkCache = new Map<string, string>();
                         const match = effectiveClients.find((c) => c.id === e.target.value);
                         if (match) handleSelectBranch(match);
                       }}
-                      className="w-full sm:w-auto sm:max-w-[320px] min-w-0 min-h-[42px] bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100 px-3 py-2 rounded-xl focus:outline-none focus:border-emerald-500 cursor-pointer truncate"
+                      className="w-full sm:w-auto sm:max-w-[300px] min-h-[42px] bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100 px-3 py-2 rounded-xl focus:outline-none focus:border-emerald-500 cursor-pointer truncate"
                     >
                       {franchiseBranches.map((branch) => (
                         <option key={branch.id} value={branch.id}>
@@ -3889,8 +3853,8 @@ const contractChunkCache = new Map<string, string>();
                 )}
               </div>
 
-              {/* Right Side / Bottom Mobile Row: Notifications + Single Primary Inspector QR CTA */}
-              <div className="w-full md:w-auto flex items-center gap-2.5 sm:gap-3 pt-3 md:pt-0 border-t border-slate-100 dark:border-slate-800/80 md:border-t-0 shrink-0">
+              {/* Notifications + Always-Reachable Inspector QR Button */}
+              <div className="flex items-center gap-2.5 shrink-0">
                 <div data-tour="client-notification-bell" className="shrink-0">
                   <ClientNotificationBell
                     client={activeClient}
@@ -3906,22 +3870,22 @@ const contractChunkCache = new Map<string, string>();
                   data-tour="client-instant-qr"
                   id="btn-instant-qr-compliance"
                   onClick={() => setShowInstantQrModal(true)}
-                  className="flex-1 md:flex-initial min-w-0 min-h-[44px] sm:min-h-[48px] px-3.5 sm:px-5 py-2.5 sm:py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl sm:rounded-2xl text-xs sm:text-sm font-extrabold transition cursor-pointer flex items-center justify-center gap-2 shadow-md active:scale-[0.98]"
+                  className="flex-1 sm:flex-initial min-h-[46px] px-4 sm:px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl text-sm font-extrabold transition cursor-pointer flex items-center justify-center gap-2 shadow-sm whitespace-nowrap"
                 >
-                  <QrCode className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
-                  <span className="truncate">{language === 'ar' ? 'رمز QR للمفتش' : 'Show Inspector QR'}</span>
+                  <QrCode className="w-5 h-5 shrink-0" />
+                  <span>{language === 'ar' ? 'رمز QR للمفتش' : 'Inspector QR'}</span>
                 </button>
               </div>
             </div>
 
-            {/* Live Management Broadcast Announcement Banner for Clients */}
+            {/* Urgent Broadcast Banner (if any) */}
             {activeBroadcasts
               .filter(b => !dismissedBroadcastIds.has(b.id))
               .slice(0, 2)
               .map(b => (
                 <div
                   key={b.id}
-                  className={`p-4 rounded-2xl border shadow-sm transition-all animate-fade-in flex items-start justify-between gap-3 ${
+                  className={`p-4 rounded-2xl border shadow-sm transition-all flex items-start justify-between gap-3 ${
                     b.priority === 'urgent'
                       ? 'bg-rose-950 border-rose-700 text-white'
                       : 'bg-slate-900 border-indigo-700 text-white'
@@ -3935,7 +3899,7 @@ const contractChunkCache = new Map<string, string>();
                       <div className="flex items-center gap-2 text-xs text-slate-300">
                         <span className="font-bold text-white">{b.title}</span>
                         <span aria-hidden="true">·</span>
-                        <span className="font-mono tabular-nums">{new Date(b.timestamp).toLocaleDateString(language === 'ar' ? 'ar-AE' : 'en-US')}</span>
+                        <span className="tabular-nums">{new Date(b.timestamp).toLocaleDateString(language === 'ar' ? 'ar-AE' : 'en-US')}</span>
                       </div>
                       <p className="text-xs text-slate-200 leading-relaxed whitespace-pre-wrap">{b.message}</p>
                       {b.mediaUrl && (
@@ -3965,21 +3929,24 @@ const contractChunkCache = new Map<string, string>();
                 </div>
               ))}
 
-            {/* Always-Visible 5-Tab Navigation Bar (Mobile + Tablet + Desktop, Sticky on Desktop/Tablet) */}
+            {/* 4 CRYSTAL-CLEAR MAIN TABS */}
             {(() => {
-              const isMoreGroup = ['billing', 'messages', 'overview', 'account', 'feedback', 'report', 'ai_assistant'].includes(activeTab);
+              const isVisitsGroup = ['certificates', 'services', 'schedules'].includes(activeTab);
+              const isHelpGroup = ['request', 'report', 'feedback', 'messages', 'ai_assistant'].includes(activeTab);
+              const isBillsGroup = ['billing', 'overview', 'account'].includes(activeTab);
+
               const navItems = [
                 { id: 'home' as const, shortLabel: language === 'ar' ? 'الرئيسية' : 'Home', label: language === 'ar' ? 'الرئيسية' : 'Home', icon: Home, active: activeTab === 'home' },
-                { id: 'certificates' as const, shortLabel: language === 'ar' ? 'السجلات' : 'Logs', label: language === 'ar' ? 'السجلات والشهادات' : 'Service Logs & Certs', icon: Award, active: activeTab === 'certificates' || activeTab === 'services', badge: sortedLogs.length > 0 ? sortedLogs.length : undefined, tour: 'client-tab-certificates' },
-                { id: 'schedules' as const, shortLabel: language === 'ar' ? 'الزيارات' : 'Visits', label: language === 'ar' ? 'الزيارات' : 'Visits', icon: Calendar, active: activeTab === 'schedules', tour: 'client-tab-schedules' },
-                { id: 'request' as const, shortLabel: language === 'ar' ? 'طلب' : 'Request', label: language === 'ar' ? 'طلب خدمة' : 'Request', icon: PlusCircle, active: activeTab === 'request', tour: 'client-tab-request' },
-                { id: 'billing' as const, shortLabel: language === 'ar' ? 'المزيد' : 'More', label: language === 'ar' ? 'الفواتير والمزيد' : 'Bills & More', icon: CreditCard, active: isMoreGroup, badge: outstandingInvoicesCount > 0 ? outstandingInvoicesCount : undefined, tour: 'client-tab-billing' }
+                { id: 'certificates' as const, shortLabel: language === 'ar' ? 'الزيارات والشهادات' : 'Visits & Certs', label: language === 'ar' ? 'الزيارات والشهادات' : 'Visits & Certificates', icon: Award, active: isVisitsGroup, tour: 'client-tab-certificates' },
+                { id: 'request' as const, shortLabel: language === 'ar' ? 'طلب / مساعدة' : 'Book & Help', label: language === 'ar' ? 'طلب خدمة ومساعدة' : 'Book / Help', icon: PlusCircle, active: isHelpGroup, tour: 'client-tab-request' },
+                { id: 'billing' as const, shortLabel: language === 'ar' ? 'الفواتير والحساب' : 'Bills & Account', label: language === 'ar' ? 'الفواتير والحساب' : 'Bills & Account', icon: CreditCard, active: isBillsGroup, badge: outstandingInvoicesCount > 0 ? outstandingInvoicesCount : undefined, tour: 'client-tab-billing' }
               ];
+
               return (
-                <div ref={portalTabsBarRef} className="space-y-2.5 no-print md:sticky md:top-[80px] md:z-30">
+                <div ref={portalTabsBarRef} className="space-y-3 no-print md:sticky md:top-[76px] md:z-30">
                   <nav
                     aria-label="Portal Navigation"
-                    className="grid grid-cols-5 gap-1 sm:gap-2 p-1 sm:p-1.5 bg-slate-100/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm"
+                    className="fixed bottom-3 left-3 right-3 z-40 grid grid-cols-4 gap-1 p-1.5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-lg border border-slate-200/90 dark:border-slate-700/90 rounded-2xl shadow-[0_12px_32px_rgba(15,23,42,0.18)] md:static md:z-auto md:grid-cols-4 md:gap-1.5 md:bg-slate-100/95 md:dark:bg-slate-900/95 md:border-slate-200 md:dark:border-slate-800 md:shadow-sm"
                   >
                     {navItems.map((item) => {
                       const IconComp = item.icon;
@@ -3988,25 +3955,30 @@ const contractChunkCache = new Map<string, string>();
                           key={item.id}
                           type="button"
                           data-tour={item.tour}
-                          onClick={() => setActiveTab(item.id)}
-                          className={`relative min-h-[46px] px-1 sm:px-3 py-2 sm:py-2.5 rounded-xl text-[11px] sm:text-xs font-bold transition flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 cursor-pointer whitespace-nowrap ${
+                          onClick={() => {
+                            setActiveTab(item.id);
+                            if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                              window.scrollTo({ top: 0, behavior: 'smooth' });
+                            }
+                          }}
+                          className={`relative min-w-0 w-full overflow-hidden min-h-[52px] md:min-h-[48px] px-1 sm:px-2 md:px-3 py-1.5 md:py-2 rounded-xl text-[10.5px] sm:text-xs md:text-sm font-bold transition flex flex-col md:flex-row items-center justify-center gap-1 md:gap-2 cursor-pointer text-center ${
                             item.active
-                              ? 'bg-white dark:bg-slate-800 text-emerald-700 dark:text-emerald-400 shadow-sm border border-slate-200/80 dark:border-slate-700'
+                              ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/80 md:bg-white md:dark:bg-slate-800 md:text-emerald-700 md:dark:text-emerald-400 md:border-slate-200/80 md:dark:border-slate-700 shadow-sm'
                               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                           }`}
                         >
                           <div className="relative flex items-center justify-center shrink-0">
                             <IconComp className="w-4 h-4 shrink-0" />
                             {item.badge && (
-                              <span className="sm:hidden absolute -top-1.5 -end-2.5 px-1 min-w-[15px] h-4 rounded-md bg-amber-500 text-white text-[9px] font-extrabold font-mono tabular-nums flex items-center justify-center">
+                              <span className="md:hidden absolute -top-1.5 -end-2.5 px-1 min-w-[16px] h-4 rounded-full bg-amber-500 text-white text-[10px] font-extrabold tabular-nums flex items-center justify-center">
                                 {item.badge}
                               </span>
                             )}
                           </div>
-                          <span className="sm:hidden leading-none truncate max-w-full">{item.shortLabel}</span>
-                          <span className="hidden sm:inline">{item.label}</span>
+                          <span className="md:hidden text-[10.5px] leading-[1.15] text-center line-clamp-2 max-w-full">{item.shortLabel}</span>
+                          <span className="hidden md:inline leading-tight text-center">{item.label}</span>
                           {item.badge && (
-                            <span className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-extrabold font-mono tabular-nums rounded-md bg-amber-500 text-white">
+                            <span className="hidden md:inline-flex items-center justify-center shrink-0 px-1.5 py-0.5 text-[11px] font-extrabold tabular-nums rounded-full bg-amber-500 text-white">
                               {item.badge}
                             </span>
                           )}
@@ -4015,55 +3987,90 @@ const contractChunkCache = new Map<string, string>();
                     })}
                   </nav>
 
-                  {/* Sub-Navigation Strip for Bills & More Group */}
-                  {isMoreGroup && (
-                    <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+                  {/* Clean Contextual Sub-Switcher ONLY inside grouped sections */}
+                  {isVisitsGroup && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('certificates')}
+                        className={`min-h-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-2 cursor-pointer border ${
+                          activeTab === 'certificates' || activeTab === 'services'
+                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                            : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-indigo-400'
+                        }`}
+                      >
+                        <Award className="w-4 h-4 shrink-0" />
+                        <span>{language === 'ar' ? `السجلات والشهادات (${sortedLogs.length})` : `Past Cleanings & Certs (${sortedLogs.length})`}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('schedules')}
+                        className={`min-h-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-2 cursor-pointer border ${
+                          activeTab === 'schedules'
+                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                            : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-indigo-400'
+                        }`}
+                      >
+                        <Calendar className="w-4 h-4 shrink-0" />
+                        <span>{language === 'ar' ? 'المواعيد القادمة' : 'Next Visit Dates'}</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {isHelpGroup && (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       {[
-                        { id: 'billing' as const, label: language === 'ar' ? 'الفواتير' : 'Invoices', icon: CreditCard },
-                        { id: 'messages' as const, label: language === 'ar' ? 'الرسائل' : 'Messages', icon: MessageSquare },
-                        { id: 'overview' as const, label: language === 'ar' ? 'العقد' : 'My Contract', icon: FileText },
-                        { id: 'account' as const, label: language === 'ar' ? 'الحساب والرمز' : 'Account & PIN', icon: Settings },
-                        { id: 'feedback' as const, label: language === 'ar' ? 'التقييم' : 'Rate Visit', icon: Star },
-                        { id: 'report' as const, label: language === 'ar' ? 'الإبلاغ عن مشكلة' : 'Report Issue', icon: AlertOctagon },
-                        { id: 'ai_assistant' as const, label: language === 'ar' ? 'المساعد المباشر' : '24/7 Help', icon: Headphones }
+                        { id: 'request' as const, label: language === 'ar' ? 'حجز تنظيف' : 'Order Cleaning', icon: PlusCircle },
+                        { id: 'report' as const, label: language === 'ar' ? 'الإبلاغ عن مشكلة' : 'Report Problem', icon: AlertOctagon },
+                        { id: 'feedback' as const, label: language === 'ar' ? 'تقييم الزيارة' : 'Rate Visit', icon: Star },
+                        { id: 'messages' as const, label: language === 'ar' ? 'الدردشة والدعم' : 'Chat & Messages', icon: MessageSquare },
                       ].map((sub) => {
                         const SubIcon = sub.icon;
-                        const isSubActive = activeTab === sub.id;
+                        const active = activeTab === sub.id || (sub.id === 'messages' && activeTab === 'ai_assistant');
                         return (
                           <button
                             key={sub.id}
                             type="button"
                             onClick={() => setActiveTab(sub.id)}
-                            className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 border ${
-                              isSubActive
+                            className={`min-h-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 cursor-pointer border ${
+                              active
                                 ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
                                 : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-indigo-400'
                             }`}
                           >
-                            <SubIcon className="w-3.5 h-3.5 shrink-0" />
-                            <span>{sub.label}</span>
+                            <SubIcon className="w-4 h-4 shrink-0" />
+                            <span className="truncate">{sub.label}</span>
                           </button>
                         );
                       })}
                     </div>
                   )}
 
-                  {/* Quick Return to Client Home Bar when viewing any inner card/section */}
-                  {activeTab !== 'home' && (
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveTab('home');
-                          if (typeof window !== 'undefined') {
-                            window.scrollTo({ top: 0, behavior: 'smooth' });
-                          }
-                        }}
-                        className="min-h-[40px] px-3.5 py-2 bg-white dark:bg-slate-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 border border-slate-200 dark:border-slate-800 hover:border-emerald-400 text-slate-800 dark:text-slate-100 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer shadow-xs whitespace-nowrap"
-                      >
-                        <ArrowLeft className={`w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 ${isRtl ? 'rotate-180' : ''}`} />
-                        <span>{language === 'ar' ? 'العودة إلى الرئيسية والبطاقات' : 'Back to Client Home & Cards'}</span>
-                      </button>
+                  {isBillsGroup && (
+                    <div className="grid grid-cols-3 gap-2">
+                      {[
+                        { id: 'billing' as const, label: language === 'ar' ? 'الفواتير' : 'My Bills', icon: CreditCard },
+                        { id: 'overview' as const, label: language === 'ar' ? 'العقد والخطة' : 'My Plan', icon: FileText },
+                        { id: 'account' as const, label: language === 'ar' ? 'الرمز والموقع' : 'PIN & Map', icon: Settings },
+                      ].map((sub) => {
+                        const SubIcon = sub.icon;
+                        const active = activeTab === sub.id;
+                        return (
+                          <button
+                            key={sub.id}
+                            type="button"
+                            onClick={() => setActiveTab(sub.id)}
+                            className={`min-h-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 cursor-pointer border ${
+                              active
+                                ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                                : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-indigo-400'
+                            }`}
+                          >
+                            <SubIcon className="w-4 h-4 shrink-0" />
+                            <span className="truncate">{sub.label}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -4072,90 +4079,84 @@ const contractChunkCache = new Map<string, string>();
 
             {/* TAB CONTENTS */}
             <div className="text-start">
-              {/* NEW 10/10 HOME TAB: 4 BIG PLAIN-LANGUAGE ACTION CARDS */}
+              {/* HOME TAB: ONLY THE 4 ESSENTIALS A CLIENT NEEDS */}
               {activeTab === 'home' && (() => {
                 const upcoming = getUpcomingVisits();
                 const nextVisit = upcoming[0] || null;
                 const formattedNextVisit = nextVisit
-                  ? parseLocalDate(nextVisit.dateStr).toLocaleDateString(language === 'ar' ? 'ar-AE' : 'en-US', {
-                      weekday: 'short',
-                      month: 'short',
-                      day: 'numeric'
-                    })
+                  ? `${parseLocalDate(nextVisit.dateStr).toLocaleDateString(language === 'ar' ? 'ar-AE' : 'en-US', {
+                      weekday: 'short'
+                    })}, ${formatDateDDMMYYYY(nextVisit.dateStr)}`
                   : null;
                 const pendingRequestsCount = branchServiceRequests.filter((r) => r.status === 'pending').length;
                 const usingStarterPin = !activeClient.passcode || activeClient.passcode === '1234' || activeClient.passcode === '1111';
 
                 return (
-                  <div className="space-y-6 animate-fade-in">
+                  <div className="space-y-5 animate-fade-in">
                     {/* Optional Friendly PIN Tip */}
                     {usingStarterPin && (
                       <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/80 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
                           <KeyRound className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />
-                          <div className="text-sm text-amber-950 dark:text-amber-100">
-                            <span className="font-bold">
-                              {language === 'ar' ? 'هل تريد رمزاً خاصاً بك؟ ' : 'Want your own 4-digit PIN? '}
-                            </span>
-                            <span className="text-amber-800 dark:text-amber-300">
-                              {language === 'ar'
-                                ? 'يمكنك تغيير الرمز الافتراضي في أي وقت.'
-                                : 'You can set a private PIN in 10 seconds (optional).'}
-                            </span>
-                          </div>
+                          <span className="text-sm font-semibold text-amber-950 dark:text-amber-100">
+                            {language === 'ar'
+                              ? 'تستخدم رمز الدخول الافتراضي. يمكنك تغييره إلى رمز خاص بك في ثوانٍ.'
+                              : 'You are using a starter PIN. Want to set your own 4-digit PIN?'}
+                          </span>
                         </div>
                         <button
                           type="button"
                           onClick={() => setActiveTab('account')}
-                          className="min-h-[40px] px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
+                          className="min-h-[42px] px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
                         >
-                          {language === 'ar' ? 'تغيير الرمز' : 'Set My PIN'}
+                          {language === 'ar' ? 'تغيير الرمز' : 'Change PIN'}
                         </button>
                       </div>
                     )}
 
-                    {/* 4 Big Primary Action Cards */}
+                    {/* 4 Simple Cards */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      {/* Card 1: Service Logs, Municipality Certificates & Inspector QR */}
+                      {/* Card 1: Last Cleaning & Inspector Certificate */}
                       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-sm flex flex-col justify-between gap-5">
                         <div className="space-y-2">
                           <div className="w-12 h-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
                             <Award className="w-6 h-6" />
                           </div>
                           <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
-                            {language === 'ar' ? 'سجلات الزيارات والشهادات' : 'Service Logs & Certificates'}
+                            {language === 'ar' ? 'آخر شهادة تنظيف' : 'Certificates & Past Cleanings'}
                           </h3>
                           <p className="text-sm text-slate-600 dark:text-slate-400 tabular-nums">
                             {mostRecentLog
                               ? language === 'ar'
-                                ? `${sortedLogs.length} سجل زيارة وشهادة جاهزة · آخر تنظيف ${getEffectiveServiceLogDate(mostRecentLog) || mostRecentLog.originalDate}`
-                                : `${sortedLogs.length} service log(s) & certificate(s) · Last clean ${getEffectiveServiceLogDate(mostRecentLog) || mostRecentLog.originalDate}`
+                                ? `آخر تنظيف: ${formatDateDDMMYYYY(getEffectiveServiceLogDate(mostRecentLog) || mostRecentLog.originalDate)}`
+                                : `Last cleaned on ${formatDateDDMMYYYY(getEffectiveServiceLogDate(mostRecentLog) || mostRecentLog.originalDate)}`
                               : language === 'ar'
-                                ? 'عرض سجلات التنظيف والصور أو إبراز رمز QR للمفتش'
-                                : 'View service logs, before/after photos & certificates or show QR to inspector'}
+                                ? 'عرض سجل الزيارات والصور والشهادات'
+                                : 'See past visits, photos, and download certificates'}
                           </p>
                         </div>
                         <div className="flex flex-wrap gap-2">
+                          {mostRecentLog && (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedCertificateLog(mostRecentLog)}
+                              className="flex-1 min-h-[46px] px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                            >
+                              <FileText className="w-4 h-4 shrink-0" />
+                              <span>{language === 'ar' ? 'آخر شهادة' : 'Last Certificate'}</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => setActiveTab('certificates')}
-                            className="flex-1 min-h-[44px] px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                            className="flex-1 min-h-[46px] px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                           >
-                            <FileText className="w-4 h-4 shrink-0" />
-                            <span>{language === 'ar' ? `سجلات الخدمة (${sortedLogs.length})` : `Service Logs (${sortedLogs.length})`}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setShowInstantQrModal(true)}
-                            className="flex-1 min-h-[44px] px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
-                          >
-                            <QrCode className="w-4 h-4" />
-                            <span>{language === 'ar' ? 'رمز QR للمفتش' : 'Inspector QR'}</span>
+                            <span>{language === 'ar' ? `كل الزيارات (${sortedLogs.length})` : `All Visits (${sortedLogs.length})`}</span>
                           </button>
                         </div>
                       </div>
 
-                      {/* Card 2: Next Cleaning Visit */}
+                      {/* Card 2: Next Cleaning Date */}
                       <button
                         type="button"
                         onClick={() => setActiveTab('schedules')}
@@ -4166,55 +4167,61 @@ const contractChunkCache = new Map<string, string>();
                             <Calendar className="w-6 h-6" />
                           </div>
                           <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
-                            {language === 'ar' ? 'موعد التنظيف القادم' : 'Next Cleaning Visit'}
+                            {language === 'ar' ? 'موعد التنظيف القادم' : 'Next Cleaning Date'}
                           </h3>
-                          <p className="text-sm font-semibold text-indigo-600 dark:text-indigo-400 tabular-nums">
+                          <p className="text-base font-bold text-indigo-600 dark:text-indigo-400 tabular-nums">
                             {formattedNextVisit
-                              ? language === 'ar'
-                                ? `الزيارة القادمة: ${formattedNextVisit}`
-                                : `Upcoming: ${formattedNextVisit}`
+                              ? formattedNextVisit
                               : language === 'ar'
                                 ? 'لا توجد زيارات مجدولة خلال 30 يوماً'
                                 : 'No visits scheduled in the next 30 days'}
                           </p>
                         </div>
-                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300 group-hover:text-indigo-600 dark:group-hover:text-indigo-400">
-                          <span>{language === 'ar' ? 'عرض كل المواعيد وسجل الزيارات' : 'See full visit schedule & history'}</span>
+                        <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 group-hover:text-indigo-600 dark:group-hover:text-indigo-400">
+                          <span>{language === 'ar' ? 'عرض جميع المواعيد القادمة' : 'See upcoming dates'}</span>
                           <ArrowRight className={`w-4 h-4 ${isRtl ? 'rotate-180' : ''}`} />
                         </span>
                       </button>
 
-                      {/* Card 3: Order Cleaning / Emergency Service */}
-                      <button
-                        type="button"
-                        data-tour="client-request-service"
-                        onClick={() => setActiveTab('request')}
-                        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-500 rounded-3xl p-6 shadow-sm flex flex-col justify-between gap-5 text-start transition cursor-pointer group"
-                      >
+                      {/* Card 3: Order Cleaning or Report a Problem */}
+                      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-sm flex flex-col justify-between gap-5">
                         <div className="space-y-2">
                           <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
                             <PlusCircle className="w-6 h-6" />
                           </div>
                           <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
-                            {language === 'ar' ? 'طلب خدمة أو تنظيف طارئ' : 'Request Cleaning / Service'}
+                            {language === 'ar' ? 'اطلب تنظيفاً أو أبلغ عن مشكلة' : 'Need Cleaning or Help?'}
                           </h3>
                           <p className="text-sm text-slate-600 dark:text-slate-400 tabular-nums">
                             {pendingRequestsCount > 0
                               ? language === 'ar'
-                                ? `لديك ${pendingRequestsCount} طلب قيد المتابعة · اضغط لطلب خدمة جديدة`
-                                : `${pendingRequestsCount} request(s) in progress · Tap to request another`
+                                ? `لديك ${pendingRequestsCount} طلب قيد المتابعة`
+                                : `You have ${pendingRequestsCount} open request(s)`
                               : language === 'ar'
-                                ? 'اطلب تنظيفاً إضافياً، صيانة شفاطات، أو زيارة طارئة بضغطة واحدة'
-                                : 'Book an extra trap suction, hood cleaning, or emergency callout'}
+                                ? 'احجز تنظيفاً إضافياً، أو أبلغ عن انسداد أو رائحة فوراً'
+                                : 'Book an extra clean, or report an urgent blockage or odor'}
                           </p>
                         </div>
-                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 dark:text-indigo-400">
-                          <span>{language === 'ar' ? 'تقديم طلب الآن' : 'Order a service'}</span>
-                          <ArrowRight className={`w-4 h-4 ${isRtl ? 'rotate-180' : ''}`} />
-                        </span>
-                      </button>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            data-tour="client-request-service"
+                            onClick={() => setActiveTab('request')}
+                            className="flex-1 min-h-[46px] px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer whitespace-nowrap"
+                          >
+                            {language === 'ar' ? 'طلب تنظيف' : 'Order Cleaning'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('report')}
+                            className="flex-1 min-h-[46px] px-4 py-2.5 bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer whitespace-nowrap"
+                          >
+                            {language === 'ar' ? 'الإبلاغ عن مشكلة' : 'Report Problem'}
+                          </button>
+                        </div>
+                      </div>
 
-                      {/* Card 4: Bills & Payments */}
+                      {/* Card 4: Bills & Account */}
                       <button
                         type="button"
                         onClick={() => setActiveTab('billing')}
@@ -4231,10 +4238,10 @@ const contractChunkCache = new Map<string, string>();
                             <CreditCard className="w-6 h-6" />
                           </div>
                           <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
-                            {language === 'ar' ? 'الفواتير والمدفوعات' : 'Bills & Payments'}
+                            {language === 'ar' ? 'الفواتير والحساب' : 'Bills & Account'}
                           </h3>
                           <p
-                            className={`text-sm font-semibold tabular-nums ${
+                            className={`text-base font-bold tabular-nums ${
                               outstandingInvoicesCount > 0
                                 ? 'text-amber-700 dark:text-amber-400'
                                 : 'text-emerald-700 dark:text-emerald-400'
@@ -4242,227 +4249,226 @@ const contractChunkCache = new Map<string, string>();
                           >
                             {outstandingInvoicesCount > 0
                               ? language === 'ar'
-                                ? `${outstandingInvoicesCount} فواتير غير مدفوعة · الإجمالي ${outstandingBalance.toLocaleString()} د.إ`
-                                : `${outstandingInvoicesCount} unpaid bill(s) · ${outstandingBalance.toLocaleString()} AED due`
+                                ? `${outstandingInvoicesCount} فواتير غير مدفوعة · ${outstandingBalance.toLocaleString()} د.إ`
+                                : `${outstandingInvoicesCount} unpaid · ${outstandingBalance.toLocaleString()} AED due`
                               : language === 'ar'
-                                ? 'جميع الفواتير مسددة بالكامل'
-                                : 'All paid · No unpaid bills'}
+                                ? 'كل الفواتير مدفوعة ✓'
+                                : 'All bills paid ✓'}
                           </p>
                         </div>
-                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300 group-hover:text-indigo-600 dark:group-hover:text-indigo-400">
-                          <span>{language === 'ar' ? 'عرض الفواتير والإيصالات' : 'View invoices & receipts'}</span>
+                        <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 group-hover:text-indigo-600 dark:group-hover:text-indigo-400">
+                          <span>{language === 'ar' ? 'عرض الفواتير والعقد والرمز' : 'View bills, plan & PIN'}</span>
                           <ArrowRight className={`w-4 h-4 ${isRtl ? 'rotate-180' : ''}`} />
                         </span>
                       </button>
                     </div>
 
-                    {/* 4 Simple Secondary Shortcuts */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                      <button
-                        type="button"
-                        onClick={() => setShowServiceMenuModal(true)}
-                        className="min-h-[56px] p-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-500 rounded-2xl text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2.5 cursor-pointer transition"
-                      >
-                        <BookOpen className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                        <span className="truncate">{language === 'ar' ? 'قائمة الخدمات' : 'Service Menu'}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('messages')}
-                        className="min-h-[56px] p-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-500 rounded-2xl text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2.5 cursor-pointer transition"
-                      >
-                        <MessageSquare className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                        <span className="truncate">{language === 'ar' ? 'الرسائل والإعلانات' : 'Messages'}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('overview')}
-                        className="min-h-[56px] p-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-500 rounded-2xl text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2.5 cursor-pointer transition"
-                      >
-                        <FileText className="w-4 h-4 text-slate-600 dark:text-slate-400 shrink-0" />
-                        <span className="truncate">{language === 'ar' ? 'تفاصيل العقد' : 'My Contract'}</span>
-                      </button>
-
+                    {/* Quick Direct Support Row */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <a
                         href={`https://wa.me/971543056752?text=${encodeURIComponent(
                           `Hello Wingi Support, I need assistance for ${activeClient.name} (ID: ${activeClient.id}).`
                         )}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="min-h-[56px] p-3.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 hover:border-emerald-500 rounded-2xl text-xs font-bold text-emerald-800 dark:text-emerald-200 flex items-center gap-2.5 no-underline transition"
+                        className="min-h-[52px] px-4 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl text-sm font-bold flex items-center justify-center gap-2 no-underline transition"
                       >
-                        <MessageCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                        <span className="truncate">{language === 'ar' ? 'مساعدة واتساب' : 'WhatsApp Help'}</span>
+                        <MessageCircle className="w-5 h-5 shrink-0" />
+                        <span>{language === 'ar' ? 'تحدث معنا على واتساب' : 'Chat on WhatsApp'}</span>
                       </a>
+
+                      <a
+                        href="tel:+971543056752"
+                        className="min-h-[52px] px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-500 text-slate-800 dark:text-slate-100 rounded-2xl text-sm font-bold flex items-center justify-center gap-2 no-underline transition"
+                      >
+                        <Phone className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                        <span className="tabular-nums">{language === 'ar' ? 'اتصال: 0543056752' : 'Call +971 54 305 6752'}</span>
+                      </a>
+
+                      <button
+                        type="button"
+                        onClick={() => setShowServiceMenuModal(true)}
+                        className="min-h-[52px] px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-500 text-slate-800 dark:text-slate-100 rounded-2xl text-sm font-bold flex items-center justify-center gap-2 cursor-pointer transition"
+                      >
+                        <BookOpen className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                        <span>{language === 'ar' ? 'قائمة الخدمات والأسعار' : 'See Service Menu'}</span>
+                      </button>
                     </div>
                   </div>
                 );
               })()}
               {activeTab === 'overview' && (
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-6 animate-fade-in text-slate-800">
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-6 animate-fade-in">
                   
-                  {/* Left block - primary subscription card */}
-                  <div className={`md:col-span-7 ${cardClass} p-6 rounded-3xl space-y-6`}>
-                    <div className="flex justify-between items-start">
+                  {/* Left block - cleaning plan card */}
+                  <div className={`md:col-span-7 ${cardClass} p-5 sm:p-6 rounded-3xl space-y-5`}>
+                    <div className="flex flex-wrap justify-between items-start gap-3">
                       <div>
-                        <h4 className={labelClass}>
-                          {language === 'ar' ? 'اتفاقية مستوى الخدمة (SLA)' : 'Service Level Agreement (SLA)'}
-                        </h4>
-                        <h3 className="text-base font-extrabold mt-1 text-slate-900 font-sans">
-                          {language === 'ar' ? 'نطاق عقد SLA' : 'SLA Contract Scope'}
+                        <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                          {language === 'ar' ? 'خطة التنظيف الخاصة بك' : 'Your Cleaning Plan'}
                         </h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                          {language === 'ar' ? 'تفاصيل الخدمة والأسعار ومدة العقد' : 'Your service schedule, pricing, and contract summary'}
+                        </p>
                       </div>
                       <div className="flex items-center gap-2">
-                        {renderTabRefreshButton(language === 'ar' ? 'تحديث العقد' : 'Refresh SLA')}
-                        <span className={`px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest border ${
-                          activeClient.status === 'active' 
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
-                            : activeClient.status === 'suspended' 
-                              ? 'bg-amber-50 text-amber-700 border-amber-200' 
-                              : 'bg-slate-100 text-slate-600 border-slate-200'
+                        {renderTabRefreshButton(language === 'ar' ? 'تحديث الخطة' : 'Refresh Plan')}
+                        <span className={`px-3 py-1 rounded-xl text-xs font-bold border ${
+                          activeClient.status === 'active'
+                            ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                            : activeClient.status === 'suspended'
+                              ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                         }`}>
-                          {activeClient.status === 'active' ? (language === 'ar' ? 'نشط' : 'active') : activeClient.status}
+                          {activeClient.status === 'active'
+                            ? (language === 'ar' ? 'نشط' : 'Active')
+                            : activeClient.status === 'suspended'
+                              ? (language === 'ar' ? 'موقوف مؤقتاً' : 'Paused')
+                              : activeClient.status}
                         </span>
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-4">
-                      <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
-                        <span className={labelClass}>{language === 'ar' ? 'نوع الخدمة' : 'Service Type'}</span>
-                        <span className="text-xs font-extrabold text-slate-800 mt-1 block uppercase">{activeClient.serviceType}</span>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl">
+                        <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">{language === 'ar' ? 'نوع الخدمة' : 'Service'}</span>
+                        <span className="text-sm font-extrabold text-slate-900 dark:text-white mt-1 block">{activeClient.serviceType || 'Grease Trap Cleaning'}</span>
                       </div>
-                      <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
-                        <span className={labelClass}>{language === 'ar' ? 'تكرار الزيارات' : 'Visit Frequency'}</span>
-                        <span className="text-xs font-extrabold text-slate-800 mt-1 block">{formatClientFrequency(activeClient.frequency, language === 'ar')}</span>
+                      <div className="bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl">
+                        <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">{language === 'ar' ? 'عدد الزيارات' : 'How Often'}</span>
+                        <span className="text-sm font-extrabold text-slate-900 dark:text-white mt-1 block">{formatClientFrequency(activeClient.frequency, language === 'ar')}</span>
                       </div>
-                      <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
-                        <span className={labelClass}>{language === 'ar' ? 'سعر الخدمة' : 'Service Price Rate'}</span>
-                        <span className="text-xs font-black text-emerald-700 mt-1 block font-mono">{(activeClient.pricePerClean || 0).toLocaleString()} {language === 'ar' ? 'د.إ / زيارة' : 'AED / visit'}</span>
+                      <div className="bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl">
+                        <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">{language === 'ar' ? 'سعر الزيارة' : 'Price per Visit'}</span>
+                        <span className="text-sm font-extrabold text-emerald-700 dark:text-emerald-400 mt-1 block tabular-nums">
+                          {(activeClient.pricePerClean || 0).toLocaleString()} {language === 'ar' ? 'د.إ / زيارة' : 'AED / visit'}
+                        </span>
                       </div>
-                      <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
-                        <span className={labelClass}>{language === 'ar' ? 'مدة العقد' : 'Contract Duration'}</span>
-                        <span className="text-xs font-extrabold text-slate-800 mt-1 block">{activeClient.duration || (language === 'ar' ? '12 شهر' : '12 Months')}</span>
+                      <div className="bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl">
+                        <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">{language === 'ar' ? 'مدة العقد' : 'Contract Length'}</span>
+                        <span className="text-sm font-extrabold text-slate-900 dark:text-white mt-1 block">{activeClient.duration || (language === 'ar' ? '12 شهر' : '12 Months')}</span>
                       </div>
-                      <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
-                        <span className={labelClass}>{language === 'ar' ? 'توقيت الدفع' : 'Payment Timing'}</span>
-                        <span className="text-xs font-extrabold text-slate-800 mt-1 block capitalize">{activeClient.paymentTiming === 'prepaid' ? (language === 'ar' ? 'مسبق الدفع' : 'prepaid') : (language === 'ar' ? 'آجل' : 'postpaid')}</span>
+                      <div className="bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl">
+                        <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">{language === 'ar' ? 'موعد الدفع' : 'Payment Timing'}</span>
+                        <span className="text-sm font-extrabold text-slate-900 dark:text-white mt-1 block">
+                          {activeClient.paymentTiming === 'prepaid'
+                            ? (language === 'ar' ? 'مسبق الدفع' : 'Pay Before Visit')
+                            : (language === 'ar' ? 'دفع بعد الخدمة' : 'Pay After Visit')}
+                        </span>
                       </div>
-                      <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl">
-                        <span className={labelClass}>{language === 'ar' ? 'دورة الدفع' : 'Payment Cycle'}</span>
-                        <span className="text-xs font-extrabold text-slate-800 mt-1 block capitalize">{activeClient.paymentType === 'monthly' ? (language === 'ar' ? 'شهري' : 'monthly') : activeClient.paymentType}</span>
+                      <div className="bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl">
+                        <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">{language === 'ar' ? 'نظام الفواتير' : 'Billing Cycle'}</span>
+                        <span className="text-sm font-extrabold text-slate-900 dark:text-white mt-1 block capitalize">
+                          {activeClient.paymentType === 'monthly' ? (language === 'ar' ? 'شهري' : 'Monthly') : (activeClient.paymentType || 'Monthly')}
+                        </span>
                       </div>
-                      <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl col-span-2">
-                        <span className={labelClass}>{language === 'ar' ? 'عدد مصائد الدهون' : 'Grease Traps Registered'}</span>
-                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                          <span className="text-xs font-extrabold text-indigo-700 font-mono">
+                      <div className="bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl col-span-2">
+                        <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">{language === 'ar' ? 'مصائد الدهون المسجلة' : 'Grease Traps'}</span>
+                        <div className="mt-1 space-y-1">
+                          <span className="text-sm font-extrabold text-indigo-700 dark:text-indigo-400 tabular-nums block">
                             {getClientTrapCount(activeClient)} {language === 'ar' ? 'مصائد' : (getClientTrapCount(activeClient) === 1 ? 'Trap' : 'Traps')}
                           </span>
-                          {activeClient.trapLabels && activeClient.trapLabels.some(l => l && l.trim()) && activeClient.trapLabels.map((lbl, idx) => (
-                            lbl && lbl.trim() ? (
-                              <span key={idx} className="text-[9.5px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-full">
-                                #{idx + 1}: {lbl}
-                              </span>
-                            ) : null
-                          ))}
+                          {activeClient.trapLabels && activeClient.trapLabels.some(l => l && l.trim()) && (
+                            <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                              {activeClient.trapLabels
+                                .map((lbl, idx) => (lbl && lbl.trim() ? `#${idx + 1} ${lbl}` : null))
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </p>
+                          )}
                         </div>
                       </div>
                     </div>
 
-                    {/* Progress representation */}
+                    {/* Contract Period Progress */}
                     {activeClient.duration === 'No Contract' ? (
-                      <div className={`p-4 ${seniorMode ? 'bg-amber-100/20 dark:bg-[#231F1B] border-2 border-amber-300' : 'bg-slate-50 border border-slate-200'} rounded-xl space-y-1 text-center`}>
-                        <span className={labelClass}>Contract Status</span>
-                        <span className={`${seniorMode ? 'text-sm font-black text-amber-900 dark:text-amber-400' : 'text-xs font-extrabold text-indigo-600'} font-mono block uppercase`}>No Contract (Open-Ended Duration)</span>
-                        <p className={descClass}>This subscription continues month-to-month without a fixed-term contract.</p>
+                      <div className="p-4 bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 rounded-2xl space-y-1 text-center">
+                        <span className="text-xs font-bold text-slate-500 dark:text-slate-400 block">{language === 'ar' ? 'حالة العقد' : 'Contract Type'}</span>
+                        <span className="text-sm font-extrabold text-indigo-600 dark:text-indigo-400 block">
+                          {language === 'ar' ? 'بدون عقد مقيد (شهري مفتوح)' : 'Month-to-Month (No Fixed Contract)'}
+                        </span>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          {language === 'ar' ? 'تستمر الخدمة شهرياً دون مدة التزام ثابتة.' : 'Your plan continues month-to-month without a long lock-in.'}
+                        </p>
                       </div>
                     ) : (
-                      <div className="space-y-2 pt-2">
-                        <div className="flex justify-between items-center">
-                          <span className={labelClass}>Contract Period Status</span>
-                          <span className={textMutedClass}>{getContractProgress(activeClient.startDate, activeClient.endDate)}% Elapsed</span>
+                      <div className="space-y-2 pt-1">
+                        <div className="flex justify-between items-center text-xs font-semibold">
+                          <span className="text-slate-600 dark:text-slate-300">{language === 'ar' ? 'تقدم مدة العقد' : 'Contract Progress'}</span>
+                          <span className="text-slate-500 dark:text-slate-400 tabular-nums">{getContractProgress(activeClient.startDate, activeClient.endDate)}%</span>
                         </div>
-                        <div className={`w-full ${seniorMode ? 'h-3.5 bg-amber-100/55 dark:bg-[#25211D] border-2 border-amber-300' : 'h-2.5 bg-slate-100 border border-slate-200'} rounded-full overflow-hidden`}>
-                          <div 
-                            className={`h-full ${seniorMode ? 'bg-amber-600' : 'bg-indigo-600'} rounded-full transition-all duration-500`}
+                        <div className="w-full h-2.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-indigo-600 rounded-full transition-all duration-500"
                             style={{ width: `${getContractProgress(activeClient.startDate, activeClient.endDate)}%` }}
                           />
                         </div>
-                        <div className={`flex justify-between items-center ${textMutedClass} font-mono`}>
-                          <span>Start: {activeClient.startDate || 'N/A'}</span>
-                          <span>End: {activeClient.endDate || 'N/A'}</span>
+                        <div className="flex justify-between items-center text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                          <span>{language === 'ar' ? 'البداية:' : 'Start:'} {activeClient.startDate || '—'}</span>
+                          <span>{language === 'ar' ? 'النهاية:' : 'End:'} {activeClient.endDate || '—'}</span>
                         </div>
                       </div>
                     )}
 
-                    {/* Contract PDF Copy Attachment */}
+                    {/* Contract PDF Copy */}
                     {activeClient.contractFile ? (
-                      <div className="pt-2 space-y-2">
-                        <span className={labelClass}>Signed Contract Document</span>
+                      <div className="pt-1 space-y-2">
+                        <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">
+                          {language === 'ar' ? 'نسخة العقد' : 'Your Contract Document'}
+                        </span>
                         <button
                           type="button"
                           onClick={() => {
                             setModalTab('preview');
                             setShowPdfModal(true);
                           }}
-                          className={`w-full text-left p-4 ${
-                            seniorMode 
-                              ? 'bg-amber-50 hover:bg-amber-100/60 dark:bg-[#231F1B] border-2 border-amber-300 dark:border-amber-900' 
-                              : 'bg-slate-50 border border-slate-200 hover:bg-slate-100'
-                          } rounded-2xl flex items-center justify-between transition cursor-pointer group`}
+                          className="w-full text-start p-4 bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 hover:border-indigo-500 rounded-2xl flex items-center justify-between gap-3 transition cursor-pointer group"
                         >
-                          <div className="flex items-center gap-3">
-                            <div className={`w-12 h-12 rounded-xl ${seniorMode ? 'bg-amber-100 border-2 border-amber-300 text-amber-900' : 'bg-rose-50 border border-rose-200 text-rose-600'} flex items-center justify-center shrink-0`}>
-                              <FileText className="w-6 h-6" />
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-11 h-11 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                              <FileText className="w-5 h-5" />
                             </div>
-                            <div>
-                              <span className={`block ${seniorMode ? 'text-sm font-black text-slate-900 dark:text-white' : 'text-xs font-bold text-slate-700'} group-hover:text-indigo-600 transition leading-snug`}>
-                                {activeClient.contractFileName || `SLA_Contract_${activeClient.id?.substring(0, 8).toUpperCase() || 'WINGI'}.pdf`}
+                            <div className="min-w-0">
+                              <span className="block text-sm font-bold text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400 truncate">
+                                {activeClient.contractFileName || `Contract_${activeClient.name}.pdf`}
                               </span>
-                              <span className={`block ${textMutedClass} font-mono mt-0.5 font-bold`}>
-                                Uploaded Custom Document • Signed
+                              <span className="block text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                {language === 'ar' ? 'اضغط لعرض العقد الكامل' : 'Tap to open signed contract PDF'}
                               </span>
                             </div>
                           </div>
-                          <div className={`px-3 py-1.5 ${
-                            seniorMode 
-                              ? 'bg-amber-200 border-2 border-amber-400 text-amber-950 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-900' 
-                              : 'bg-indigo-50 border border-indigo-200 text-indigo-600'
-                          } rounded-lg text-xs font-black uppercase tracking-widest transition flex items-center gap-1`}>
-                            Open Document <ExternalLink className="w-3.5 h-3.5" />
-                          </div>
+                          <span className="px-3 py-2 bg-indigo-600 text-white rounded-xl text-xs font-bold flex items-center gap-1 shrink-0">
+                            {language === 'ar' ? 'فتح' : 'Open'} <ExternalLink className="w-3.5 h-3.5" />
+                          </span>
                         </button>
                       </div>
                     ) : (
-                      <div className={`pt-2 p-5 ${seniorMode ? 'bg-amber-50 dark:bg-[#231F1B] border-2 border-amber-300 dark:border-amber-900' : 'bg-slate-50 border border-slate-200'} rounded-2xl text-center text-slate-500 text-xs font-bold leading-normal`}>
-                        📂 No contract copy uploaded by the operations manager.
+                      <div className="p-4 bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 rounded-2xl text-center text-slate-500 dark:text-slate-400 text-xs font-medium">
+                        {language === 'ar' ? 'لا توجد نسخة عقد مرفوعة بعد.' : 'No contract file has been uploaded yet.'}
                       </div>
                     )}
 
-                    {/* AI Extracted Contract Terms Toggled with Button */}
+                    {/* Contract Terms Toggle */}
                     {activeClient.contractTerms && (
-                      <div className="pt-2 space-y-3">
+                      <div className="pt-1 space-y-3">
                         <button
                           type="button"
                           onClick={() => setShowContractTerms(!showContractTerms)}
-                          className={`${btnSecondaryClass} w-full py-3 px-4 flex items-center justify-center gap-2 select-none font-bold`}
+                          className={`${btnSecondaryClass} w-full min-h-[44px] py-2.5 px-4 flex items-center justify-center gap-2 select-none font-bold`}
                         >
-                          {showContractTerms ? 'Hide Contract Terms' : 'View Contract Terms'}
+                          {showContractTerms
+                            ? (language === 'ar' ? 'إخفاء شروط العقد' : 'Hide Contract Summary')
+                            : (language === 'ar' ? 'قراءة ملخص شروط العقد' : 'Read Contract Summary')}
                           <ChevronDown className={`w-4 h-4 transition-transform duration-300 ${showContractTerms ? 'rotate-180' : ''}`} />
                         </button>
 
                         {showContractTerms && (
-                          <div className={`${
-                            seniorMode 
-                              ? 'bg-amber-50/50 dark:bg-[#201D1A] border-2 border-amber-300 dark:border-amber-900/80' 
-                              : 'bg-indigo-500/5 border border-indigo-500/20'
-                          } rounded-2xl p-4 space-y-2 text-left animate-fade-in font-sans`}>
-                            <div className={`flex items-center gap-1.5 ${seniorMode ? 'text-amber-900 dark:text-amber-300 text-xs font-black' : 'text-indigo-400 text-[10px]'} uppercase tracking-wider font-mono`}>
+                          <div className="bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-900/60 rounded-2xl p-4 space-y-2 text-start animate-fade-in">
+                            <div className="flex items-center gap-1.5 text-indigo-700 dark:text-indigo-300 text-xs font-bold">
                               <FileText className="w-4 h-4" />
-                              AI-Analyzed Contract terms
+                              <span>{language === 'ar' ? 'ملخص البنود' : 'Key Terms'}</span>
                             </div>
-                            <p className={`${seniorMode ? 'text-[#3E3830] dark:text-[#E2DAD1] text-sm font-bold' : 'text-slate-300 text-xs'} leading-relaxed whitespace-pre-line`}>
+                            <p className="text-slate-700 dark:text-slate-200 text-xs sm:text-sm leading-relaxed whitespace-pre-line">
                               {activeClient.contractTerms}
                             </p>
                           </div>
@@ -4470,50 +4476,51 @@ const contractChunkCache = new Map<string, string>();
                       </div>
                     )}
 
+                    {/* Contract E-Signatures when signature pending */}
                     {activeClient.contractFile && activeClient.contractIsAlreadySigned === false && (
-                      <div className={`pt-4 ${seniorMode ? 'border-t-2 border-amber-300' : 'border-t border-slate-200'} space-y-4`}>
+                      <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-4">
                         <div className="flex items-center gap-2">
-                          <PenTool className={`w-4 h-4 ${seniorMode ? 'text-amber-800 dark:text-amber-400' : 'text-indigo-400'}`} />
-                          <h4 className={labelClass}>
-                            Contract E-Signatures Required
+                          <PenTool className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                          <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                            {language === 'ar' ? 'توقيع العقد مطلوب' : 'Please Sign Your Contract'}
                           </h4>
                         </div>
 
                         {contractSignSuccess && (
-                          <div className="p-3.5 bg-emerald-100 dark:bg-emerald-950/40 border-2 border-emerald-400 text-emerald-950 dark:text-emerald-300 text-xs rounded-xl font-bold">
+                          <div className="p-3.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs rounded-xl font-bold">
                             {contractSignSuccess}
                           </div>
                         )}
                         {contractSignError && (
-                          <div className="p-3.5 bg-rose-100 dark:bg-rose-950/40 border-2 border-rose-400 text-rose-950 dark:text-rose-300 text-xs rounded-xl font-bold">
+                          <div className="p-3.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-xs rounded-xl font-bold">
                             {contractSignError}
                           </div>
                         )}
 
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          {/* OM Signature Panel */}
-                          <div className={`p-4 ${seniorMode ? 'bg-amber-50/50 dark:bg-[#201D1A] border-2 border-amber-300 dark:border-amber-900/85' : 'bg-slate-50 border border-slate-300'} rounded-2xl`}>
-                            <span className={labelClass}>
-                              1. Operations Manager Signature
+                          {/* Manager Signature Panel */}
+                          <div className="p-4 bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 rounded-2xl">
+                            <span className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
+                              {language === 'ar' ? '1. توقيع مدير العمليات' : '1. Operations Manager'}
                             </span>
                             {activeClient.contractOMSignature ? (
                               <div className="space-y-2 mt-2">
-                                <div className={`border rounded-xl p-3 flex items-center justify-center ${seniorMode ? 'bg-white border-amber-300' : 'bg-slate-900 border-slate-800'}`}>
-                                  <img 
-                                    src={activeClient.contractOMSignature} 
-                                    alt="OM Signature" 
-                                    className={`max-h-16 object-contain ${seniorMode ? '' : 'invert'}`}
+                                <div className="border border-slate-200 dark:border-slate-700 rounded-xl p-3 flex items-center justify-center bg-white">
+                                  <img
+                                    src={activeClient.contractOMSignature}
+                                    alt="Manager Signature"
+                                    className="max-h-16 object-contain"
                                     referrerPolicy="no-referrer"
                                   />
                                 </div>
-                                <span className={`block text-xs font-bold ${seniorMode ? 'text-amber-900 dark:text-amber-300' : 'text-slate-400'}`}>
-                                  Signed by: {activeClient.contractOMSigneeName || 'Operations Manager'}
+                                <span className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                                  {language === 'ar' ? 'تم التوقيع بواسطة:' : 'Signed by:'} {activeClient.contractOMSigneeName || 'Operations Manager'}
                                 </span>
                               </div>
                             ) : (
                               <div className="space-y-3 mt-2">
-                                <p className={descClass}>
-                                  Operations Manager hasn't signed yet. (Draw below if manager is in-person)
+                                <p className="text-xs text-slate-500 dark:text-slate-400">
+                                  {language === 'ar' ? 'بانتظار توقيع المدير (أو التوقيع هنا مباشرة)' : 'Manager signature (sign here if manager is with you)'}
                                 </p>
                                 <SignaturePad
                                   placeholder="Draw Manager Signature"
@@ -4528,28 +4535,28 @@ const contractChunkCache = new Map<string, string>();
                           </div>
 
                           {/* Client Signature Panel */}
-                          <div className={`p-4 ${seniorMode ? 'bg-amber-50/50 dark:bg-[#201D1A] border-2 border-amber-300 dark:border-amber-900/85' : 'bg-slate-50 border border-slate-300'} rounded-2xl`}>
-                            <span className={labelClass}>
-                              2. Client Representative Signature
+                          <div className="p-4 bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 rounded-2xl">
+                            <span className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
+                              {language === 'ar' ? '2. توقيعك' : '2. Your Signature'}
                             </span>
                             {activeClient.contractClientSignature ? (
                               <div className="space-y-2 mt-2">
-                                <div className={`border rounded-xl p-3 flex items-center justify-center ${seniorMode ? 'bg-white border-amber-300' : 'bg-slate-900 border-slate-800'}`}>
-                                  <img 
-                                    src={activeClient.contractClientSignature} 
-                                    alt="Client Signature" 
-                                    className={`max-h-16 object-contain ${seniorMode ? '' : 'invert'}`}
+                                <div className="border border-slate-200 dark:border-slate-700 rounded-xl p-3 flex items-center justify-center bg-white">
+                                  <img
+                                    src={activeClient.contractClientSignature}
+                                    alt="Client Signature"
+                                    className="max-h-16 object-contain"
                                     referrerPolicy="no-referrer"
                                   />
                                 </div>
-                                <span className={`block text-xs font-bold ${seniorMode ? 'text-amber-900 dark:text-amber-300' : 'text-slate-400'}`}>
-                                  Signed by: {activeClient.contractClientSigneeName}
+                                <span className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                                  {language === 'ar' ? 'تم التوقيع بواسطة:' : 'Signed by:'} {activeClient.contractClientSigneeName}
                                 </span>
                               </div>
                             ) : (
                               <div className="space-y-3 mt-2">
                                 <SignaturePad
-                                  placeholder="Draw Client Signature"
+                                  placeholder="Sign with your finger"
                                   value={portalClientSignature}
                                   onChange={setPortalClientSignature}
                                   signeeName={portalClientSigneeName}
@@ -4566,16 +4573,17 @@ const contractChunkCache = new Map<string, string>();
                             type="button"
                             onClick={handleSubmitContractSignature}
                             disabled={isSavingContractSignatures}
-                            className={btnPrimaryClass}
+                            className="w-full min-h-[48px] py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm rounded-xl transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
                           >
                             {isSavingContractSignatures ? (
                               <>
-                                <div className="animate-spin rounded-full h-4.5 w-4.5 border-b-2 border-white"></div>
-                                Recording Signature...
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                                <span>{language === 'ar' ? 'جاري حفظ التوقيع...' : 'Saving Signature...'}</span>
                               </>
                             ) : (
                               <>
-                                <Check className="w-5 h-5" /> Submit E-Signature
+                                <Check className="w-5 h-5" />
+                                <span>{language === 'ar' ? 'اعتماد التوقيع' : 'Save & Submit Signature'}</span>
                               </>
                             )}
                           </button>
@@ -4584,12 +4592,21 @@ const contractChunkCache = new Map<string, string>();
                     )}
                   </div>
 
-                  {/* Right block - upcoming schedule */}
-                  <div className="md:col-span-5 space-y-6">
+                  {/* Right block - upcoming schedule & help */}
+                  <div className="md:col-span-5 space-y-5">
                     {renderUpcomingSchedule()}
 
-                    <div className="bg-slate-950 p-4 rounded-2xl border border-slate-900 text-center text-[10.5px] text-indigo-400/90 font-mono font-bold leading-relaxed">
-                      💡 Need service adjustments or emergency trap pumping? Call Al Ain Dispatch directly: <strong>054 305 6752</strong> or open IT support request.
+                    <div className="bg-indigo-50 dark:bg-slate-900 p-4 rounded-2xl border border-indigo-200 dark:border-slate-800 text-center space-y-2">
+                      <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        {language === 'ar' ? 'هل تريد تعديل خطتك أو موعدك؟' : 'Need to change your plan or cleaning day?'}
+                      </p>
+                      <a
+                        href="tel:+971543056752"
+                        className="inline-flex items-center gap-1.5 text-sm font-extrabold text-indigo-700 dark:text-indigo-400 hover:underline tabular-nums"
+                      >
+                        <Phone className="w-4 h-4" />
+                        <span>{language === 'ar' ? 'اتصل بنا: 0543056752' : 'Call +971 54 305 6752'}</span>
+                      </a>
                     </div>
                   </div>
                 </div>
@@ -4597,92 +4614,66 @@ const contractChunkCache = new Map<string, string>();
 
               {/* Schedules Dedicated Tab */}
               {activeTab === 'schedules' && (
-                <div className="space-y-6 animate-fade-in">
-                  <div className={`${seniorMode ? 'bg-amber-100 dark:bg-[#1E1B18] border-2 border-amber-300 dark:border-amber-900' : 'bg-gradient-to-r from-indigo-900 via-indigo-800 to-slate-900'} p-6 rounded-3xl text-white shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4`}>
-                    <div className="flex items-center gap-3">
-                      <div className="p-3 bg-white/10 backdrop-blur-xs rounded-2xl border border-white/20 shrink-0">
-                        <Calendar className="w-6 h-6 text-indigo-300" />
-                      </div>
-                      <div>
-                        <h3 className="text-lg font-black uppercase tracking-wide">
-                          {language === 'ar' ? 'جدول المواعيد والزيارات الدورية' : 'Service Schedules & Visit Itinerary'}
-                        </h3>
-                        <p className="text-xs text-indigo-200/80 font-medium">
-                          {language === 'ar' 
-                            ? 'استعراض مواعيد زيارات الشفط والتنظيف القادمة مع إمكانية طلب تعديل الموعد مباشرة'
-                            : 'View upcoming cleaning & pumping visits for your facility with live schedule tracking'}
-                        </p>
-                      </div>
-                    </div>
-                    {renderTabRefreshButton(language === 'ar' ? 'تحديث الجدول' : 'Refresh Schedules', 'bg-white/20 hover:bg-white/30 border border-white/30 text-white')}
-                  </div>
-
+                <div className="space-y-5 animate-fade-in">
                   <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
-                    <div className="md:col-span-7 space-y-6">
-                      <div className={`${cardClass} p-6 rounded-3xl space-y-4`}>
-                        <h4 className={labelClass}>{language === 'ar' ? 'معلومات العقد والتكرار' : 'Contract & Frequency Details'}</h4>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                          <div className={`p-4 rounded-2xl border ${seniorMode ? 'bg-amber-50 border-amber-300' : 'bg-slate-950 border-slate-900'}`}>
-                            <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block mb-1">Service Frequency</span>
-                            <span className="text-sm font-black text-indigo-400 uppercase font-mono">{formatClientFrequency(activeClient.frequency, language === 'ar')}</span>
+                    <div className="md:col-span-6 space-y-5">
+                      {renderUpcomingSchedule()}
+                    </div>
+
+                    <div className="md:col-span-6 space-y-5">
+                      {/* Simple Plan Summary */}
+                      <div className={`${cardClass} p-5 rounded-3xl space-y-4`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="text-base font-extrabold text-slate-900 dark:text-white">
+                            {language === 'ar' ? 'جدول التنظيف المعتمد' : 'Your Regular Cleaning Schedule'}
+                          </h4>
+                          {renderTabRefreshButton(language === 'ar' ? 'تحديث' : 'Refresh')}
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                          <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70">
+                            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">{language === 'ar' ? 'التكرار' : 'How Often'}</span>
+                            <span className="text-sm font-extrabold text-indigo-700 dark:text-indigo-400 mt-1 block">{formatClientFrequency(activeClient.frequency, language === 'ar')}</span>
                           </div>
-                          <div className={`p-4 rounded-2xl border ${seniorMode ? 'bg-amber-50 border-amber-300' : 'bg-slate-950 border-slate-900'}`}>
-                            <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block mb-1">Service Type</span>
-                            <span className="text-sm font-black text-amber-400 uppercase font-mono">{activeClient.serviceType || 'Grease Trap Cleaning'}</span>
+                          <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70">
+                            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">{language === 'ar' ? 'الخدمة' : 'Service'}</span>
+                            <span className="text-sm font-extrabold text-slate-900 dark:text-white mt-1 block">{activeClient.serviceType || 'Grease Trap Cleaning'}</span>
                           </div>
-                          {getClientTrapCount(activeClient) > 1 && (
-                            <div className={`p-4 rounded-2xl border sm:col-span-2 ${seniorMode ? 'bg-amber-50 border-amber-300' : 'bg-slate-950 border-slate-900'}`}>
-                              <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block mb-1">
-                                {language === 'ar' ? 'عدد مصائد الدهون المسجلة' : 'Registered Grease Traps'}
-                              </span>
-                              <span className="text-sm font-black text-emerald-400 uppercase font-mono">
-                                🛢️ {getClientTrapCount(activeClient)} {language === 'ar' ? 'مصائد دهون' : 'Grease Traps'}
-                              </span>
-                            </div>
-                          )}
                         </div>
                       </div>
 
-                      {/* Executed Visit History & Service Logs Section */}
-                      <div className={`${cardClass} p-6 rounded-3xl space-y-4`}>
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <HistoryIcon className="w-5 h-5 text-indigo-500" />
-                            <h4 className={labelClass}>
-                              {language === 'ar' ? 'سجل الزيارات والخدمات المنفذة' : 'Executed Service Visit History & Logs'}
-                            </h4>
-                          </div>
+                      {/* Quick Recent Completed Visits */}
+                      <div className={`${cardClass} p-5 rounded-3xl space-y-4`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="text-base font-extrabold text-slate-900 dark:text-white">
+                            {language === 'ar' ? 'آخر الزيارات المكتملة' : 'Recent Completed Visits'}
+                          </h4>
                           <button
                             type="button"
                             onClick={() => setActiveTab('certificates')}
-                            className="text-xs font-mono font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                            className="text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
                           >
-                            {language === 'ar' ? 'عرض الشهادات والأرشيف الكامل ←' : 'View Full Certificates Archive →'}
+                            {language === 'ar' ? 'كل السجلات ←' : 'See all →'}
                           </button>
                         </div>
 
                         {sortedLogs.length === 0 ? (
                           <div className="p-6 text-center border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl space-y-2">
                             <Folder className="w-6 h-6 text-slate-400 mx-auto" />
-                            <p className="text-xs text-slate-500 font-mono font-bold">
-                              {language === 'ar' ? 'لا توجد سجلات زيارات منفذة سابقة لهذا الحساب حتى الآن' : 'No executed visit logs found for this account.'}
+                            <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
+                              {language === 'ar' ? 'لا توجد زيارات منفذة بعد.' : 'No completed cleanings recorded yet.'}
                             </p>
                           </div>
                         ) : (
-                          <div className="space-y-3">
-                            {sortedLogs.slice(0, 5).map(log => (
-                              <div key={log.id} className="p-4 bg-slate-50 dark:bg-slate-950/60 rounded-2xl border border-slate-200/80 dark:border-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                                <div className="space-y-1">
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-xs font-black font-mono text-slate-800 dark:text-slate-200">WT-LOG-{log.id?.substring(0, 6).toUpperCase()}</span>
-                                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 font-black uppercase">
-                                      {log.status || 'Done'}
-                                    </span>
-                                  </div>
-                                  <p className="text-xs text-slate-500 font-medium">Executed: <strong className="text-slate-800 dark:text-slate-200">{getEffectiveServiceLogDate(log) || log.originalDate}</strong> ({log.timeIn || '08:30'} - {log.timeOut || '10:00'})</p>
-                                  {log.comments && (
-                                    <p className="text-[11px] text-slate-400 italic font-mono truncate max-w-md">"{log.comments}"</p>
-                                  )}
+                          <div className="space-y-2.5">
+                            {sortedLogs.slice(0, 4).map(log => (
+                              <div key={log.id} className="p-3.5 bg-slate-50 dark:bg-slate-950/60 rounded-2xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+                                <div className="min-w-0">
+                                  <p className="text-sm font-bold text-slate-900 dark:text-white tabular-nums">
+                                    {formatDateDDMMYYYY(getEffectiveServiceLogDate(log) || log.originalDate)}
+                                  </p>
+                                  <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                                    {log.timeIn || '08:30'} – {log.timeOut || '10:00'} · {log.status === 'done' ? (language === 'ar' ? 'مكتمل' : 'Completed') : (log.status || 'Done')}
+                                  </p>
                                 </div>
                                 <button
                                   type="button"
@@ -4690,7 +4681,7 @@ const contractChunkCache = new Map<string, string>();
                                     setSelectedCertificateLog(log);
                                     setActiveTab('certificates');
                                   }}
-                                  className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition flex items-center justify-center gap-1.5 self-start sm:self-center cursor-pointer shadow-sm"
+                                  className="min-h-[40px] px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition flex items-center gap-1.5 shrink-0 cursor-pointer"
                                 >
                                   <FileText className="w-3.5 h-3.5" />
                                   <span>{language === 'ar' ? 'الشهادة' : 'Certificate'}</span>
@@ -4701,13 +4692,6 @@ const contractChunkCache = new Map<string, string>();
                         )}
                       </div>
                     </div>
-
-                    <div className="md:col-span-5 space-y-6">
-                      {renderUpcomingSchedule()}
-                      <div className="bg-slate-950 p-4 rounded-2xl border border-slate-900 text-center text-[10.5px] text-indigo-400/90 font-mono font-bold leading-relaxed">
-                        💡 Need service adjustments or emergency trap pumping? Call Al Ain Dispatch directly: <strong>054 305 6752</strong> or open IT support request.
-                      </div>
-                    </div>
                   </div>
                 </div>
               )}
@@ -4715,110 +4699,110 @@ const contractChunkCache = new Map<string, string>();
               {(activeTab === 'certificates' || activeTab === 'services') && (() => {
 
                 const renderLogProofDetails = (log: ServiceLog) => (
-                  <div className={`${seniorMode ? 'bg-amber-50 dark:bg-[#201D1A] border-2 border-amber-300 dark:border-amber-900/80' : 'bg-slate-950 border border-slate-900'} p-4 rounded-xl text-left space-y-4 mt-3`}>
-                    
+                  <div className="bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl text-start space-y-4 mt-3">
                     {/* Technician Reported Grease Trap Issue Alert */}
                     {log.hasIssue && (
-                      <div className="p-4 bg-rose-50 dark:bg-rose-950/70 border-2 border-rose-300 dark:border-rose-800 rounded-2xl space-y-2 text-left mb-3 shadow-xs font-sans">
-                        <div className="flex items-center justify-between">
+                      <div className="p-4 bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-800 rounded-2xl space-y-2 text-start">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
                             <div className="p-1.5 bg-rose-600 text-white rounded-lg">
                               <AlertTriangle className="w-4 h-4" />
                             </div>
                             <div>
-                              <span className="block text-xs font-black uppercase text-rose-900 dark:text-rose-200">
-                                Technician Reported Grease Trap Issue
+                              <span className="block text-xs sm:text-sm font-extrabold text-rose-900 dark:text-rose-200">
+                                {language === 'ar' ? 'ملاحظة مهمة من الفني' : 'Issue Found by Technician'}
                               </span>
-                              <span className="block text-[10px] font-bold text-rose-700 dark:text-rose-300">
-                                Action / Attention Recommended
+                              <span className="block text-xs text-rose-700 dark:text-rose-300">
+                                {language === 'ar' ? 'يرجى الانتباه لهذه الملاحظة' : 'Recommended for your attention'}
                               </span>
                             </div>
                           </div>
-                          <span className="text-[9px] font-mono font-black uppercase px-2.5 py-0.5 rounded-full bg-rose-600 text-white">
-                            {(log.issueSeverity || 'HIGH').toUpperCase()} SEVERITY
+                          <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-rose-600 text-white">
+                            {(log.issueSeverity || 'HIGH').toUpperCase()}
                           </span>
                         </div>
 
                         {log.issueTypes && log.issueTypes.length > 0 && (
                           <div className="flex flex-wrap gap-1.5 pt-1">
                             {log.issueTypes.map((type, idx) => (
-                              <span key={idx} className="text-[9.5px] font-black bg-rose-100 dark:bg-rose-900/90 text-rose-900 dark:text-rose-100 border border-rose-300 dark:border-rose-700 px-2.5 py-0.5 rounded-md">
-                                ⚠️ {type}
+                              <span key={idx} className="text-xs font-bold bg-rose-100 dark:bg-rose-900/80 text-rose-900 dark:text-rose-100 border border-rose-300 dark:border-rose-700 px-2.5 py-0.5 rounded-lg">
+                                {type}
                               </span>
                             ))}
                           </div>
                         )}
 
                         {log.issueDetails && (
-                          <p className="text-[11px] text-rose-950 dark:text-rose-100 font-medium leading-relaxed bg-white/80 dark:bg-slate-900/80 p-2.5 rounded-xl border border-rose-200 dark:border-rose-800">
+                          <p className="text-xs text-rose-950 dark:text-rose-100 font-medium leading-relaxed bg-white dark:bg-slate-900 p-3 rounded-xl border border-rose-200 dark:border-rose-800">
                             {log.issueDetails}
                           </p>
                         )}
                       </div>
                     )}
 
-                    <h4 className={labelClass + ' flex items-center gap-1.5'} style={{ color: '#ffffff' }}>
-                      <Activity className={`w-3.5 h-3.5 ${seniorMode ? 'text-amber-800 dark:text-amber-400' : 'text-indigo-500'}`} />
-                      Wastewater Disposal & Trap Cleansing Metrics
+                    <h4 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                      <Camera className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                      <span>{language === 'ar' ? 'صور قبل وبعد التنظيف' : 'Before & After Photos'}</span>
                     </h4>
 
-                    {/* Visual Before/After mockup frames */}
+                    {/* Before & After Photos */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                       {/* Before view */}
-                      <div className={`${seniorMode ? 'bg-amber-100/30 dark:bg-[#1C1814] border-2 border-amber-300 dark:border-amber-900/60' : 'bg-slate-900/60 border border-slate-800'} rounded-xl p-3.5 space-y-2`}>
-                        <div className="flex justify-between items-center text-[9px] font-bold text-slate-400 font-mono">
-                          <span className={`flex items-center gap-1 uppercase font-black ${seniorMode ? 'text-amber-950 dark:text-amber-400' : 'text-slate-400'}`}><Camera className="w-3 h-3 text-rose-500" /> BEFORE OPERATION</span>
-                          <span className={`font-extrabold ${seniorMode ? 'bg-rose-100 dark:bg-rose-950 text-rose-950 dark:text-rose-300 border border-rose-300' : 'bg-rose-500/10 text-rose-400'} px-1.5 py-0.5 rounded`}>95% FOG Saturated</span>
+                      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 space-y-2">
+                        <div className="flex justify-between items-center">
+                          <span className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                            <Camera className="w-3.5 h-3.5 text-rose-500" />
+                            {language === 'ar' ? 'قبل التنظيف' : 'Before Cleaning'}
+                          </span>
                         </div>
                         {log.beforePicture ? (() => {
                           const primaryTrap = resolveMediaTrapInfo(log, 'before', log.beforePicture, 0);
                           return (
-                            <div 
+                            <div
                               onClick={() => openPhotoGallery(log, log.beforePicture)}
-                              className="h-28 bg-slate-950 rounded-lg border border-slate-800 overflow-hidden cursor-zoom-in hover:border-indigo-500 transition relative group"
+                              className="h-32 bg-slate-100 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden cursor-zoom-in hover:border-indigo-500 transition relative group"
                             >
-                              <img src={log.beforePicture} alt="Before" className="h-full w-full object-cover" referrerPolicy="no-referrer" />
+                              <img src={log.beforePicture} alt="Before cleaning" className="h-full w-full object-cover" referrerPolicy="no-referrer" />
                               {primaryTrap.trapNumber && (
-                                <span className="absolute top-1.5 left-1.5 bg-indigo-600/95 text-white text-[9px] font-black font-mono px-2 py-0.5 rounded-md shadow">
-                                  🛢️ {getTrapShortBadge(primaryTrap.trapNumber, language === 'ar', primaryTrap.trapLabel)}
+                                <span className="absolute top-2 start-2 bg-indigo-600/95 text-white text-[11px] font-bold px-2 py-0.5 rounded-md shadow">
+                                  {getTrapShortBadge(primaryTrap.trapNumber, language === 'ar', primaryTrap.trapLabel)}
                                 </span>
                               )}
                               <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
-                                <span className="text-[10px] font-extrabold uppercase tracking-wider text-white bg-indigo-600 px-2.5 py-1 rounded-lg">Zoom In 🔍</span>
+                                <span className="text-xs font-bold text-white bg-indigo-600 px-3 py-1.5 rounded-lg">
+                                  {language === 'ar' ? 'تكبير الصورة' : 'Tap to Zoom'}
+                                </span>
                               </div>
                             </div>
                           );
                         })() : (
-                          <div className={`h-28 ${seniorMode ? 'bg-amber-100/15 border-2 border-amber-200' : 'bg-slate-950/80 border border-slate-800'} rounded-lg flex flex-col items-center justify-center p-3 relative overflow-hidden`}>
-                            {seniorMode ? null : <div className="absolute inset-0 bg-gradient-to-b from-rose-950/10 to-amber-950/15 pointer-events-none"></div>}
-                            <span className="text-[20px]">🛢️</span>
-                            <span className={`text-[9.5px] font-black mt-1 uppercase font-mono tracking-wider ${seniorMode ? 'text-amber-950 dark:text-amber-400' : 'text-rose-300'}`}>Thick Grease Cap</span>
-                            <p className={`${seniorMode ? 'text-[10px] text-amber-800 dark:text-amber-400 font-bold' : 'text-[8.5px] text-slate-400'} text-center leading-normal mt-1 max-w-[200px]`}>Solid FOG fat layers fully blocking baffle plate inflow.</p>
+                          <div className="h-28 bg-slate-50 dark:bg-slate-950 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl flex flex-col items-center justify-center p-3 text-center">
+                            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                              {language === 'ar' ? 'تم التنظيف الكامل وإزالة الدهون' : 'Before photo not attached'}
+                            </span>
                           </div>
                         )}
 
-                        {/* Additional Before Media Uploads */}
                         {log.beforeMedia && log.beforeMedia.length > 0 && (
-                          <div className={`space-y-1 mt-2 border-t ${seniorMode ? 'border-amber-300 dark:border-amber-900/60' : 'border-slate-900/60'} pt-2`}>
-                            <span className={`text-[8px] uppercase font-mono block ${seniorMode ? 'text-amber-900 dark:text-amber-400 font-bold' : 'text-slate-500'}`}>Additional Photos Uploaded:</span>
-                            <div className="flex flex-wrap gap-1.5 pt-1">
+                          <div className="space-y-1.5 pt-2 border-t border-slate-200 dark:border-slate-800">
+                            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">
+                              {language === 'ar' ? 'صور إضافية (قبل):' : 'More before photos:'}
+                            </span>
+                            <div className="flex flex-wrap gap-2">
                               {log.beforeMedia.map((mediaSrc, idx) => {
                                 const trapInfo = resolveMediaTrapInfo(log, 'before', mediaSrc, idx);
                                 return (
-                                  <div 
+                                  <div
                                     key={idx}
                                     onClick={() => openPhotoGallery(log, mediaSrc)}
-                                    className="w-12 h-12 bg-slate-950 rounded-lg border border-slate-800 overflow-hidden cursor-zoom-in hover:border-indigo-500 transition relative group shrink-0"
+                                    className="w-12 h-12 bg-slate-100 dark:bg-slate-950 rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden cursor-zoom-in hover:border-indigo-500 transition relative shrink-0"
                                   >
                                     <img src={mediaSrc} alt={`Before ${idx}`} className="h-full w-full object-cover" referrerPolicy="no-referrer" />
                                     {trapInfo.trapNumber && (
-                                      <span className="absolute bottom-0 inset-x-0 bg-indigo-950/90 text-indigo-200 text-[7px] font-black font-mono text-center py-0.5 leading-none">
-                                        T#{trapInfo.trapNumber}
+                                      <span className="absolute bottom-0 inset-x-0 bg-indigo-950/90 text-white text-[9px] font-bold text-center py-0.5 leading-none">
+                                        #{trapInfo.trapNumber}
                                       </span>
                                     )}
-                                    <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
-                                      <span className="text-[8px] text-white">🔍</span>
-                                    </div>
                                   </div>
                                 );
                               })}
@@ -4828,60 +4812,61 @@ const contractChunkCache = new Map<string, string>();
                       </div>
 
                       {/* After view */}
-                      <div className={`${seniorMode ? 'bg-amber-100/30 dark:bg-[#1C1814] border-2 border-amber-300 dark:border-amber-900/60' : 'bg-slate-900/60 border border-slate-800'} rounded-xl p-3.5 space-y-2`}>
-                        <div className="flex justify-between items-center text-[9px] font-bold text-slate-400 font-mono">
-                          <span className={`flex items-center gap-1 uppercase font-black ${seniorMode ? 'text-amber-950 dark:text-amber-400' : 'text-slate-400'}`}><Camera className="w-3 h-3 text-emerald-500" /> AFTER OPERATION</span>
-                          <span className={`font-extrabold ${seniorMode ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-950 dark:text-emerald-300 border border-emerald-300' : 'bg-emerald-500/10 text-emerald-400'} px-1.5 py-0.5 rounded`}>0% FOG (Cleared)</span>
+                      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 space-y-2">
+                        <div className="flex justify-between items-center">
+                          <span className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                            <Camera className="w-3.5 h-3.5 text-emerald-500" />
+                            {language === 'ar' ? 'بعد التنظيف' : 'After Cleaning'}
+                          </span>
                         </div>
                         {log.afterPicture ? (() => {
                           const primaryAfterTrap = resolveMediaTrapInfo(log, 'after', log.afterPicture, 0);
                           return (
-                            <div 
+                            <div
                               onClick={() => openPhotoGallery(log, log.afterPicture)}
-                              className="h-28 bg-slate-950 rounded-lg border border-slate-800 overflow-hidden cursor-zoom-in hover:border-indigo-500 transition relative group"
+                              className="h-32 bg-slate-100 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden cursor-zoom-in hover:border-indigo-500 transition relative group"
                             >
-                              <img src={log.afterPicture} alt="After" className="h-full w-full object-cover" referrerPolicy="no-referrer" />
+                              <img src={log.afterPicture} alt="After cleaning" className="h-full w-full object-cover" referrerPolicy="no-referrer" />
                               {primaryAfterTrap.trapNumber && (
-                                <span className="absolute top-1.5 left-1.5 bg-emerald-600/95 text-white text-[9px] font-black font-mono px-2 py-0.5 rounded-md shadow">
-                                  🛢️ {getTrapShortBadge(primaryAfterTrap.trapNumber, language === 'ar', primaryAfterTrap.trapLabel)}
+                                <span className="absolute top-2 start-2 bg-emerald-600/95 text-white text-[11px] font-bold px-2 py-0.5 rounded-md shadow">
+                                  {getTrapShortBadge(primaryAfterTrap.trapNumber, language === 'ar', primaryAfterTrap.trapLabel)}
                                 </span>
                               )}
                               <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
-                                <span className="text-[10px] font-extrabold uppercase tracking-wider text-white bg-indigo-600 px-2.5 py-1 rounded-lg">Zoom In 🔍</span>
+                                <span className="text-xs font-bold text-white bg-indigo-600 px-3 py-1.5 rounded-lg">
+                                  {language === 'ar' ? 'تكبير الصورة' : 'Tap to Zoom'}
+                                </span>
                               </div>
                             </div>
                           );
                         })() : (
-                          <div className={`h-28 ${seniorMode ? 'bg-amber-100/15 border-2 border-amber-200' : 'bg-slate-950/80 border border-slate-800'} rounded-lg flex flex-col items-center justify-center p-3 relative overflow-hidden`}>
-                            {seniorMode ? null : <div className="absolute inset-0 bg-gradient-to-b from-emerald-950/10 to-indigo-950/15 pointer-events-none"></div>}
-                            <span className="text-[20px]">💧</span>
-                            <span className={`text-[9.5px] font-black mt-1 uppercase font-mono tracking-wider ${seniorMode ? 'text-amber-950 dark:text-amber-400' : 'text-emerald-300'}`}>Trap Decanted & Flushed</span>
-                            <p className={`${seniorMode ? 'text-[10px] text-amber-800 dark:text-amber-400 font-bold' : 'text-[8.5px] text-slate-400'} text-center leading-normal mt-1 max-w-[200px]`}>Grease siphoned, high-pressure hot water flushed, and deodorized.</p>
+                          <div className="h-28 bg-slate-50 dark:bg-slate-950 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl flex flex-col items-center justify-center p-3 text-center">
+                            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                              {language === 'ar' ? 'تم التنظيف والغسيل والتعقيم' : 'After photo not attached'}
+                            </span>
                           </div>
                         )}
 
-                        {/* Additional After Media Uploads */}
                         {log.afterMedia && log.afterMedia.length > 0 && (
-                          <div className={`space-y-1 mt-2 border-t ${seniorMode ? 'border-amber-300 dark:border-amber-900/60' : 'border-slate-900/60'} pt-2`}>
-                            <span className={`text-[8px] uppercase font-mono block ${seniorMode ? 'text-amber-900 dark:text-amber-400 font-bold' : 'text-slate-500'}`}>Additional Photos Uploaded:</span>
-                            <div className="flex flex-wrap gap-1.5 pt-1">
+                          <div className="space-y-1.5 pt-2 border-t border-slate-200 dark:border-slate-800">
+                            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">
+                              {language === 'ar' ? 'صور إضافية (بعد):' : 'More after photos:'}
+                            </span>
+                            <div className="flex flex-wrap gap-2">
                               {log.afterMedia.map((mediaSrc, idx) => {
                                 const trapInfo = resolveMediaTrapInfo(log, 'after', mediaSrc, idx);
                                 return (
-                                  <div 
+                                  <div
                                     key={idx}
                                     onClick={() => openPhotoGallery(log, mediaSrc)}
-                                    className="w-12 h-12 bg-slate-950 rounded-lg border border-slate-800 overflow-hidden cursor-zoom-in hover:border-indigo-500 transition relative group shrink-0"
+                                    className="w-12 h-12 bg-slate-100 dark:bg-slate-950 rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden cursor-zoom-in hover:border-indigo-500 transition relative shrink-0"
                                   >
                                     <img src={mediaSrc} alt={`After ${idx}`} className="h-full w-full object-cover" referrerPolicy="no-referrer" />
                                     {trapInfo.trapNumber && (
-                                      <span className="absolute bottom-0 inset-x-0 bg-emerald-950/90 text-emerald-200 text-[7px] font-black font-mono text-center py-0.5 leading-none">
-                                        T#{trapInfo.trapNumber}
+                                      <span className="absolute bottom-0 inset-x-0 bg-emerald-950/90 text-white text-[9px] font-bold text-center py-0.5 leading-none">
+                                        #{trapInfo.trapNumber}
                                       </span>
                                     )}
-                                    <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
-                                      <span className="text-[8px] text-white">🔍</span>
-                                    </div>
                                   </div>
                                 );
                               })}
@@ -4891,33 +4876,35 @@ const contractChunkCache = new Map<string, string>();
                       </div>
                     </div>
 
-                    {/* Signature details */}
-                    <div className={`flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pt-3 border-t ${seniorMode ? 'border-amber-300 dark:border-amber-900/60' : 'border-slate-900/60'}`}>
+                    {/* Sign-off Details */}
+                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
                       <div className="space-y-0.5">
-                        <span className={`text-[8.5px] font-mono uppercase block ${seniorMode ? 'text-amber-900 dark:text-amber-400 font-bold' : 'text-slate-500'}`} style={{ color: '#ffffff' }}>Authorized Client Signee</span>
-                        <span className={`${seniorMode ? 'text-slate-900 dark:text-white text-sm font-black' : 'text-xs text-slate-300 font-extrabold'} uppercase`} style={{ color: '#ffffff', fontFamily: 'Georgia, serif' }}>
-                          {log.isSigned === false ? 'Unsigned Visit' : (log.clientSigneeName || activeClient?.name || 'Site Supervisor')}
+                        <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">
+                          {language === 'ar' ? 'تم التأكيد بواسطة' : 'Confirmed by'}
+                        </span>
+                        <span className="text-sm font-bold text-slate-900 dark:text-white">
+                          {log.isSigned === false
+                            ? (language === 'ar' ? 'زيارة بدون توقيع' : 'Unsigned Visit')
+                            : (log.clientSigneeName || activeClient?.name || 'Site Supervisor')}
                         </span>
                       </div>
 
-                      <div className="space-y-1 sm:text-right shrink-0">
-                        <span className={`text-[8.5px] font-mono uppercase block ${seniorMode ? 'text-amber-900 dark:text-amber-400 font-bold' : 'text-slate-500'}`} style={{ color: '#ffffff' }}>Digital Sign-off Stamp</span>
+                      <div className="shrink-0">
                         {log.clientSignature ? (
-                          <div 
+                          <div
                             onClick={() => setLightboxImage(log.clientSignature || null)}
-                            className={`h-12 border border-dashed rounded px-3 py-1 bg-white flex items-center justify-center cursor-zoom-in transition ${seniorMode ? 'border-amber-400' : 'border-slate-800'}`}
+                            className="h-12 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1 bg-white flex items-center justify-center cursor-zoom-in transition"
+                            title={language === 'ar' ? 'اضغط لتكبير التوقيع' : 'Tap to zoom signature'}
                           >
                             <img src={log.clientSignature} alt="Signature" className="h-full object-contain" referrerPolicy="no-referrer" />
                           </div>
                         ) : log.isSigned === false ? (
-                          <div className={`h-12 border border-dashed rounded px-3 py-1 bg-amber-50 dark:bg-amber-950 flex items-center justify-center ${seniorMode ? 'border-amber-400' : 'border-slate-800'}`}>
-                            <span className="text-xs text-amber-800 dark:text-amber-300 font-black font-mono uppercase text-center max-w-[150px] leading-none">
-                              {log.unsignedReasonCategory || 'Unsigned'}
-                            </span>
+                          <div className="px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-xs font-bold text-amber-800 dark:text-amber-300">
+                            {log.unsignedReasonCategory || (language === 'ar' ? 'بدون توقيع' : 'Unsigned')}
                           </div>
                         ) : (
-                          <div className={`h-12 border border-dashed rounded px-3 py-1 bg-emerald-50 dark:bg-emerald-950 flex items-center justify-center ${seniorMode ? 'border-emerald-400' : 'border-slate-800'}`}>
-                            <span className="text-[10px] text-emerald-800 dark:text-emerald-300 font-black tracking-widest font-mono uppercase">Verified Operational Dispatch</span>
+                          <div className="px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                            {language === 'ar' ? 'زيارة موثقة ✓' : 'Verified Visit ✓'}
                           </div>
                         )}
                       </div>
@@ -4926,7 +4913,7 @@ const contractChunkCache = new Map<string, string>();
                 );
 
                 return (
-                  <div className="space-y-6 animate-fade-in">
+                  <div className="space-y-5 animate-fade-in">
                     {/* Prominent Inspector QR Quick Banner */}
                     <div className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="flex items-center gap-3 text-start">
@@ -4945,574 +4932,513 @@ const contractChunkCache = new Map<string, string>();
                       <button
                         type="button"
                         onClick={() => setShowInstantQrModal(true)}
-                        className="min-h-[44px] px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-2 shrink-0 whitespace-nowrap"
+                        className="min-h-[44px] px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer flex items-center justify-center gap-2 shrink-0 whitespace-nowrap"
                       >
                         <QrCode className="w-4 h-4" />
                         <span>{language === 'ar' ? 'إبراز رمز QR الآن' : 'Show Inspector QR'}</span>
                       </button>
                     </div>
-                    
-                    {/* Background Syncing State - Animated Loading Circle */}
+
+                    {/* Loading Records State */}
                     {isSyncingLogs && pastLogs.length === 0 ? (
-                      <div className="p-12 bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-3xl flex flex-col items-center justify-center text-center space-y-4 my-4 animate-fade-in shadow-xs">
-                        <div className="relative flex items-center justify-center">
-                          <Loader2 className="w-10 h-10 text-indigo-600 dark:text-indigo-400 animate-spin shrink-0" />
-                          <div className="absolute inset-0 rounded-full border-4 border-indigo-500/20 animate-ping" />
-                        </div>
+                      <div className="p-10 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl flex flex-col items-center justify-center text-center space-y-3 shadow-xs">
+                        <Loader2 className="w-9 h-9 text-indigo-600 dark:text-indigo-400 animate-spin" />
                         <p className="text-sm font-bold text-slate-700 dark:text-slate-300">
-                          {language === 'ar' ? 'جاري تحميل سجلات الامتثال الميدانية...' : 'Loading compliance records & certificates...'}
+                          {language === 'ar' ? 'جاري تحميل السجلات والشهادات...' : 'Loading your cleanings & certificates...'}
                         </p>
                       </div>
                     ) : (
                       <>
-                        {/* MOST RECENT LOG FEATURE - HERO SECTION */}
+                        {/* MOST RECENT CLEANING - FEATURED CARD */}
                         {mostRecentLog && (
-                      <div className={`${
-                        seniorMode 
-                          ? 'bg-amber-50 dark:bg-[#23201C] border-2 border-amber-500 shadow-md' 
-                          : 'bg-slate-900 border-2 border-indigo-500/40 text-white'
-                      } p-6 rounded-3xl space-y-4 shadow-xl relative overflow-hidden`}>
-                        <div className={`absolute top-0 right-0 ${seniorMode ? 'bg-amber-600' : 'bg-indigo-500'} text-white text-[9px] font-black uppercase tracking-widest px-4 py-2 rounded-bl-2xl font-mono flex items-center gap-1 whitespace-nowrap`}>
-                          <Sparkles className="w-3.5 h-3.5 text-white" />
-                          {language === 'ar' ? 'أحدث سجل خدمة معتمد' : 'Latest Executed Service Log'}
-                        </div>
+                          <div className={`${cardClass} border-2 border-emerald-500/40 dark:border-emerald-700/60 p-5 sm:p-6 rounded-3xl space-y-4`}>
+                            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                              <div className="space-y-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                                    {language === 'ar' ? 'أحدث عملية تنظيف' : 'Latest Cleaning'}
+                                  </span>
+                                  {activeClient.isFranchise && (
+                                    <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                                      · {branchNameForBill(mostRecentLog.clientId || '')}
+                                    </span>
+                                  )}
+                                </div>
+                                <h3 className="text-xl font-extrabold text-slate-900 dark:text-white tabular-nums">
+                                  {formatDateDDMMYYYY(getEffectiveServiceLogDate(mostRecentLog) || mostRecentLog.originalDate)}
+                                </h3>
+                                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 tabular-nums">
+                                  {language === 'ar' ? 'الوقت:' : 'Time:'} {mostRecentLog.timeIn || '08:30'} – {mostRecentLog.timeOut || '10:00'} ·{' '}
+                                  <span className="text-emerald-700 dark:text-emerald-400 font-bold">
+                                    {mostRecentLog.status === 'done' ? (language === 'ar' ? 'مكتمل ✓' : 'Completed ✓') : mostRecentLog.status}
+                                  </span>
+                                </p>
+                              </div>
 
-                        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pt-2">
-                          <div className="space-y-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-[10px] font-black uppercase tracking-widest text-indigo-300 font-mono">
-                                {language === 'ar' ? 'سجل خدمة مكتمل ومعتمد' : 'SERVICE LOG & COMPLIANCE STATUS'}
-                              </span>
-                              {activeClient.isFranchise && (
-                                <span className={`inline-block ${seniorMode ? 'bg-amber-200 border-2 border-amber-400 text-amber-950' : 'bg-cyan-950/90 text-cyan-400 border border-cyan-800/50'} text-[9px] font-extrabold uppercase px-2 py-0.5 rounded font-mono`}>
-                                  {language === 'ar' ? 'الفرع:' : 'Branch:'} {branchNameForBill(mostRecentLog.clientId || '')}
-                                </span>
+                              {mostRecentLog.status === 'done' && (
+                                <div className="flex flex-wrap items-center gap-2.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowInstantQrModal(true)}
+                                    className="min-h-[44px] px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer flex items-center gap-2 shadow-sm"
+                                  >
+                                    <QrCode className="w-4 h-4" />
+                                    <span>{language === 'ar' ? 'رمز QR للمفتش' : 'Inspector QR'}</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedCertificateLog(mostRecentLog)}
+                                    className="min-h-[44px] px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer flex items-center gap-2 shadow-sm"
+                                  >
+                                    <FileText className="w-4 h-4" />
+                                    <span>{language === 'ar' ? 'تحميل الشهادة' : 'View Certificate'}</span>
+                                  </button>
+                                </div>
                               )}
                             </div>
-                            <h3 className={fontScaleClass('text-lg font-black tracking-tight text-white', 'text-2xl font-black tracking-tight text-amber-950 dark:text-amber-300')}>WT-LOG-{mostRecentLog.id?.substring(0, 6).toUpperCase()}</h3>
-                            <p className="text-xs text-slate-300">
-                              {language === 'ar' ? 'تم التنفيذ بتاريخ:' : 'Executed on:'}{' '}
-                              <strong className="text-white">{getEffectiveServiceLogDate(mostRecentLog) || mostRecentLog.originalDate}</strong>{' '}
-                              {language === 'ar' ? 'الساعة' : 'at'}{' '}
-                              <strong className="text-white">{mostRecentLog.timeIn || '08:30'}</strong>.
-                            </p>
-                          </div>
 
-                          <div className="flex flex-wrap items-center gap-2.5">
-                            <span className={`px-3.5 py-1.5 ${seniorMode ? 'bg-emerald-100 border-2 border-emerald-400 text-emerald-950 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-900 text-xs' : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[10px]'} font-black uppercase tracking-widest rounded-full font-mono flex items-center gap-1`}>
-                              <ShieldCheck className="w-4 h-4 text-emerald-500" />
-                              {mostRecentLog.status}
-                            </span>
-                            {mostRecentLog.status === 'done' && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => setShowInstantQrModal(true)}
-                                  className={`px-3.5 py-2.5 ${seniorMode ? 'bg-emerald-700 hover:bg-emerald-600 border-2 border-emerald-800' : 'bg-emerald-600 hover:bg-emerald-500'} text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer select-none flex items-center gap-1.5 font-mono shadow-md`}
-                                  title={language === 'ar' ? 'عرض رمز QR الفوري لمفتشي البلدية' : 'Generate Instant QR for Municipal Health Inspectors'}
-                                >
-                                  <QrCode className="w-4 h-4 text-emerald-200" />
-                                  <span>{language === 'ar' ? 'رمز QR البلدي' : 'Instant QR'}</span>
-                                </button>
-
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedCertificateLog(mostRecentLog)}
-                                  className={`px-4 py-2.5 ${seniorMode ? 'bg-amber-600 hover:bg-amber-500 border-2 border-amber-700' : 'bg-indigo-600 hover:bg-indigo-500'} text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer select-none flex items-center gap-1.5 font-mono shadow-md`}
-                                >
-                                  <FileText className="w-4 h-4" />
-                                  {language === 'ar' ? 'معاينة الشهادة' : 'View Certificate'}
-                                </button>
-                              </>
+                            {mostRecentLog.comments && (
+                              <div className="bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 p-3.5 rounded-2xl">
+                                <span className="text-xs font-bold text-slate-500 dark:text-slate-400 block mb-0.5">
+                                  {language === 'ar' ? 'ملاحظات الفني' : 'Technician Note'}
+                                </span>
+                                <p className="text-xs sm:text-sm text-slate-800 dark:text-slate-200">"{mostRecentLog.comments}"</p>
+                              </div>
                             )}
-                          </div>
-                        </div>
 
-                        {/* Detailed feedback and specs for most recent */}
-                        {mostRecentLog.comments && (
-                          <div className={`space-y-1 text-left ${seniorMode ? 'bg-amber-100/30 dark:bg-[#1A1815] border-2 border-amber-300 dark:border-amber-900/60' : 'bg-slate-950/40 border border-slate-900/60'} p-3.5 rounded-xl`}>
-                            <span className={labelClass}>{language === 'ar' ? 'ملاحظات الفني الميداني' : 'Technician Dispatch Feedback'}</span>
-                            <p className={`${seniorMode ? 'text-slate-900 dark:text-[#EFEAE2] text-sm font-bold' : 'text-slate-300 text-xs'} leading-relaxed`}>"{mostRecentLog.comments}"</p>
+                            {renderLogProofDetails(mostRecentLog)}
                           </div>
                         )}
 
-                        {/* Expand/embed proof details by default for the most recent log */}
-                        {renderLogProofDetails(mostRecentLog)}
-                      </div>
-                    )}
-
-                    {/* Service Logs & Certificates Archive Section */}
-                    <div className="space-y-3 pt-4">
-                      <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-3 ${seniorMode ? 'border-amber-300' : 'border-slate-200 dark:border-slate-800'}`}>
-                        <div>
-                          <h4 className={labelClass}>
-                            {language === 'ar' ? 'أرشيف سجلات الزيارات وشهادات البلدية' : 'Service Logs & Compliance Certificates Archive'}
-                          </h4>
-                          <span className={textMutedClass + ' flex items-center gap-1.5'}>
-                            {isSyncingLogs && <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600 dark:text-indigo-400 shrink-0" />}
-                            {pastLogs.length} {language === 'ar' ? 'سجل خدمة مكتمل' : 'Total Service Logs'}
-                          </span>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
-                          {renderTabRefreshButton(language === 'ar' ? 'تحديث السجلات' : 'Refresh Records')}
-                          {/* View Type Switcher */}
-                          <div className="flex bg-slate-100 dark:bg-slate-900/60 p-1 rounded-xl border border-slate-200/50 dark:border-slate-800">
-                          <button
-                            type="button"
-                            onClick={() => setLogViewType('detailed')}
-                            className={`px-3 py-1.5 rounded-lg text-[10.5px] font-black uppercase tracking-wider transition ${
-                              logViewType === 'detailed'
-                                ? (seniorMode ? 'bg-amber-600 text-white font-bold' : 'bg-white dark:bg-slate-800 text-slate-800 dark:text-white shadow-sm')
-                                : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'
-                            }`}
-                          >
-                            {language === 'ar' ? 'عرض تفصيلي' : 'Detailed View'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setLogViewType('brief')}
-                            className={`px-3 py-1.5 rounded-lg text-[10.5px] font-black uppercase tracking-wider transition ${
-                              logViewType === 'brief'
-                                ? (seniorMode ? 'bg-amber-600 text-white font-bold' : 'bg-white dark:bg-slate-800 text-slate-800 dark:text-white shadow-sm')
-                                : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'
-                            }`}
-                          >
-                            {language === 'ar' ? 'سجل مختصر' : 'Brief Logs'}
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                      {/* Date Picking Filters */}
-                      {logViewType === 'brief' && (
-                        <div className={`p-4 rounded-2xl space-y-3 ${seniorMode ? 'bg-amber-50/50 dark:bg-[#1E1B18] border-2 border-amber-300' : 'bg-slate-50 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-800'}`}>
-                          <div className="flex items-center gap-2">
-                            <Calendar className={`w-4 h-4 ${seniorMode ? 'text-amber-700' : 'text-indigo-500'}`} />
-                            <span className={`text-xs font-black uppercase tracking-wider ${seniorMode ? 'text-[#1E1E1C] dark:text-[#EFEAE2]' : 'text-slate-700 dark:text-slate-300'}`}>
-                              Filter Logs by Date Range
-                            </span>
-                          </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 items-end">
-                            <div className="space-y-1 text-left">
-                              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                                Start Date
-                              </label>
-                              <input
-                                type="date"
-                                value={logStartDate}
-                                onChange={(e) => setLogStartDate(e.target.value)}
-                                className={`w-full p-2.5 rounded-xl text-xs font-semibold ${
-                                  seniorMode 
-                                    ? 'bg-[#FCF8F2] dark:bg-[#151311] border-2 border-[#8A7F72] text-[#221F1D] dark:text-[#EFEAE2]' 
-                                    : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-                                }`}
-                              />
+                        {/* ALL PAST CLEANINGS */}
+                        <div className="space-y-3 pt-2">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-slate-200 dark:border-slate-800">
+                            <div>
+                              <h4 className="text-base font-extrabold text-slate-900 dark:text-white">
+                                {language === 'ar' ? 'جميع الزيارات والشهادات السابقة' : 'All Past Cleanings'}
+                              </h4>
+                              <span className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5 tabular-nums">
+                                {isSyncingLogs && <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600 dark:text-indigo-400 shrink-0" />}
+                                {pastLogs.length} {language === 'ar' ? 'زيارة سابقة' : 'earlier visits'}
+                              </span>
                             </div>
-                            <div className="space-y-1 text-left">
-                              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                                End Date
-                              </label>
-                              <input
-                                type="date"
-                                value={logEndDate}
-                                onChange={(e) => setLogEndDate(e.target.value)}
-                                className={`w-full p-2.5 rounded-xl text-xs font-semibold ${
-                                  seniorMode 
-                                    ? 'bg-[#FCF8F2] dark:bg-[#151311] border-2 border-[#8A7F72] text-[#221F1D] dark:text-[#EFEAE2]' 
-                                    : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-                                }`}
-                              />
-                            </div>
-                            {(logStartDate || logEndDate) && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setLogStartDate('');
-                                  setLogEndDate('');
-                                }}
-                                className={`py-2.5 px-4 text-xs font-black uppercase tracking-wider rounded-xl transition-colors cursor-pointer text-center select-none ${
-                                  seniorMode 
-                                    ? 'bg-amber-100 hover:bg-amber-200 border-2 border-amber-300 text-amber-950 font-bold' 
-                                    : 'bg-slate-200 hover:bg-slate-300 text-slate-600 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-400'
-                                }`}
-                              >
-                                Clear Date Filter
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      )}
 
-                      {pastLogs.length === 0 ? (
-                        <div className={`text-center py-10 ${seniorMode ? 'bg-amber-50/10 border-2 border-dashed border-amber-300' : 'bg-slate-50 border border-dashed border-slate-200'} rounded-2xl`}>
-                          <Folder className={`w-6 h-6 ${seniorMode ? 'text-amber-700' : 'text-slate-400'} mx-auto`} />
-                          <p className={`font-black uppercase tracking-widest mt-1 ${seniorMode ? 'text-xs text-amber-950' : 'text-[10px] text-slate-500'}`}>No additional archive logs</p>
-                        </div>
-                      ) : logViewType === 'detailed' ? (
-                        <div className="space-y-3">
-                          {(Object.entries(groupedPastLogs) as [string, ServiceLog[]][]).map(([monthYear, logs]) => {
-                            const isMonthExpanded = expandedMonths[monthYear] ?? true;
-                            return (
-                              <div key={monthYear} className={`${seniorMode ? 'bg-amber-50/45 dark:bg-[#1E1B18] border-2 border-amber-300 dark:border-amber-900/60' : 'bg-slate-50 border border-slate-200'} rounded-2xl overflow-hidden`}>
-                                {/* Folder Header */}
+                            <div className="flex flex-wrap items-center gap-2">
+                              {renderTabRefreshButton(language === 'ar' ? 'تحديث' : 'Refresh')}
+                              <div className="flex bg-slate-100 dark:bg-slate-900 p-1 rounded-xl border border-slate-200 dark:border-slate-800">
                                 <button
                                   type="button"
-                                  onClick={() => setExpandedMonths(prev => ({ ...prev, [monthYear]: !isMonthExpanded }))}
-                                  className={`w-full px-5 py-4 ${seniorMode ? 'bg-amber-100/40 hover:bg-amber-200/50 dark:bg-[#201D1A] dark:hover:bg-[#26211C]' : 'bg-slate-100/40 hover:bg-slate-100/85'} flex items-center justify-between text-left transition select-none cursor-pointer`}
+                                  onClick={() => setLogViewType('detailed')}
+                                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                                    logViewType === 'detailed'
+                                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white'
+                                  }`}
                                 >
-                                  <div className="flex items-center gap-3">
-                                    <div className={`p-2 rounded-lg ${seniorMode ? 'bg-amber-100 border-2 border-amber-300 text-amber-800' : 'bg-indigo-50 border border-indigo-100 text-indigo-500'}`}>
-                                      {isMonthExpanded ? <FolderOpen className="w-4 h-4" /> : <Folder className="w-4 h-4" />}
-                                    </div>
-                                    <div>
-                                      <span className={fontScaleClass('text-xs font-extrabold text-slate-800 dark:text-white uppercase tracking-wider', 'text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider')}>{monthYear}</span>
-                                      <p className={textMutedClass}>Contains {logs.length} commercial compliance logs</p>
-                                    </div>
-                                  </div>
-                                  <div className="flex items-center gap-2">
-                                    <span className={`text-[9px] ${seniorMode ? 'bg-amber-200 border-2 border-amber-300 text-amber-950' : 'bg-slate-200 text-slate-600'} px-2 py-0.5 rounded font-mono font-bold uppercase`}>ARCHIVE</span>
-                                    {isMonthExpanded ? <ChevronUp className="w-4 h-4 text-slate-500" /> : <ChevronDown className="w-4 h-4 text-slate-500" />}
-                                  </div>
+                                  {language === 'ar' ? 'حسب الشهر' : 'By Month'}
                                 </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setLogViewType('brief')}
+                                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                                    logViewType === 'brief'
+                                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white'
+                                  }`}
+                                >
+                                  {language === 'ar' ? 'بحث بالتاريخ' : 'Filter Dates'}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
 
-                                {/* Folder Contents */}
-                                {isMonthExpanded && (
-                                  <div className={`p-4 ${seniorMode ? 'bg-amber-50/20 dark:bg-[#1C1814] border-t-2 border-amber-300' : 'bg-white border-t border-slate-200'} divide-y divide-slate-200`}>
-                                    {logs.map((log) => {
-                                      const isLogExpanded = expandedLogId === log.id;
-                                      return (
-                                        <div key={log.id} className="py-4 first:pt-0 last:pb-0 space-y-3">
-                                          <div className="flex items-center justify-between gap-4">
-                                            <div className="space-y-0.5">
-                                              <span className={labelClass}>Log Reference</span>
-                                              <div className="flex flex-wrap items-center gap-2">
-                                                <span className={fontScaleClass('text-xs font-bold text-slate-800 dark:text-slate-300 font-mono', 'text-sm font-black text-slate-900 dark:text-white font-mono')}>WT-LOG-{log.id?.substring(0, 6).toUpperCase()}</span>
-                                                <span className={textMutedClass}>({getEffectiveServiceLogDate(log) || log.originalDate})</span>
-                                                {activeClient.isFranchise && (
-                                                  <span className={`text-[8px] ${seniorMode ? 'bg-amber-200 text-amber-950 border border-amber-300' : 'bg-cyan-50 text-cyan-700 border border-cyan-200'} px-1.5 py-0.5 rounded font-mono font-bold uppercase tracking-wider`}>
-                                                    {language === 'ar' ? 'الفرع:' : 'Branch:'} {branchNameForBill(log.clientId || '')}
-                                                  </span>
-                                                )}
+                          {/* Date Filter Inputs */}
+                          {logViewType === 'brief' && (
+                            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-3">
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                                <div className="space-y-1">
+                                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                                    {language === 'ar' ? 'من تاريخ' : 'From Date'}
+                                  </label>
+                                  <input
+                                    type="date"
+                                    value={logStartDate}
+                                    onChange={(e) => setLogStartDate(e.target.value)}
+                                    className="w-full min-h-[42px] px-3 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                                  />
+                                </div>
+                                <div className="space-y-1">
+                                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                                    {language === 'ar' ? 'إلى تاريخ' : 'To Date'}
+                                  </label>
+                                  <input
+                                    type="date"
+                                    value={logEndDate}
+                                    onChange={(e) => setLogEndDate(e.target.value)}
+                                    className="w-full min-h-[42px] px-3 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                                  />
+                                </div>
+                                {(logStartDate || logEndDate) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setLogStartDate('');
+                                      setLogEndDate('');
+                                    }}
+                                    className="min-h-[42px] px-4 py-2 text-xs font-bold rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer"
+                                  >
+                                    {language === 'ar' ? 'مسح التاريخ' : 'Clear Filter'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {pastLogs.length === 0 ? (
+                            <div className="text-center py-10 bg-slate-50 dark:bg-slate-900/40 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">
+                              <Folder className="w-6 h-6 text-slate-400 mx-auto" />
+                              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mt-1.5">
+                                {language === 'ar' ? 'لا توجد سجلات أقدم من آخر زيارة.' : 'No older visits yet.'}
+                              </p>
+                            </div>
+                          ) : logViewType === 'detailed' ? (
+                            <div className="space-y-3">
+                              {(Object.entries(groupedPastLogs) as [string, ServiceLog[]][]).map(([monthYear, logs]) => {
+                                const isMonthExpanded = expandedMonths[monthYear] ?? true;
+                                return (
+                                  <div key={monthYear} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-xs">
+                                    <button
+                                      type="button"
+                                      onClick={() => setExpandedMonths(prev => ({ ...prev, [monthYear]: !isMonthExpanded }))}
+                                      className="w-full px-4 py-3.5 bg-slate-50 dark:bg-slate-950/60 hover:bg-slate-100 dark:hover:bg-slate-800/60 flex items-center justify-between text-start transition cursor-pointer"
+                                    >
+                                      <div className="flex items-center gap-3">
+                                        <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-100 dark:border-indigo-900 text-indigo-600 dark:text-indigo-400">
+                                          {isMonthExpanded ? <FolderOpen className="w-4 h-4" /> : <Folder className="w-4 h-4" />}
+                                        </div>
+                                        <div>
+                                          <span className="text-sm font-extrabold text-slate-900 dark:text-white">{monthYear}</span>
+                                          <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                                            {logs.length} {language === 'ar' ? 'زيارات' : (logs.length === 1 ? 'visit' : 'visits')}
+                                          </p>
+                                        </div>
+                                      </div>
+                                      {isMonthExpanded ? <ChevronUp className="w-4 h-4 text-slate-500" /> : <ChevronDown className="w-4 h-4 text-slate-500" />}
+                                    </button>
+
+                                    {isMonthExpanded && (
+                                      <div className="p-4 divide-y divide-slate-200 dark:divide-slate-800">
+                                        {logs.map((log) => {
+                                          const isLogExpanded = expandedLogId === log.id;
+                                          return (
+                                            <div key={log.id} className="py-3.5 first:pt-0 last:pb-0 space-y-3">
+                                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                                <div>
+                                                  <div className="flex flex-wrap items-center gap-2">
+                                                    <span className="text-sm font-extrabold text-slate-900 dark:text-white tabular-nums">
+                                                      {formatDateDDMMYYYY(getEffectiveServiceLogDate(log) || log.originalDate)}
+                                                    </span>
+                                                    <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                                                      · {log.timeIn || '08:30'}
+                                                    </span>
+                                                    {activeClient.isFranchise && (
+                                                      <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                                                        · {branchNameForBill(log.clientId || '')}
+                                                      </span>
+                                                    )}
+                                                  </div>
+                                                  {log.comments && (
+                                                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-md mt-0.5">
+                                                      "{log.comments}"
+                                                    </p>
+                                                  )}
+                                                </div>
+
+                                                <div className="flex items-center gap-2 shrink-0">
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => setExpandedLogId(isLogExpanded ? null : log.id || '')}
+                                                    className="min-h-[38px] px-3 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer"
+                                                  >
+                                                    <span>{isLogExpanded ? (language === 'ar' ? 'إخفاء الصور' : 'Hide Photos') : (language === 'ar' ? 'الصور' : 'Photos')}</span>
+                                                    {isLogExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                                                  </button>
+
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => setSelectedCertificateLog(log)}
+                                                    className="min-h-[38px] px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                                                  >
+                                                    <FileText className="w-3.5 h-3.5" />
+                                                    <span>{language === 'ar' ? 'الشهادة' : 'Certificate'}</span>
+                                                  </button>
+                                                </div>
                                               </div>
-                                            </div>
 
-                                            <div className="flex items-center gap-2">
-                                              <button
-                                                type="button"
-                                                onClick={() => setExpandedLogId(isLogExpanded ? null : log.id || '')}
-                                                className={`px-3 py-1.5 ${seniorMode ? 'bg-amber-100 hover:bg-amber-200 dark:bg-amber-950/60 dark:hover:bg-amber-950 border-2 border-amber-300 dark:border-amber-900 text-amber-950 dark:text-amber-300 text-xs' : 'bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-600 text-[9.5px]'} font-bold uppercase transition flex items-center gap-1 select-none`}
-                                              >
-                                                {isLogExpanded ? (language === 'ar' ? 'إخفاء التفاصيل' : 'Hide Details') : (language === 'ar' ? 'عرض التفاصيل' : 'View Details')}
-                                                {isLogExpanded ? <ChevronUp className="w-3.5 h-3.5 text-slate-400" /> : <ChevronDown className="w-3.5 h-3.5 text-slate-400" />}
-                                              </button>
-
-                                              <button
-                                                type="button"
-                                                onClick={() => setSelectedCertificateLog(log)}
-                                                className={`p-1.5 ${seniorMode ? 'text-amber-800 hover:text-amber-600 dark:text-amber-400 dark:hover:text-amber-300' : 'text-indigo-500 hover:text-indigo-600'} transition`}
-                                                title={language === 'ar' ? 'معاينة الشهادة' : 'View certificate'}
-                                              >
-                                                <FileText className="w-5 h-5" />
-                                              </button>
-                                            </div>
-                                          </div>
-
-                                          {/* Log details expansion */}
-                                          {isLogExpanded && (
-                                            <div className="pt-2 animate-fade-in text-left">
-                                              {log.comments && (
-                                                <div className={`${seniorMode ? 'bg-amber-100/30 dark:bg-[#1A1815] border-2 border-amber-300 dark:border-amber-900/80' : 'bg-slate-50 border border-slate-200'} p-2.5 rounded-lg mb-2 text-left`}>
-                                                  <span className={labelClass}>{language === 'ar' ? 'ملاحظات الفني' : 'Technician comments'}</span>
-                                                  <p className={`${seniorMode ? 'text-slate-950 dark:text-[#EFEAE2] text-xs font-bold' : 'text-slate-500 text-[10.5px]'}`}>"{log.comments}"</p>
+                                              {isLogExpanded && (
+                                                <div className="pt-1 animate-fade-in text-start">
+                                                  {renderLogProofDetails(log)}
                                                 </div>
                                               )}
-                                              {renderLogProofDetails(log)}
                                             </div>
-                                          )}
-                                        </div>
-                                      );
-                                    })}
+                                          );
+                                        })}
+                                      </div>
+                                    )}
                                   </div>
+                                );
+                              })}
+                            </div>
+                          ) : (() => {
+                            const filteredBriefLogs = pastLogs.filter(log => {
+                              const effDate = normalizeServiceDateISO(getEffectiveServiceLogDate(log));
+                              if (logStartDate && (!effDate || effDate < logStartDate)) return false;
+                              if (logEndDate && (!effDate || effDate > logEndDate)) return false;
+                              return true;
+                            });
+
+                            return (
+                              <div className="space-y-2.5">
+                                {filteredBriefLogs.length === 0 ? (
+                                  <div className="text-center py-10 bg-slate-50 dark:bg-slate-900/40 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">
+                                    <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                                      {language === 'ar' ? 'لا توجد زيارات في هذا التاريخ.' : 'No visits found in this date range.'}
+                                    </p>
+                                  </div>
+                                ) : (
+                                  filteredBriefLogs.map((log) => (
+                                    <div key={log.id} className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                      <div className="space-y-0.5">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                          <span className="text-sm font-extrabold text-slate-900 dark:text-white tabular-nums">
+                                            {formatDateDDMMYYYY(getEffectiveServiceLogDate(log) || log.originalDate)}
+                                          </span>
+                                          {activeClient.isFranchise && (
+                                            <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                                              · {branchNameForBill(log.clientId || '')}
+                                            </span>
+                                          )}
+                                          <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                                            · {log.status === 'done' ? (language === 'ar' ? 'مكتمل ✓' : 'Completed ✓') : log.status}
+                                          </span>
+                                        </div>
+                                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                                          {activeClient.serviceType || 'Grease Trap Cleaning'}
+                                        </p>
+                                      </div>
+
+                                      <button
+                                        type="button"
+                                        onClick={() => setSelectedCertificateLog(log)}
+                                        className="min-h-[40px] px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer self-start sm:self-center shrink-0"
+                                      >
+                                        <FileText className="w-3.5 h-3.5" />
+                                        <span>{language === 'ar' ? 'عرض الشهادة' : 'View Certificate'}</span>
+                                      </button>
+                                    </div>
+                                  ))
                                 )}
                               </div>
                             );
-                          })}
+                          })()}
                         </div>
-                      ) : (() => {
-                        const filteredBriefLogs = pastLogs.filter(log => {
-                          const effDate = normalizeServiceDateISO(getEffectiveServiceLogDate(log));
-                          if (logStartDate && (!effDate || effDate < logStartDate)) {
-                            return false;
-                          }
-                          if (logEndDate && (!effDate || effDate > logEndDate)) {
-                            return false;
-                          }
-                          return true;
-                        });
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
 
-                        return (
-                          <div className="space-y-3">
-                            {filteredBriefLogs.length === 0 ? (
-                              <div className={`text-center py-10 ${seniorMode ? 'bg-amber-50/10 border-2 border-dashed border-amber-300' : 'bg-slate-50 dark:bg-slate-900/10 border border-dashed border-slate-200 dark:border-slate-800'} rounded-2xl`}>
-                                <p className={`font-black uppercase tracking-widest ${seniorMode ? 'text-xs text-amber-950 dark:text-amber-300' : 'text-[10px] text-slate-500'}`}>
-                                  {language === 'ar' ? 'لا توجد سجلات مطابقة للنطاق الزمني' : 'No compliance logs match the date range'}
-                                </p>
-                              </div>
-                            ) : (
-                              <div className={`overflow-x-auto rounded-2xl border ${
-                                seniorMode ? 'border-amber-300' : 'border-slate-200 dark:border-slate-800'
-                              }`}>
-                                <table className="w-full text-left border-collapse min-w-[500px]">
-                                  <thead>
-                                    <tr className={`border-b ${
-                                      seniorMode 
-                                        ? 'bg-amber-100 border-amber-300 text-amber-950 font-black text-xs' 
-                                        : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-400 text-[10px] uppercase font-mono font-bold'
-                                    }`}>
-                                      <th className="p-4">{language === 'ar' ? 'التاريخ' : 'Date'}</th>
-                                      <th className="p-4">{language === 'ar' ? 'المرجع' : 'Ticket ID'}</th>
-                                      {activeClient.isFranchise && <th className="p-4">{language === 'ar' ? 'الفرع' : 'Branch'}</th>}
-                                      <th className="p-4">{language === 'ar' ? 'نوع الخدمة' : 'Service Type'}</th>
-                                      <th className="p-4">{language === 'ar' ? 'الحالة' : 'Status'}</th>
-                                      <th className="p-4 text-right">{language === 'ar' ? 'إجراءات' : 'Actions'}</th>
-                                    </tr>
-                                  </thead>
-                                  <tbody className={`divide-y ${
-                                    seniorMode ? 'divide-amber-300 text-xs text-slate-900 font-bold' : 'divide-slate-200 dark:divide-slate-800 text-xs text-slate-700 dark:text-slate-300'
-                                  }`}>
-                                    {filteredBriefLogs.map((log) => (
-                                      <tr 
-                                        key={log.id} 
-                                        className={`transition-colors ${
-                                          seniorMode 
-                                            ? 'hover:bg-amber-50/30' 
-                                            : 'hover:bg-slate-50/50 dark:hover:bg-slate-900/20'
-                                        }`}
-                                      >
-                                        <td className="p-4 font-mono font-bold whitespace-nowrap">
-                                          {getEffectiveServiceLogDate(log) || log.originalDate}
-                                        </td>
-                                        <td className="p-4 font-mono text-[11px] font-bold">
-                                          WT-LOG-{log.id?.substring(0, 6).toUpperCase()}
-                                        </td>
-                                        {activeClient.isFranchise && (
-                                          <td className="p-4 font-bold">
-                                            {branchNameForBill(log.clientId || '')}
-                                          </td>
-                                        )}
-                                        <td className="p-4 font-semibold uppercase">
-                                          {activeClient.serviceType || 'GTC'}
-                                        </td>
-                                        <td className="p-4">
-                                          <span className={`inline-block px-2 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide border ${
-                                            log.status === 'done' 
-                                              ? 'bg-green-50 text-green-700 border-green-200' 
-                                              : 'bg-amber-50 text-amber-700 border-amber-200'
-                                          }`}>
-                                            {log.status === 'done' ? (language === 'ar' ? 'مكتمل' : 'Completed') : log.status}
-                                          </span>
-                                        </td>
-                                        <td className="p-4 text-right">
-                                          <button
-                                            type="button"
-                                            onClick={() => setSelectedCertificateLog(log)}
-                                            className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer select-none font-mono ${
-                                              seniorMode 
-                                                ? 'bg-amber-200 hover:bg-amber-300 text-amber-950 border border-amber-400 font-bold' 
-                                                : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-600 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/40 dark:text-indigo-400 border border-indigo-200'
-                                            }`}
-                                          >
-                                            {language === 'ar' ? 'معاينة الشهادة' : 'View Certificate'}
-                                          </button>
-                                        </td>
-                                      </tr>
-                                    ))}
-                                  </tbody>
-                                </table>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })()}
-                    </div>
-                  </>
-                )}
-              </div>
-            );
-          })()}
+              {activeTab === 'billing' && (() => {
+                const unpaidBills = clientBills.filter(b => b.status !== 'paid');
+                const unpaidTotal = unpaidBills.reduce((sum, b) => sum + (Number(b.amountDue) || 0), 0);
 
-              {activeTab === 'billing' && (
-                <div className="space-y-4 animate-fade-in">
-                  {/* Franchise Consolidated/Unified Billing Information */}
-                  {activeClient.isFranchise && activeClient.billingResponsible === 'franchise_level' && (
-                    <div className={`${seniorMode ? 'bg-amber-50 dark:bg-[#201D1A] border-2 border-amber-300 dark:border-amber-900' : 'bg-slate-900/10 border border-slate-900'} rounded-2xl p-4`}>
-                      <h4 className={fontScaleClass('text-xs font-bold text-white uppercase tracking-wider', 'text-sm font-black text-amber-950 dark:text-amber-300 uppercase tracking-wider')}>
-                        {language === 'ar' ? 'الفوترة الموحدة على مستوى الامتياز مفعّلة' : 'Unified Franchise Billing Active'}
-                      </h4>
-                      <p className={descClass}>
-                        {language === 'ar'
-                          ? 'تتم إدارة الفواتير على مستوى الامتياز، وجميع فواتير الفروع مجمّعة هنا تحت حساب واحد.'
-                          : 'Billing is configured at the franchise level. Invoices for all branches are consolidated here under your single login account.'}
-                      </p>
-                    </div>
-                  )}
-
-                  {activeClient.isFranchise && activeClient.billingResponsible !== 'franchise_level' && (
-                    <div className={`flex justify-between items-center ${seniorMode ? 'bg-amber-50 dark:bg-[#201D1A] border-2 border-amber-300 dark:border-amber-900' : 'bg-slate-900/30 border border-slate-900'} rounded-2xl p-4 gap-4`}>
-                      <div className="text-start">
-                        <h4 className={fontScaleClass('text-xs font-bold text-white uppercase tracking-wider', 'text-sm font-black text-amber-950 dark:text-amber-300 uppercase tracking-wider')}>
-                          {language === 'ar' ? 'تجميع فواتير كافة فروع الامتياز' : 'Multi-Branch Consolidated Billing'}
-                        </h4>
-                        <p className={descClass}>
-                          {language === 'ar'
-                            ? 'فعّل هذا الخيار لعرض كشف الفواتير لجميع فروع الامتياز في جدول واحد.'
-                            : 'Toggle to aggregate invoice statements for all branches of this franchise in one unified view.'}
+                return (
+                  <div className="space-y-5 animate-fade-in">
+                    {/* Clear Balance Summary Banner */}
+                    <div className={`rounded-3xl p-5 sm:p-6 border flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                      unpaidTotal > 0
+                        ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/80'
+                        : 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/80'
+                    }`}>
+                      <div className="space-y-1 text-start">
+                        <span className="text-xs font-bold text-slate-600 dark:text-slate-300 block">
+                          {language === 'ar' ? 'رصيد الفواتير الحالي' : 'Current Balance'}
+                        </span>
+                        <h3 className={`text-2xl font-extrabold tabular-nums ${
+                          unpaidTotal > 0
+                            ? 'text-amber-950 dark:text-amber-200'
+                            : 'text-emerald-800 dark:text-emerald-300'
+                        }`}>
+                          {unpaidTotal > 0
+                            ? `${unpaidTotal.toLocaleString()} AED ${language === 'ar' ? 'مستحق الدفع' : 'to pay'}`
+                            : (language === 'ar' ? 'كل الفواتير مدفوعة ✓' : 'All bills paid ✓')}
+                        </h3>
+                        <p className="text-xs text-slate-600 dark:text-slate-300">
+                          {unpaidTotal > 0
+                            ? (language === 'ar'
+                                ? `لديك ${unpaidBills.length} فاتورة بانتظار السداد.`
+                                : `You have ${unpaidBills.length} unpaid ${unpaidBills.length === 1 ? 'bill' : 'bills'}.`)
+                            : (language === 'ar'
+                                ? 'لا توجد عليك أي مبالغ مستحقة حالياً.'
+                                : 'Nothing due right now.')}
                         </p>
                       </div>
-                      <label className="relative inline-flex items-center cursor-pointer select-none shrink-0">
-                        <input 
-                          type="checkbox" 
-                          checked={showAllBranchesBills} 
-                          onChange={(e) => setShowAllBranchesBills(e.target.checked)}
-                          className="sr-only peer"
-                        />
-                        <div className={`w-10 h-6 ${seniorMode ? 'bg-amber-200 peer-checked:bg-amber-600' : 'bg-slate-800 peer-checked:bg-cyan-600'} peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[4px] after:left-[4px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all`}></div>
-                        <span className={`ms-2 text-xs font-black uppercase tracking-wider ${seniorMode ? 'text-amber-950 dark:text-amber-300' : 'text-cyan-400'}`}>
-                          {language === 'ar' ? 'تجميع الفواتير' : 'Consolidate Invoices'}
-                        </span>
-                      </label>
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap justify-between items-center gap-2 pb-1">
-                    <h3 className={labelClass}>
-                      {language === 'ar' ? 'سجل الفواتير وسداد المستحقات' : 'Invoice History & Pay Outstanding Balance'}
-                    </h3>
-                    <div className="flex items-center gap-3">
-                      {renderTabRefreshButton(language === 'ar' ? 'تحديث الفواتير' : 'Refresh Invoices')}
-                      <span className={textMutedClass}>
-                        {language === 'ar' ? `عرض ${clientBills.length} فاتورة` : `Showing ${clientBills.length} Billing Invoices`}
-                      </span>
-                    </div>
-                  </div>
-
-                  {clientBills.length === 0 ? (
-                    <div className={`text-center py-16 ${seniorMode ? 'bg-amber-50/10 border-2 border-dashed border-amber-300' : 'bg-slate-50 border border-dashed border-slate-200'} rounded-3xl space-y-2`}>
-                      <CreditCard className={`w-8 h-8 ${seniorMode ? 'text-amber-700' : 'text-slate-400'} mx-auto`} />
-                      <p className={`font-black uppercase tracking-widest ${seniorMode ? 'text-sm text-amber-950' : 'text-xs text-slate-500'}`}>
-                        {language === 'ar' ? 'لا توجد فواتير مسجلة' : 'No invoices registered'}
-                      </p>
-                      <p className={descClass}>
-                        {language === 'ar' ? 'يتم إصدار الفواتير عبر قسم المحاسبة وفق دورات الخدمة.' : 'Invoice lists are processed by Accounting department upon scheduled clean cycles.'}
-                      </p>
-                    </div>
-                  ) : (
-                    <div className={`${seniorMode ? 'border-2 border-amber-300 bg-amber-50/20 dark:bg-[#1E1B18] dark:border-amber-900/60' : 'border border-slate-200 bg-white'} rounded-2xl overflow-hidden shadow-lg`}>
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left border-collapse">
-                          <thead>
-                            <tr className={`border-b bg-slate-50 dark:bg-[#201D1A] ${seniorMode ? 'border-amber-300 text-xs text-amber-950 dark:text-amber-300' : 'border-slate-200 text-[9.5px] text-slate-500'} font-black uppercase tracking-widest font-mono`}>
-                              <th className="p-4">{language === 'ar' ? 'المرجع' : 'Reference'}</th>
-                              <th className="p-4">{language === 'ar' ? 'فترة الفوترة' : 'Billing Period'}</th>
-                              <th className="p-4">{language === 'ar' ? 'تاريخ الاستحقاق' : 'Due Date'}</th>
-                              <th className="p-4">{language === 'ar' ? 'تاريخ السداد' : 'Paid Date'}</th>
-                              <th className="p-4">{language === 'ar' ? 'المبلغ المستحق' : 'Amount Due'}</th>
-                              <th className="p-4">{language === 'ar' ? 'نوع السداد' : 'Billing Term'}</th>
-                              <th className="p-4">{language === 'ar' ? 'الحالة' : 'Status'}</th>
-                              <th className="p-4 text-right">{language === 'ar' ? 'إجراء' : 'Actions'}</th>
-                            </tr>
-                          </thead>
-                          <tbody className={`divide-y ${seniorMode ? 'divide-amber-200/50 dark:divide-amber-900/40 text-sm' : 'divide-slate-200 text-xs'} font-medium text-slate-600 dark:text-slate-300`}>
-                            {clientBills.map((bill) => (
-                              <tr key={bill.id} className={`${seniorMode ? 'hover:bg-amber-100/30 dark:hover:bg-[#23201C] border-b border-amber-100/50 dark:border-amber-900/20' : 'hover:bg-slate-50'} transition`}>
-                                <td className="p-4 font-mono">
-                                  <div className="flex flex-col gap-0.5">
-                                    <span className={`${seniorMode ? 'text-slate-900 dark:text-white font-black' : 'text-slate-700 font-semibold'}`}>WN-INV-{bill.id?.substring(0, 6).toUpperCase()}</span>
-                                    {activeClient.isFranchise && (
-                                      <span className={`text-[9px] font-black uppercase font-mono tracking-wider ${seniorMode ? 'text-amber-800 dark:text-amber-400' : 'text-cyan-600'}`}>
-                                        {language === 'ar' ? 'الفرع:' : 'Branch:'} {branchNameForBill(bill.clientId || '')}
-                                      </span>
-                                    )}
-                                  </div>
-                                </td>
-                                <td className={`p-4 uppercase tracking-wider font-black ${seniorMode ? 'text-slate-900 dark:text-amber-200 text-sm' : 'text-slate-800'}`}>
-                                  {bill.billingPeriod}
-                                </td>
-                                <td className="p-4 font-mono text-slate-800 dark:text-slate-300">
-                                  {bill.dueDate}
-                                </td>
-                                <td className={`p-4 font-mono ${seniorMode ? 'text-slate-600 dark:text-slate-400 font-bold' : 'text-slate-400'}`}>
-                                  {bill.paidDate || '-'}
-                                </td>
-                                <td className="p-4 font-mono">
-                                  <span className={`block ${seniorMode ? 'text-emerald-800 dark:text-emerald-400 text-sm font-black' : 'text-emerald-500 font-extrabold'}`}>
-                                    {bill.amountDue.toLocaleString()} AED
-                                  </span>
-                                  <span className="block text-[9px] text-slate-400 font-sans font-medium mt-0.5">
-                                    Base: {(Math.round((bill.amountDue / 1.05) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} + VAT: {(Math.round((bill.amountDue - (bill.amountDue / 1.05)) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                  </span>
-                                </td>
-                                <td className="p-4">
-                                  <span className={`px-2.5 py-1 rounded text-[10px] font-black uppercase tracking-widest border inline-block font-mono ${
-                                    (bill.paymentType || 'postpaid') === 'prepaid' 
-                                      ? seniorMode 
-                                        ? 'bg-purple-100 dark:bg-purple-950 border-2 border-purple-300 dark:border-purple-900 text-purple-900 dark:text-purple-300 font-black'
-                                        : 'bg-purple-500/10 text-purple-400 border-purple-500/20' 
-                                      : seniorMode
-                                        ? 'bg-blue-100 dark:bg-blue-950 border-2 border-blue-300 dark:border-blue-900 text-blue-900 dark:text-blue-300 font-black'
-                                        : 'bg-blue-500/10 text-blue-400 border-blue-500/20'
-                                  }`}>
-                                    {bill.paymentType || 'postpaid'}
-                                  </span>
-                                </td>
-                                <td className="p-4">
-                                  <span className={`px-2.5 py-1 rounded text-[10px] font-black uppercase tracking-widest border inline-block ${
-                                    bill.status === 'paid' 
-                                      ? seniorMode 
-                                        ? 'bg-emerald-100 dark:bg-emerald-950 border-2 border-emerald-300 dark:border-emerald-900 text-emerald-900 dark:text-emerald-300 font-black'
-                                        : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' 
-                                      : bill.status === 'late' 
-                                        ? seniorMode
-                                          ? 'bg-rose-100 dark:bg-rose-950 border-2 border-rose-300 dark:border-rose-900 text-rose-900 dark:text-rose-300 font-black animate-pulse'
-                                          : 'bg-rose-500/10 text-rose-400 border-rose-500/20 animate-pulse'
-                                        : seniorMode
-                                          ? 'bg-amber-100 dark:bg-amber-950 border-2 border-amber-300 dark:border-amber-900 text-amber-950 dark:text-amber-300 font-black'
-                                          : 'bg-amber-500/10 text-amber-400 border-amber-500/20'
-                                  }`}>
-                                    {bill.status}
-                                  </span>
-                                </td>
-                                <td className="p-4 text-right">
-                                  {bill.status !== 'paid' ? (
-                                    <button
-                                      onClick={() => {
-                                        setSelectedInvoice(bill);
-                                        setPaymentSuccess(false);
-                                      }}
-                                      className={`px-4 py-2 ${seniorMode ? 'bg-emerald-700 hover:bg-emerald-600 border-2 border-emerald-800 text-xs' : 'bg-emerald-600 hover:bg-emerald-500 text-[9px]'} text-white font-black uppercase tracking-widest rounded-lg transition cursor-pointer select-none shadow-md`}
-                                    >
-                                      Pay Invoice
-                                    </button>
-                                  ) : (
-                                    <span className={`font-mono font-black ${seniorMode ? 'text-xs text-slate-500' : 'text-[10px] text-slate-400'}`}>Receipt Settled</span>
-                                  )}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {renderTabRefreshButton(language === 'ar' ? 'تحديث' : 'Refresh')}
+                        {unpaidBills.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedInvoice(unpaidBills[0]);
+                              setPaymentSuccess(false);
+                            }}
+                            className="min-h-[44px] px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold rounded-xl transition cursor-pointer shadow-sm"
+                          >
+                            {language === 'ar' ? 'ادفع الآن' : 'Pay Now'}
+                          </button>
+                        )}
                       </div>
                     </div>
-                  )}
-                </div>
-              )}
 
-              
+                    {/* Franchise Billing Options */}
+                    {activeClient.isFranchise && activeClient.billingResponsible === 'franchise_level' && (
+                      <div className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
+                        <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                          {language === 'ar' ? 'فواتير جميع الفروع مجمعة هنا' : 'All Franchise Bills Combined'}
+                        </h4>
+                        <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                          {language === 'ar'
+                            ? 'تظهر فواتير كل الفروع هنا في حساب واحد.'
+                            : 'Bills for all of your branches are shown together below.'}
+                        </p>
+                      </div>
+                    )}
+
+                    {activeClient.isFranchise && activeClient.billingResponsible !== 'franchise_level' && (
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 gap-3">
+                        <div className="text-start">
+                          <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                            {language === 'ar' ? 'عرض فواتير جميع الفروع' : 'Show Bills for All Branches'}
+                          </h4>
+                          <p className="text-xs text-slate-600 dark:text-slate-400">
+                            {language === 'ar'
+                              ? 'فعّل لعرض فواتير كافة الفروع معاً.'
+                              : 'Turn on to see bills from all branches in one list.'}
+                          </p>
+                        </div>
+                        <label className="relative inline-flex items-center cursor-pointer select-none shrink-0 gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={showAllBranchesBills}
+                            onChange={(e) => setShowAllBranchesBills(e.target.checked)}
+                            className="sr-only peer"
+                          />
+                          <div className="w-11 h-6 bg-slate-300 dark:bg-slate-700 peer-checked:bg-indigo-600 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[3px] after:start-[3px] after:bg-white after:rounded-full after:h-4.5 after:w-4.5 after:transition-all relative" />
+                          <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                            {language === 'ar' ? 'كل الفروع' : 'All Branches'}
+                          </span>
+                        </label>
+                      </div>
+                    )}
+
+                    {/* Bills List (Clean Cards — Zero Horizontal Scroll) */}
+                    {clientBills.length === 0 ? (
+                      <div className="text-center py-14 bg-slate-50 dark:bg-slate-900/40 border border-dashed border-slate-200 dark:border-slate-800 rounded-3xl space-y-2">
+                        <CreditCard className="w-8 h-8 text-slate-400 mx-auto" />
+                        <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
+                          {language === 'ar' ? 'لا توجد فواتير مسجلة حتى الآن' : 'No bills yet'}
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          {language === 'ar' ? 'ستظهر فواتيرك هنا بمجرد إصدارها.' : 'Your bills will appear here as visits are billed.'}
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {clientBills.map((bill) => {
+                          const isPaid = bill.status === 'paid';
+                          const isLate = bill.status === 'late';
+                          const vatBase = Math.round((bill.amountDue / 1.05) * 100) / 100;
+                          const vatAmt = Math.round((bill.amountDue - bill.amountDue / 1.05) * 100) / 100;
+                          return (
+                            <div
+                              key={bill.id}
+                              className={`${cardClass} p-4 sm:p-5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4`}
+                            >
+                              <div className="space-y-1 text-start">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <h4 className="text-base font-extrabold text-slate-900 dark:text-white">
+                                    {bill.billingPeriod}
+                                  </h4>
+                                  {activeClient.isFranchise && (
+                                    <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-400">
+                                      · {branchNameForBill(bill.clientId || '')}
+                                    </span>
+                                  )}
+                                  <span className={`text-xs font-bold ${
+                                    isPaid
+                                      ? 'text-emerald-700 dark:text-emerald-400'
+                                      : isLate
+                                        ? 'text-rose-600 dark:text-rose-400'
+                                        : 'text-amber-700 dark:text-amber-400'
+                                  }`}>
+                                    · {isPaid
+                                        ? (language === 'ar' ? 'مدفوعة ✓' : 'Paid ✓')
+                                        : isLate
+                                          ? (language === 'ar' ? 'متأخرة' : 'Overdue')
+                                          : (language === 'ar' ? 'بانتظار الدفع' : 'Unpaid')}
+                                  </span>
+                                </div>
+                                <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                                  {isPaid && bill.paidDate
+                                    ? `${language === 'ar' ? 'تم الدفع بتاريخ:' : 'Paid on:'} ${bill.paidDate}`
+                                    : `${language === 'ar' ? 'تاريخ الاستحقاق:' : 'Due:'} ${bill.dueDate}`}
+                                  {' · '}
+                                  {(bill.paymentType || 'postpaid') === 'prepaid'
+                                    ? (language === 'ar' ? 'مسبق' : 'Prepaid')
+                                    : (language === 'ar' ? 'آجل' : 'Postpaid')}
+                                </p>
+                              </div>
+
+                              <div className="flex items-center justify-between sm:justify-end gap-4">
+                                <div className="text-start sm:text-end">
+                                  <span className="block text-lg font-extrabold text-slate-900 dark:text-white tabular-nums">
+                                    {bill.amountDue.toLocaleString()} AED
+                                  </span>
+                                  <span className="block text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                    {language === 'ar' ? 'شامل الضريبة 5%' : `incl. VAT (${vatBase.toFixed(0)} + ${vatAmt.toFixed(0)})`}
+                                  </span>
+                                </div>
+
+                                {!isPaid ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedInvoice(bill);
+                                      setPaymentSuccess(false);
+                                    }}
+                                    className="min-h-[44px] px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold rounded-xl transition cursor-pointer shrink-0 shadow-sm"
+                                  >
+                                    {language === 'ar' ? 'ادفع الآن' : 'Pay Now'}
+                                  </button>
+                                ) : (
+                                  <span className="px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300 shrink-0">
+                                    {language === 'ar' ? 'مسددة' : 'Settled'}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {activeTab === 'account' && (
                 <div className="space-y-6 animate-fade-in">
-                  {/* Direct 1-Tap Portal Link Card (Moved cleanly here from header) */}
+                  {/* Direct 1-Tap Portal Link Card */}
                   <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
                     <div className="flex items-start gap-3 min-w-0">
                       <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
@@ -5543,14 +5469,11 @@ const contractChunkCache = new Map<string, string>();
                   </div>
 
                   <div className="flex flex-wrap justify-between items-center gap-2">
-                    <h3 className="text-sm font-bold text-slate-700 dark:text-slate-200">
-                      {language === 'ar' ? 'تعديل بيانات المنشأة ورمز الدخول' : 'Edit Account PIN & Site Details'}
+                    <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                      {language === 'ar' ? 'بيانات المطعم ورمز الدخول والموقع' : 'Restaurant Info, 4-Digit PIN & Map'}
                     </h3>
                     <div className="flex items-center gap-3">
-                      {renderTabRefreshButton(language === 'ar' ? 'تحديث الحساب' : 'Refresh Details')}
-                      <span className="text-xs text-slate-500 font-mono">
-                        ID: {activeClient.id}
-                      </span>
+                      {renderTabRefreshButton(language === 'ar' ? 'تحديث' : 'Refresh')}
                     </div>
                   </div>
 
@@ -5558,15 +5481,15 @@ const contractChunkCache = new Map<string, string>();
                     {/* Left Form Column */}
                     <div className="md:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-3xl space-y-6 flex flex-col justify-between shadow-sm">
                       <div className="space-y-4">
-                        <h4 className="text-[11px] font-black uppercase tracking-widest text-indigo-600 dark:text-indigo-400 font-mono flex items-center gap-1.5">
+                        <h4 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
                           <Building2 className="w-4 h-4 text-indigo-500" />
-                          General Information
+                          <span>{language === 'ar' ? 'معلومات الحساب' : 'Account Details'}</span>
                         </h4>
 
-                        {/* Client Name / Establishment */}
+                        {/* Restaurant Name */}
                         <div className="space-y-1.5">
-                          <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
-                            Establishment / Business Name <span className="text-rose-500">*</span>
+                          <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                            {language === 'ar' ? 'اسم المطعم / المنشأة' : 'Restaurant / Business Name'} <span className="text-rose-500">*</span>
                           </label>
                           <input
                             type="text"
@@ -5580,8 +5503,8 @@ const contractChunkCache = new Map<string, string>();
 
                         {/* Contact Phone */}
                         <div className="space-y-1.5">
-                          <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
-                            Contact Phone Number <span className="text-rose-500">*</span>
+                          <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                            {language === 'ar' ? 'رقم الهاتف' : 'Phone Number'} <span className="text-rose-500">*</span>
                           </label>
                           <input
                             type="tel"
@@ -5593,16 +5516,18 @@ const contractChunkCache = new Map<string, string>();
                           />
                         </div>
 
-                        {/* Passcode Security */}
+                        {/* 4-Digit PIN */}
                         <div className="space-y-1.5">
                           <div className="flex justify-between items-center">
-                            <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
-                              Portal Passcode PIN <span className="text-rose-500">*</span>
+                            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                              {language === 'ar' ? 'رمز الدخول السري (4 أرقام)' : '4-Digit Login PIN'} <span className="text-rose-500">*</span>
                             </label>
-                            <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium font-mono">Exactly 4-digits</span>
+                            <span className="text-xs text-slate-500 dark:text-slate-400">
+                              {language === 'ar' ? '4 أرقام أو أحرف' : '4 characters'}
+                            </span>
                           </div>
                           <div className="relative">
-                            <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                            <Lock className="absolute start-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
                             <input
                               type="text"
                               maxLength={4}
@@ -5613,7 +5538,7 @@ const contractChunkCache = new Map<string, string>();
                                 setEditPasscode(val);
                               }}
                               placeholder="e.g. 1234"
-                              className="w-full min-h-[44px] pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm font-mono font-bold tracking-widest focus:border-indigo-500 focus:outline-none transition text-slate-900 dark:text-white"
+                              className="w-full min-h-[44px] ps-10 pe-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-base font-mono font-bold tracking-widest focus:border-indigo-500 focus:outline-none transition text-slate-900 dark:text-white"
                             />
                           </div>
                           {activeClient.isFranchise && franchiseBranches.length > 1 && (
@@ -5627,15 +5552,45 @@ const contractChunkCache = new Map<string, string>();
                               <span>
                                 {language === 'ar'
                                   ? `تطبيق هذا الرمز أيضاً على كافة فروع الامتياز (${franchiseBranches.length} فروع). افتراضياً يتم تحديث هذا الفرع فقط.`
-                                  : `Apply this PIN to all branches in this franchise (${franchiseBranches.length} locations). By default, only this branch is updated.`}
+                                  : `Apply this PIN to all branches (${franchiseBranches.length} locations).`}
                               </span>
                             </label>
                           )}
                         </div>
+
+                        {/* Preferred App Language */}
+                        <div className="space-y-1.5">
+                          <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                            {language === 'ar' ? 'لغة البوابة الافتراضية' : 'Preferred Portal Language'}
+                          </label>
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditPreferredLanguage('en')}
+                              className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                                editPreferredLanguage === 'en'
+                                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                                  : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                              }`}
+                            >
+                              English (EN)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditPreferredLanguage('ar')}
+                              className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                                editPreferredLanguage === 'ar'
+                                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                                  : 'bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                              }`}
+                            >
+                              العربية (Arabic)
+                            </button>
+                          </div>
+                        </div>
                       </div>
 
-                      <div className="space-y-4 pt-4">
-                        {/* Status / Feedback messages */}
+                      <div className="space-y-4 pt-2">
                         {accountError && (
                           <div className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 p-3.5 rounded-xl text-xs text-rose-700 dark:text-rose-300 font-medium leading-relaxed flex items-start gap-2">
                             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-500" />
@@ -5650,7 +5605,6 @@ const contractChunkCache = new Map<string, string>();
                           </div>
                         )}
 
-                        {/* Save Button */}
                         <button
                           type="submit"
                           disabled={isSavingAccount}
@@ -5659,12 +5613,12 @@ const contractChunkCache = new Map<string, string>();
                           {isSavingAccount ? (
                             <>
                               <RefreshCw className="w-4 h-4 animate-spin" />
-                              <span>Saving Settings...</span>
+                              <span>{language === 'ar' ? 'جاري الحفظ...' : 'Saving...'}</span>
                             </>
                           ) : (
                             <>
                               <Check className="w-4 h-4 text-white" />
-                              <span>Save Changes</span>
+                              <span>{language === 'ar' ? 'حفظ التغييرات' : 'Save Changes'}</span>
                             </>
                           )}
                         </button>
@@ -5675,25 +5629,24 @@ const contractChunkCache = new Map<string, string>();
                     <div className="md:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-3xl space-y-4 shadow-sm">
                       <div className="flex justify-between items-start gap-2">
                         <div>
-                          <h4 className="text-[11px] font-black uppercase tracking-widest text-indigo-600 dark:text-indigo-400 font-mono flex items-center gap-1.5">
+                          <h4 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
                             <MapPin className="w-4 h-4 text-indigo-500" />
-                            Site Mapping & Geofencing
+                            <span>{language === 'ar' ? 'موقع المطعم على الخريطة' : 'Your Location on Map'}</span>
                           </h4>
-                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                            Double click on the map or drag the pin to set your exact location coordinates.
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                            {language === 'ar' ? 'انقر مرتين أو اسحب الدبوس لتحديد موقع مطعمك بدقة.' : 'Tap or drag the pin so our team can find your door easily.'}
                           </p>
                         </div>
                         {editLat && editLng && (
-                          <span className="text-[11px] bg-slate-100 dark:bg-slate-800 px-2.5 py-1 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-300 font-mono shrink-0">
-                            {editLat.toFixed(5)}, {editLng.toFixed(5)}
+                          <span className="text-xs bg-slate-100 dark:bg-slate-800 px-2.5 py-1 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-300 font-mono tabular-nums shrink-0">
+                            {editLat.toFixed(4)}, {editLng.toFixed(4)}
                           </span>
                         )}
                       </div>
 
-                      {/* Service Location Address Text field */}
                       <div className="space-y-1.5">
-                        <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
-                          Physical Address Description <span className="text-rose-500">*</span>
+                        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                          {language === 'ar' ? 'العنوان بالتفصيل' : 'Address / Area'} <span className="text-rose-500">*</span>
                         </label>
                         <input
                           type="text"
@@ -5705,8 +5658,7 @@ const contractChunkCache = new Map<string, string>();
                         />
                       </div>
 
-                      {/* Embedded GoogleMiniMap */}
-                      <div className="h-[280px] rounded-2xl border border-slate-200 overflow-hidden relative shadow-inner">
+                      <div className="h-[260px] rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden relative">
                         <GoogleMiniMap
                           latitude={editLat}
                           longitude={editLng}
@@ -5720,237 +5672,150 @@ const contractChunkCache = new Map<string, string>();
                         />
                       </div>
 
-                      <div className="text-[9.5px] text-slate-500 leading-relaxed font-mono bg-slate-50 p-3 rounded-xl border border-slate-200 flex items-start gap-1.5">
-                        💡
-                        <span>Coordinates are matched in real-time with dispatcher specialised technical teams to optimize route scheduling and compliance inspections at Al Ain site.</span>
+                      <div className="text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-950/70 p-3 rounded-xl border border-slate-200 dark:border-slate-800">
+                        {language === 'ar'
+                          ? 'تُستخدم إحداثيات الخريطة لوصول فريق التنظيف بسرعة إلى موقعك.'
+                          : 'Used by our drivers to reach your exact kitchen entrance on cleaning day.'}
                       </div>
                     </div>
                   </form>
 
-                  {/* Pair with Web-Push Background Notifications Module */}
-                  <div className="bg-white border border-slate-200 p-6 rounded-3xl space-y-5 text-left animate-fade-in shadow-sm">
+                  {/* Phone Alerts Card */}
+                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-3xl space-y-4 text-start shadow-sm">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div className="space-y-1">
-                        <h4 className="text-xs font-black uppercase tracking-widest text-indigo-600 font-mono flex items-center gap-1.5">
-                          <Activity className="w-4 h-4 text-indigo-500" />
-                          Platform Web-Push Background Notifications
+                        <h4 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                          <Bell className="w-4 h-4 text-indigo-500" />
+                          <span>{language === 'ar' ? 'تنبيهات الهاتف للزيارات والفواتير' : 'Phone Alerts for Visits & Bills'}</span>
                         </h4>
-                        <p className="text-[10.5px] text-slate-600 leading-relaxed max-w-2xl font-medium">
-                          Authorize background notifications to receive high-priority alerts regarding scheduled inspections, specialised technical team dispatch progress, and overdue invoices directly on your lockscreen, even when this tab or browser is closed.
+                        <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed max-w-2xl">
+                          {language === 'ar'
+                            ? 'فعّل التنبيهات ليصلك إشعار قبل وصول فريق التنظيف وعند صدور فاتورة جديدة.'
+                            : 'Turn on alerts to get notified on this device when our team is scheduled or a bill is ready.'}
                         </p>
                       </div>
 
-                      {/* Status indicator badge */}
                       <div>
                         {isSubscribed ? (
-                          <span className="inline-flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-widest text-emerald-700 font-mono animate-pulse">
-                            <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                            Activated
+                          <span className="inline-flex items-center gap-1.5 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 px-3 py-1.5 rounded-xl text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                            {language === 'ar' ? 'مفعّلة ✓' : 'On ✓'}
                           </span>
                         ) : !pushSupported ? (
-                          <span className="inline-flex items-center gap-1.5 bg-rose-50 border border-rose-200 px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase tracking-widest text-rose-700 font-mono">
-                            Unsupported
+                          <span className="inline-flex items-center bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3 py-1.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-400">
+                            {language === 'ar' ? 'غير متاح هنا' : 'Not Supported'}
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1.5 bg-slate-100 border border-slate-300 px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase tracking-widest text-slate-600 font-mono">
-                            Deactivated
+                          <span className="inline-flex items-center bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3 py-1.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-400">
+                            {language === 'ar' ? 'متوقفة' : 'Off'}
                           </span>
                         )}
                       </div>
                     </div>
 
                     {pushSupported ? (
-                      <div className="space-y-4">
-                        <div className="bg-slate-50 p-4 rounded-2xl space-y-3 border border-slate-200">
-                          <div className="flex items-center justify-between text-xs text-slate-500 font-mono">
-                            <span>Device Compatibility:</span>
-                            <span className="text-slate-800 font-bold">Standard Web Push API Detected</span>
-                          </div>
-                          <div className="flex items-center justify-between text-xs text-slate-500 font-mono">
-                            <span>Browser Permissions:</span>
-                            <span className={`font-black uppercase ${
-                              pushPermission === 'granted' ? 'text-emerald-700' :
-                              pushPermission === 'denied' ? 'text-rose-700 animate-pulse' :
-                              'text-slate-500'
-                            }`}>
-                              {pushPermission}
-                            </span>
-                          </div>
-                        </div>
-
+                      <div className="space-y-3">
                         {pushFeedback && (
-                          <div className={`p-4 rounded-xl text-xs font-semibold leading-relaxed flex items-start gap-2.5 ${
-                            pushFeedback.type === 'success' 
-                              ? 'bg-emerald-50 border border-emerald-200 text-emerald-700' 
-                              : 'bg-rose-50 border border-rose-200 text-rose-700'
+                          <div className={`p-3.5 rounded-xl text-xs font-semibold ${
+                            pushFeedback.type === 'success'
+                              ? 'bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300'
                           }`}>
-                            {pushFeedback.type === 'success' ? '✅' : '❌'}
-                            <span>{pushFeedback.message}</span>
+                            {pushFeedback.message}
                           </div>
                         )}
 
-                        <div className="flex flex-col sm:flex-row gap-3">
+                        {!isSubscribed && (
                           <button
                             type="button"
-                            disabled={isSubscribing || isSubscribed}
+                            disabled={isSubscribing}
                             onClick={handleSubscribePush}
-                            className={`px-6 py-3.5 border text-white font-extrabold text-xs uppercase tracking-widest rounded-xl transition cursor-pointer select-none text-center shadow-lg hover:shadow-indigo-500/10 animate-fade-in ${seniorMode ? 'bg-indigo-700 hover:bg-indigo-600 border-indigo-800' : 'bg-indigo-600 hover:bg-indigo-500 border-indigo-500'}`}
+                            className="min-h-[44px] px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs sm:text-sm rounded-xl transition cursor-pointer"
                           >
-                            {isSubscribing ? 'Configuring System...' : isSubscribed ? 'Notifications Activated' : 'Authorize Desktop & Mobile Push'}
+                            {isSubscribing
+                              ? (language === 'ar' ? 'جاري التفعيل...' : 'Turning On...')
+                              : (language === 'ar' ? 'تفعيل تنبيهات الهاتف' : 'Turn On Phone Alerts')}
                           </button>
-                        </div>
+                        )}
                       </div>
                     ) : (
-                      <div className="bg-rose-50 border border-rose-200 p-4.5 rounded-2xl text-xs text-rose-700 leading-relaxed">
-                        ⚠️ Push notifications are not supported on this browser version or hardware context. Ensure your browser is up to date, or use Safari on iOS by adding this applet to your Home Screen first.
+                      <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-3.5 rounded-xl text-xs text-slate-600 dark:text-slate-400">
+                        {language === 'ar'
+                          ? 'على آيفون، أضف الموقع إلى الشاشة الرئيسية لتفعيل الإشعارات.'
+                          : 'On iPhone/iPad, tap Share → Add to Home Screen to enable alerts.'}
                       </div>
                     )}
                   </div>
 
-                  {/* Quick Tour & Device Memory Card for Clients */}
-                  <div className="bg-gradient-to-br from-indigo-950/40 via-slate-900 to-purple-950/40 rounded-3xl border border-indigo-500/40 p-6 shadow-sm space-y-4 text-xs text-white">
-                    <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3">
-                      <div className="space-y-1">
-                        <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-indigo-400">
-                          {language === 'ar' ? 'الجولة التعريفيّة لبوابة العميل' : 'Client Portal Walkthrough'}
-                        </span>
-                        <h4 className="font-black text-white text-sm">
-                          {language === 'ar' ? 'دليل استخدام ميزات البوابة على هذا الجهاز' : 'Portal Features Quick Tour'}
-                        </h4>
-                      </div>
-                      <div className="p-2 rounded-xl bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 shrink-0">
-                        <Sparkles className="w-4 h-4 text-amber-300" />
-                      </div>
+                  {/* Quick Help Walkthrough Card */}
+                  <div className="bg-indigo-50/70 dark:bg-slate-900 rounded-3xl border border-indigo-200 dark:border-slate-800 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="space-y-1 text-start">
+                      <h4 className="font-extrabold text-slate-900 dark:text-white text-sm">
+                        {language === 'ar' ? 'دليل سريع لاستخدام البوابة' : 'Need Help Using This Portal?'}
+                      </h4>
+                      <p className="text-xs text-slate-600 dark:text-slate-300">
+                        {language === 'ar'
+                          ? 'شاهد خطوات استخدام رمز المفتش، تنزيل الشهادات، ودفع الفواتير.'
+                          : 'Replay the short step-by-step tour on this device.'}
+                      </p>
                     </div>
-
-                    <p className="text-[11px] text-slate-300 leading-relaxed">
-                      {language === 'ar'
-                        ? 'تم حفظ حالة تخطي أو إكمال الجولة التعريفيّة على هذا الجهاز تلقائياً حتى لا تظهر لك كإشعار مزعج في كل مرة تسجل فيها الدخول. يمكنك إعادة تشغيلها في أي وقت لمعرفة كيفية متابعة الصهاريج، وتحميل شهادات البلدية، وطلب الخدمات.'
-                        : 'Your tour preferences are permanently remembered on this browser/device so it never interrupts your workflow. You can replay the walkthrough anytime to review schedule tracking, QR certificates, and service requests.'}
-                    </p>
-
-                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsClientTourForceReplay(true);
-                          setIsClientTourOpen(true);
-                        }}
-                        className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs uppercase tracking-wider transition cursor-pointer shadow-md flex items-center justify-center gap-2 active:scale-95"
-                      >
-                        <Eye className="w-4 h-4 text-amber-300" />
-                        <span>{language === 'ar' ? 'إعادة تشغيل الجولة التعريفيّة على هذا الجهاز' : 'Replay Quick Tour on this Device'}</span>
-                      </button>
-
-                      <span className="text-[10px] text-emerald-400 font-mono font-bold flex items-center justify-center gap-1.5 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 rounded-xl">
-                        <Check className="w-3.5 h-3.5" />
-                        <span>{language === 'ar' ? 'الجهاز محفوظ: لا إزعاج تلقائي' : 'Device Remembered: No Popups'}</span>
-                      </span>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsClientTourForceReplay(true);
+                        setIsClientTourOpen(true);
+                      }}
+                      className="min-h-[44px] px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs sm:text-sm transition cursor-pointer flex items-center justify-center gap-2 shrink-0"
+                    >
+                      <Eye className="w-4 h-4" />
+                      <span>{language === 'ar' ? 'عرض الدليل السريع' : 'Show Quick Guide'}</span>
+                    </button>
                   </div>
                 </div>
               )}
 
               {/* REQUEST A SERVICE TAB VIEW */}
               {activeTab === 'request' && (
-                <div className="space-y-6 animate-fade-in text-slate-800">
-                  {/* Quick Switcher for Order / Issue / Rating */}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('request')}
-                      className="min-h-[40px] px-4 py-2 bg-indigo-600 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <PlusCircle className="w-4 h-4" />
-                      <span>{language === 'ar' ? 'طلب خدمة' : 'Order Cleaning'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('report')}
-                      className="min-h-[40px] px-4 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-rose-400 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <AlertOctagon className="w-4 h-4 text-rose-500" />
-                      <span>{language === 'ar' ? 'الإبلاغ عن مشكلة' : 'Report Issue'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('feedback')}
-                      className="min-h-[40px] px-4 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-amber-400 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Star className="w-4 h-4 text-amber-500" />
-                      <span>{language === 'ar' ? 'تقييم الخدمة' : 'Rate Last Visit'}</span>
-                    </button>
-                  </div>
-
-                  {/* Top Header Banner for Request a Service */}
-                  <div className={`${cardClass} p-6 rounded-3xl bg-gradient-to-r from-indigo-900/10 via-indigo-600/5 to-slate-900/5 dark:from-indigo-950/40 dark:to-slate-900/60 border border-indigo-200 dark:border-indigo-900 flex flex-col md:flex-row items-start md:items-center justify-between gap-4`}>
-                    <div className="space-y-1 text-left">
-                      <div className="flex items-center gap-2">
-                        <div className="p-2 bg-indigo-600 text-white rounded-xl shadow-xs">
-                          <Wrench className="w-5 h-5" />
-                        </div>
-                        <h3 className="text-lg font-black uppercase tracking-tight text-slate-900 dark:text-white font-sans">
-                          {language === 'ar' ? 'طلب خدمة جديدة أو صيانة طارئة' : 'Request a New Service or Emergency Visit'}
-                        </h3>
-                      </div>
-                      <p className="text-xs text-slate-600 dark:text-slate-300 font-medium max-w-xl">
+                <div className="space-y-5 animate-fade-in">
+                  {/* Top Header Card */}
+                  <div className={`${cardClass} p-5 rounded-3xl flex flex-col sm:flex-row sm:items-center justify-between gap-4`}>
+                    <div className="space-y-1 text-start">
+                      <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                        {language === 'ar' ? 'طلب تنظيف أو صيانة' : 'Order Cleaning or Emergency Visit'}
+                      </h3>
+                      <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
                         {language === 'ar'
-                          ? 'يمكنك تقديم طلب تنظيف إضافي، شفط طوارئ، صيانة وقائية، أو معاينة فنية مباشرة لطاقم عمليات وينجي.'
-                          : 'Submit an additional grease trap cleaning, emergency drain jetting, preventive maintenance, or technical inspection request directly to Wingi operations team.'}
+                          ? 'اختر نوع الخدمة والموعد المناسب وسيرد عليك فريقنا خلال 30 - 60 دقيقة.'
+                          : 'Pick what you need cleaned and your preferred day. Our team replies in 30–60 mins.'}
                       </p>
                     </div>
-
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      {renderTabRefreshButton(language === 'ar' ? 'تحديث الطلبات' : 'Refresh Requests')}
-                      <div className="flex items-center gap-2 bg-white dark:bg-slate-900 px-3.5 py-2 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs">
-                        <Clock className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                        <div className="text-left">
-                          <span className="text-[9px] font-mono text-slate-400 font-bold uppercase block">{language === 'ar' ? 'استجابة العمليات' : 'Operations Response'}</span>
-                          <span className="text-xs font-black text-slate-800 dark:text-slate-200">{language === 'ar' ? 'خلال 30 - 60 دقيقة' : 'Within 30-60 mins'}</span>
-                        </div>
-                      </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {renderTabRefreshButton(language === 'ar' ? 'تحديث' : 'Refresh')}
                     </div>
                   </div>
 
                   {/* Form & Tracking Split Grid */}
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                    
                     {/* Service Request Form Column */}
-                    <div className={`lg:col-span-7 ${cardClass} p-6 rounded-3xl space-y-6 text-left shadow-sm`}>
-                      <div className="border-b border-slate-200 dark:border-slate-800 pb-4 flex items-center justify-between">
-                        <div>
-                          <h4 className="text-xs font-black uppercase tracking-widest text-indigo-600 dark:text-indigo-400 font-mono">
-                            {language === 'ar' ? 'تفاصيل طلب الخدمة' : 'Service Request Specifications'}
-                          </h4>
-                          <p className="text-[11px] text-slate-500 font-medium mt-0.5">
-                            {language === 'ar' ? 'اختر نوع الخدمة، درجة الأولوية، والموعد المفضل' : 'Select service category, priority tier, and preferred timing'}
-                          </p>
-                        </div>
-                        <span className="text-[9px] bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 px-2.5 py-1 rounded-full font-mono font-bold border border-indigo-200 dark:border-indigo-800">
-                          {activeClient.name}
-                        </span>
-                      </div>
-
+                    <div className={`lg:col-span-7 ${cardClass} p-5 sm:p-6 rounded-3xl space-y-5 text-start`}>
                       <form onSubmit={handleSubmitServiceRequest} className="space-y-5">
-                        
                         {/* Service Category Selection */}
                         <div className="space-y-2">
-                          <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                            {language === 'ar' ? 'نوع الخدمة المطلوبة' : 'Requested Service Category'} <span className="text-rose-500">*</span>
+                          <label className="block text-sm font-extrabold text-slate-900 dark:text-white">
+                            {language === 'ar' ? '1. ماذا تحتاج أن ننظف؟' : '1. What do you need cleaned?'} <span className="text-rose-500">*</span>
                           </label>
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                             {(() => {
                               const baseCategories = [
                                 { id: 'Grease Trap Cleaning & Pumping', labelEn: 'Grease Trap Cleaning & Pumping', labelAr: 'تنظيف وتفريغ مصيدة الدهون', icon: '🧼' },
-                                { id: 'Grease Trap Cleaning & Inside Drainage Maintenance', labelEn: 'Grease Trap & Inside Drainage Maintenance', labelAr: 'تنظيف مصيدة الدهون وصيانة الصرف الداخلي', icon: '🔧' },
-                                { id: 'Sewage Unblockage / Maintenance', labelEn: 'Sewage Unblockage / Maintenance', labelAr: 'تسليك وصيانة الصرف الصحي الرئيسي', icon: '🚿' },
+                                { id: 'Grease Trap Cleaning & Inside Drainage Maintenance', labelEn: 'Grease Trap & Inside Drainage', labelAr: 'تنظيف المصيدة والصرف الداخلي', icon: '🔧' },
+                                { id: 'Sewage Unblockage / Maintenance', labelEn: 'Sewage Unblockage', labelAr: 'تسليك الصرف الصحي', icon: '🚿' },
                                 { id: 'Drainage Maintenance', labelEn: 'Drainage Maintenance', labelAr: 'صيانة شبكات الصرف', icon: '💧' },
                                 { id: 'Pest Control', labelEn: 'Pest Control', labelAr: 'مكافحة الآفات والحشرات', icon: '🛡️' },
-                                { id: 'Kitchen Hood & Exhaust Degreasing', labelEn: 'Kitchen Hood & Exhaust Degreasing', labelAr: 'تنظيف ومدخنة المطبخ', icon: '🍳' },
-                                { id: 'Water Tank Cleaning & Disinfection', labelEn: 'Water Tank Disinfection', labelAr: 'تنظيف وتطهير خزان المياه', icon: '🚰' },
-                                { id: 'Emergency Drainage Jetting & Unblocking', labelEn: 'Emergency Drain Unblocking', labelAr: 'شفط وتسليك مجاري الطوارئ', icon: '🚨' },
-                                { id: 'Routine Maintenance Inspection', labelEn: 'Routine Preventive Inspection', labelAr: 'فحص وصيانة دورية وقائية', icon: '🛠️' },
-                                { id: 'Specialized Chemical Treatment', labelEn: 'Specialized Enzyme Treatment', labelAr: 'معالجة إنزيمية وكيميائية', icon: '🧪' },
+                                { id: 'Kitchen Hood & Exhaust Degreasing', labelEn: 'Kitchen Hood & Exhaust Cleaning', labelAr: 'تنظيف مدخنة المطبخ', icon: '🍳' },
+                                { id: 'Water Tank Cleaning & Disinfection', labelEn: 'Water Tank Cleaning', labelAr: 'تنظيف خزان المياه', icon: '🚰' },
+                                { id: 'Emergency Drainage Jetting & Unblocking', labelEn: 'Emergency Drain Unblocking', labelAr: 'طوارئ تسليك المجاري', icon: '🚨' },
+                                { id: 'Routine Maintenance Inspection', labelEn: 'Quick Site Inspection', labelAr: 'فحص ومراجعة سريعة', icon: '🛠️' },
+                                { id: 'Specialized Chemical Treatment', labelEn: 'Odor & Enzyme Treatment', labelAr: 'معالجة الروائح', icon: '🧪' },
                               ];
                               const categories = reqServiceType && !baseCategories.some(c => c.id === reqServiceType)
                                 ? [{ id: reqServiceType, labelEn: reqServiceType, labelAr: reqServiceType, icon: '✨' }, ...baseCategories]
@@ -5960,43 +5825,41 @@ const contractChunkCache = new Map<string, string>();
                                   type="button"
                                   key={cat.id}
                                   onClick={() => setReqServiceType(cat.id)}
-                                  className={`p-3 rounded-2xl border text-left transition-all duration-150 cursor-pointer flex items-center gap-3 ${
+                                  className={`min-h-[48px] p-3 rounded-2xl border text-start transition cursor-pointer flex items-center gap-3 ${
                                     reqServiceType === cat.id
-                                      ? 'bg-indigo-50/90 dark:bg-indigo-950/80 border-indigo-500 text-indigo-950 dark:text-indigo-200 font-extrabold shadow-2xs ring-1 ring-indigo-500'
-                                      : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 font-semibold'
+                                      ? 'bg-indigo-50 dark:bg-indigo-950/70 border-indigo-500 text-indigo-950 dark:text-indigo-100 font-bold ring-1 ring-indigo-500'
+                                      : 'bg-slate-50 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 font-semibold'
                                   }`}
                                 >
-                                  <span className="text-xl shrink-0">{cat.icon}</span>
-                                  <div className="min-w-0">
-                                    <span className="block text-xs leading-tight truncate">
-                                      {language === 'ar' ? cat.labelAr : cat.labelEn}
-                                    </span>
-                                  </div>
+                                  <span className="text-lg shrink-0">{cat.icon}</span>
+                                  <span className="block text-xs sm:text-sm leading-tight">
+                                    {language === 'ar' ? cat.labelAr : cat.labelEn}
+                                  </span>
                                 </button>
                               ));
                             })()}
                           </div>
                         </div>
 
-                        {/* Priority Level */}
+                        {/* Urgency Level */}
                         <div className="space-y-2">
-                          <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                            {language === 'ar' ? 'مستوى الأولوية والاستجابة' : 'Priority Level & Urgency'} <span className="text-rose-500">*</span>
+                          <label className="block text-sm font-extrabold text-slate-900 dark:text-white">
+                            {language === 'ar' ? '2. ما مدى الاستعجال؟' : '2. How urgent is it?'} <span className="text-rose-500">*</span>
                           </label>
                           <div className="grid grid-cols-3 gap-2.5">
                             {[
-                              { id: 'regular', labelEn: 'Standard', labelAr: 'عادي (مجدول)', badgeBg: 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300' },
-                              { id: 'urgent', labelEn: 'Urgent (24h)', labelAr: 'عاجل (خلال 24 س)', badgeBg: 'bg-amber-50 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border-amber-300' },
-                              { id: 'emergency', labelEn: '🚨 Emergency', labelAr: '🚨 طوارئ فورية', badgeBg: 'bg-rose-50 dark:bg-rose-950 text-rose-800 dark:text-rose-300 border-rose-300' },
+                              { id: 'regular', labelEn: 'Normal', labelAr: 'عادي', badgeBg: 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border-slate-400' },
+                              { id: 'urgent', labelEn: 'Urgent (24h)', labelAr: 'عاجل (24 س)', badgeBg: 'bg-amber-50 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border-amber-400' },
+                              { id: 'emergency', labelEn: 'Emergency Now', labelAr: 'طوارئ الآن', badgeBg: 'bg-rose-50 dark:bg-rose-950 text-rose-800 dark:text-rose-300 border-rose-400' },
                             ].map((p) => (
                               <button
                                 type="button"
                                 key={p.id}
                                 onClick={() => setReqPriority(p.id as ServiceRequestPriority)}
-                                className={`py-2.5 px-3 rounded-xl border text-center text-xs font-black transition-all cursor-pointer ${
+                                className={`min-h-[44px] py-2.5 px-3 rounded-xl border text-center text-xs sm:text-sm font-bold transition cursor-pointer ${
                                   reqPriority === p.id
-                                    ? `${p.badgeBg} shadow-xs ring-2 ring-offset-1 ring-indigo-500`
-                                    : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 opacity-70 hover:opacity-100'
+                                    ? `${p.badgeBg} ring-2 ring-indigo-500`
+                                    : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'
                                 }`}
                               >
                                 {language === 'ar' ? p.labelAr : p.labelEn}
@@ -6005,33 +5868,30 @@ const contractChunkCache = new Map<string, string>();
                           </div>
                         </div>
 
-                        {/* Date and Time Slot Picker */}
+                        {/* Date & Time */}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                           <div className="space-y-1.5">
-                            <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                              {language === 'ar' ? 'التاريخ المطلوب' : 'Preferred Date'} <span className="text-rose-500">*</span>
+                            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                              {language === 'ar' ? '3. التاريخ المناسب' : '3. Pick a Date'} <span className="text-rose-500">*</span>
                             </label>
-                            <div className="relative">
-                              <Calendar className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
-                              <input
-                                type="date"
-                                required
-                                min={new Date().toISOString().split('T')[0]}
-                                value={reqDate}
-                                onChange={(e) => setReqDate(e.target.value)}
-                                className="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-800 dark:text-white focus:outline-none focus:border-indigo-500"
-                              />
-                            </div>
+                            <input
+                              type="date"
+                              required
+                              min={new Date().toISOString().split('T')[0]}
+                              value={reqDate}
+                              onChange={(e) => setReqDate(e.target.value)}
+                              className="w-full min-h-[44px] px-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-semibold text-slate-800 dark:text-white focus:outline-none focus:border-indigo-500"
+                            />
                           </div>
 
                           <div className="space-y-1.5">
-                            <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                              {language === 'ar' ? 'الفترة الزمنية المرجوة' : 'Preferred Time Slot'}
+                            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                              {language === 'ar' ? 'الوقت المناسب' : 'Best Time'}
                             </label>
                             <select
                               value={reqTimeSlot}
                               onChange={(e) => setReqTimeSlot(e.target.value)}
-                              className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-800 dark:text-white focus:outline-none focus:border-indigo-500 cursor-pointer"
+                              className="w-full min-h-[44px] px-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-semibold text-slate-800 dark:text-white focus:outline-none focus:border-indigo-500 cursor-pointer"
                             >
                               <option value="Morning (08:00 - 12:00)">Morning (08:00 - 12:00)</option>
                               <option value="Afternoon (12:00 - 16:00)">Afternoon (12:00 - 16:00)</option>
@@ -6041,11 +5901,11 @@ const contractChunkCache = new Map<string, string>();
                           </div>
                         </div>
 
-                        {/* Contact Person & Contact Phone */}
+                        {/* Contact Person & Phone */}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                           <div className="space-y-1.5">
-                            <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                              {language === 'ar' ? 'اسم مسؤول الموقع' : 'Site Contact Person'} <span className="text-rose-500">*</span>
+                            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                              {language === 'ar' ? 'اسم المسؤول في الموقع' : 'Contact Name'} <span className="text-rose-500">*</span>
                             </label>
                             <input
                               type="text"
@@ -6053,13 +5913,13 @@ const contractChunkCache = new Map<string, string>();
                               value={reqContactPerson}
                               onChange={(e) => setReqContactPerson(e.target.value)}
                               placeholder="e.g. Mohammed Ali"
-                              className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-800 dark:text-white focus:outline-none focus:border-indigo-500"
+                              className="w-full min-h-[44px] px-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-semibold text-slate-800 dark:text-white focus:outline-none focus:border-indigo-500"
                             />
                           </div>
 
                           <div className="space-y-1.5">
-                            <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                              {language === 'ar' ? 'رقم الهاتف للتواصل' : 'Contact Phone Number'} <span className="text-rose-500">*</span>
+                            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                              {language === 'ar' ? 'رقم الهاتف' : 'Phone Number'} <span className="text-rose-500">*</span>
                             </label>
                             <input
                               type="tel"
@@ -6067,26 +5927,25 @@ const contractChunkCache = new Map<string, string>();
                               value={reqContactPhone}
                               onChange={(e) => setReqContactPhone(e.target.value)}
                               placeholder="e.g. +971 50 123 4567"
-                              className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-800 dark:text-white focus:outline-none focus:border-indigo-500 font-mono"
+                              className="w-full min-h-[44px] px-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-sm font-semibold text-slate-800 dark:text-white focus:outline-none focus:border-indigo-500"
                             />
                           </div>
                         </div>
 
-                        {/* Additional Notes */}
+                        {/* Notes */}
                         <div className="space-y-1.5">
-                          <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                            {language === 'ar' ? 'ملاحظات وتوجيهات خاصة' : 'Special Instructions / Site Notes'}
+                          <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                            {language === 'ar' ? 'ملاحظات إضافية (اختياري)' : 'Extra Notes (Optional)'}
                           </label>
                           <textarea
                             rows={2}
                             value={reqNotes}
                             onChange={(e) => setReqNotes(e.target.value)}
-                            placeholder={language === 'ar' ? 'مثال: وجود انسداد طفيف في المصيدة، رمز البوابة الخلفية 4092...' : 'e.g. Minor blockage observed, rear door code 4092, parking key at security...'}
-                            className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-medium text-slate-800 dark:text-white focus:outline-none focus:border-indigo-500 resize-none"
+                            placeholder={language === 'ar' ? 'أي تفاصيل تساعد الفريق...' : 'Any details that help our team...'}
+                            className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-sm text-slate-800 dark:text-white focus:outline-none focus:border-indigo-500 resize-none"
                           />
                         </div>
 
-                        {/* Error Banner */}
                         {reqErrorMsg && (
                           <div className="p-3.5 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 rounded-xl text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
                             <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
@@ -6094,136 +5953,128 @@ const contractChunkCache = new Map<string, string>();
                           </div>
                         )}
 
-                        {/* Success Banner */}
                         {reqSuccessMsg && (
                           <div className="p-4 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 rounded-2xl text-xs text-emerald-800 dark:text-emerald-200 space-y-3">
                             <div className="flex items-center gap-2 font-bold text-sm">
                               <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
                               <span>{reqSuccessMsg}</span>
                             </div>
-                            
+
                             {submittedReqRef && (
-                              <div className="pt-1 flex flex-wrap items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => handleSendWhatsAppNotification(submittedReqRef, reqServiceType, reqDate, reqTimeSlot, reqPriority, reqNotes)}
-                                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs flex items-center gap-2 shadow-sm transition cursor-pointer"
-                                >
-                                  <MessageSquare className="w-4 h-4" />
-                                  <span>{language === 'ar' ? 'إرسال تفاصيل الطلب عبر واتساب للعمليات' : 'Dispatch Alert via WhatsApp'}</span>
-                                </button>
-                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleSendWhatsAppNotification(submittedReqRef, reqServiceType, reqDate, reqTimeSlot, reqPriority, reqNotes)}
+                                className="min-h-[42px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs flex items-center gap-2 shadow-sm transition cursor-pointer"
+                              >
+                                <MessageSquare className="w-4 h-4" />
+                                <span>{language === 'ar' ? 'إرسال عبر واتساب أيضاً' : 'Also Send on WhatsApp'}</span>
+                              </button>
                             )}
                           </div>
                         )}
 
-                        {/* Submit Action Button */}
                         <button
                           type="submit"
                           disabled={isSubmittingReq}
-                          className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition shadow-md flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                          className="w-full min-h-[48px] py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm rounded-xl transition shadow-md flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                         >
                           {isSubmittingReq ? (
                             <>
                               <RefreshCw className="w-4 h-4 animate-spin" />
-                              <span>{language === 'ar' ? 'جاري إرسال الطلب...' : 'Submitting Request...'}</span>
+                              <span>{language === 'ar' ? 'جاري الإرسال...' : 'Sending Request...'}</span>
                             </>
                           ) : (
                             <>
                               <Send className="w-4 h-4" />
-                              <span>{language === 'ar' ? 'إرسال طلب الخدمة الآن' : 'Submit Service Request Now'}</span>
+                              <span>{language === 'ar' ? 'إرسال الطلب الآن' : 'Send Request'}</span>
                             </>
                           )}
                         </button>
                       </form>
                     </div>
 
-                    {/* Service Request Tracking & History Column */}
-                    <div className={`lg:col-span-5 ${cardClass} p-6 rounded-3xl space-y-5 text-left shadow-sm flex flex-col`}>
+                    {/* Request Tracking History Column */}
+                    <div className={`lg:col-span-5 ${cardClass} p-5 sm:p-6 rounded-3xl space-y-4 text-start flex flex-col`}>
                       <div className="border-b border-slate-200 dark:border-slate-800 pb-3 flex items-center justify-between">
                         <div>
-                          <h4 className="text-xs font-black uppercase tracking-widest text-slate-800 dark:text-slate-200 font-mono">
-                            {language === 'ar' ? 'سجل ومتابعة الطلبات' : 'Request Tracking History'}
+                          <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                            {language === 'ar' ? 'طلباتك السابقة' : 'Your Requests'}
                           </h4>
-                          <p className="text-[10px] text-slate-500 font-medium">
-                            {language === 'ar' ? 'حالة الطلبات المقدمة مسبقاً' : 'Live status of submitted dispatch requests'}
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            {language === 'ar' ? 'تابع حالة طلباتك هنا' : 'Track your sent requests here'}
                           </p>
                         </div>
-                        <span className="text-xs font-mono font-bold bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 rounded-full text-slate-600 dark:text-slate-300">
+                        <span className="text-xs font-bold bg-slate-100 dark:bg-slate-800 px-2.5 py-1 rounded-xl text-slate-700 dark:text-slate-300 tabular-nums">
                           {branchServiceRequests.length}
                         </span>
                       </div>
 
-                      <div className="flex-1 overflow-y-auto max-h-[520px] space-y-3 pr-1">
+                      <div className="flex-1 overflow-y-auto max-h-[520px] space-y-3">
                         {branchServiceRequests.length === 0 ? (
-                          <div className="text-center py-12 space-y-3 text-slate-400">
-                            <Wrench className="w-10 h-10 mx-auto opacity-30 text-indigo-500" />
-                            <p className="text-xs font-medium max-w-xs mx-auto">
-                              {language === 'ar' ? 'لم تقم بتقديم أية طلبات خدمة حتى الآن.' : 'No service requests submitted yet for this site.'}
+                          <div className="text-center py-12 space-y-2 text-slate-400">
+                            <Wrench className="w-9 h-9 mx-auto opacity-30 text-indigo-500" />
+                            <p className="text-xs font-medium max-w-xs mx-auto text-slate-500 dark:text-slate-400">
+                              {language === 'ar' ? 'لم ترسل أي طلبات بعد.' : 'No requests sent yet.'}
                             </p>
                           </div>
                         ) : (
                           branchServiceRequests.map((req) => (
                             <div
                               key={req.id}
-                              className="p-4 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl space-y-2.5 hover:border-slate-300 transition shadow-2xs"
+                              className="p-4 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-2xl space-y-2"
                             >
                               <div className="flex items-center justify-between gap-2">
-                                <span className="text-[10px] font-mono font-black text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950 px-2 py-0.5 rounded border border-indigo-200 dark:border-indigo-800">
-                                  {req.id}
-                                </span>
-
-                                <span className={`text-[9px] font-black uppercase tracking-widest px-2.5 py-0.5 rounded-full border ${
+                                <h5 className="text-sm font-bold text-slate-900 dark:text-white leading-tight">
+                                  {req.serviceType}
+                                </h5>
+                                <span className={`text-xs font-bold shrink-0 ${
                                   req.status === 'completed'
-                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300'
+                                    ? 'text-emerald-700 dark:text-emerald-400'
                                     : req.status === 'scheduled' || req.status === 'in-progress'
-                                    ? 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950 dark:text-indigo-300'
-                                    : req.status === 'cancelled'
-                                    ? 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-400'
-                                    : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950 dark:text-amber-300 animate-pulse'
+                                      ? 'text-indigo-700 dark:text-indigo-400'
+                                      : req.status === 'cancelled'
+                                        ? 'text-slate-500'
+                                        : 'text-amber-700 dark:text-amber-400'
                                 }`}>
                                   {req.status === 'pending'
-                                    ? (language === 'ar' ? 'قيد المراجعة' : 'Pending Review')
-                                    : req.status}
+                                    ? (language === 'ar' ? 'قيد المراجعة' : 'Waiting')
+                                    : req.status === 'completed'
+                                      ? (language === 'ar' ? 'مكتمل ✓' : 'Done ✓')
+                                      : req.status}
                                 </span>
                               </div>
 
-                              <div className="space-y-1">
-                                <h5 className="text-xs font-extrabold text-slate-900 dark:text-white leading-tight">
-                                  {req.serviceType}
-                                </h5>
-                                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-slate-500 font-medium">
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+                                <span className="flex items-center gap-1">
+                                  <Calendar className="w-3.5 h-3.5" />
+                                  <span>{formatDateDDMMYYYY(req.preferredDate)}</span>
+                                </span>
+                                {req.preferredTimeSlot && (
                                   <span className="flex items-center gap-1">
-                                    <Calendar className="w-3 h-3 text-slate-400" />
-                                    <span>{req.preferredDate}</span>
+                                    <Clock className="w-3.5 h-3.5" />
+                                    <span>{req.preferredTimeSlot}</span>
                                   </span>
-                                  {req.preferredTimeSlot && (
-                                    <span className="flex items-center gap-1 font-mono">
-                                      <Clock className="w-3 h-3 text-slate-400" />
-                                      <span>{req.preferredTimeSlot}</span>
-                                    </span>
-                                  )}
-                                </div>
+                                )}
                               </div>
 
                               {req.notes && (
-                                <p className="text-[10.5px] text-slate-600 dark:text-slate-400 bg-white dark:bg-slate-950 p-2 rounded-xl border border-slate-200 dark:border-slate-800 font-medium italic">
+                                <p className="text-xs text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800">
                                   "{req.notes}"
                                 </p>
                               )}
 
-                              <div className="pt-1 flex items-center justify-between border-t border-slate-200 dark:border-slate-800 text-[10px] text-slate-400">
-                                <span className="font-mono">
+                              <div className="pt-1 flex items-center justify-between border-t border-slate-200 dark:border-slate-800 text-xs">
+                                <span className="text-slate-400 tabular-nums">
                                   {req.createdAt ? new Date(req.createdAt).toLocaleDateString() : ''}
                                 </span>
 
                                 <button
                                   type="button"
                                   onClick={() => handleSendWhatsAppNotification(req.id || '', req.serviceType, req.preferredDate, req.preferredTimeSlot || '', req.priority, req.notes || '')}
-                                  className="text-emerald-600 hover:text-emerald-700 font-bold flex items-center gap-1 cursor-pointer"
+                                  className="text-emerald-600 dark:text-emerald-400 hover:underline font-bold flex items-center gap-1 cursor-pointer"
                                 >
-                                  <MessageSquare className="w-3 h-3" />
-                                  <span>{language === 'ar' ? 'متابعة عبر واتساب' : 'WhatsApp Followup'}</span>
+                                  <MessageSquare className="w-3.5 h-3.5" />
+                                  <span>{language === 'ar' ? 'واتساب' : 'WhatsApp'}</span>
                                 </button>
                               </div>
                             </div>
@@ -6485,11 +6336,11 @@ const contractChunkCache = new Map<string, string>();
                   <div className={`${cardClass} p-6 rounded-3xl bg-gradient-to-r from-rose-600/15 via-rose-500/5 to-slate-900/5 border border-rose-200 dark:border-rose-900 flex flex-col md:flex-row items-start md:items-center justify-between gap-4`}>
                     <div className="space-y-1 text-left">
                       <div className="flex items-center gap-2">
-                        <div className="p-2 bg-rose-600 text-white rounded-xl shadow-xs animate-pulse">
+                        <div className="p-2 bg-rose-600 text-white rounded-xl shadow-xs">
                           <AlertOctagon className="w-5 h-5" />
                         </div>
-                        <h3 className="text-lg font-black uppercase tracking-tight text-slate-900 dark:text-white">
-                          {language === 'ar' ? 'مركز البلاغات وطوارئ العمليات' : 'Incident Escalation & Emergency Report'}
+                        <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                          {language === 'ar' ? 'الإبلاغ عن مشكلة أو طوارئ' : 'Report a Problem'}
                         </h3>
                       </div>
                       <p className="text-xs text-slate-600 dark:text-slate-300 font-medium max-w-xl">
@@ -6728,64 +6579,75 @@ const contractChunkCache = new Map<string, string>();
 
               {/* LIVE ASSISTANCE CHAT TAB VIEW */}
               {activeTab === 'ai_assistant' && (
-                <div className="space-y-4 animate-fade-in text-slate-800">
-                  {/* Top Header */}
-                  <div className={`${cardClass} p-5 rounded-3xl bg-gradient-to-r from-indigo-900/20 via-purple-900/10 to-slate-900/20 border border-indigo-200 dark:border-indigo-900 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4`}>
-                    <div className="flex items-center gap-3 text-left">
-                      <div className="p-3 bg-gradient-to-tr from-indigo-600 to-purple-600 text-white rounded-2xl shadow-md animate-pulse">
-                        <Headphones className="w-6 h-6" />
+                <div className="space-y-4 animate-fade-in">
+                  {/* Switch between Direct Team Chat & Instant Helper */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('messages')}
+                      className="min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-indigo-400 cursor-pointer transition"
+                    >
+                      {language === 'ar' ? 'محادثة الفريق والإشعارات' : 'Messages & Notices'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('ai_assistant')}
+                      className="min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold border border-emerald-600 bg-emerald-600 text-white cursor-pointer transition"
+                    >
+                      {language === 'ar' ? 'المساعد الفوري 24/7' : '24/7 Quick Helper'}
+                    </button>
+                  </div>
+
+                  <div className={`${cardClass} p-4 rounded-2xl flex items-center justify-between gap-3`}>
+                    <div className="flex items-center gap-3 text-start">
+                      <div className="p-2.5 bg-indigo-600 text-white rounded-xl shrink-0">
+                        <Headphones className="w-5 h-5" />
                       </div>
                       <div>
-                        <div className="flex items-center gap-2">
-                          <h3 className="text-base font-black uppercase tracking-tight text-slate-900 dark:text-white">
-                            {language === 'ar' ? 'مكتب خدمات المساعدة المباشرة' : 'Wingi Operations Live Assistance'}
-                          </h3>
-                          <span className="bg-emerald-500 text-white text-[8px] font-mono font-bold px-2 py-0.5 rounded-full uppercase">
-                            Online 24/7
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-600 dark:text-slate-300 font-medium">
+                        <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                          {language === 'ar' ? 'المساعد الفوري (24/7)' : '24/7 Quick Helper'}
+                        </h3>
+                        <p className="text-xs text-slate-600 dark:text-slate-400">
                           {language === 'ar'
-                            ? 'تحدث مع مكتب المساعدة المباشرة بحدث لغتك الطبيعية (عربي، إنجليزي، أردو، هندي...) لطلب الخدمات، تقديم البلاغات، والاستفسارات!'
-                            : 'Speak in any language to book dispatches, register complaints, check invoices, or ask operational queries!'}
+                            ? 'اسأل بأي لغة لحجز زيارة أو متابعة فواتيرك.'
+                            : 'Ask anything in your language to book a visit or check bills.'}
                         </p>
                       </div>
                     </div>
-                    {renderTabRefreshButton(language === 'ar' ? 'تحديث المساعد' : 'Refresh Chat')}
+                    {renderTabRefreshButton(language === 'ar' ? 'تحديث' : 'Refresh')}
                   </div>
 
                   {/* Main Chat Interface */}
-                  <div className={`${cardClass} rounded-3xl overflow-hidden flex flex-col h-[600px] border border-slate-200 dark:border-slate-800 shadow-md`}>
+                  <div className={`${cardClass} rounded-3xl overflow-hidden flex flex-col h-[520px] shadow-sm`}>
                     {/* Message Stream */}
-                    <div className="flex-1 p-6 overflow-y-auto space-y-4 bg-slate-50/50 dark:bg-slate-950/50">
+                    <div className="flex-1 p-4 sm:p-6 overflow-y-auto space-y-4 bg-slate-50/50 dark:bg-slate-950/50">
                       {chatMessages.map((msg) => (
                         <div
                           key={msg.id}
-                          className={`flex items-start gap-3 text-left ${msg.sender === 'user' ? 'flex-row-reverse' : ''}`}
+                          className={`flex items-start gap-3 text-start ${msg.sender === 'user' ? 'flex-row-reverse' : ''}`}
                         >
-                          <div className={`w-8 h-8 rounded-2xl flex items-center justify-center shrink-0 text-white shadow-xs font-bold ${
-                            msg.sender === 'user' ? 'bg-indigo-600' : 'bg-gradient-to-tr from-indigo-600 to-purple-600'
+                          <div className={`w-8 h-8 rounded-2xl flex items-center justify-center shrink-0 text-white font-bold ${
+                            msg.sender === 'user' ? 'bg-indigo-600' : 'bg-emerald-600'
                           }`}>
                             {msg.sender === 'user' ? <User className="w-4 h-4" /> : <Headphones className="w-4 h-4" />}
                           </div>
 
-                          <div className={`max-w-[80%] space-y-1.5 ${msg.sender === 'user' ? 'text-right' : 'text-left'}`}>
-                            <div className={`p-4 rounded-2xl text-xs leading-relaxed font-medium shadow-2xs ${
+                          <div className={`max-w-[82%] space-y-1 ${msg.sender === 'user' ? 'text-end' : 'text-start'}`}>
+                            <div className={`p-3.5 rounded-2xl text-xs sm:text-sm leading-relaxed font-medium ${
                               msg.sender === 'user'
-                                ? 'bg-indigo-600 text-white rounded-tr-none'
-                                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-100 rounded-tl-none'
+                                ? 'bg-indigo-600 text-white'
+                                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-100'
                             }`}>
                               <p className="whitespace-pre-wrap">{msg.text}</p>
-                              
-                              {/* Action execution info badge */}
+
                               {msg.actionInfo && (
-                                <div className="mt-2.5 pt-2 border-t border-indigo-100 dark:border-slate-800 flex items-center gap-2 text-[10px] font-mono font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/80 p-2 rounded-xl">
+                                <div className="mt-2 pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2 text-xs font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 p-2 rounded-xl">
                                   <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-500" />
                                   <span>{msg.actionInfo.details}</span>
                                 </div>
                               )}
                             </div>
-                            <span className="text-[9px] font-mono text-slate-400 block px-1">
+                            <span className="text-[10px] text-slate-400 block px-1 tabular-nums">
                               {msg.timestamp}
                             </span>
                           </div>
@@ -6793,61 +6655,55 @@ const contractChunkCache = new Map<string, string>();
                       ))}
 
                       {isAiThinking && (
-                        <div className="flex items-center gap-3 text-left">
-                          <div className="w-8 h-8 rounded-2xl bg-gradient-to-tr from-indigo-600 to-purple-600 flex items-center justify-center text-white">
-                            <Headphones className="w-4 h-4 animate-spin" />
+                        <div className="flex items-center gap-3 text-start">
+                          <div className="w-8 h-8 rounded-2xl bg-emerald-600 flex items-center justify-center text-white">
+                            <Loader2 className="w-4 h-4 animate-spin" />
                           </div>
-                          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3.5 rounded-2xl text-xs font-mono text-indigo-600 dark:text-indigo-400 flex items-center gap-2">
-                            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                            <span>{language === 'ar' ? 'المساعد المباشر يراجع الطلب وتفاصيل الموقع...' : 'Live Assistant processing request & executing actions...'}</span>
+                          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3 rounded-2xl text-xs font-semibold text-indigo-600 dark:text-indigo-400">
+                            <span>{language === 'ar' ? 'جاري الرد...' : 'Replying...'}</span>
                           </div>
                         </div>
                       )}
                     </div>
 
-                    {/* Multilingual Quick Prompts Bar */}
+                    {/* Quick Prompts */}
                     <div className="p-3 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2 overflow-x-auto scrollbar-none">
                       {[
-                        { ar: '🧼 حجز تنظيف مصيدة الدهون', en: '🧼 Book Grease Trap Cleaning' },
-                        { ar: '🚨 طلب تسليك طوارئ', en: '🚨 Request Emergency Jetting' },
-                        { ar: '📅 متى موعد الخدمة القادم؟', en: '📅 Next scheduled visit?' },
-                        { ar: '⭐ تقديم تقييم 5 نجوم', en: '⭐ Submit 5-Star Feedback' },
-                        { ar: '📄 طلب شهادة ومطابقة بلدي', en: '📄 Request Compliance Certificate' }
+                        { ar: 'حجز تنظيف مصيدة الدهون', en: 'Book grease trap cleaning' },
+                        { ar: 'طلب تسليك طوارئ', en: 'Need emergency cleaning' },
+                        { ar: 'متى موعدي القادم؟', en: 'When is my next visit?' },
+                        { ar: 'تحميل شهادة التنظيف', en: 'Download certificate' }
                       ].map((prompt, idx) => (
                         <button
                           key={idx}
                           type="button"
                           onClick={() => handleSendAiMessage(language === 'ar' ? prompt.ar : prompt.en)}
-                          className="px-3 py-1.5 bg-slate-100 hover:bg-indigo-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer border border-slate-200 dark:border-slate-700"
+                          className="min-h-[38px] px-3 py-1.5 bg-slate-100 hover:bg-indigo-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer border border-slate-200 dark:border-slate-700"
                         >
                           {language === 'ar' ? prompt.ar : prompt.en}
                         </button>
                       ))}
                     </div>
 
-                    {/* Chat Input Bar */}
+                    {/* Input Bar */}
                     <form
                       onSubmit={(e) => {
                         e.preventDefault();
                         handleSendAiMessage();
                       }}
-                      className="p-3.5 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2"
+                      className="p-3 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2"
                     >
                       <input
                         type="text"
                         value={chatInput}
                         onChange={(e) => setChatInput(e.target.value)}
-                        placeholder={
-                          language === 'ar'
-                            ? 'اكتب طلبك أو استفسارك بأي لغة (عربي، إنجليزي، أردو...)'
-                            : 'Type your message in any language (English, Arabic, Urdu, Hindi...)'
-                        }
-                        className="flex-1 px-4 py-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl text-xs font-medium text-slate-800 dark:text-white focus:outline-none focus:border-indigo-500"
+                        placeholder={language === 'ar' ? 'اكتب رسالتك هنا...' : 'Type your question in any language...'}
+                        className="flex-1 min-h-[44px] px-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-sm text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
                       />
                       <button
                         type="submit"
                         disabled={!chatInput.trim() || isAiThinking}
-                        className="px-5 py-3 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-extrabold text-xs uppercase tracking-wider rounded-2xl transition shadow-md flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                        className="min-h-[44px] px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs sm:text-sm rounded-xl transition flex items-center gap-2 cursor-pointer disabled:opacity-50"
                       >
                         <Send className="w-4 h-4" />
                         <span className="hidden sm:inline">{language === 'ar' ? 'إرسال' : 'Send'}</span>
@@ -6859,7 +6715,24 @@ const contractChunkCache = new Map<string, string>();
 
               {/* LIVE OPERATIONS MESSAGES & OFFICIAL ANNOUNCEMENTS */}
               {activeTab === 'messages' && (
-                <div className="space-y-4 animate-fade-in text-slate-800">
+                <div className="space-y-4 animate-fade-in">
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('messages')}
+                      className="min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold border border-emerald-600 bg-emerald-600 text-white cursor-pointer transition"
+                    >
+                      {language === 'ar' ? 'محادثة الفريق والإشعارات' : 'Messages & Notices'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('ai_assistant')}
+                      className="min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-indigo-400 cursor-pointer transition"
+                    >
+                      {language === 'ar' ? 'المساعد الفوري 24/7' : '24/7 Quick Helper'}
+                    </button>
+                  </div>
+
                   <ClientChatAndAnnouncements
                     client={activeClient}
                     language={language}
@@ -6883,75 +6756,27 @@ const contractChunkCache = new Map<string, string>();
         )}
       </main>
 
-      {/* Mobile Fixed Thumb-Zone Bottom Navigation Bar (Always Visible on Mobile) */}
-      {activeClient && !isFranchiseOverviewMode && (
-        <nav
-          aria-label="Mobile Portal Navigation"
-          className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 no-print shadow-lg"
-        >
-          <div className="grid grid-cols-5 h-16">
-            {[
-              { id: 'home' as const, label: language === 'ar' ? 'الرئيسية' : 'Home', icon: Home, active: activeTab === 'home' },
-              { id: 'certificates' as const, label: language === 'ar' ? 'السجلات' : 'Logs', icon: Award, active: activeTab === 'certificates' || activeTab === 'services', badge: sortedLogs.length > 0 ? sortedLogs.length : undefined },
-              { id: 'schedules' as const, label: language === 'ar' ? 'الزيارات' : 'Visits', icon: Calendar, active: activeTab === 'schedules' },
-              { id: 'request' as const, label: language === 'ar' ? 'طلب' : 'Request', icon: PlusCircle, active: activeTab === 'request' },
-              {
-                id: 'billing' as const,
-                label: language === 'ar' ? 'المزيد' : 'More',
-                icon: CreditCard,
-                active: ['billing', 'messages', 'overview', 'account', 'feedback', 'report', 'ai_assistant'].includes(activeTab),
-                badge: outstandingInvoicesCount > 0 ? outstandingInvoicesCount : undefined
-              }
-            ].map((item) => {
-              const MIcon = item.icon;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveTab(item.id);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] transition cursor-pointer ${
-                    item.active
-                      ? 'text-emerald-600 dark:text-emerald-400 font-bold'
-                      : 'text-slate-500 dark:text-slate-400 font-medium'
-                  }`}
-                >
-                  <div className="relative">
-                    <MIcon className="w-5 h-5" />
-                    {item.badge && (
-                      <span className="absolute -top-1.5 -end-2.5 px-1 min-w-[16px] h-4 rounded-full bg-amber-500 text-white text-[9px] font-extrabold font-mono flex items-center justify-center">
-                        {item.badge}
-                      </span>
-                    )}
-                  </div>
-                  <span className="text-[11px] leading-none whitespace-nowrap">{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </nav>
-      )}
-
       {/* SECURE ONLINE INVOICE CHECKOUT MODAL */}
       {selectedInvoice && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4 animate-fade-in">
-          <div className={`${seniorMode ? 'bg-[#FCF8F2] dark:bg-[#1C1A17] border-4 border-amber-400 dark:border-amber-900 text-slate-950 dark:text-white' : 'bg-slate-900 border border-slate-800 text-white'} rounded-3xl overflow-hidden shadow-2xl max-w-md w-full p-6 md:p-8 space-y-6 text-left`}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-fade-in">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white rounded-3xl overflow-hidden shadow-2xl max-w-md w-full p-6 sm:p-7 space-y-5 text-start">
             <div className="flex justify-between items-start">
               <div>
-                <span className={`text-[8.5px] font-black uppercase tracking-widest font-mono flex items-center gap-1 ${seniorMode ? 'text-amber-800 dark:text-amber-400 text-xs font-black' : 'text-indigo-400'}`}>
-                  <CreditCard className="w-3.5 h-3.5" />
-                  Secure SSL Checkout
+                <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400 flex items-center gap-1.5">
+                  <CreditCard className="w-4 h-4" />
+                  <span>{language === 'ar' ? 'دفع آمن عبر البطاقة' : 'Pay Bill by Card'}</span>
                 </span>
-                <h3 className={`font-black mt-1 ${seniorMode ? 'text-slate-950 dark:text-white text-lg' : 'text-base text-white'}`}>Settle Service Invoice</h3>
-                <p className={`text-[10px] font-mono mt-0.5 ${seniorMode ? 'text-slate-800 dark:text-slate-300 text-xs font-bold' : 'text-slate-400 font-semibold'}`}>
-                  Ref: WN-INV-{selectedInvoice.id?.substring(0, 6).toUpperCase()}
+                <h3 className="text-lg font-extrabold mt-1 text-slate-900 dark:text-white">
+                  {selectedInvoice.billingPeriod}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                  {language === 'ar' ? 'تاريخ الاستحقاق:' : 'Due:'} {selectedInvoice.dueDate}
                 </p>
               </div>
               <button
+                type="button"
                 onClick={() => setSelectedInvoice(null)}
-                className={`p-1.5 rounded-lg cursor-pointer transition ${seniorMode ? 'bg-amber-200 hover:bg-amber-300 dark:bg-[#2D2924] text-amber-950 dark:text-[#EFEAE2]' : 'bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-455 hover:text-white'}`}
+                className="p-2 rounded-xl cursor-pointer transition bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300"
               >
                 <XCircle className="w-5 h-5" />
               </button>
@@ -6959,14 +6784,16 @@ const contractChunkCache = new Map<string, string>();
 
             {!paymentSuccess ? (
               <form onSubmit={handlePayInvoice} className="space-y-4">
-                <div className={`p-4 rounded-2xl ${seniorMode ? 'bg-amber-100/60 dark:bg-[#25221F] border-2 border-amber-300 dark:border-amber-900' : 'bg-slate-950/60 border border-slate-900'}`}>
+                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
                   <div className="flex items-center justify-between">
-                    <span className={`text-xs font-semibold ${seniorMode ? 'text-amber-950 dark:text-amber-300 text-sm font-black' : 'text-slate-400'}`}>Total Amount Due (Tax Included)</span>
-                    <span className={`text-lg font-black font-mono ${seniorMode ? 'text-emerald-800 dark:text-emerald-400 text-xl' : 'text-emerald-400'}`}>
+                    <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                      {language === 'ar' ? 'الإجمالي شامل الضريبة' : 'Total to Pay (incl. VAT)'}
+                    </span>
+                    <span className="text-xl font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums">
                       {selectedInvoice.amountDue.toLocaleString()} AED
                     </span>
                   </div>
-                  <div className="flex justify-between items-center text-[10px] font-mono text-slate-400 mt-1 pt-1 border-t border-slate-800/40">
+                  <div className="flex justify-between items-center text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 pt-1.5 border-t border-slate-200 dark:border-slate-800 tabular-nums">
                     <span>Base: {(Math.round((selectedInvoice.amountDue / 1.05) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED</span>
                     <span>+ 5% VAT: {(Math.round((selectedInvoice.amountDue - (selectedInvoice.amountDue / 1.05)) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED</span>
                   </div>
@@ -6974,8 +6801,8 @@ const contractChunkCache = new Map<string, string>();
 
                 {/* Cardholder Input */}
                 <div className="space-y-1.5">
-                  <label className={`text-[9px] font-extrabold uppercase tracking-wider font-mono ${seniorMode ? 'text-amber-950 dark:text-amber-300 text-xs font-black' : 'text-slate-400'}`}>
-                    Cardholder Name
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                    {language === 'ar' ? 'الاسم على البطاقة' : 'Name on Card'}
                   </label>
                   <input
                     type="text"
@@ -6983,18 +6810,14 @@ const contractChunkCache = new Map<string, string>();
                     placeholder="e.g. Ahmed Hussein"
                     value={cardName}
                     onChange={(e) => setCardName(e.target.value)}
-                    className={`w-full px-3.5 py-3 rounded-xl focus:border-indigo-500 focus:outline-none transition ${
-                      seniorMode 
-                        ? 'bg-white dark:bg-[#282522] border-2 border-amber-300 dark:border-amber-900 text-slate-950 dark:text-[#EFEAE2] text-sm font-black placeholder:text-slate-400' 
-                        : 'bg-slate-950 border border-slate-800 text-white text-xs placeholder:text-slate-700'
-                    }`}
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-sm font-semibold focus:border-indigo-500 focus:outline-none transition"
                   />
                 </div>
 
                 {/* Card Number Input */}
                 <div className="space-y-1.5">
-                  <label className={`text-[9px] font-extrabold uppercase tracking-wider font-mono ${seniorMode ? 'text-amber-950 dark:text-amber-300 text-xs font-black' : 'text-slate-400'}`}>
-                    Card Number
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                    {language === 'ar' ? 'رقم البطاقة' : 'Card Number'}
                   </label>
                   <input
                     type="text"
@@ -7016,19 +6839,15 @@ const contractChunkCache = new Map<string, string>();
                         setCardNumber(v);
                       }
                     }}
-                    className={`w-full px-3.5 py-3 rounded-xl font-mono focus:border-indigo-500 focus:outline-none transition ${
-                      seniorMode 
-                        ? 'bg-white dark:bg-[#282522] border-2 border-amber-300 dark:border-amber-900 text-slate-950 dark:text-[#EFEAE2] text-sm font-black placeholder:text-slate-400' 
-                        : 'bg-slate-950 border border-slate-800 text-white text-xs placeholder:text-slate-700'
-                    }`}
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl font-mono bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-sm font-semibold focus:border-indigo-500 focus:outline-none transition"
                   />
                 </div>
 
                 {/* Expiry and CVV */}
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-1.5">
-                    <label className={`text-[9px] font-extrabold uppercase tracking-wider font-mono ${seniorMode ? 'text-amber-950 dark:text-amber-300 text-xs font-black' : 'text-slate-400'}`}>
-                      Expiry Date
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                      {language === 'ar' ? 'تاريخ الانتهاء' : 'Expiry (MM/YY)'}
                     </label>
                     <input
                       type="text"
@@ -7044,16 +6863,12 @@ const contractChunkCache = new Map<string, string>();
                           setCardExpiry(v);
                         }
                       }}
-                      className={`w-full px-3.5 py-3 rounded-xl font-mono text-center focus:border-indigo-500 focus:outline-none transition ${
-                        seniorMode 
-                          ? 'bg-white dark:bg-[#282522] border-2 border-amber-300 dark:border-amber-900 text-slate-950 dark:text-[#EFEAE2] text-sm font-black placeholder:text-slate-400' 
-                          : 'bg-slate-950 border border-slate-800 text-white text-xs placeholder:text-slate-700'
-                      }`}
+                      className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl font-mono text-center bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-sm font-semibold focus:border-indigo-500 focus:outline-none transition"
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <label className={`text-[9px] font-extrabold uppercase tracking-wider font-mono ${seniorMode ? 'text-amber-950 dark:text-amber-300 text-xs font-black' : 'text-slate-400'}`}>
-                      CVV Code
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                      {language === 'ar' ? 'رمز الأمان CVV' : 'CVV'}
                     </label>
                     <input
                       type="password"
@@ -7062,87 +6877,60 @@ const contractChunkCache = new Map<string, string>();
                       placeholder="***"
                       value={cardCvv}
                       onChange={(e) => setCardCvv(e.target.value.replace(/[^0-9]/gi, ''))}
-                      className={`w-full px-3.5 py-3 rounded-xl font-mono text-center focus:border-indigo-500 focus:outline-none transition ${
-                        seniorMode 
-                          ? 'bg-white dark:bg-[#282522] border-2 border-amber-300 dark:border-amber-900 text-slate-950 dark:text-[#EFEAE2] text-sm font-black placeholder:text-slate-400' 
-                          : 'bg-slate-950 border border-slate-800 text-white text-xs placeholder:text-slate-700'
-                      }`}
+                      className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl font-mono text-center bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-sm font-semibold focus:border-indigo-500 focus:outline-none transition"
                     />
                   </div>
-                </div>
-
-                <div className={`text-[9.5px] leading-relaxed font-mono p-3 rounded-xl flex items-start gap-1.5 mt-2 ${
-                  seniorMode 
-                    ? 'text-amber-950 dark:text-amber-300 text-xs font-bold bg-amber-100/50 dark:bg-[#25221F] border-2 border-amber-200 dark:border-amber-900/60' 
-                    : 'text-slate-455 bg-slate-950/20 border border-slate-800/40'
-                }`}>
-                  <span className="text-emerald-400">🛡️</span>
-                  <span>SSL encrypted banking channel. Funds will instantly clear the ledger. No processing surcharges applicable in Al Ain region.</span>
                 </div>
 
                 <button
                   type="submit"
                   disabled={isPaying}
-                  className={`w-full py-4 rounded-xl transition cursor-pointer select-none text-center flex items-center justify-center gap-1.5 ${
-                    seniorMode 
-                      ? 'bg-emerald-700 hover:bg-emerald-600 text-sm font-black border-2 border-emerald-900 text-white shadow-md shadow-emerald-700/25' 
-                      : 'bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 text-white font-extrabold text-xs uppercase tracking-widest shadow-lg shadow-emerald-600/20'
-                  }`}
+                  className="w-full min-h-[48px] py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-400 text-white font-bold text-sm transition cursor-pointer flex items-center justify-center gap-2 shadow-md"
                 >
                   {isPaying ? (
                     <>
                       <RefreshCw className="w-4 h-4 animate-spin" />
-                      <span>Securing Clearance Auth...</span>
+                      <span>{language === 'ar' ? 'جاري الدفع...' : 'Paying...'}</span>
                     </>
                   ) : (
-                    <span>Authorize Secure Payment</span>
+                    <span>{language === 'ar' ? `ادفع ${selectedInvoice.amountDue.toLocaleString()} درهم الآن` : `Pay ${selectedInvoice.amountDue.toLocaleString()} AED`}</span>
                   )}
                 </button>
               </form>
             ) : (
-              /* SUCCESS STATE DISPLAY */
-              <div className="py-8 flex flex-col items-center text-center space-y-4 animate-fade-in">
-                <div className="w-16 h-16 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 rounded-full flex items-center justify-center">
-                  <CheckCircle2 className="w-8 h-8 text-emerald-400" />
+              <div className="py-6 flex flex-col items-center text-center space-y-4 animate-fade-in">
+                <div className="w-16 h-16 bg-emerald-50 dark:bg-emerald-950 border border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 rounded-full flex items-center justify-center">
+                  <CheckCircle2 className="w-8 h-8" />
                 </div>
-                <div className="space-y-1.5">
-                  <h4 className={`font-black ${seniorMode ? 'text-lg text-slate-950 dark:text-white' : 'text-base text-white'}`}>Payment Completed Successfully!</h4>
-                  <p className={`max-w-xs leading-relaxed ${seniorMode ? 'text-sm text-slate-800 dark:text-slate-300 font-bold' : 'text-xs text-slate-400'}`}>
-                    Your invoice balance has been cleared in our central database in real-time. A digital receipt has been appended to your commercial account record.
+                <div className="space-y-1">
+                  <h4 className="font-extrabold text-lg text-slate-900 dark:text-white">
+                    {language === 'ar' ? 'تم الدفع بنجاح ✓' : 'Bill Paid!'}
+                  </h4>
+                  <p className="max-w-xs text-xs text-slate-600 dark:text-slate-300">
+                    {language === 'ar' ? 'تم تسجيل السداد وتحديث حسابك فوراً.' : 'Your payment is confirmed and your account is updated.'}
                   </p>
                 </div>
-                
-                <div className={`p-4 rounded-2xl w-full text-xs font-mono space-y-1.5 text-left border ${
-                  seniorMode 
-                    ? 'bg-white dark:bg-[#25221F] border-2 border-amber-300 dark:border-amber-900 text-slate-950 dark:text-[#EFEAE2] text-sm' 
-                    : 'bg-slate-950 border border-slate-900 text-slate-400'
-                }`}>
+
+                <div className="p-4 rounded-2xl w-full text-xs space-y-1.5 text-start border bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 tabular-nums">
                   <div className="flex justify-between">
-                    <span>Amount Settled:</span>
-                    <span className={`${seniorMode ? 'text-slate-950 dark:text-white font-black' : 'text-white'} font-bold`}>{selectedInvoice.amountDue.toLocaleString()} AED</span>
+                    <span className="text-slate-500 dark:text-slate-400">{language === 'ar' ? 'المبلغ المدفوع:' : 'Paid:'}</span>
+                    <span className="text-slate-900 dark:text-white font-bold">{selectedInvoice.amountDue.toLocaleString()} AED</span>
                   </div>
                   <div className="flex justify-between">
-                    <span>Reference Token:</span>
-                    <span className="text-emerald-500 dark:text-emerald-400 font-bold">WN-PAY-{Math.floor(100000 + Math.random() * 900000)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Receipt Date:</span>
-                    <span className={seniorMode ? 'text-slate-950 dark:text-white font-bold' : 'text-white'}>{new Date().toISOString().split('T')[0]}</span>
+                    <span className="text-slate-500 dark:text-slate-400">{language === 'ar' ? 'التاريخ:' : 'Date:'}</span>
+                    <span className="text-slate-900 dark:text-white font-semibold">{new Date().toISOString().split('T')[0]}</span>
                   </div>
                 </div>
 
                 <button
+                  type="button"
                   onClick={() => {
                     setSelectedInvoice(null);
                     setPaymentSuccess(false);
                   }}
-                  className={`px-6 py-3 rounded-xl transition cursor-pointer select-none font-bold uppercase tracking-widest ${
-                    seniorMode 
-                      ? 'bg-amber-200 hover:bg-amber-300. dark:bg-[#2D2924] border-2 border-amber-300 dark:border-amber-900 text-amber-950 dark:text-[#EFEAE2] text-xs font-black' 
-                      : 'bg-slate-950 hover:bg-slate-800 border border-slate-800 text-[10px] text-slate-300'
-                  }`}
+                  className="min-h-[44px] px-6 py-2.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs sm:text-sm font-bold cursor-pointer transition"
                 >
-                  Close Receipt View
+                  {language === 'ar' ? 'إغلاق' : 'Done'}
                 </button>
               </div>
             )}
@@ -8015,7 +7803,7 @@ const contractChunkCache = new Map<string, string>();
       )}
 
       {/* Clean Footer Branding */}
-      <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 py-4 text-center z-10 text-xs text-slate-500 dark:text-slate-400 no-print">
+      <footer className={`border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 py-4 text-center z-10 text-xs text-slate-500 dark:text-slate-400 no-print ${activeClient && !isFranchiseOverviewMode ? 'pb-24 md:pb-4' : ''}`}>
         <div className="max-w-6xl mx-auto px-6 flex flex-col sm:flex-row justify-between items-center gap-2">
           <span>© 2026 Wingi Environmental Services</span>
           <div className="flex items-center gap-3 font-medium">

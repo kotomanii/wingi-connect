@@ -261,8 +261,8 @@ export default function ServiceLogModal({
       setClientSigneeName('');
       setClientSignature('');
       setIsEditingSignature(true);
-      setIsSigned(true);
-      setUnsignedReasonCategory('Client is not available at the location');
+      setIsSigned(!newMode);
+      setUnsignedReasonCategory(newMode ? 'Quick Field Visit Log' : 'Client is not available at the location');
       setUnsignedReasonDetails('');
       setHasIssue(false);
       setIssueTypes([]);

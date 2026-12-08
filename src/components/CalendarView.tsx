@@ -11,7 +11,7 @@ import { canViewFinancials } from '../utils/roleUtils';
 import { MunicipalLogBookModal } from './MunicipalLogBookModal';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 import { showAppToast } from '../utils/appToast';
-import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
+import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { getClientCoordinates, calculateDistanceKm, getLocalDateStr, getStopArrivalTime } from '../utils/locationUtils';
 import {
   isSavedAndLoggedVisit,
@@ -83,6 +83,7 @@ interface CalendarViewProps {
   serviceLogs: ServiceLog[];
   userRole?: string;
   currentUser?: UserProfile;
+  onOpenQuickVisitLog?: (opts?: { date?: string; status?: 'done' | 'rescheduled' | 'cancelled' }) => void;
 }
 
 interface ScheduledClean {
@@ -99,21 +100,31 @@ interface ScheduledClean {
   isRecurringSlot?: boolean;
 }
 
-export default function CalendarView({ clients, offDays, serviceLogs, userRole = 'owner', currentUser }: CalendarViewProps) {
+export default function CalendarView({ clients, offDays, serviceLogs, userRole = 'owner', currentUser, onOpenQuickVisitLog }: CalendarViewProps) {
   const { language } = useLanguage();
   const isTechnician = (userRole || '').toLowerCase().trim() === 'technician';
   const [selectedService, setSelectedService] = useState<ScheduledClean | null>(null);
   const [logModalTarget, setLogModalTarget] = useState<ServiceLogModalTarget | null>(null);
   const [offlineServiceLogs, setOfflineServiceLogs] = useState<QueuedServiceLog[]>(() => getQueuedServiceLogs());
+  const [scheduleSearchQuery, setScheduleSearchQuery] = useState<string>('');
 
   useEffect(() => {
     const syncQueue = () => setOfflineServiceLogs(getQueuedServiceLogs());
     syncQueue();
     const interval = setInterval(syncQueue, 8000);
     window.addEventListener('wingi_queue_updated', syncQueue);
+    const handleOpenAdvanced = (evt: Event) => {
+      const detail = (evt as CustomEvent).detail as ServiceLogModalTarget | undefined;
+      if (detail) {
+        setSelectedService(detail);
+        setLogModalTarget(detail);
+      }
+    };
+    window.addEventListener('wingi-open-advanced-visit-modal', handleOpenAdvanced);
     return () => {
       clearInterval(interval);
       window.removeEventListener('wingi_queue_updated', syncQueue);
+      window.removeEventListener('wingi-open-advanced-visit-modal', handleOpenAdvanced);
     };
   }, []);
 
@@ -722,27 +733,27 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     return counts;
   }, [timeFilteredCleans]);
 
-  // Apply Status Filter to the schedule forecast (done, left/pending, rescheduled, cancelled)
+  // Apply Status + Search Filter to the schedule forecast
   const filteredCleans = timeFilteredCleans.filter((scheduled) => {
     const isDone = scheduled.status === 'done';
     const isRescheduled = scheduled.status === 'rescheduled';
     const isCancelled = scheduled.status === 'cancelled';
     const isPending = !isDone && !isRescheduled && !isCancelled;
 
-    if (scheduleStatusFilter === 'completed') {
-      return isDone;
-    }
-    if (scheduleStatusFilter === 'pending') {
-      return isPending;
-    }
-    if (scheduleStatusFilter === 'rescheduled') {
-      return isRescheduled;
-    }
-    if (scheduleStatusFilter === 'cancelled') {
-      return isCancelled;
+    if (scheduleStatusFilter === 'completed' && !isDone) return false;
+    if (scheduleStatusFilter === 'pending' && !isPending) return false;
+    if (scheduleStatusFilter === 'rescheduled' && !isRescheduled) return false;
+    if (scheduleStatusFilter === 'cancelled' && !isCancelled) return false;
+
+    const q = scheduleSearchQuery.trim().toLowerCase();
+    if (q) {
+      const matchName = (scheduled.client.name || '').toLowerCase().includes(q);
+      const matchAr = (scheduled.client.nameAr || '').toLowerCase().includes(q);
+      const matchBranch = (scheduled.client.branchName || '').toLowerCase().includes(q);
+      const matchLoc = (scheduled.client.location || '').toLowerCase().includes(q);
+      if (!matchName && !matchAr && !matchBranch && !matchLoc) return false;
     }
 
-    // When status filter is 'all': show all items
     return true;
   });
 
@@ -750,33 +761,39 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
   const getHeaderTitle = () => {
     switch (scheduleFilter) {
       case 'today':
-        return language === 'ar' ? "جدول اليوم" : "TODAY'S SCHEDULE";
+        return language === 'ar' ? 'جدول اليوم' : "Today's Schedule";
       case 'tomorrow':
-        return language === 'ar' ? "جدول الغد" : "TOMORROW'S SCHEDULE";
+        return language === 'ar' ? 'جدول الغد' : "Tomorrow's Schedule";
       case 'weekly':
-        return language === 'ar' ? "الجدول الأسبوعي" : "WEEKLY SCHEDULE";
+        return language === 'ar' ? 'الجدول الأسبوعي' : 'Weekly Schedule';
       case 'monthly':
-        return language === 'ar' ? "الجدول الشهري" : "MONTHLY SCHEDULE";
+        return language === 'ar' ? 'الجدول الشهري' : 'Monthly Schedule';
       case 'date':
         if (customFilterDate) {
           const d = parseLocalDate(customFilterDate);
-          const formatted = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).toUpperCase();
-          return language === 'ar' ? `جدول تاريخ ${formatted}` : `${formatted} SCHEDULE`;
+          const formatted = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+          return language === 'ar' ? `جدول تاريخ ${formatted}` : `${formatted} Schedule`;
         }
-        return language === 'ar' ? "جدول تاريخ مخصص" : "CUSTOM DATE SCHEDULE";
+        return language === 'ar' ? 'جدول تاريخ مخصص' : 'Custom Date Schedule';
       default:
-        return language === 'ar' ? "توقعات الـ 30 يوماً التفاعلية" : "Interactive 30-Day Forecast";
+        return language === 'ar' ? 'المواعيد القادمة (30 يوماً)' : 'Upcoming 30 Days';
     }
   };
 
   const getServiceColor = (type: string) => {
     switch (type) {
-      case 'GTC': return 'border-indigo-500 bg-indigo-50/50 text-indigo-700';
-      case 'GTC & MAINTENANCE': return 'border-emerald-500 bg-emerald-50/50 text-emerald-700';
-      case 'GTC & DRAINAIGE MAINTENANCE': return 'border-rose-500 bg-rose-50/50 text-rose-700';
-      case 'DRAINAIGE MAINTENANCE': return 'border-amber-500 bg-amber-50/50 text-amber-700';
-      case 'MAINTENANCE': return 'border-sky-500 bg-sky-50/50 text-sky-700';
-      default: return 'border-slate-300 bg-slate-50 text-slate-700';
+      case 'GTC':
+        return 'border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300';
+      case 'GTC & MAINTENANCE':
+        return 'border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300';
+      case 'GTC & DRAINAIGE MAINTENANCE':
+        return 'border-rose-200 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300';
+      case 'DRAINAIGE MAINTENANCE':
+        return 'border-amber-200 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300';
+      case 'MAINTENANCE':
+        return 'border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300';
+      default:
+        return 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300';
     }
   };
 
@@ -801,6 +818,14 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
   };
 
   const handleAddNewLogClick = () => {
+    if (onOpenQuickVisitLog) {
+      onOpenQuickVisitLog({
+        date: scheduleFilter === 'date' && customFilterDate ? customFilterDate : getLocalDateStr(),
+        status: 'done',
+      });
+      return;
+    }
+
     const todayStr = getLocalDateStr();
     const firstClient = clients[0] || {
       id: '',
@@ -1606,49 +1631,49 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
   };
 
   return (
-    <div id="calendar-schedule-card" className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-      {/* Tab Navigation - Streamlined Horizontal Menu */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between border-b border-slate-100 -mx-6 px-6 pb-4 mb-6 gap-3">
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+    <div id="calendar-schedule-card" className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-6">
+      {/* Inner View Navigation */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4 mb-5 gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => setActiveTab('schedule')}
-            className={`flex items-center gap-2 px-3.5 py-2 text-xs font-black uppercase tracking-wider rounded-xl transition-all cursor-pointer border ${
+            className={`min-h-[40px] flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-xl transition cursor-pointer ${
               activeTab === 'schedule'
-                ? 'bg-blue-600 text-white border-blue-600 shadow-md'
-                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                ? 'bg-indigo-600 text-white'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
-            <Calendar className="w-3.5 h-3.5" />
-            <span>{language === 'ar' ? 'جدول المواعيد المتوقعة' : 'Schedule Forecast'}</span>
+            <Calendar className="w-4 h-4" />
+            <span>{language === 'ar' ? 'الجدول والمواعيد' : 'Daily Schedule'}</span>
           </button>
           {!isTechnician && (
             <button
               type="button"
               onClick={() => setActiveTab('editor')}
-              className={`flex items-center gap-2 px-3.5 py-2 text-xs font-black uppercase tracking-wider rounded-xl transition-all cursor-pointer border ${
+              className={`min-h-[40px] flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-xl transition cursor-pointer ${
                 activeTab === 'editor'
-                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-md'
-                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
-              <Grid className="w-3.5 h-3.5 text-indigo-300" />
-              <span>{language === 'ar' ? 'محرر التقويم' : 'Schedule Editor'}</span>
+              <Grid className="w-4 h-4" />
+              <span>{language === 'ar' ? 'محرر التقويم' : 'Monthly Calendar'}</span>
             </button>
           )}
           <button
             type="button"
             onClick={() => setActiveTab('logs')}
-            className={`flex items-center gap-2 px-3.5 py-2 text-xs font-black uppercase tracking-wider rounded-xl transition-all cursor-pointer border ${
+            className={`min-h-[40px] flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-xl transition cursor-pointer ${
               activeTab === 'logs'
-                ? 'bg-blue-600 text-white border-blue-600 shadow-md'
-                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                ? 'bg-indigo-600 text-white'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
-            <ClipboardList className="w-3.5 h-3.5" />
-            <span>{language === 'ar' ? 'سجل الزيارات والعمليات' : 'Visit History & Logs'}</span>
+            <ClipboardList className="w-4 h-4" />
+            <span>{language === 'ar' ? 'سجل الزيارات' : 'Visit History'}</span>
             {loggedServiceLogs.length > 0 && (
-              <span className={`text-[9px] font-mono px-1.5 py-0.5 rounded-full ${activeTab === 'logs' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'}`}>
+              <span className={`text-[11px] font-mono tabular-nums ${activeTab === 'logs' ? 'text-indigo-100' : 'text-slate-400'}`}>
                 {loggedServiceLogs.length}
               </span>
             )}
@@ -1661,20 +1686,20 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
               <button
                 type="button"
                 onClick={() => setShowMunicipalLogBookModal(true)}
-                className="flex items-center gap-1.5 px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition shadow-sm cursor-pointer border border-emerald-400 whitespace-nowrap shrink-0"
+                className="min-h-[40px] flex items-center gap-1.5 px-3.5 py-2 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold transition cursor-pointer border border-slate-200 dark:border-slate-700 whitespace-nowrap shrink-0"
                 title={language === 'ar' ? 'طباعة سجل صيانة ومتابعة مصائد الدهون المعتمد لدى بلدية مدينة العين' : 'Print official Al Ain Municipality Grease Trap Log Book'}
               >
-                <FileText className="w-3.5 h-3.5 text-emerald-200" />
-                <span>{language === 'ar' ? 'سجل بلدية العين (Log Book)' : 'Municipal Log Book'}</span>
+                <FileText className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span>{language === 'ar' ? 'سجل البلدية' : 'Municipal Log Book'}</span>
               </button>
             )}
             <button
               type="button"
               onClick={handleAddNewLogClick}
-              className="flex items-center gap-1.5 px-4 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white rounded-xl text-[11px] font-black uppercase tracking-wider transition shadow-md cursor-pointer border border-blue-400 whitespace-nowrap shrink-0"
+              className="min-h-[40px] flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
             >
-              <Plus className="w-4 h-4 stroke-[3px]" />
-              <span>{language === 'ar' ? 'إضافة سجل جديد' : 'Add New Log'}</span>
+              <Plus className="w-4 h-4" />
+              <span>{language === 'ar' ? 'إضافة سجل جديد' : 'Add Visit Log'}</span>
             </button>
           </div>
         )}
@@ -1682,119 +1707,37 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
       {activeTab === 'schedule' ? (
         <>
-          {/* Header and Filter Controls */}
-          <div className="flex flex-col gap-4 mb-6 pb-4 border-b border-slate-100">
+          {/* Clean Schedule Filter & Search Toolbar */}
+          <div className="space-y-3 mb-5 pb-4 border-b border-slate-100 dark:border-slate-800">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <div className="p-2 bg-blue-50 text-blue-600 rounded-xl">
-                  <Calendar className="w-4 h-4 shrink-0 text-blue-600" />
-                </div>
-                <div>
-                  <h3 id="schedule-header" className="text-xs font-bold uppercase tracking-widest text-[#2563eb] font-sans">
-                    {getHeaderTitle()}
-                  </h3>
-                  <p className="text-[10px] text-slate-400 font-medium font-mono uppercase mt-0.5">
-                    {language === 'ar' ? 'التخطيط اللوجستي للعمليات' : 'Logistics Planning'}
-                  </p>
-                </div>
+              <div>
+                <h3 id="schedule-header" className="text-base font-bold text-slate-900 dark:text-white">
+                  {getHeaderTitle()}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  <span className="font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-300">
+                    {filteredCleans.length}
+                  </span>{' '}
+                  {language === 'ar' ? 'زيارة · اضغط على أي عميل للتوثيق' : 'visits · tap any visit to log or update'}
+                </p>
               </div>
-              <div className="flex items-center gap-2">
-                <span className="text-[9px] font-bold text-slate-500 bg-slate-100 border border-slate-200 px-2.5 py-0.5 rounded-full select-none uppercase tracking-wider font-mono">
-                  {filteredCleans.length} {language === 'ar' ? 'خدمة جدولة' : 'Services'}
-                </span>
-                <span className="text-[9px] font-bold text-indigo-600 bg-indigo-50 border border-indigo-100 px-2.5 py-0.5 rounded-full select-none uppercase tracking-wider font-mono">
-                  {language === 'ar' ? 'اضغط للتسجيل والمطابقة' : 'Click To Log'}
-                </span>
-              </div>
-            </div>
 
-            {/* Filter Quick-Buttons Grid */}
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setScheduleFilter('today')}
-                className={`px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider rounded-xl transition cursor-pointer ${
-                  scheduleFilter === 'today'
-                    ? 'bg-blue-600 text-white shadow-md shadow-blue-200'
-                    : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200'
-                }`}
-              >
-                {language === 'ar' ? 'اليوم' : "Today's"}
-              </button>
-              <button
-                type="button"
-                onClick={() => setScheduleFilter('tomorrow')}
-                className={`px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider rounded-xl transition cursor-pointer ${
-                  scheduleFilter === 'tomorrow'
-                    ? 'bg-blue-600 text-white shadow-md shadow-blue-200'
-                    : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200'
-                }`}
-              >
-                {language === 'ar' ? 'الغد' : "Tomorrow's"}
-              </button>
-              <button
-                type="button"
-                onClick={() => setScheduleFilter('weekly')}
-                className={`px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider rounded-xl transition cursor-pointer ${
-                  scheduleFilter === 'weekly'
-                    ? 'bg-blue-600 text-white shadow-md shadow-blue-200'
-                    : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200'
-                }`}
-              >
-                {language === 'ar' ? 'الأسبوعي' : 'Weekly'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setScheduleFilter('monthly')}
-                className={`px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider rounded-xl transition cursor-pointer ${
-                  scheduleFilter === 'monthly'
-                    ? 'bg-blue-600 text-white shadow-md shadow-blue-200'
-                    : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200'
-                }`}
-              >
-                {language === 'ar' ? 'الشهري' : 'Monthly'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setScheduleFilter('all');
-                  setCustomFilterDate('');
-                }}
-                className={`px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider rounded-xl transition cursor-pointer ${
-                  scheduleFilter === 'all'
-                    ? 'bg-blue-600 text-white shadow-md shadow-blue-200'
-                    : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200'
-                }`}
-              >
-                {language === 'ar' ? 'توقعات الـ 30 يوماً' : '30-Day Forecast'}
-              </button>
-
-              {/* Date Picker Filter with visual prompt */}
-              <div className="flex items-center gap-1.5 ml-auto sm:ml-0 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl px-2.5 py-1.5 transition">
-                <span className="text-[9px] font-extrabold uppercase tracking-widest text-slate-400 font-mono">
-                  {language === 'ar' ? 'التاريخ:' : 'Date:'}
-                </span>
+              {/* Quick Search inside Schedule */}
+              <div className="relative w-full sm:w-64">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
-                  type="date"
-                  value={customFilterDate}
-                  onChange={(e) => {
-                    const selectedVal = e.target.value;
-                    setCustomFilterDate(selectedVal);
-                    if (selectedVal) {
-                      setScheduleFilter('date');
-                    }
-                  }}
-                  className="bg-transparent border-none text-[10px] font-bold font-mono text-slate-700 focus:outline-none cursor-pointer"
+                  type="text"
+                  value={scheduleSearchQuery}
+                  onChange={(e) => setScheduleSearchQuery(e.target.value)}
+                  placeholder={language === 'ar' ? 'ابحث باسم العميل أو المنطقة...' : 'Filter clients...'}
+                  className="w-full min-h-[40px] pl-9 pr-8 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
-                {scheduleFilter === 'date' && (
+                {scheduleSearchQuery && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setScheduleFilter('all');
-                      setCustomFilterDate('');
-                    }}
-                    className="text-slate-400 hover:text-rose-500 p-0.5 cursor-pointer transition"
-                    title={language === 'ar' ? 'مسح التصفية بالتاريخ' : 'Clear date filter'}
+                    onClick={() => setScheduleSearchQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    aria-label="Clear filter"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1802,320 +1745,318 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
               </div>
             </div>
 
-            {/* Status Outcome Filter Row: Done, Left/Pending, Rescheduled, Cancelled */}
-            <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
-              <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 mr-1 font-mono">
-                {language === 'ar' ? 'حالة التنفيذ:' : 'Status Filter:'}
-              </span>
-              <button
-                type="button"
-                onClick={() => setScheduleStatusFilter('all')}
-                className={`px-2.5 py-1 text-[10px] font-bold rounded-lg transition cursor-pointer flex items-center gap-1.5 ${
-                  scheduleStatusFilter === 'all'
-                    ? 'bg-slate-900 text-white shadow-xs'
-                    : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
-                }`}
-              >
-                <span>{language === 'ar' ? 'الكل' : 'All'}</span>
-                <span className={`px-1.5 py-0.2 rounded-full text-[9px] font-mono font-black ${
-                  scheduleStatusFilter === 'all' ? 'bg-slate-700 text-white' : 'bg-slate-200 text-slate-700'
-                }`}>
-                  {scheduleStatusCounts.all}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setScheduleStatusFilter('completed')}
-                className={`px-2.5 py-1 text-[10px] font-bold rounded-lg transition cursor-pointer flex items-center gap-1.5 ${
-                  scheduleStatusFilter === 'completed'
-                    ? 'bg-emerald-600 text-white shadow-xs shadow-emerald-200'
-                    : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200'
-                }`}
-              >
-                <span>{language === 'ar' ? '✅ ما تم إنجازه' : '✅ Done'}</span>
-                <span className={`px-1.5 py-0.2 rounded-full text-[9px] font-mono font-black ${
-                  scheduleStatusFilter === 'completed' ? 'bg-emerald-700 text-white' : 'bg-emerald-200 text-emerald-800'
-                }`}>
-                  {scheduleStatusCounts.completed}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setScheduleStatusFilter('pending')}
-                className={`px-2.5 py-1 text-[10px] font-bold rounded-lg transition cursor-pointer flex items-center gap-1.5 ${
-                  scheduleStatusFilter === 'pending'
-                    ? 'bg-amber-600 text-white shadow-xs shadow-amber-200'
-                    : 'bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200'
-                }`}
-              >
-                <span>{language === 'ar' ? '⏳ المتبقي' : "⏳ What's Left"}</span>
-                <span className={`px-1.5 py-0.2 rounded-full text-[9px] font-mono font-black ${
-                  scheduleStatusFilter === 'pending' ? 'bg-amber-700 text-white' : 'bg-amber-200 text-amber-800'
-                }`}>
-                  {scheduleStatusCounts.pending}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setScheduleStatusFilter('rescheduled')}
-                className={`px-2.5 py-1 text-[10px] font-bold rounded-lg transition cursor-pointer flex items-center gap-1.5 ${
-                  scheduleStatusFilter === 'rescheduled'
-                    ? 'bg-purple-600 text-white shadow-xs shadow-purple-200'
-                    : 'bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200'
-                }`}
-              >
-                <span>{language === 'ar' ? '🔄 معاد جدولتها' : '🔄 Rescheduled'}</span>
-                <span className={`px-1.5 py-0.2 rounded-full text-[9px] font-mono font-black ${
-                  scheduleStatusFilter === 'rescheduled' ? 'bg-purple-700 text-white' : 'bg-purple-200 text-purple-800'
-                }`}>
-                  {scheduleStatusCounts.rescheduled}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setScheduleStatusFilter('cancelled')}
-                className={`px-2.5 py-1 text-[10px] font-bold rounded-lg transition cursor-pointer flex items-center gap-1.5 ${
-                  scheduleStatusFilter === 'cancelled'
-                    ? 'bg-rose-600 text-white shadow-xs shadow-rose-200'
-                    : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'
-                }`}
-              >
-                <span>{language === 'ar' ? '❌ الملغاة' : '❌ Cancelled'}</span>
-                <span className={`px-1.5 py-0.2 rounded-full text-[9px] font-mono font-black ${
-                  scheduleStatusFilter === 'cancelled' ? 'bg-rose-700 text-white' : 'bg-rose-200 text-rose-800'
-                }`}>
-                  {scheduleStatusCounts.cancelled}
-                </span>
-              </button>
+            {/* Date Window & Status Filter Row */}
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { id: 'today', label: language === 'ar' ? 'اليوم' : 'Today' },
+                  { id: 'tomorrow', label: language === 'ar' ? 'الغد' : 'Tomorrow' },
+                  { id: 'weekly', label: language === 'ar' ? 'الأسبوع' : 'This Week' },
+                  { id: 'monthly', label: language === 'ar' ? 'الشهر' : '30 Days' },
+                ].map((win) => (
+                  <button
+                    key={win.id}
+                    type="button"
+                    onClick={() => {
+                      setScheduleFilter(win.id as any);
+                      if (win.id !== 'monthly') setCustomFilterDate('');
+                    }}
+                    className={`min-h-[38px] px-3 py-1.5 text-xs font-semibold rounded-xl transition cursor-pointer ${
+                      scheduleFilter === win.id
+                        ? 'bg-slate-900 dark:bg-indigo-600 text-white'
+                        : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    {win.label}
+                  </button>
+                ))}
+
+                <div className="flex items-center gap-1 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 min-h-[38px]">
+                  <input
+                    type="date"
+                    value={customFilterDate}
+                    onChange={(e) => {
+                      const selectedVal = e.target.value;
+                      setCustomFilterDate(selectedVal);
+                      if (selectedVal) setScheduleFilter('date');
+                    }}
+                    className="bg-transparent border-none text-xs font-mono font-semibold text-slate-700 dark:text-slate-200 focus:outline-none cursor-pointer"
+                    aria-label={language === 'ar' ? 'تاريخ محدد' : 'Filter by date'}
+                  />
+                  {scheduleFilter === 'date' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setScheduleFilter('today');
+                        setCustomFilterDate('');
+                      }}
+                      className="text-slate-400 hover:text-rose-500 p-0.5 cursor-pointer"
+                      title={language === 'ar' ? 'مسح التاريخ' : 'Clear date'}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Compact Status Segmented Filters */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { id: 'all', label: language === 'ar' ? 'الكل' : 'All', count: scheduleStatusCounts.all },
+                  { id: 'pending', label: language === 'ar' ? 'متبقي' : 'Pending', count: scheduleStatusCounts.pending },
+                  { id: 'completed', label: language === 'ar' ? 'مكتمل' : 'Done', count: scheduleStatusCounts.completed },
+                  { id: 'rescheduled', label: language === 'ar' ? 'مؤجل' : 'Rescheduled', count: scheduleStatusCounts.rescheduled },
+                  { id: 'cancelled', label: language === 'ar' ? 'ملغي' : 'Cancelled', count: scheduleStatusCounts.cancelled },
+                ].map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => setScheduleStatusFilter(st.id as any)}
+                    className={`min-h-[36px] px-2.5 py-1 text-xs font-semibold rounded-lg transition cursor-pointer flex items-center gap-1.5 ${
+                      scheduleStatusFilter === st.id
+                        ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-700'
+                        : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <span>{st.label}</span>
+                    <span className="font-mono tabular-nums text-[11px] opacity-75">{st.count}</span>
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
-          {/* Compact Route Order Hint */}
-          {filteredCleans.length > 1 && (
-            <div className="mb-3 px-3 py-1.5 bg-emerald-50/80 border border-emerald-200/80 rounded-lg flex items-center gap-2 text-[10px] font-bold text-emerald-800">
-              <Route className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-              <span>
-                {filteredCleans.some((c) => getSavedTripOrderIds(c.currentDateStr).length > 0)
-                  ? language === 'ar'
-                    ? 'مرتبة وفق تسلسل مخطط مسار GPS الميداني (وبأقصر مسافة تلقائياً للأيام غير المخصصة).'
-                    : 'Ordered to match your GPS Field Route Navigator stop sequence (auto-optimized where not customized).'
-                  : language === 'ar'
-                  ? 'مرتبة تلقائياً حسب أقصر مسار من المستودع لتوفير الوقود والوقت.'
-                  : 'Ordered automatically from Sanaiya Depot for shortest driving distance.'}
-              </span>
-            </div>
-          )}
-
           {filteredCleans.length === 0 ? (
-            <div className="text-center py-16 text-slate-400 border border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
-              <Calendar className="w-9 h-9 text-slate-300 mx-auto mb-2" />
-              <p className="text-xs font-bold uppercase tracking-widest text-slate-500">
-                {language === 'ar' ? (
-                  scheduleFilter === 'today' ? "لا توجد عمليات تنظيف مجدولة اليوم" :
-                  scheduleFilter === 'tomorrow' ? "لا توجد عمليات تنظيف مجدولة غداً" :
-                  scheduleFilter === 'date' ? `لا توجد عمليات تنظيف مجدولة بتاريخ ${customFilterDate}` :
-                  scheduleFilter === 'weekly' ? "لا توجد عمليات تنظيف مجدولة هذا الأسبوع" :
-                  scheduleFilter === 'monthly' ? "لا توجد عمليات تنظيف مجدولة هذا الشهر" :
-                  "لا توجد عمليات تنظيف نشطة مجدولة"
-                ) : (
-                  scheduleFilter === 'today' ? "No cleanings scheduled for today" :
-                  scheduleFilter === 'tomorrow' ? "No cleanings scheduled for tomorrow" :
-                  scheduleFilter === 'date' ? `No cleanings scheduled for ${customFilterDate}` :
-                  scheduleFilter === 'weekly' ? "No cleanings scheduled for this week" :
-                  scheduleFilter === 'monthly' ? "No cleanings scheduled for this month" :
-                  "No active cleanings scheduled"
-                )}
-              </p>
-              <p className="text-[10px] mt-1 text-slate-400 font-medium max-w-xs mx-auto">
-                {language === 'ar' ? 'تحقق من حالة اشتراكات العملاء أو أضف سجل إعادة جدولة لضبط الخدمات.' : 'Check client subscription status or add a rescheduling log to set services.'}
-              </p>
+            <div className="text-center py-14 px-4 text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-700 rounded-2xl bg-slate-50/50 dark:bg-slate-800/30 space-y-3">
+              <Calendar className="w-9 h-9 text-slate-300 dark:text-slate-600 mx-auto" />
+              <div>
+                <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                  {language === 'ar'
+                    ? scheduleFilter === 'today'
+                      ? 'لا توجد زيارات مجدولة لليوم'
+                      : scheduleFilter === 'tomorrow'
+                        ? 'لا توجد زيارات مجدولة للغد'
+                        : scheduleFilter === 'date'
+                          ? `لا توجد زيارات مجدولة بتاريخ ${customFilterDate}`
+                          : 'لا توجد زيارات مطابقة للتصفية'
+                    : scheduleFilter === 'today'
+                      ? 'No visits scheduled for today'
+                      : scheduleFilter === 'tomorrow'
+                        ? 'No visits scheduled for tomorrow'
+                        : scheduleFilter === 'date'
+                          ? `No visits scheduled for ${customFilterDate}`
+                          : 'No visits match your current filter'}
+                </p>
+                <p className="text-xs text-slate-400 mt-1">
+                  {language === 'ar'
+                    ? 'يمكنك تسجيل زيارة جديدة الآن أو تغيير نطاق التاريخ.'
+                    : 'Tap New Visit Log to record a visit, or switch the date filter above.'}
+                </p>
+              </div>
+              {userRole !== 'accountant' && (
+                <button
+                  type="button"
+                  onClick={handleAddNewLogClick}
+                  className="min-h-[42px] px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{language === 'ar' ? 'تسجيل زيارة جديدة' : 'New Visit Log'}</span>
+                </button>
+              )}
             </div>
           ) : (
-            <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-1">
+            <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
               {filteredCleans.map((scheduled, index) => {
                 const isToday = scheduled.date.toDateString() === today.toDateString();
-                
+                const coords = getClientCoordinates(scheduled.client);
+                const phoneClean = (scheduled.client.phone || '').replace(/[^0-9+]/g, '');
+                const sameDayCleans = filteredCleans.filter((c) => c.currentDateStr === scheduled.currentDateStr);
+                const stopIdx = sameDayCleans.length > 1 ? sameDayCleans.findIndex((c) => c.id === scheduled.id) + 1 : 0;
+                const vInfo = scheduled.status !== 'cancelled' ? visitNumberMap.get(scheduled.id) : undefined;
+
+                const statusText =
+                  scheduled.status === 'done'
+                    ? language === 'ar' ? 'مكتمل' : 'Done'
+                    : scheduled.status === 'cancelled'
+                      ? language === 'ar' ? 'ملغي' : 'Cancelled'
+                      : scheduled.status === 'rescheduled'
+                        ? language === 'ar' ? 'مجدول' : 'Scheduled'
+                        : language === 'ar' ? 'قيد الانتظار' : 'Pending';
+
+                const statusDot =
+                  scheduled.status === 'done'
+                    ? 'bg-emerald-500'
+                    : scheduled.status === 'cancelled'
+                      ? 'bg-rose-500'
+                      : scheduled.status === 'rescheduled'
+                        ? 'bg-indigo-500'
+                        : 'bg-amber-500';
+
                 return (
                   <div
                     key={`${scheduled.id}-${index}`}
                     onClick={() => handleItemClick(scheduled)}
-                    className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition hover:bg-slate-50 cursor-pointer ${
-                      scheduled.status === 'done' ? 'border-green-300 bg-green-50/15' :
-                      scheduled.status === 'cancelled' ? 'border-rose-200 bg-rose-50/10 opacity-75' :
-                      scheduled.status === 'rescheduled' ? 'border-indigo-300 bg-indigo-50/10' :
-                      scheduled.isOffDay ? 'border-amber-300 bg-amber-50/10' :
-                      isToday ? 'border-blue-500 bg-blue-50/20 ring-1 ring-blue-500' : 'border-slate-200'
+                    className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition cursor-pointer ${
+                      scheduled.status === 'done'
+                        ? 'border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/20 dark:bg-emerald-950/15 hover:bg-emerald-50/40 dark:hover:bg-emerald-950/30'
+                        : scheduled.status === 'cancelled'
+                          ? 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/60 opacity-75'
+                          : isToday
+                            ? 'border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/70'
+                            : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/70'
                     }`}
                   >
-                    <div className="flex items-start sm:items-center gap-3">
-                      {/* Calendar Badge */}
+                    <div className="flex items-start sm:items-center gap-3 min-w-0">
+                      {/* Clean Date Tile */}
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           setFullScreenDayDate(scheduled.currentDateStr);
                         }}
-                        className={`p-2 rounded-xl text-center flex flex-col justify-center min-w-[58px] border shrink-0 transition hover:scale-105 hover:shadow-md cursor-pointer ${
-                          scheduled.status === 'done' ? 'bg-green-600 text-white border-green-600' :
-                          scheduled.status === 'cancelled' ? 'bg-rose-500 text-white border-rose-500' :
-                          scheduled.status === 'rescheduled' ? 'bg-indigo-600 text-white border-indigo-600' :
-                          scheduled.isOffDay ? 'bg-amber-500 text-white border-amber-500' :
-                          isToday ? 'bg-blue-600 text-white border-blue-600' : 'bg-slate-50 hover:bg-indigo-50 text-slate-700 hover:text-indigo-900 border-slate-300 hover:border-indigo-300'
+                        className={`p-2 rounded-xl text-center flex flex-col justify-center min-w-[54px] border shrink-0 transition cursor-pointer ${
+                          scheduled.status === 'done'
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : scheduled.status === 'cancelled'
+                              ? 'bg-rose-600 text-white border-rose-600'
+                              : isToday
+                                ? 'bg-indigo-600 text-white border-indigo-600'
+                                : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
                         }`}
-                        title={language === 'ar' ? `فتح صفحة ملء الشاشة لليوم (${scheduled.currentDateStr})` : `Open full screen page view for ${scheduled.currentDateStr}`}
+                        title={language === 'ar' ? `عرض اليوم الكامل (${scheduled.currentDateStr})` : `Open full day view for ${scheduled.currentDateStr}`}
                       >
-                        <span className="text-[9px] font-bold uppercase tracking-widest block leading-none">
+                        <span className="text-[10px] font-semibold uppercase leading-none opacity-85">
                           {scheduled.date.toLocaleDateString('en-US', { weekday: 'short' })}
                         </span>
-                        <span className="text-sm font-bold tracking-tight block mt-0.5 leading-none font-mono">
+                        <span className="text-base font-bold font-mono tabular-nums leading-tight mt-0.5">
                           {scheduled.date.getDate()}
                         </span>
-                        <span className="text-[8px] block uppercase mt-0.5 tracking-wider font-extrabold opacity-90 leading-none">
+                        <span className="text-[9px] uppercase leading-none opacity-80">
                           {scheduled.date.toLocaleDateString('en-US', { month: 'short' })}
                         </span>
                       </button>
-     
-                      <div>
-                        <h4 className="font-bold text-slate-800 text-xs flex flex-wrap items-center gap-1.5 uppercase tracking-wider">
-                          {(language === 'ar' && scheduled.client.nameAr) ? scheduled.client.nameAr : scheduled.client.name}
-                          {scheduled.client.nameAr && language !== 'ar' && (
-                            <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200/60 font-sans">
-                              {scheduled.client.nameAr}
+
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h4 className="font-bold text-slate-900 dark:text-white text-sm truncate">
+                            {language === 'ar' && scheduled.client.nameAr ? scheduled.client.nameAr : scheduled.client.name}
+                          </h4>
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            <span className={`w-1.5 h-1.5 rounded-full ${statusDot}`} />
+                            <span>{statusText}</span>
+                          </span>
+                          {(scheduled.log as any)?.isOfflinePending && (
+                            <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                              · {language === 'ar' ? 'معلق' : 'Pending sync'}
                             </span>
                           )}
-                          {scheduled.client.branchName && (
-                            <span className="text-slate-500 text-[9px] lowercase font-semibold bg-slate-50 border border-slate-200 px-1.5 py-0.5 rounded ml-1 tracking-normal font-sans capitalize">
-                              {language === 'ar' ? `الفرع: ${scheduled.client.branchName}` : `Branch: ${scheduled.client.branchName}`}
-                            </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-xs text-slate-500 dark:text-slate-400">
+                          {scheduled.client.branchName && <span>{scheduled.client.branchName}</span>}
+                          {scheduled.client.branchName && <span aria-hidden="true">·</span>}
+                          <span>{getServiceLabel(scheduled.client.serviceType)}</span>
+                          {stopIdx > 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono tabular-nums text-indigo-600 dark:text-indigo-400 font-semibold">
+                                {language === 'ar' ? `محطة #${stopIdx}` : `Stop #${stopIdx}`}
+                              </span>
+                            </>
                           )}
-                          {scheduled.status !== 'cancelled' && (() => {
-                            const vInfo = visitNumberMap.get(scheduled.id);
-                            if (!vInfo) return null;
-                            return (
-                              <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 border border-indigo-200 font-mono">
+                          {vInfo && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono tabular-nums">
                                 {language === 'ar' ? `زيارة ${vInfo.visitNumber}` : `Visit ${vInfo.visitNumber}`}
                               </span>
-                            );
-                          })()}
-                          {scheduled.status === 'done' && <CheckCircle className="w-3.5 h-3.5 text-green-600 shrink-0" />}
-                          {scheduled.status === 'cancelled' && <XCircle className="w-3.5 h-3.5 text-rose-500 shrink-0" />}
-                          {scheduled.status === 'rescheduled' && <RefreshCw className="w-3.5 h-3.5 text-indigo-500 shrink-0" />}
-                          {(scheduled.log as any)?.isOfflinePending && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[8px] font-black uppercase tracking-wider bg-amber-50 text-amber-700 border border-amber-200 whitespace-nowrap">
-                              <AlertTriangle className="w-2.5 h-2.5 text-amber-500 shrink-0" />
-                              {language === 'ar' ? 'مزامنة معلقة' : 'Pending Sync'}
-                            </span>
+                            </>
                           )}
-                        </h4>
-     
-                        <div className="flex flex-col gap-0.5 mt-1">
-                          {scheduled.isOffDay ? (
-                            <span className="text-[10px] text-amber-600 font-bold tracking-wider flex items-center gap-1">
-                              <CalendarOff className="w-3 h-3 text-amber-500 shrink-0" />
-                              {scheduled.offDayReason || (language === 'ar' ? 'عطلة رسمية للشركة' : 'Company Off Day')}
-                            </span>
-                          ) : scheduled.status === 'rescheduled' ? (
-                            <p className="text-[10px] text-indigo-600 font-semibold">
-                              {language === 'ar' ? 'تمت إعادة الجدولة من' : 'Rescheduled from'} <span className="font-mono">{scheduled.originalDateStr}</span>
-                            </p>
-                          ) : (
-                            <p className="text-[10px] text-slate-400 font-medium">
-                              {language === 'ar' ? 'الخطة الأصلية:' : 'Original plan:'} <span className="font-mono">{scheduled.originalDateStr}</span>
-                            </p>
+                          {scheduled.isOffDay && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-amber-600 dark:text-amber-400 font-medium">
+                                {scheduled.offDayReason || (language === 'ar' ? 'عطلة' : 'Off Day')}
+                              </span>
+                            </>
                           )}
-    
-                          {/* Same-day GPS Route / Optimized Routing Stop indicator */}
-                          {(() => {
-                            const sameDayCleans = filteredCleans.filter(c => c.currentDateStr === scheduled.currentDateStr);
-                            if (sameDayCleans.length > 1) {
-                              const stopIdx = sameDayCleans.findIndex(c => c.id === scheduled.id) + 1;
-                              const isCustomGpsOrder = getSavedTripOrderIds(scheduled.currentDateStr).length > 0;
-                              return (
-                                <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-                                  <span className="text-[9px] bg-indigo-600 text-white font-mono px-2 py-0.5 rounded-md font-black uppercase tracking-wider flex items-center gap-1 shadow-sm">
-                                    <Route className="w-3 h-3 text-indigo-200" />
-                                    Stop #{stopIdx}
-                                  </span>
-                                  <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${isCustomGpsOrder ? 'text-indigo-700 bg-indigo-50 border-indigo-200' : 'text-emerald-700 bg-emerald-50 border-emerald-100'}`}>
-                                    {isCustomGpsOrder
-                                      ? language === 'ar'
-                                        ? 'ترتيب مسار GPS'
-                                        : 'GPS Route Order'
-                                      : 'Eco Route Active'}
-                                  </span>
-                                </div>
-                              );
-                            }
-                            return null;
-                          })()}
                         </div>
                       </div>
                     </div>
-     
-                    {/* Right side Badge, prices, 1-tap field actions, and Reschedule action */}
-                    <div className="flex flex-col sm:items-end gap-1.5 pl-12 sm:pl-0 shrink-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {(() => {
-                          const coords = getClientCoordinates(scheduled.client);
-                          const phoneClean = (scheduled.client.phone || '').replace(/[^0-9+]/g, '');
-                          return (
-                            <>
-                              {phoneClean && (
-                                <>
-                                  <a
-                                    href={`tel:${phoneClean}`}
-                                    onClick={(e) => e.stopPropagation()}
-                                    className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg border border-slate-200 transition flex items-center justify-center"
-                                    title={language === 'ar' ? 'اتصال هاتفي' : 'Call Client'}
-                                  >
-                                    <Phone className="w-3 h-3" />
-                                  </a>
-                                  <a
-                                    href={`https://wa.me/${phoneClean.replace(/[^0-9]/g, '')}`}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    onClick={(e) => e.stopPropagation()}
-                                    className="p-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg border border-emerald-200 transition flex items-center justify-center"
-                                    title={language === 'ar' ? 'مراسلة واتساب' : 'WhatsApp'}
-                                  >
-                                    <MessageSquare className="w-3 h-3" />
-                                  </a>
-                                </>
-                              )}
-                              <a
-                                href={`https://www.google.com/maps/dir/?api=1&destination=${coords.lat},${coords.lng}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={(e) => e.stopPropagation()}
-                                className="px-2 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg text-[9px] font-extrabold uppercase border border-indigo-200 transition flex items-center gap-1"
-                                title={language === 'ar' ? 'بدء الملاحة في خرائط جوجل' : 'Navigate via Google Maps'}
-                              >
-                                <Navigation className="w-2.5 h-2.5" />
-                                <span>{language === 'ar' ? 'توجيه' : 'Go'}</span>
-                              </a>
-                            </>
-                          );
-                        })()}
-                        <span className={`text-[9px] font-extrabold tracking-widest uppercase px-2 py-0.5 border rounded-md select-none ${getServiceColor(scheduled.client.serviceType)}`}>
-                          {getServiceLabel(scheduled.client.serviceType)}
-                        </span>
-                        {userRole !== 'accountant' && (
-                          <button
-                            type="button"
-                            onClick={(e) => handleOpenQuickReschedule(scheduled, e)}
-                            className="p-1 px-1.5 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-600 text-slate-500 rounded-lg text-[9px] font-extrabold uppercase border border-slate-200 hover:border-indigo-200 transition cursor-pointer flex items-center gap-1"
-                            title="Move or reschedule this visit"
-                          >
-                            <RefreshCw className="w-2.5 h-2.5 text-indigo-500" />
-                            <span>{language === 'ar' ? 'تعديل التاريخ' : 'Move Date'}</span>
-                          </button>
-                        )}
-                      </div>
-                      {canViewFinancials(userRole) && (
-                        <span className="text-[11px] font-bold text-slate-600 font-mono">
-                          د.إ {scheduled.client.pricePerClean}
+
+                    {/* Right Side Quick Field Actions */}
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+                      {canViewFinancials(userRole) && scheduled.client.pricePerClean > 0 && (
+                        <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 font-mono tabular-nums mr-1">
+                          AED {scheduled.client.pricePerClean}
                         </span>
                       )}
+
+                      {phoneClean && (
+                        <>
+                          <a
+                            href={`tel:${phoneClean}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="min-h-[38px] min-w-[38px] p-2 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 rounded-xl border border-slate-200 dark:border-slate-700 transition flex items-center justify-center"
+                            title={language === 'ar' ? 'اتصال' : 'Call'}
+                          >
+                            <Phone className="w-3.5 h-3.5" />
+                          </a>
+                          <a
+                            href={`https://wa.me/${phoneClean.replace(/[^0-9]/g, '')}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="min-h-[38px] min-w-[38px] p-2 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 text-emerald-700 dark:text-emerald-300 rounded-xl border border-emerald-200 dark:border-emerald-800 transition flex items-center justify-center"
+                            title="WhatsApp"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                          </a>
+                        </>
+                      )}
+
+                      <a
+                        href={`https://www.google.com/maps/dir/?api=1&destination=${coords.lat},${coords.lng}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="min-h-[38px] px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 transition flex items-center gap-1"
+                        title={language === 'ar' ? 'خرائط جوجل' : 'Navigate'}
+                      >
+                        <Navigation className="w-3.5 h-3.5" />
+                        <span>{language === 'ar' ? 'توجيه' : 'Map'}</span>
+                      </a>
+
+                      {userRole !== 'accountant' && (
+                        <button
+                          type="button"
+                          onClick={(e) => handleOpenQuickReschedule(scheduled, e)}
+                          className="min-h-[38px] px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 transition cursor-pointer flex items-center gap-1"
+                          title={language === 'ar' ? 'تعديل الموعد' : 'Move Date'}
+                        >
+                          <RefreshCw className="w-3.5 h-3.5 text-indigo-500" />
+                          <span>{language === 'ar' ? 'تأجيل' : 'Move'}</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleItemClick(scheduled);
+                        }}
+                        className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1 ${
+                          scheduled.status === 'done'
+                            ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                            : 'bg-slate-900 dark:bg-indigo-600 text-white hover:bg-slate-800 dark:hover:bg-indigo-500'
+                        }`}
+                      >
+                        <span>
+                          {scheduled.status === 'done'
+                            ? language === 'ar' ? 'عرض' : 'View'
+                            : language === 'ar' ? 'توثيق' : 'Log'}
+                        </span>
+                      </button>
                     </div>
                   </div>
                 );
@@ -2889,7 +2830,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                             const countOnDate = monthVisitsBase.filter(v => v.currentDateStr === dStr).length;
                             return (
                               <option key={dStr} value={dStr}>
-                                {dStr} ({countOnDate} {language === 'ar' ? 'زيارات' : 'logs'})
+                                {formatDateDDMMYYYY(dStr)} ({countOnDate} {language === 'ar' ? 'زيارات' : 'logs'})
                               </option>
                             );
                           })}
@@ -2911,6 +2852,10 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                         type="button"
                         onClick={() => {
                           const targetD = editorDateFilter || `${customizerMonth}-01`;
+                          if (onOpenQuickVisitLog) {
+                            onOpenQuickVisitLog({ date: targetD, status: 'rescheduled' });
+                            return;
+                          }
                           setAddCustomDate(targetD);
                           setFullScreenDayDate(targetD);
                           setShowDayAddForm(true);
@@ -2942,7 +2887,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                           />
                           <span>
                             {editorDateFilter
-                              ? (language === 'ar' ? `تحديد الكل لتاريخ ${editorDateFilter} (${monthVisits.length})` : `Select All on ${editorDateFilter} (${monthVisits.length})`)
+                              ? (language === 'ar' ? `تحديد الكل لتاريخ ${formatDateDDMMYYYY(editorDateFilter)} (${monthVisits.length})` : `Select All on ${formatDateDDMMYYYY(editorDateFilter)} (${monthVisits.length})`)
                               : (language === 'ar' ? `تحديد الكل (${monthVisits.length})` : `Select All (${monthVisits.length})`)}
                           </span>
                         </button>
@@ -3060,7 +3005,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                                 </span>
                               </h5>
                               <p className="text-[10px] text-slate-400 font-mono mt-0.5">
-                                {language === 'ar' ? 'التاريخ الحالي:' : 'Current Date:'} <strong className="text-indigo-900">{visit.currentDateStr}</strong> | ID: {visit.client.id}
+                                {language === 'ar' ? 'التاريخ الحالي:' : 'Current Date:'} <strong className="text-indigo-900">{formatDateDDMMYYYY(visit.currentDateStr)}</strong> | ID: {visit.client.id}
                               </p>
                             </div>
                           </div>
@@ -3103,193 +3048,162 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
         </div>
       ) : activeTab === 'logs' ? (
         <>
-          {/* Logs Filter Controls */}
-          <div className="flex flex-col gap-4 mb-6 pb-4 border-b border-slate-100">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <div className="p-2 bg-indigo-50 text-indigo-600 rounded-xl">
-                  <ClipboardList className="w-4 h-4 shrink-0 text-indigo-600" />
-                </div>
-                <div>
-                  <h3 className="text-xs font-bold uppercase tracking-widest text-indigo-600 font-sans">
-                    {language === 'ar' ? 'سجل الزيارات والعمليات' : 'VISIT HISTORY & LOGS'}
-                  </h3>
-                  <p className="text-[10px] text-slate-400 font-medium font-mono uppercase mt-0.5">
-                    {language === 'ar' ? 'الأرشيف السجل التاريخي' : 'Historic Archive'}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-[9px] font-bold text-slate-500 bg-slate-100 border border-slate-200 px-2.5 py-0.5 rounded-full uppercase tracking-wider font-mono">
-                  {language === 'ar' ? `تم العثور على ${filteredLogs.length} سجل` : `${filteredLogs.length} Records Found`}
-                </span>
-                <span className="text-[9px] font-bold text-indigo-600 bg-indigo-50 border border-indigo-100 px-2.5 py-0.5 rounded-full uppercase tracking-wider font-mono">
-                  {language === 'ar' ? 'انقر للمراجعة' : 'Click to Review'}
-                </span>
+          {/* Visit History & Logs Filters */}
+          <div className="space-y-3 mb-5 pb-4 border-b border-slate-100 dark:border-slate-800">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  {language === 'ar' ? 'سجل الزيارات والعمليات' : 'Visit History'}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  <span className="font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-300">
+                    {filteredLogs.length}
+                  </span>{' '}
+                  {language === 'ar' ? 'سجل محفوظ · اضغط للمراجعة والتعديل' : 'saved logs · tap any record to review'}
+                </p>
               </div>
             </div>
 
-            <div className="space-y-2.5">
-              <div className="flex flex-col sm:flex-row gap-2.5">
-                {/* Search Bar */}
-                <div className="flex-1 flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 focus-within:border-indigo-500 focus-within:ring-1 focus-within:ring-indigo-500 transition animate-fade-in">
-                  <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                  <input
-                    type="text"
-                    placeholder={language === 'ar' ? 'ابحث باسم العميل أو الفرع...' : 'Search by client name or branch...'}
-                    value={logSearchQuery}
-                    onChange={(e) => setLogSearchQuery(e.target.value)}
-                    className="bg-transparent border-none text-[11px] font-bold text-slate-700 placeholder:text-slate-400 focus:outline-none w-full"
-                  />
-                  {logSearchQuery && (
-                    <button type="button" onClick={() => setLogSearchQuery('')} className="text-slate-400 hover:text-rose-500 p-0.5 transition cursor-pointer">
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-
-                {/* Date Preset Filter Selector */}
-                <div className="w-full sm:w-40">
-                  <select
-                    value={logDateRange}
-                    onChange={(e) => {
-                      setLogDateRange(e.target.value as any);
-                      setLogStartDate('');
-                      setLogEndDate('');
-                    }}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-[11px] font-bold text-slate-700 focus:border-indigo-500 focus:outline-none cursor-pointer h-full"
-                  >
-                    <option value="all">{language === 'ar' ? 'كل الأوقات' : 'All Time'}</option>
-                    <option value="thisMonth">{language === 'ar' ? 'هذا الشهر' : 'This Month'}</option>
-                    <option value="lastMonth">{language === 'ar' ? 'الشهر الماضي' : 'Last Month'}</option>
-                    <option value="30days">{language === 'ar' ? 'آخر 30 يومًا' : 'Last 30 Days'}</option>
-                    <option value="90days">{language === 'ar' ? 'آخر 90 يومًا' : 'Last 90 Days'}</option>
-                  </select>
-                </div>
-
-                {/* Status Selectors */}
-                <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-col sm:flex-row gap-2">
+              <div className="relative flex-1">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  placeholder={language === 'ar' ? 'ابحث باسم العميل أو الفرع...' : 'Search by client name or branch...'}
+                  value={logSearchQuery}
+                  onChange={(e) => setLogSearchQuery(e.target.value)}
+                  className="w-full min-h-[40px] pl-9 pr-8 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+                {logSearchQuery && (
                   <button
                     type="button"
-                    onClick={() => setLogStatusFilter('all')}
-                    className={`px-3 py-1.5 text-[9px] font-bold uppercase tracking-wider rounded-xl transition cursor-pointer ${
-                      logStatusFilter === 'all'
-                        ? 'bg-indigo-600 text-white shadow-md shadow-indigo-200'
-                        : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200'
-                    }`}
+                    onClick={() => setLogSearchQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-rose-500 cursor-pointer"
                   >
-                    All
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLogStatusFilter('done')}
-                    className={`px-3 py-1.5 text-[9px] font-bold uppercase tracking-wider rounded-xl transition cursor-pointer ${
-                      logStatusFilter === 'done'
-                        ? 'bg-green-600 text-white shadow-md shadow-green-200'
-                        : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200'
-                    }`}
-                  >
-                    Completed
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLogStatusFilter('cancelled')}
-                    className={`px-3 py-1.5 text-[9px] font-bold uppercase tracking-wider rounded-xl transition cursor-pointer ${
-                      logStatusFilter === 'cancelled'
-                        ? 'bg-rose-600 text-white shadow-md shadow-rose-200'
-                        : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200'
-                    }`}
-                  >
-                    Cancelled
-                  </button>
-                </div>
-              </div>
-
-              {/* Custom From/To Date Pickers & Quick Today/Reset (consolidated from Brief Logs) */}
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1">
-                  <span className="text-[9px] font-extrabold uppercase text-slate-400 font-mono">
-                    {language === 'ar' ? 'من:' : 'From:'}
-                  </span>
-                  <input
-                    type="date"
-                    value={logStartDate}
-                    onChange={(e) => {
-                      setLogStartDate(e.target.value);
-                      if (e.target.value) setLogDateRange('all');
-                    }}
-                    className="bg-transparent border-none text-[10px] font-bold font-mono text-slate-700 focus:outline-none cursor-pointer"
-                  />
-                </div>
-                <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1">
-                  <span className="text-[9px] font-extrabold uppercase text-slate-400 font-mono">
-                    {language === 'ar' ? 'إلى:' : 'To:'}
-                  </span>
-                  <input
-                    type="date"
-                    value={logEndDate}
-                    onChange={(e) => {
-                      setLogEndDate(e.target.value);
-                      if (e.target.value) setLogDateRange('all');
-                    }}
-                    className="bg-transparent border-none text-[10px] font-bold font-mono text-slate-700 focus:outline-none cursor-pointer"
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const todayStr = getLocalDateStr();
-                    setLogDateRange('all');
-                    setLogStartDate(todayStr);
-                    setLogEndDate(todayStr);
-                  }}
-                  className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[9px] font-bold uppercase tracking-wider rounded-xl transition cursor-pointer border border-slate-200"
-                >
-                  {language === 'ar' ? 'اليوم' : 'Today'}
-                </button>
-                {(logStartDate || logEndDate || logSearchQuery || logDateRange !== 'all' || logStatusFilter !== 'all') && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLogStartDate('');
-                      setLogEndDate('');
-                      setLogSearchQuery('');
-                      setLogDateRange('all');
-                      setLogStatusFilter('all');
-                    }}
-                    className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[9px] font-bold uppercase tracking-wider rounded-xl transition cursor-pointer border border-rose-200"
-                  >
-                    {language === 'ar' ? 'إعادة تعيين' : 'Reset'}
+                    <X className="w-3.5 h-3.5" />
                   </button>
                 )}
               </div>
+
+              <select
+                value={logDateRange}
+                onChange={(e) => {
+                  setLogDateRange(e.target.value as any);
+                  setLogStartDate('');
+                  setLogEndDate('');
+                }}
+                className="min-h-[40px] bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+              >
+                <option value="all">{language === 'ar' ? 'كل الأوقات' : 'All Time'}</option>
+                <option value="thisMonth">{language === 'ar' ? 'هذا الشهر' : 'This Month'}</option>
+                <option value="lastMonth">{language === 'ar' ? 'الشهر الماضي' : 'Last Month'}</option>
+                <option value="30days">{language === 'ar' ? 'آخر 30 يومًا' : 'Last 30 Days'}</option>
+                <option value="90days">{language === 'ar' ? 'آخر 90 يومًا' : 'Last 90 Days'}</option>
+              </select>
+
+              <div className="flex items-center gap-1.5">
+                {[
+                  { id: 'all', label: language === 'ar' ? 'الكل' : 'All' },
+                  { id: 'done', label: language === 'ar' ? 'مكتمل' : 'Completed' },
+                  { id: 'cancelled', label: language === 'ar' ? 'ملغي' : 'Cancelled' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setLogStatusFilter(opt.id as any)}
+                    className={`min-h-[40px] px-3 py-1.5 text-xs font-semibold rounded-xl transition cursor-pointer ${
+                      logStatusFilter === opt.id
+                        ? 'bg-slate-900 dark:bg-indigo-600 text-white'
+                        : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 min-h-[38px]">
+                <span className="text-[11px] font-semibold text-slate-400">
+                  {language === 'ar' ? 'من:' : 'From:'}
+                </span>
+                <input
+                  type="date"
+                  value={logStartDate}
+                  onChange={(e) => {
+                    setLogStartDate(e.target.value);
+                    if (e.target.value) setLogDateRange('all');
+                  }}
+                  className="bg-transparent border-none text-xs font-mono font-semibold text-slate-700 dark:text-slate-200 focus:outline-none cursor-pointer"
+                />
+              </div>
+              <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 min-h-[38px]">
+                <span className="text-[11px] font-semibold text-slate-400">
+                  {language === 'ar' ? 'إلى:' : 'To:'}
+                </span>
+                <input
+                  type="date"
+                  value={logEndDate}
+                  onChange={(e) => {
+                    setLogEndDate(e.target.value);
+                    if (e.target.value) setLogDateRange('all');
+                  }}
+                  className="bg-transparent border-none text-xs font-mono font-semibold text-slate-700 dark:text-slate-200 focus:outline-none cursor-pointer"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const todayStr = getLocalDateStr();
+                  setLogDateRange('all');
+                  setLogStartDate(todayStr);
+                  setLogEndDate(todayStr);
+                }}
+                className="min-h-[38px] px-3 py-1.5 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold rounded-xl transition cursor-pointer border border-slate-200 dark:border-slate-700"
+              >
+                {language === 'ar' ? 'اليوم' : 'Today'}
+              </button>
+              {(logStartDate || logEndDate || logSearchQuery || logDateRange !== 'all' || logStatusFilter !== 'all') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLogStartDate('');
+                    setLogEndDate('');
+                    setLogSearchQuery('');
+                    setLogDateRange('all');
+                    setLogStatusFilter('all');
+                  }}
+                  className="min-h-[38px] px-3 py-1.5 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 text-rose-700 dark:text-rose-300 text-xs font-semibold rounded-xl transition cursor-pointer border border-rose-200 dark:border-rose-800"
+                >
+                  {language === 'ar' ? 'مسح' : 'Reset'}
+                </button>
+              )}
             </div>
           </div>
 
           {/* Logs List */}
           {filteredLogs.length === 0 ? (
-            <div className="text-center py-16 text-slate-400 border border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
-              <ClipboardList className="w-9 h-9 text-slate-300 mx-auto mb-2" />
-              <p className="text-xs font-bold uppercase tracking-widest text-slate-500">
-                No matching visit logs found
+            <div className="text-center py-14 text-slate-400 border border-dashed border-slate-200 dark:border-slate-700 rounded-2xl bg-slate-50/50 dark:bg-slate-800/30">
+              <ClipboardList className="w-9 h-9 text-slate-300 dark:text-slate-600 mx-auto mb-2" />
+              <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">
+                {language === 'ar' ? 'لا توجد سجلات مطابقة' : 'No matching visit logs found'}
               </p>
-              <p className="text-[10px] mt-1 text-slate-400 font-medium max-w-xs mx-auto">
-                Try adjusting your search criteria or check client profiles.
+              <p className="text-xs mt-1 text-slate-400">
+                {language === 'ar' ? 'جرب تغيير الفلتر أو أضف زيارة جديدة.' : 'Try adjusting your search filters or log a new visit.'}
               </p>
             </div>
           ) : (
-            <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-1">
+            <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
               {filteredLogs.map((log, index) => {
-                const client = clients.find(c => c.id === log.clientId);
+                const client = clients.find((c) => c.id === log.clientId);
                 const serviceType = client?.serviceType || 'GTC';
                 const price = client?.pricePerClean || 0;
-                
-                // Parse effective execution date nicely
                 const effectiveDateStr = getEffectiveServiceLogDate(log);
                 let logDate: Date;
                 try {
                   logDate = parseLocalDate(effectiveDateStr);
-                } catch (e) {
+                } catch {
                   logDate = new Date();
                 }
 
@@ -3297,82 +3211,91 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                   <div
                     key={`${log.id}-${index}`}
                     onClick={() => handleLogClick(log)}
-                    className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition cursor-pointer"
+                    className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition cursor-pointer"
                   >
-                    <div className="flex items-start sm:items-center gap-3">
-                      {/* Date Badge */}
-                      <div className={`p-2 rounded-xl text-center flex flex-col justify-center min-w-[58px] border shrink-0 ${
-                        log.status === 'done' ? 'bg-green-600 text-white border-green-600' :
-                        log.status === 'cancelled' ? 'bg-rose-500 text-white border-rose-500' :
-                        'bg-indigo-600 text-white border-indigo-600'
-                      }`}>
-                        <span className="text-[9px] font-bold uppercase tracking-widest block leading-none">
+                    <div className="flex items-start sm:items-center gap-3 min-w-0">
+                      <div
+                        className={`p-2 rounded-xl text-center flex flex-col justify-center min-w-[54px] border shrink-0 ${
+                          log.status === 'done'
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : log.status === 'cancelled'
+                              ? 'bg-rose-600 text-white border-rose-600'
+                              : 'bg-indigo-600 text-white border-indigo-600'
+                        }`}
+                      >
+                        <span className="text-[10px] font-semibold uppercase leading-none opacity-85">
                           {logDate.toLocaleDateString('en-US', { weekday: 'short' })}
                         </span>
-                        <span className="text-sm font-bold tracking-tight block mt-0.5 leading-none font-mono">
+                        <span className="text-base font-bold font-mono tabular-nums leading-tight mt-0.5">
                           {logDate.getDate()}
                         </span>
-                        <span className="text-[8px] block uppercase mt-0.5 tracking-wider font-extrabold opacity-90 leading-none">
+                        <span className="text-[9px] uppercase leading-none opacity-80">
                           {logDate.toLocaleDateString('en-US', { month: 'short' })}
                         </span>
                       </div>
 
-                      <div>
-                        <h4 className="font-bold text-slate-800 text-xs flex flex-wrap items-center gap-1.5 uppercase tracking-wider">
-                          {log.clientName || 'Unknown Client'}
-                          {client?.branchName && (
-                            <span className="text-slate-500 text-[9px] lowercase font-semibold bg-slate-50 border border-slate-200 px-1.5 py-0.5 rounded ml-1 tracking-normal font-sans capitalize">
-                              Branch: {client.branchName}
-                            </span>
-                          )}
-                          {log.status === 'done' && <CheckCircle className="w-3.5 h-3.5 text-green-600 shrink-0" />}
-                          {log.status === 'cancelled' && <XCircle className="w-3.5 h-3.5 text-rose-500 shrink-0" />}
-                          {log.status === 'rescheduled' && <RefreshCw className="w-3.5 h-3.5 text-indigo-500 shrink-0" />}
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h4 className="font-bold text-slate-900 dark:text-white text-sm truncate">
+                            {log.clientName || 'Unknown Client'}
+                          </h4>
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                log.status === 'done' ? 'bg-emerald-500' : log.status === 'cancelled' ? 'bg-rose-500' : 'bg-indigo-500'
+                              }`}
+                            />
+                            <span className="capitalize">{log.status}</span>
+                          </span>
                           {(log as any).isOfflinePending && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[8px] font-black uppercase tracking-wider bg-amber-50 text-amber-700 border border-amber-200 whitespace-nowrap">
-                              <AlertTriangle className="w-2.5 h-2.5 text-amber-500 shrink-0" />
-                              {language === 'ar' ? 'معلق' : 'Pending'}
+                            <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                              · {language === 'ar' ? 'معلق' : 'Pending'}
                             </span>
-                          )}
-                        </h4>
-
-                        <div className="flex flex-col gap-0.5 mt-1 text-[10px] text-slate-400 font-medium">
-                          <p>
-                            Visit Date: <span className="font-mono font-bold text-slate-600">{effectiveDateStr}</span>
-                            {log.rescheduledDate && log.originalDate && log.rescheduledDate !== log.originalDate && (
-                              <span className="text-slate-400"> (Scheduled: <span className="font-mono">{log.originalDate}</span>)</span>
-                            )}
-                          </p>
-                          {log.status === 'done' && log.timeIn && log.timeOut && (
-                            <p className="flex items-center gap-1 mt-0.5">
-                              <Clock className="w-3 h-3 text-slate-400 shrink-0" />
-                              <span>Time: {log.timeIn} - {log.timeOut}</span>
-                              {log.clientSigneeName && (
-                                <span className="bg-emerald-50 text-emerald-700 font-extrabold px-1.5 py-0.5 rounded border border-emerald-200 text-[8px] ml-1">
-                                  ✍️ Signed by {log.clientSigneeName}
-                                </span>
-                              )}
-                            </p>
-                          )}
-                          {log.comments && (
-                            <p className="text-slate-500 italic mt-0.5 truncate max-w-xs">
-                              "{log.comments}"
-                            </p>
                           )}
                         </div>
+
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-xs text-slate-500 dark:text-slate-400">
+                          <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300">{effectiveDateStr}</span>
+                          {client?.branchName && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{client.branchName}</span>
+                            </>
+                          )}
+                          <span aria-hidden="true">·</span>
+                          <span>{getServiceLabel(serviceType)}</span>
+                          {log.status === 'done' && log.timeIn && log.timeOut && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono tabular-nums">{log.timeIn}–{log.timeOut}</span>
+                            </>
+                          )}
+                          {log.clientSigneeName && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                                {language === 'ar' ? `وقع: ${log.clientSigneeName}` : `Signed: ${log.clientSigneeName}`}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                        {log.comments && (
+                          <p className="text-xs text-slate-500 dark:text-slate-400 italic mt-1 truncate max-w-md">
+                            "{log.comments}"
+                          </p>
+                        )}
                       </div>
                     </div>
 
-                    {/* Right side Badge and prices */}
-                    <div className="flex flex-col sm:items-end gap-1 pl-12 sm:pl-0 shrink-0">
-                      <span className={`text-[9px] font-extrabold tracking-widest uppercase px-2 py-0.5 border rounded-md select-none ${getServiceColor(serviceType)}`}>
-                        {getServiceLabel(serviceType)}
-                      </span>
+                    <div className="flex items-center justify-end gap-3 shrink-0">
                       {price > 0 && canViewFinancials(userRole) && (
-                        <span className="text-[11px] font-bold text-slate-600 font-mono">
-                          د.إ {price}
+                        <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 font-mono tabular-nums">
+                          AED {price}
                         </span>
                       )}
+                      <span className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
+                        {language === 'ar' ? 'عرض' : 'Open'}
+                      </span>
                     </div>
                   </div>
                 );
@@ -3678,7 +3601,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                 <input
                   type="text"
                   disabled
-                  value={rescheduleTarget.originalDateStr}
+                  value={formatDateDDMMYYYY(rescheduleTarget.originalDateStr)}
                   className="w-full px-3 py-2 bg-slate-100 border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-500 cursor-not-allowed"
                 />
               </div>
@@ -3931,7 +3854,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                       {language === 'ar' ? 'معاينة ملء الشاشة' : 'Full-Screen Day View'}
                     </span>
                     <span className="text-[10px] font-extrabold text-emerald-400 bg-emerald-950/80 border border-emerald-800 px-2.5 py-0.5 rounded-full font-mono">
-                      {fullScreenDayDate}
+                      {formatDateDDMMYYYY(fullScreenDayDate)}
                     </span>
                   </div>
                   <h2 className="text-xl sm:text-2xl font-black uppercase tracking-tight text-white mt-1">

@@ -96,6 +96,7 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
   const [status, setStatus] = useState<ContractStatus>('active');
   const [mostRecentVisit, setMostRecentVisit] = useState('');
   const [notes, setNotes] = useState('');
+  const [preferredLanguage, setPreferredLanguage] = useState<'en' | 'ar'>('en');
   const [paymentTiming, setPaymentTiming] = useState<'prepaid' | 'postpaid'>('prepaid');
   const [paymentType, setPaymentType] = useState<'monthly' | 'every two months' | 'every three months' | 'every six months' | 'every year' | 'after each service'>('monthly');
   const [paymentDuePeriod, setPaymentDuePeriod] = useState<string>('1-5');
@@ -183,6 +184,7 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
       setStatus(initialClient.status || 'active');
       setMostRecentVisit(initialClient.mostRecentVisit || '');
       setNotes(initialClient.notes || '');
+      setPreferredLanguage(initialClient.preferredLanguage === 'ar' ? 'ar' : 'en');
       setLatitude(initialClient.latitude);
       setLongitude(initialClient.longitude);
       setPaymentTiming(initialClient.paymentTiming || 'prepaid');
@@ -250,6 +252,7 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
       setMonthlyAmountExclTax(150);
       setStatus('active');
       setNotes('');
+      setPreferredLanguage('en');
       setPaymentTiming('prepaid');
       setPaymentType('monthly');
       setPaymentDuePeriod('1-5');
@@ -649,6 +652,7 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
       franchiseId: isFranchise ? finalFranchiseId : undefined,
       branchName: isFranchise ? branchName.trim() : undefined,
       billingResponsible: isFranchise ? billingResponsible : undefined,
+      preferredLanguage,
       ...(isFranchise && finalPasscode ? { passcode: finalPasscode } : {}),
     });
   };
@@ -1560,6 +1564,41 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
             </div>
             <p className="text-[10px] text-slate-400 mt-1.5 leading-relaxed">
               {isAr ? 'مطلوب. يتحدث تلقائياً مع مرور الزيارات المجدولة.' : 'Required. Initially filled when registering a client, and automatically updated as scheduled visits pass.'}
+            </p>
+          </div>
+
+          <div className="md:col-span-2">
+            <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
+              {isAr ? 'لغة بوابة العميل المفضلة (الافتراضية عند تسجيل الدخول)' : 'Preferred Client Portal Language (Default on Sign-In)'}
+            </label>
+            <div className="grid grid-cols-2 gap-3 p-1 bg-slate-100 rounded-xl border border-slate-200 max-w-md">
+              <button
+                type="button"
+                onClick={() => setPreferredLanguage('en')}
+                className={`py-2.5 px-4 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  preferredLanguage === 'en'
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+                }`}
+              >
+                English (EN)
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreferredLanguage('ar')}
+                className={`py-2.5 px-4 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  preferredLanguage === 'ar'
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+                }`}
+              >
+                العربية (Arabic)
+              </button>
+            </div>
+            <p className="text-[10px] text-slate-400 mt-1.5">
+              {isAr
+                ? 'سيتم فتح بوابة العميل بهذه اللغة تلقائياً عند تسجيل الدخول.'
+                : 'Client Portal will automatically open in this language when this client signs in.'}
             </p>
           </div>
         </div>

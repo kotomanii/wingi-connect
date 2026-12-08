@@ -27,6 +27,7 @@ import {
   normalizeServiceDateISO,
 } from '../utils/serviceLogUtils';
 import { getLocalDateStr } from '../utils/locationUtils';
+import { formatDateDDMMYYYY } from '../utils/dateFormat';
 
 interface ClientProfileModalProps {
   client: Client;
@@ -783,7 +784,8 @@ export default function ClientProfileModal({
         tradeLicense: editFormData.tradeLicense || '',
         branchName: editFormData.branchName || '',
         franchiseName: editFormData.franchiseName || '',
-        isFranchise: editFormData.isFranchise || false
+        isFranchise: editFormData.isFranchise || false,
+        preferredLanguage: editFormData.preferredLanguage === 'ar' ? 'ar' : 'en'
       };
 
       await updateDoc(docRef, updatePayload);
@@ -1575,6 +1577,13 @@ export default function ClientProfileModal({
                   <div>
                     <span className="text-slate-400 font-bold block">{isAr ? 'الرخصة التجارية' : 'Trade License'}</span>
                     <span className="font-mono font-bold text-slate-800 dark:text-slate-200 mt-0.5 block">{client.tradeLicense || 'N/A'}</span>
+                  </div>
+
+                  <div>
+                    <span className="text-slate-400 font-bold block">{isAr ? 'لغة بوابة العميل المفضلة' : 'Preferred Portal Language'}</span>
+                    <span className="font-bold text-indigo-600 dark:text-indigo-400 mt-0.5 block">
+                      {client.preferredLanguage === 'ar' ? 'العربية (Arabic)' : 'English (EN)'}
+                    </span>
                   </div>
                 </div>
 
@@ -2400,11 +2409,11 @@ export default function ClientProfileModal({
                             {log.status}
                           </span>
                           <span className="font-bold text-xs text-slate-800 dark:text-slate-200 font-mono">
-                            📅 {getEffectiveServiceLogDate(log) || log.originalDate}
+                            📅 {formatDateDDMMYYYY(getEffectiveServiceLogDate(log) || log.originalDate)}
                           </span>
                           {log.rescheduledDate && log.originalDate && log.rescheduledDate !== log.originalDate && (
                             <span className="text-xs text-amber-600 font-bold">
-                              (Scheduled: {log.originalDate})
+                              (Scheduled: {formatDateDDMMYYYY(log.originalDate)})
                             </span>
                           )}
                           {(log.timeIn || log.timeOut) && (
@@ -2831,6 +2840,35 @@ export default function ClientProfileModal({
                     className="w-full p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono"
                   />
                 </div>
+
+                {/* Preferred App Language */}
+                <div>
+                  <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">{isAr ? 'لغة بوابة العميل المفضلة' : 'Preferred Portal Language'}</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditFormData({ ...editFormData, preferredLanguage: 'en' })}
+                      className={`p-2.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                        (editFormData.preferredLanguage || 'en') === 'en'
+                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                          : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      English (EN)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditFormData({ ...editFormData, preferredLanguage: 'ar' })}
+                      className={`p-2.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                        editFormData.preferredLanguage === 'ar'
+                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                          : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      العربية (Arabic)
+                    </button>
+                  </div>
+                </div>
               </div>
 
               {/* Live UAE 5% VAT Calculation Breakdown in Edit Form */}
@@ -2947,7 +2985,7 @@ export default function ClientProfileModal({
                   {isAr ? 'حذف تقرير الخدمة؟' : 'Delete Service Report?'}
                 </h3>
                 <p className="text-xs text-slate-400">
-                  {isAr ? 'تأكيد حذف تقرير الزيارة المؤرخ في:' : 'Confirm deleting log dated:'} <span className="font-mono font-bold text-slate-700 dark:text-slate-200">{logToDelete.originalDate}</span>
+                  {isAr ? 'تأكيد حذف تقرير الزيارة المؤرخ في:' : 'Confirm deleting log dated:'} <span className="font-mono font-bold text-slate-700 dark:text-slate-200">{formatDateDDMMYYYY(logToDelete.originalDate)}</span>
                 </p>
               </div>
             </div>
@@ -2992,7 +3030,7 @@ export default function ClientProfileModal({
                   {isAr ? 'إعادة جدولة الزيارة' : 'Reschedule Service Visit'}
                 </h3>
                 <p className="text-xs text-slate-400">
-                  {isAr ? 'الموعد الأصلي:' : 'Original date:'} <span className="font-mono font-bold text-slate-700 dark:text-slate-200">{rescheduleModalData.log.originalDate}</span>
+                  {isAr ? 'الموعد الأصلي:' : 'Original date:'} <span className="font-mono font-bold text-slate-700 dark:text-slate-200">{formatDateDDMMYYYY(rescheduleModalData.log.originalDate)}</span>
                 </p>
               </div>
             </div>
