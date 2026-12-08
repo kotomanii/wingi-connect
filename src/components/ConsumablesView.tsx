@@ -56,6 +56,7 @@ import PasscodeVerificationModal from './PasscodeVerificationModal';
 import { logPasscodeAction } from '../utils/passcodeAuditLogger';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 import { showAppToast } from '../utils/appToast';
+import { buildApiUrl } from '../utils/pushNotifications';
 
 interface ConsumablesViewProps {
   currentUser: UserProfile;
@@ -114,6 +115,23 @@ const compressImage = (base64Str: string, maxDim = 2560, quality = 0.90): Promis
     };
     img.src = base64Str;
   });
+};
+
+const getDataUrlMimeType = (dataUrl: string, fallback = 'image/jpeg'): string => {
+  const match = dataUrl.match(/^data:([^;,]+)/i);
+  return match?.[1]?.trim().toLowerCase() || fallback;
+};
+
+const compressForFirestoreStorage = async (base64Str: string): Promise<string> => {
+  if (!base64Str || !base64Str.startsWith('data:image/')) return base64Str;
+  let result = await compressImage(base64Str, 1600, 0.84);
+  if (result.length > 650_000) {
+    result = await compressImage(base64Str, 1200, 0.72);
+  }
+  if (result.length > 650_000) {
+    result = await compressImage(base64Str, 960, 0.62);
+  }
+  return result;
 };
 
 const DEFAULT_INVENTORY_SEED: Omit<InventoryItem, 'id'>[] = [
@@ -314,6 +332,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
   const [formError, setFormError] = useState<string | null>(null);
   const [vendorTaxNumber, setVendorTaxNumber] = useState('');
   const [isAiAnalyzing, setIsAiAnalyzing] = useState(false);
+  const [aiAnalysisStatus, setAiAnalysisStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   // Camera states
   const [isCameraActive, setIsCameraActive] = useState(false);
@@ -566,65 +585,153 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
   }, [cameraStream]);
 
   // AI powered invoice data extraction via Gemini API
-  const runAiAnalysis = async (fileBase64: string) => {
+  const runAiAnalysis = async (fileBase64: string, mimeTypeHint?: string) => {
+    if (!fileBase64) return;
     setIsAiAnalyzing(true);
+    setAiAnalysisStatus(null);
     setFormError(null);
     try {
-      const response = await fetch('/api/gemini/analyze-invoice', {
+      const response = await fetch(buildApiUrl('/api/gemini/analyze-invoice'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ image: fileBase64 })
+        body: JSON.stringify({
+          image: fileBase64,
+          ...(mimeTypeHint ? { mimeType: mimeTypeHint } : {})
+        })
       });
-      const data = await response.json();
-      if (data.success && data.details) {
-        const d = data.details;
-        if (d.productName) setProductName(d.productName);
-        if (d.vendor) setVendor(d.vendor);
-        if (d.vendorTaxNumber) setVendorTaxNumber(d.vendorTaxNumber);
-        
-        const extractedQty = typeof d.quantity === 'number' && d.quantity > 0 ? d.quantity : 1;
-        const extractedPrice = typeof d.price === 'number' && d.price >= 0 ? d.price : 0;
-        setQuantity(extractedQty);
-        setPrice(extractedPrice);
 
-        // 3. Total amount (VAT excluded)
-        let subtotal = 0;
-        if (typeof d.totalAmount === 'number') {
-          subtotal = d.totalAmount;
-        } else if (extractedPrice > 0 && extractedQty > 0) {
-          subtotal = parseFloat((extractedQty * extractedPrice).toFixed(2));
-        }
-        setTotalAmount(subtotal);
-
-        // 4. VAT amount
-        let vat = 0;
-        if (typeof d.vatAmount === 'number') {
-          vat = d.vatAmount;
-        } else if (typeof d.totalPrice === 'number' && d.totalPrice > subtotal) {
-          vat = parseFloat((d.totalPrice - subtotal).toFixed(2));
-        }
-        setVatAmount(vat);
-
-        // 5. Total price (VAT included)
-        let totalInc = 0;
-        if (typeof d.totalPrice === 'number') {
-          totalInc = d.totalPrice;
-        } else {
-          totalInc = parseFloat((subtotal + vat).toFixed(2));
-        }
-        setTotalPrice(totalInc);
-
-        if (d.category && CATEGORIES.includes(d.category as any)) {
-          setCategory(d.category as any);
-        }
-        if (d.purchaseDate) setPurchaseDate(d.purchaseDate);
-      } else {
-        console.warn("AI extraction did not return success:", data.error);
+      const contentType = response.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error(
+          language === 'ar'
+            ? 'تعذر الاتصال بخدمة قراءة الفاتورة على الخادم.'
+            : 'Invoice AI analysis service returned an unexpected response.'
+        );
       }
-    } catch (err) {
+
+      const data = await response.json();
+      if (!response.ok || !data.success || !data.details) {
+        throw new Error(
+          data?.error ||
+            (language === 'ar'
+              ? 'لم يتمكن الذكاء الاصطناعي من قراءة بيانات الفاتورة تلقائياً.'
+              : 'Could not extract invoice details automatically.')
+        );
+      }
+
+      const d = data.details;
+      const toNum = (val: unknown): number | null => {
+        if (typeof val === 'number' && Number.isFinite(val)) return val;
+        if (typeof val === 'string') {
+          const parsed = parseFloat(val.replace(/[^0-9.-]/g, ''));
+          if (Number.isFinite(parsed)) return parsed;
+        }
+        return null;
+      };
+
+      let fieldsPopulated = 0;
+
+      if (typeof d.productName === 'string' && d.productName.trim()) {
+        setProductName(d.productName.trim());
+        fieldsPopulated++;
+      }
+      if (typeof d.vendor === 'string' && d.vendor.trim()) {
+        setVendor(d.vendor.trim());
+        fieldsPopulated++;
+      }
+      if (typeof d.vendorTaxNumber === 'string') {
+        const cleanTrn = d.vendorTaxNumber.replace(/\D/g, '').slice(0, 15);
+        if (cleanTrn) {
+          setVendorTaxNumber(cleanTrn);
+          fieldsPopulated++;
+        }
+      }
+
+      const parsedQty = toNum(d.quantity);
+      const extractedQty = parsedQty !== null && parsedQty > 0 ? parseFloat(parsedQty.toFixed(3)) : 1;
+      setQuantity(extractedQty);
+
+      const parsedPrice = toNum(d.price);
+      const parsedSubtotal = toNum(d.totalAmount);
+      const parsedVat = toNum(d.vatAmount);
+      const parsedTotalInc = toNum(d.totalPrice);
+
+      let subtotal = parsedSubtotal !== null && parsedSubtotal >= 0 ? parseFloat(parsedSubtotal.toFixed(2)) : 0;
+      let vat = parsedVat !== null && parsedVat >= 0 ? parseFloat(parsedVat.toFixed(2)) : 0;
+      let totalInc = parsedTotalInc !== null && parsedTotalInc >= 0 ? parseFloat(parsedTotalInc.toFixed(2)) : 0;
+      let extractedPrice = parsedPrice !== null && parsedPrice >= 0 ? parseFloat(parsedPrice.toFixed(2)) : 0;
+
+      if (subtotal === 0 && totalInc > 0) {
+        subtotal = Math.max(0, parseFloat((totalInc - vat).toFixed(2)));
+      }
+      if (subtotal === 0 && extractedPrice > 0) {
+        subtotal = parseFloat((extractedPrice * extractedQty).toFixed(2));
+      }
+      if (extractedPrice === 0 && subtotal > 0) {
+        extractedPrice = parseFloat((subtotal / extractedQty).toFixed(2));
+      }
+      if (vat === 0 && totalInc > subtotal) {
+        vat = parseFloat((totalInc - subtotal).toFixed(2));
+      }
+      if (totalInc === 0 && subtotal > 0) {
+        totalInc = parseFloat((subtotal + vat).toFixed(2));
+      }
+
+      setPrice(extractedPrice);
+      setTotalAmount(subtotal);
+      setVatAmount(vat);
+      setTotalPrice(totalInc);
+      if (subtotal > 0 || totalInc > 0 || extractedPrice > 0) {
+        fieldsPopulated++;
+      }
+
+      if (typeof d.category === 'string') {
+        const matchedCat = CATEGORIES.find((c) => c.toLowerCase() === d.category.trim().toLowerCase());
+        if (matchedCat) {
+          setCategory(matchedCat);
+        }
+      }
+
+      if (typeof d.purchaseDate === 'string' && d.purchaseDate.trim()) {
+        let cleanDate = d.purchaseDate.trim();
+        const dmy = cleanDate.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+        if (dmy) {
+          cleanDate = `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+        } else if (/^\d{4}-\d{2}-\d{2}T/.test(cleanDate)) {
+          cleanDate = cleanDate.slice(0, 10);
+        }
+        if (/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+          setPurchaseDate(cleanDate);
+          fieldsPopulated++;
+        }
+      }
+
+      if (fieldsPopulated > 0) {
+        const successMsg =
+          language === 'ar'
+            ? 'تمت قراءة الفاتورة وتعبئة الحقول تلقائياً بنجاح.'
+            : 'Invoice scanned and form fields auto-filled!';
+        setAiAnalysisStatus({ type: 'success', message: successMsg });
+        showAppToast(successMsg, 'success');
+      } else {
+        const warnMsg =
+          language === 'ar'
+            ? 'لم يتم العثور على بيانات واضحة في الفاتورة، يرجى الإدخال يدوياً أو التقاط صورة أوضح.'
+            : 'No readable invoice fields detected. Please enter details manually or upload a clearer photo.';
+        setAiAnalysisStatus({ type: 'error', message: warnMsg });
+        showAppToast(warnMsg, 'warning');
+      }
+    } catch (err: any) {
       console.error("AI receipt extraction failed:", err);
+      const errMsg =
+        err?.message ||
+        (language === 'ar'
+          ? 'فشل تحليل الفاتورة بالذكاء الاصطناعي. يمكنك تعبئة الحقول يدوياً أو إعادة المحاولة.'
+          : 'Failed to analyze invoice automatically. Please retry or fill fields manually.');
+      setAiAnalysisStatus({ type: 'error', message: errMsg });
+      showAppToast(errMsg, 'warning');
     } finally {
       setIsAiAnalyzing(false);
     }
@@ -929,14 +1036,19 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
         }
 
         // Delay file set slightly so flash animation plays smoothly
-        setTimeout(() => {
+        setTimeout(async () => {
           setShowVisualFlash(false);
-          setInvoiceFile(compressedDataUrl);
-          setInvoiceFileName(`snapshot_${Date.now()}.jpg`);
-          setInvoiceFileType('image/jpeg');
+          const storedDataUrl = compressedDataUrl.length > 650_000
+            ? await compressForFirestoreStorage(compressedDataUrl)
+            : compressedDataUrl;
+          const storedMime = getDataUrlMimeType(storedDataUrl, 'image/jpeg');
+          const ext = storedMime === 'image/webp' ? 'webp' : 'jpg';
+          setInvoiceFile(storedDataUrl);
+          setInvoiceFileName(`snapshot_${Date.now()}.${ext}`);
+          setInvoiceFileType(storedMime);
           stopCamera();
-          // Trigger AI analysis!
-          runAiAnalysis(compressedDataUrl);
+          // Trigger AI analysis with high-res capture!
+          runAiAnalysis(compressedDataUrl, getDataUrlMimeType(compressedDataUrl, storedMime));
         }, 150);
       }
     } catch (err) {
@@ -955,17 +1067,20 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
     reader.onload = async (event) => {
       const base64 = event.target?.result as string;
       if (base64) {
-        // High quality compress to max 2560px @ 0.92
-        const crispImg = await compressImage(base64, 2560, 0.92);
+        if (!isEditMode) setIsAiAnalyzing(true);
+        // High quality for AI extraction + Firestore-safe copy for storage
+        const crispImg = await compressImage(base64, 2048, 0.88);
+        const storedImg = await compressForFirestoreStorage(base64);
+        const storedMime = getDataUrlMimeType(storedImg, 'image/jpeg');
         if (isEditMode) {
-          setEditInvoiceFile(crispImg);
+          setEditInvoiceFile(storedImg);
           setEditInvoiceFileName(file.name || `edit_photo_${Date.now()}.jpg`);
-          setEditInvoiceFileType('image/jpeg');
+          setEditInvoiceFileType(storedMime);
         } else {
-          setInvoiceFile(crispImg);
+          setInvoiceFile(storedImg);
           setInvoiceFileName(file.name || `photo_${Date.now()}.jpg`);
-          setInvoiceFileType('image/jpeg');
-          runAiAnalysis(crispImg);
+          setInvoiceFileType(storedMime);
+          runAiAnalysis(crispImg, getDataUrlMimeType(crispImg, storedMime));
         }
       }
     };
@@ -976,14 +1091,23 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
   // Handle File Drag / Drop & Selection
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    processSelectedFile(file);
+    if (file) {
+      processSelectedFile(file);
+    }
+    e.target.value = ''; // Allow re-selecting the same file
   };
 
   const processSelectedFile = (file: File) => {
     setFormError(null);
-    
-    const isImage = file.type.startsWith('image/');
+    setAiAnalysisStatus(null);
+
+    const lowerName = (file.name || '').toLowerCase();
+    const isImage =
+      file.type.startsWith('image/') ||
+      /\.(jpe?g|png|webp|gif|bmp|avif|heic|heif)$/i.test(lowerName);
+    const isPdf =
+      file.type === 'application/pdf' ||
+      lowerName.endsWith('.pdf');
 
     // Non-image files like PDFs cannot be compressed client-side and must be under 700KB to fit inside Firestore's strict 1MB document limit.
     if (!isImage && file.size > 700 * 1024) {
@@ -995,7 +1119,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
       return;
     }
 
-    // Image files can be up to 15MB because we compress them immediately to < 80KB
+    // Image files can be up to 15MB because we compress them immediately
     if (isImage && file.size > 15 * 1024 * 1024) {
       setFormError(
         language === 'ar' 
@@ -1008,19 +1132,29 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
     const reader = new FileReader();
     reader.onload = async (event) => {
       if (event.target?.result && typeof event.target.result === 'string') {
-        let finalDataUrl = event.target.result;
-        
+        const rawDataUrl = event.target.result;
+        let finalDataUrl = rawDataUrl;
+        let aiInputDataUrl = rawDataUrl;
+        let resolvedMimeType = isPdf
+          ? 'application/pdf'
+          : (file.type || getDataUrlMimeType(rawDataUrl, 'application/octet-stream'));
+
         if (isImage) {
           setIsAiAnalyzing(true);
-          finalDataUrl = await compressImage(event.target.result, 800, 0.6);
+          aiInputDataUrl = await compressImage(rawDataUrl, 2048, 0.88);
+          finalDataUrl = await compressForFirestoreStorage(rawDataUrl);
+          resolvedMimeType = getDataUrlMimeType(finalDataUrl, file.type || 'image/jpeg');
         }
 
         setInvoiceFile(finalDataUrl);
         setInvoiceFileName(file.name);
-        setInvoiceFileType(isImage ? 'image/jpeg' : (file.type || 'application/octet-stream'));
-        
+        setInvoiceFileType(resolvedMimeType);
+
         // Trigger AI analysis!
-        runAiAnalysis(finalDataUrl);
+        runAiAnalysis(
+          aiInputDataUrl,
+          isImage ? getDataUrlMimeType(aiInputDataUrl, resolvedMimeType) : resolvedMimeType
+        );
       }
     };
     reader.onerror = () => {
@@ -1205,6 +1339,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
         setInvoiceFileName('');
         setInvoiceFileType('');
         setNotes('');
+        setAiAnalysisStatus(null);
         setSubmitSuccess(true);
         setShowForm(false);
 
@@ -1247,6 +1382,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
       setInvoiceFileName('');
       setInvoiceFileType('');
       setNotes('');
+      setAiAnalysisStatus(null);
       setSubmitSuccess(true);
       setShowForm(false);
 
@@ -2104,10 +2240,13 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                       setQuantity(1);
                       setPrice(0);
                       setTotalAmount(0);
+                      setVatAmount(0);
+                      setTotalPrice(0);
                       setVendor('');
                       setVendorTaxNumber('');
                       setCategory('Cleaning Supplies');
                       setNotes('');
+                      setAiAnalysisStatus(null);
                       setFormError(null);
                     }}
                     className="p-1 hover:bg-rose-50 text-rose-500 hover:text-rose-700 rounded-lg transition"
@@ -2127,9 +2266,25 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                       {language === 'ar' ? 'تحليل ذكي للفاتورة...' : 'Smart Receipt Processing...'}
                     </p>
                     <p className="text-[9px] text-indigo-600 font-semibold leading-relaxed">
-                      {language === 'ar' ? 'يرجى الانتظار، جاري استخراج البيانات بالذكاء الاصطناعي وتعبئتها تلقائياً...' : 'Gemini is automatically analyzing and extracting transaction details...'}
+                      {language === 'ar' ? 'يرجى الانتظار، جاري استخراج البيانات بالذكاء الاصطناعي وتعبئتها تلقائياً...' : 'Automatically analyzing invoice and extracting transaction details...'}
                     </p>
                   </div>
+                </div>
+              )}
+
+              {/* AI extraction status banner */}
+              {!isAiAnalyzing && aiAnalysisStatus && (
+                <div className={`rounded-2xl p-3.5 border flex items-start gap-2.5 text-xs ${
+                  aiAnalysisStatus.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                }`}>
+                  {aiAnalysisStatus.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  )}
+                  <span className="text-[11px] font-semibold leading-snug">{aiAnalysisStatus.message}</span>
                 </div>
               )}
 
@@ -2143,7 +2298,11 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                   <UploadCloud className="w-10 h-10 mx-auto text-slate-400 group-hover:text-indigo-500 transition-colors" />
                   <div className="space-y-1">
                     <p className="text-xs font-bold text-slate-800">{t('uploadFile')}</p>
-                    <p className="text-[10px] text-slate-400 font-medium">PNG, JPEG, PDF up to 4.5MB</p>
+                    <p className="text-[10px] text-slate-400 font-medium">
+                      {language === 'ar'
+                        ? 'صور (PNG, JPEG, WEBP) حتى 15 ميجابايت • PDF حتى 700 كيلوبايت'
+                        : 'Images (PNG, JPEG, WEBP) up to 15MB • PDF up to 700KB'}
+                    </p>
                   </div>
                   
                   <label className="inline-block px-4 py-2 bg-white hover:bg-slate-50 border border-slate-200 hover:border-slate-300 rounded-xl text-[10px] font-black uppercase tracking-wider text-slate-700 cursor-pointer shadow-sm transition-all">
@@ -2434,6 +2593,16 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                       {invoiceFileType.split('/')[1] || 'FILE'}
                     </span>
                   </div>
+
+                  <button
+                    type="button"
+                    disabled={isAiAnalyzing}
+                    onClick={() => runAiAnalysis(invoiceFile, invoiceFileType)}
+                    className="w-full py-2.5 px-3 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 text-indigo-700 border border-indigo-200 rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>{language === 'ar' ? 'إعادة قراءة الفاتورة وتعبئة الحقول' : 'Re-scan Invoice & Auto-Fill'}</span>
+                  </button>
                 </div>
               )}
 

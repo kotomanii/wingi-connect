@@ -7,6 +7,7 @@ import {
   signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
+  ACTIVE_FIREBASE_PROJECT_ID,
   FIREBASE_AUTH_DOMAIN,
   collection,
   addDoc,
@@ -507,10 +508,16 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
     }
 
     if (code === 'auth/operation-not-allowed') {
+      const rawMsg = String(err?.message || '');
+      const needsAppleCodeFlow = providerType === 'apple' && /code flow/i.test(rawMsg);
       setErrorMsg(
-        language === 'ar'
-          ? `تسجيل الدخول عبر ${providerLabel} غير مفعّل بعد في Firebase Console (Authentication -> Sign-in method).`
-          : `${providerLabel} Sign-In is not enabled yet in Firebase Console (Authentication -> Sign-in method).`
+        needsAppleCodeFlow
+          ? language === 'ar'
+            ? `تسجيل الدخول عبر Apple للويب يتطلب إكمال قسم "OAuth code flow configuration" في Firebase Console (المشروع: ${ACTIVE_FIREBASE_PROJECT_ID || 'massive-creek-6dpgw'}): أدخل Services ID و Team ID و Key ID والمفتاح الخاص (.p8) ثم اضغط Save.`
+            : `Apple Web Sign-In requires "OAuth code flow configuration" in Firebase Console (project: ${ACTIVE_FIREBASE_PROJECT_ID || 'massive-creek-6dpgw'} -> Authentication -> Sign-in method -> Apple). Expand OAuth code flow, enter your Services ID, Apple Team ID, Key ID, and .p8 private key, then click Save.`
+          : language === 'ar'
+          ? `تسجيل الدخول عبر ${providerLabel} غير مفعّل بعد في Firebase Console (المشروع: ${ACTIVE_FIREBASE_PROJECT_ID || 'massive-creek-6dpgw'} -> Authentication -> Sign-in method).`
+          : `${providerLabel} Sign-In is not enabled yet in Firebase Console (project: ${ACTIVE_FIREBASE_PROJECT_ID || 'massive-creek-6dpgw'} -> Authentication -> Sign-in method).`
       );
       return;
     }

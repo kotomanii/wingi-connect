@@ -30,24 +30,44 @@ service cloud.firestore {
       return key in data && data[key] is string && data[key].size() >= minLen && data[key].size() <= maxLen;
     }
 
+    function isOptStrVal(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
+    }
+
     function isOptStr(data, key, maxLen) {
-      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+      return isOptStrVal(data.get(key, null), maxLen);
+    }
+
+    function isOptNumVal(val) {
+      return val == null || val is number;
     }
 
     function isOptNum(data, key) {
-      return !(key in data) || data[key] == null || data[key] is number;
+      return isOptNumVal(data.get(key, null));
+    }
+
+    function isOptBoolVal(val) {
+      return val == null || val is bool;
     }
 
     function isOptBool(data, key) {
-      return !(key in data) || data[key] == null || data[key] is bool;
+      return isOptBoolVal(data.get(key, null));
+    }
+
+    function isOptListVal(val, maxSize) {
+      return val == null || (val is list && val.size() <= maxSize);
     }
 
     function isOptList(data, key, maxSize) {
-      return !(key in data) || data[key] == null || (data[key] is list && data[key].size() <= maxSize);
+      return isOptListVal(data.get(key, null), maxSize);
+    }
+
+    function isOptMapVal(val) {
+      return val == null || val is map;
     }
 
     function isOptMap(data, key) {
-      return !(key in data) || data[key] == null || data[key] is map;
+      return isOptMapVal(data.get(key, null));
     }
 
     function isValidRole(r) {

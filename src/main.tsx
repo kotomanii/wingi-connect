@@ -26,9 +26,19 @@ createRoot(document.getElementById('root')!).render(
   </StrictMode>,
 );
 
-registerSW({
-  immediate: true,
-  onRegisterError(error) {
-    console.warn('[PWA] Service Worker registration failed:', error);
-  },
-});
+if (import.meta.env.PROD) {
+  registerSW({
+    immediate: true,
+    onRegisterError(error) {
+      console.warn('[PWA] Service Worker registration failed:', error);
+    },
+  });
+} else if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.getRegistrations().then((regs) => {
+    regs.forEach((reg) => {
+      if (reg.active?.scriptURL?.endsWith('/sw.js') || reg.installing?.scriptURL?.endsWith('/sw.js')) {
+        reg.unregister().catch(() => {});
+      }
+    });
+  }).catch(() => {});
+}
