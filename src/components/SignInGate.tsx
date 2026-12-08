@@ -43,6 +43,7 @@ import {
 } from 'lucide-react';
 import { UserProfile, UserRole, PendingSignup } from '../types';
 import WingiLogo from './WingiLogo';
+import { APP_VERSION } from '../version';
 import { useLanguage } from '../utils/LanguageContext';
 import { getCanonicalEmail, isOwnerEmail, IT_ADMIN_EMAIL } from '../utils/userPrivacy';
 import {
@@ -2109,7 +2110,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
       <div className={`max-w-6xl mx-auto w-full z-10 py-6 border-t flex flex-col md:flex-row justify-between items-center gap-4 text-[10px] font-bold text-slate-500 uppercase tracking-widest ${
         theme === 'dark' ? 'border-slate-900' : 'border-slate-200'
       }`}>
-        <span>Wingi Connect Dual-Auth Gateway v2026.2</span>
+        <span>Wingi Connect Dual-Auth Gateway · {APP_VERSION}</span>
         <span>Secure Local Sandboxing Access Enabled</span>
       </div>
     </div>

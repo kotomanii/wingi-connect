@@ -134,6 +134,18 @@ const compressForFirestoreStorage = async (base64Str: string): Promise<string> =
   return result;
 };
 
+const compressForAiAnalysis = async (base64Str: string): Promise<string> => {
+  if (!base64Str || !base64Str.startsWith('data:image/')) return base64Str;
+  let result = await compressImage(base64Str, 2048, 0.86);
+  if (result.length > 2_600_000) {
+    result = await compressImage(base64Str, 1400, 0.76);
+  }
+  if (result.length > 2_600_000) {
+    result = await compressImage(base64Str, 1024, 0.68);
+  }
+  return result;
+};
+
 const DEFAULT_INVENTORY_SEED: Omit<InventoryItem, 'id'>[] = [
   {
     name: 'Heavy Duty Plastic Trash Bags (100L)',
@@ -591,27 +603,55 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
     setAiAnalysisStatus(null);
     setFormError(null);
     try {
+      const safePayload =
+        fileBase64.startsWith('data:image/') && fileBase64.length > 2_600_000
+          ? await compressForAiAnalysis(fileBase64)
+          : fileBase64;
+      const safeMime =
+        mimeTypeHint ||
+        (safePayload.startsWith('data:') ? getDataUrlMimeType(safePayload, 'image/jpeg') : undefined);
+
       const response = await fetch(buildApiUrl('/api/gemini/analyze-invoice'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          image: fileBase64,
-          ...(mimeTypeHint ? { mimeType: mimeTypeHint } : {})
+          image: safePayload,
+          ...(safeMime ? { mimeType: safeMime } : {})
         })
       });
 
-      const contentType = response.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) {
+      const rawText = await response.text();
+      let data: any = null;
+      try {
+        data = rawText ? JSON.parse(rawText) : null;
+      } catch (_) {
+        data = null;
+      }
+
+      if (!data) {
+        if (response.status === 413) {
+          throw new Error(
+            language === 'ar'
+              ? 'حجم صورة الفاتورة كبير جداً للتحليل السحابي. يرجى تصغير الصورة أو إعادة المحاولة.'
+              : 'Invoice image is too large for server upload (HTTP 413). Please try a smaller photo.'
+          );
+        }
+        if (response.status === 404) {
+          throw new Error(
+            language === 'ar'
+              ? 'خدمة تحليل الفواتير (/api/gemini/analyze-invoice) غير متاحة على هذا النطاق بعد (HTTP 404).'
+              : 'Invoice AI endpoint (/api/gemini/analyze-invoice) is not reachable on this host (HTTP 404).'
+          );
+        }
         throw new Error(
           language === 'ar'
-            ? 'تعذر الاتصال بخدمة قراءة الفاتورة على الخادم.'
-            : 'Invoice AI analysis service returned an unexpected response.'
+            ? `استجابة غير متوقعة من خدمة تحليل الفاتورة (HTTP ${response.status}).`
+            : `Invoice AI analysis service returned an unexpected response (HTTP ${response.status}).`
         );
       }
 
-      const data = await response.json();
       if (!response.ok || !data.success || !data.details) {
         throw new Error(
           data?.error ||
@@ -1068,8 +1108,8 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
       const base64 = event.target?.result as string;
       if (base64) {
         if (!isEditMode) setIsAiAnalyzing(true);
-        // High quality for AI extraction + Firestore-safe copy for storage
-        const crispImg = await compressImage(base64, 2048, 0.88);
+        // High quality capped safely for AI extraction + Firestore-safe copy for storage
+        const crispImg = await compressForAiAnalysis(base64);
         const storedImg = await compressForFirestoreStorage(base64);
         const storedMime = getDataUrlMimeType(storedImg, 'image/jpeg');
         if (isEditMode) {
@@ -1141,7 +1181,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
 
         if (isImage) {
           setIsAiAnalyzing(true);
-          aiInputDataUrl = await compressImage(rawDataUrl, 2048, 0.88);
+          aiInputDataUrl = await compressForAiAnalysis(rawDataUrl);
           finalDataUrl = await compressForFirestoreStorage(rawDataUrl);
           resolvedMimeType = getDataUrlMimeType(finalDataUrl, file.type || 'image/jpeg');
         }

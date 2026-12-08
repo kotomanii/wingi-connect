@@ -23,6 +23,7 @@ import PWAInstallButton from './components/PWAInstallButton';
 import OfflineIndicator from './components/OfflineIndicator';
 import { cleanContractTerms } from './utils/contractUtils';
 import { useLanguage } from './utils/LanguageContext';
+import { APP_VERSION } from './version';
 import {
   getStaffSessionState,
   recordStaffAction,
@@ -3963,7 +3964,12 @@ export default function App() {
       <footer className="w-full max-w-7xl mx-auto px-4 sm:px-6 py-6 border-t border-slate-200/70 dark:border-slate-800/70 text-center text-[11px] font-bold text-slate-400 dark:text-slate-500 no-print">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
           <span>Wingi Connect · Operations & Compliance Hub</span>
-          <span className="font-mono text-[10px]">UAE · Municipality Compliance & Fleet Operations</span>
+          <div className="flex items-center gap-2.5">
+            <span className="font-mono text-[10px]">UAE · Municipality Compliance & Fleet Operations</span>
+            <span className="font-mono text-[10px] px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+              {APP_VERSION}
+            </span>
+          </div>
         </div>
       </footer>
 

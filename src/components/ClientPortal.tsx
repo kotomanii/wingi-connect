@@ -20,6 +20,7 @@ import { calculateClientBalance, shouldSkipMonthlyInvoiceForClient } from '../ut
 import { getClientTrapCount, resolveMediaTrapInfo, getTrapShortBadge } from '../utils/trapUtils';
 import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { showAppToast } from '../utils/appToast';
+import { APP_VERSION } from '../version';
 import {
   isSavedAndLoggedVisit,
   getEffectiveServiceLogDate,
@@ -8021,6 +8022,10 @@ const contractChunkCache = new Map<string, string>();
             <span>info@wingico.com</span>
             <span aria-hidden="true">·</span>
             <span>+971 54 305 6752</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+              {APP_VERSION}
+            </span>
           </div>
         </div>
       </footer>

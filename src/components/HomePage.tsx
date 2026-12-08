@@ -37,6 +37,7 @@ import {
   SlidersHorizontal
 } from 'lucide-react';
 import AppTourModal from './AppTourModal';
+import { APP_VERSION } from '../version';
 
 interface HomePageProps {
   clients: Client[];
@@ -1750,6 +1751,10 @@ export default function HomePage({
             <a href="https://wa.me/971543056752" target="_blank" rel="noopener noreferrer" className="hover:text-emerald-600 transition no-underline">
               +971 54 305 6752
             </a>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+              {APP_VERSION}
+            </span>
           </div>
         </div>
       </footer>
