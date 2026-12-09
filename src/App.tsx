@@ -1967,8 +1967,17 @@ export default function App() {
       // Clean undefined properties by turning them to null so Firestore doesn't throw unsupported field value errors
       const cleanedData: any = { ...clientData };
       if (cleanedData.contractTerms) {
-        cleanedData.contractTerms = cleanContractTerms(cleanedData.contractTerms);
+        cleanedData.contractTerms = cleanContractTerms(cleanedData.contractTerms).slice(0, 29500);
       }
+      if (typeof cleanedData.name === 'string') cleanedData.name = cleanedData.name.slice(0, 295);
+      if (typeof cleanedData.nameAr === 'string') cleanedData.nameAr = cleanedData.nameAr.slice(0, 295);
+      if (typeof cleanedData.phone === 'string') cleanedData.phone = cleanedData.phone.slice(0, 75);
+      if (typeof cleanedData.location === 'string') cleanedData.location = cleanedData.location.slice(0, 495);
+      if (typeof cleanedData.notes === 'string') cleanedData.notes = cleanedData.notes.slice(0, 9900);
+      if (typeof cleanedData.paymentNotes === 'string') cleanedData.paymentNotes = cleanedData.paymentNotes.slice(0, 4900);
+      if (typeof cleanedData.contractFileName === 'string') cleanedData.contractFileName = cleanedData.contractFileName.slice(0, 295);
+      if (typeof cleanedData.contractOMSigneeName === 'string') cleanedData.contractOMSigneeName = cleanedData.contractOMSigneeName.slice(0, 195);
+      if (typeof cleanedData.contractClientSigneeName === 'string') cleanedData.contractClientSigneeName = cleanedData.contractClientSigneeName.slice(0, 195);
       Object.keys(cleanedData).forEach(key => {
         if (cleanedData[key] === undefined) {
           cleanedData[key] = null;
@@ -2079,18 +2088,29 @@ export default function App() {
           }
         }
 
-        const clientRef = doc(db, 'clients', clientId);
-        await setDoc(clientRef, {
+        const newCreatedAt = new Date().toISOString();
+        const clientPayload = {
           ...cleanedData,
           passcode: generatedPasscode,
-          createdAt: new Date().toISOString(),
-        });
+          createdAt: newCreatedAt,
+        };
+        const clientRef = doc(db, 'clients', clientId);
+        await setDoc(clientRef, clientPayload);
+        setClients((prev) => (prev.some((c) => c.id === clientId) ? prev : [{ id: clientId, ...clientPayload } as Client, ...prev]));
       }
       recordStaffAction(
         currentUser,
         selectedClient ? 'Updated Client Profile' : 'Created New Client',
         cleanedData.name || clientId,
         selectedClient ? 'client_update' : 'client_create'
+      );
+      showAppToast(
+        selectedClient
+          ? (language === 'ar' ? `تم تحديث بيانات العميل "${cleanedData.name}" بنجاح.` : `Client "${cleanedData.name}" updated successfully.`)
+          : (language === 'ar'
+              ? `تم تسجيل العميل "${cleanedData.name}" كعميل نشط (${clientId}).`
+              : `Client "${cleanedData.name}" registered as Active (${clientId}).`),
+        'success'
       );
       setSelectedClient(null);
       setShowForm(false);

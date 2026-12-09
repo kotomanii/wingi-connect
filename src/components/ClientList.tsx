@@ -619,6 +619,11 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                       <span className={`px-2.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border ${getStatusBadge(client.status)}`}>
                         {client.status}
                       </span>
+                      {client.contractIsAlreadySigned === false && !client.contractClientSignature && (
+                        <span className="px-2 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-wider border bg-amber-50 text-amber-800 border-amber-200 whitespace-nowrap">
+                          {isAr ? 'بانتظار توقيع البوابة' : 'Needs E-Sign'}
+                        </span>
+                      )}
                       <span className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">
                         {client.duration} Term
                       </span>
@@ -1016,9 +1021,16 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                       <h4 className="font-bold text-slate-900 text-sm tracking-tight line-clamp-1" title={client.name}>
                         {client.name}
                       </h4>
-                      <span className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider border shrink-0 ${getStatusBadge(client.status)}`}>
-                        {client.status}
-                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {client.contractIsAlreadySigned === false && !client.contractClientSignature && (
+                          <span className="px-1.5 py-0.5 rounded text-[8.5px] font-extrabold uppercase tracking-wider border bg-amber-50 text-amber-800 border-amber-200 whitespace-nowrap">
+                            {isAr ? 'يتطلب توقيع' : 'E-Sign'}
+                          </span>
+                        )}
+                        <span className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider border shrink-0 ${getStatusBadge(client.status)}`}>
+                          {client.status}
+                        </span>
+                      </div>
                     </div>
                     {client.nameAr && (
                       <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50/80 px-1.5 py-0.5 rounded border border-emerald-200/60 inline-block mt-0.5">

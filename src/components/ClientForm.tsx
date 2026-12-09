@@ -134,6 +134,7 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
   // VAT / Tax Status (Defaults to non-taxable unless TRN is provided)
   const [paysVat, setPaysVat] = useState<boolean>(false);
   const [vatNumber, setVatNumber] = useState<string>('');
+  const [formError, setFormError] = useState<string | null>(null);
 
   // Handle manual/click or preset-based location selection
   const handleLocationSelected = (lat: number, lng: number, manualLabel?: string) => {
@@ -280,6 +281,7 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
       setBillingResponsible('branch_level');
       setPaysVat(false);
       setVatNumber('');
+      setFormError(null);
     }
   }, [initialClient]);
 
@@ -504,41 +506,76 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
     }
   };
 
+  const failValidation = (msg: string, targetElementId?: string) => {
+    setFormError(msg);
+    showAppToast(msg, 'warning');
+    if (targetElementId && typeof document !== 'undefined') {
+      const el = document.getElementById(targetElementId);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (typeof (el as any).focus === 'function') {
+          try {
+            (el as any).focus({ preventScroll: true });
+          } catch (_) {}
+        }
+      }
+    }
+  };
+
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return showAppToast('Client Name is required', 'warning');
-    if (!phone.trim()) return showAppToast('Phone number is required', 'warning');
-    if (!location.trim()) return showAppToast('Location address is required', 'warning');
+    setFormError(null);
+    if (!name.trim()) {
+      return failValidation(isAr ? 'اسم العميل مطلوب' : 'Client Name is required', 'client-name-input');
+    }
+    if (!phone.trim()) {
+      return failValidation(isAr ? 'رقم الهاتف مطلوب' : 'Phone number is required', 'client-phone-input');
+    }
+    if (!location.trim()) {
+      return failValidation(isAr ? 'عنوان موقع الخدمة مطلوب' : 'Location address is required', 'client-location-input');
+    }
     if (latitude === undefined || isNaN(Number(latitude)) || longitude === undefined || isNaN(Number(longitude))) {
-      return showAppToast('Geographic Coordinates (Latitude & Longitude) are required. Click an Al Ain Zone Coordinates preset or select a Google Maps address.', 'warning');
+      return failValidation(
+        isAr
+          ? 'الإحداثيات الجغرافية مطلوبة: اختر إحدى مناطق العين السريعة أدناه أو انقر على الخريطة.'
+          : 'Geographic Coordinates (Latitude & Longitude) are required. Click a quick Al Ain Zone button below or click on the map.',
+        'client-location-coordinates-box'
+      );
     }
     if (duration !== 'No Contract') {
-      if (!startDate) return showAppToast('Contract Start Date is required', 'warning');
-      if (!endDate) return showAppToast('Contract End Date is required', 'warning');
+      if (!startDate) return failValidation(isAr ? 'تاريخ بداية العقد مطلوب' : 'Contract Start Date is required', 'client-startdate-input');
+      if (!endDate) return failValidation(isAr ? 'تاريخ نهاية العقد مطلوب' : 'Contract End Date is required', 'client-enddate-input');
     }
-    if (!mostRecentVisit) return showAppToast('Most Recent Visit date is required', 'warning');
+    if (!mostRecentVisit) {
+      return failValidation(isAr ? 'تاريخ أحدث زيارة مطلوب' : 'Most Recent Visit date is required', 'client-mostrecentvisit-input');
+    }
 
     // CONDITIONAL MANDATORY CONTRACT DOCUMENT UPLOAD
     // Upload is mandatory if duration is '3 Months', '6 Months', '12 Months' (anything other than One-time trial / No Contract)
     if (duration !== 'One-time' && duration !== 'No Contract' && !contractFile) {
-      return showAppToast('Uploading a contract document is required when contract duration is 3 months or more.', 'warning');
+      return failValidation(
+        isAr
+          ? 'يرجى رفع ملف العقد لأن مدة العقد 3 أشهر أو أكثر (أو اختر تجربة واحدة / بدون عقد).'
+          : 'Uploading a contract document is required when contract duration is 3 months or more (or select 1x Trial / No Contract).',
+        'contract-analysis-section'
+      );
     }
 
     if (contractFile && contractIsAlreadySigned === undefined) {
-      return showAppToast('Please specify whether the uploaded contract copy is already signed.', 'warning');
+      return failValidation(
+        isAr
+          ? 'يرجى تحديد ما إذا كان العقد المرفوع موقعاً بالفعل أم يتطلب توقيعاً إلكترونياً.'
+          : 'Please select "Yes, Already Signed" or "No, Needs E-Signatures" for the uploaded contract.',
+        'contract-signature-requirement-box'
+      );
     }
 
-    let finalStatus = status;
-    if (contractFile) {
-      if (contractIsAlreadySigned === false) {
-        if (contractOMSignature && contractClientSignature) {
-          finalStatus = 'active';
-        } else {
-          finalStatus = 'pending';
-        }
-      } else if (contractIsAlreadySigned === true) {
-        finalStatus = 'active';
-      }
+    // Keep client as active even when contract needs e-signature; portal access is gated until client signs.
+    let finalStatus: ContractStatus = status === 'pending' ? 'active' : status;
+    if (contractFile && contractIsAlreadySigned === true) {
+      finalStatus = 'active';
+    } else if (!initialClient && contractFile && contractIsAlreadySigned === false) {
+      finalStatus = 'active';
     }
 
     // Franchise Linking & Passcode Unification Logic
@@ -546,8 +583,8 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
     let finalPasscode = undefined;
 
     if (isFranchise) {
-      if (!franchiseName.trim()) return showAppToast('Franchise Name is required for franchise clients.', 'warning');
-      if (!branchName.trim()) return showAppToast('Branch Name is required for franchise clients.', 'warning');
+      if (!franchiseName.trim()) return failValidation(isAr ? 'اسم مجموعة الفرنشايز مطلوب' : 'Franchise Name is required for franchise clients.', 'franchise-registration-section');
+      if (!branchName.trim()) return failValidation(isAr ? 'اسم الفرع مطلوب' : 'Branch Name is required for franchise clients.', 'franchise-registration-section');
 
       const normalizedFranchiseName = franchiseName.trim();
       const existingBranch = (clients || []).find(
@@ -683,7 +720,7 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
         </div>
       </div>
 
-      <form id="client-registration-form" onSubmit={handleFormSubmit} className="space-y-6">
+      <form id="client-registration-form" noValidate onSubmit={handleFormSubmit} className="space-y-6">
         {/* Row 1: Client Metadata */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div>
@@ -856,8 +893,8 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
               />
             </div>
 
-            {/* Coordinates status indicator */}
-            <div className="mt-3">
+            {/* Coordinates status indicator & Al Ain Quick Zone Presets */}
+            <div id="client-location-coordinates-box" className="mt-3 space-y-2.5">
               {latitude !== undefined && longitude !== undefined ? (
                 <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -872,10 +909,46 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
               ) : (
                 <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl flex items-center gap-2.5">
                   <span className="text-xs font-bold text-rose-800 uppercase tracking-wide">
-                    {isAr ? 'إجباري: انقر على الخريطة أدناه لتحديد الإحداثيات والعنوان تلقائياً' : 'Mandatory: Click the map below to automatically set coordinates and address'}
+                    {isAr ? 'إجباري: اختر منطقة من العين أدناه أو انقر على الخريطة لتحديد الإحداثيات' : 'Mandatory: Tap an Al Ain Zone below or click on the map to set coordinates'}
                   </span>
                 </div>
               )}
+
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                <span className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                  {isAr ? 'تحديد سريع لمناطق العين (انقر لاختيار الإحداثيات تلقائياً):' : 'Quick Al Ain Zone Coordinates (Tap to set pin & coordinates):'}
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {ZONE_PRESETS.map((preset) => {
+                    const isSelected =
+                      latitude !== undefined &&
+                      longitude !== undefined &&
+                      Math.abs(latitude - preset.lat) < 0.002 &&
+                      Math.abs(longitude - preset.lng) < 0.002;
+                    return (
+                      <button
+                        key={preset.name}
+                        type="button"
+                        onClick={() => {
+                          setLatitude(preset.lat);
+                          setLongitude(preset.lng);
+                          if (!location.trim()) {
+                            setLocation(`${preset.name}, Al Ain, UAE`);
+                          }
+                          setFormError(null);
+                        }}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                          isSelected
+                            ? 'bg-indigo-600 text-white border-indigo-700 shadow-xs'
+                            : 'bg-white hover:bg-indigo-50 text-slate-700 border-slate-200'
+                        }`}
+                      >
+                        {preset.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1769,7 +1842,7 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
             <input
               id="contract-file-uploader"
               type="file"
-              accept=".pdf,.doc,.docx,.txt"
+              accept=".pdf,.doc,.docx,.txt,image/*"
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];
@@ -1841,7 +1914,7 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
           </div>
 
           {contractFile && (
-            <div className="pt-4 border-t border-slate-200/60 space-y-4">
+            <div id="contract-signature-requirement-box" className="pt-4 border-t border-slate-200/60 space-y-4">
               <div>
                 <label className="block text-xs font-black uppercase tracking-wider text-slate-500 mb-2">
                   {isAr ? 'هل العقد موقع بالفعل؟' : 'Is the contract signed?'} <span className="text-rose-500 font-extrabold">*</span>
@@ -1851,6 +1924,7 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
                     type="button"
                     onClick={() => {
                       setContractIsAlreadySigned(true);
+                      setFormError(null);
                     }}
                     className={`flex-1 py-3 px-4 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer ${
                       contractIsAlreadySigned === true
@@ -1864,6 +1938,7 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
                     type="button"
                     onClick={() => {
                       setContractIsAlreadySigned(false);
+                      setFormError(null);
                     }}
                     className={`flex-1 py-3 px-4 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer ${
                       contractIsAlreadySigned === false
@@ -1882,8 +1957,10 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
                     <ShieldAlert className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
                     <div className="text-[11px] text-indigo-900 leading-normal">
                       <p className="font-bold">{isAr ? 'تفعيل متطلبات التوقيع الإلكتروني' : 'E-Signature Requirements Activated'}</p>
-                      <p className="text-slate-500 mt-0.5 font-medium">
-                        {isAr ? 'تم تعيين حالة العقد إلى معلق لحين اكتمال توقيع الطرفين. يمكن التوقيع أدناه أو من خلال بوابة العميل.' : 'Since this contract needs signatures, the system has set its initial status to PENDING. Both parties must sign using the signature boards below (or the client can log into the Client Portal later to sign). Once both are signed, the status will automatically activate.'}
+                      <p className="text-slate-600 mt-0.5 font-medium">
+                        {isAr
+                          ? 'سيتم حفظ العميل كعميل نشط، ولن يتم منحه الوصول إلى معلومات بوابة العميل إلا بعد قيامه بتوقيع العقد إلكترونياً عند تسجيل الدخول.'
+                          : 'This client will be registered as an ACTIVE client, while access to Client Portal information remains locked with a mandatory signature popup until the client signs the contract.'}
                       </p>
                     </div>
                   </div>
@@ -1924,6 +2001,22 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
             </div>
           )}
         </div>
+
+        {/* Inline Validation Error Banner */}
+        {formError && (
+          <div className="p-3.5 bg-rose-50 border border-rose-300 rounded-xl flex items-start gap-2.5 text-xs font-bold text-rose-800 animate-fade-in">
+            <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <span className="flex-1">{formError}</span>
+            <button
+              type="button"
+              onClick={() => setFormError(null)}
+              className="text-rose-500 hover:text-rose-700 cursor-pointer shrink-0"
+              aria-label="Dismiss error"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
 
         {/* Actions */}
         <div className="flex justify-between items-center pt-4 border-t border-slate-100">

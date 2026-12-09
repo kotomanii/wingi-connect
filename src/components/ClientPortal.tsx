@@ -2821,15 +2821,30 @@ const contractChunkCache = new Map<string, string>();
     }
   };
 
+  // Contract e-signature access gate: true whenever client requires e-signature and has not signed yet
+  const requiresContractSignature = Boolean(
+    activeClient &&
+    activeClient.contractIsAlreadySigned === false &&
+    !activeClient.contractClientSignature
+  );
+
   const handleSubmitContractSignature = async () => {
     if (!activeClient || !activeClient.id) return;
 
     if (!portalClientSignature) {
-      setContractSignError('Please draw the Client Representative signature first.');
+      setContractSignError(
+        language === 'ar'
+          ? 'يرجى رسم توقيع ممثل العميل أولاً.'
+          : 'Please draw your signature first before submitting.'
+      );
       return;
     }
     if (!portalClientSigneeName.trim()) {
-      setContractSignError('Please enter the Client Signee name.');
+      setContractSignError(
+        language === 'ar'
+          ? 'يرجى إدخال الاسم الكامل للموقع.'
+          : 'Please enter your full name.'
+      );
       return;
     }
 
@@ -2839,41 +2854,44 @@ const contractChunkCache = new Map<string, string>();
 
     try {
       const clientRef = doc(db, 'clients', activeClient.id);
-      
-      // Determine if both signatures are present
-      const hasOMSignature = !!(portalOMSignature || activeClient.contractOMSignature);
-      const hasClientSignature = !!portalClientSignature;
-      
-      const shouldBeActive = hasOMSignature && hasClientSignature;
-      const finalStatus = shouldBeActive ? 'active' : 'pending';
+      const signedAtIso = new Date().toISOString();
 
       const updateData: Partial<Client> = {
         contractClientSignature: portalClientSignature,
         contractClientSigneeName: portalClientSigneeName.trim(),
         contractOMSignature: portalOMSignature || activeClient.contractOMSignature || undefined,
         contractOMSigneeName: portalOMSigneeName.trim() || activeClient.contractOMSigneeName || '',
-        status: finalStatus,
+        contractSignedAt: signedAtIso,
+        status: activeClient.status && activeClient.status !== 'pending' ? activeClient.status : 'active',
       };
-
-      if (shouldBeActive) {
-        updateData.contractSignedAt = new Date().toISOString();
-      }
 
       await updateDoc(clientRef, updateData);
 
-      // Update local state
+      // Update local state & fast storage so portal unlocks immediately
       const updatedClient = {
         ...activeClient,
         ...updateData,
       };
+      saveFastClient(updatedClient);
       setActiveClient(updatedClient);
-      setContractSignSuccess(shouldBeActive 
-        ? 'Success! Both signatures have been captured. Your contract is now ACTIVE!'
-        : 'Your signature was saved successfully. Waiting for the Operations Manager to sign.'
+      setContractSignSuccess(
+        language === 'ar'
+          ? 'تم اعتماد توقيعك بنجاح! تم فتح الوصول الكامل لبوابة العميل.'
+          : 'Signature saved! Your contract is signed and portal access is now unlocked.'
+      );
+      showAppToast(
+        language === 'ar'
+          ? 'تم توقيع العقد بنجاح وفتح بوابة العميل!'
+          : 'Contract signed! Welcome to your Client Portal.',
+        'success'
       );
     } catch (err) {
       console.error('Failed to submit contract signature:', err);
-      setContractSignError('Failed to record signature. Please check your internet connection.');
+      setContractSignError(
+        language === 'ar'
+          ? 'تعذر حفظ التوقيع. يرجى التحقق من الاتصال بالإنترنت والمحاولة مرة أخرى.'
+          : 'Failed to record signature. Please check your internet connection.'
+      );
     } finally {
       setIsSavingContractSignatures(false);
     }
@@ -3378,8 +3396,8 @@ const contractChunkCache = new Map<string, string>();
               </button>
             </div>
 
-            {/* Franchise Mode Switcher (only when logged into a franchise) */}
-            {activeClient?.isFranchise && (
+            {/* Franchise Mode Switcher (only when logged into a franchise and unlocked) */}
+            {activeClient?.isFranchise && !requiresContractSignature && (
               isFranchiseOverviewMode ? (
                 <button
                   type="button"
@@ -3472,7 +3490,7 @@ const contractChunkCache = new Map<string, string>();
       )}
 
       {/* Main Content Area */}
-      <main className={`flex-1 max-w-6xl mx-auto w-full px-4 py-6 sm:py-8 ${activeClient ? 'pb-28 md:pb-10' : ''} z-10 flex flex-col justify-center ${selectedCertificateLog ? 'no-print' : ''}`}>
+      <main className={`flex-1 max-w-6xl mx-auto w-full px-4 py-6 sm:py-8 ${activeClient && !requiresContractSignature ? 'pb-28 md:pb-10' : ''} z-10 flex flex-col justify-center ${selectedCertificateLog ? 'no-print' : ''}`}>
         {!activeClient ? (
           /* ULTRA-SIMPLE 2-STEP CLIENT PORTAL LOGIN */
           <div className="w-full max-w-md mx-auto space-y-5 animate-fade-in py-4">
@@ -3755,6 +3773,197 @@ const contractChunkCache = new Map<string, string>();
 
             <div className="pt-1">
               <TrustedClientsBanner showHeading={true} />
+            </div>
+          </div>
+        ) : requiresContractSignature ? (
+          /* CONTRACT E-SIGNATURE PORTAL LOCK SCREEN & MANDATORY POPUP */
+          <div className="w-full max-w-2xl mx-auto py-8 animate-fade-in">
+            <div className="bg-white dark:bg-slate-900 border-2 border-amber-300 dark:border-amber-700 rounded-3xl p-6 sm:p-8 shadow-xl text-center space-y-5">
+              <div className="w-16 h-16 rounded-2xl bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto">
+                <Lock className="w-8 h-8" />
+              </div>
+              <div className="space-y-2">
+                <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">
+                  {language === 'ar'
+                    ? 'تم تقييد الوصول إلى معلومات البوابة'
+                    : 'Portal Information Locked'}
+                </h2>
+                <p className="text-sm text-slate-600 dark:text-slate-300 max-w-lg mx-auto leading-relaxed">
+                  {language === 'ar'
+                    ? 'لا يمكن منحك الوصول إلى معلومات بوابة العميل إلا بعد توقيع العقد إلكترونياً.'
+                    : 'Access to your portal information cannot be granted unless you sign the contract first.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="min-h-[44px] px-5 py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-2"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>{language === 'ar' ? 'تسجيل الخروج' : 'Sign Out'}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Blocking Popup Modal shown immediately on Client Portal sign-in */}
+            <div
+              className="fixed inset-0 z-[120] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 overflow-y-auto animate-fade-in"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="portal-contract-lock-title"
+            >
+              <div className="w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-3xl shadow-2xl overflow-hidden my-auto max-h-[94vh] flex flex-col">
+                {/* Popup Header */}
+                <div className="p-5 sm:p-6 bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 text-white shrink-0">
+                  <div className="flex items-start gap-3.5">
+                    <div className="w-12 h-12 rounded-2xl bg-white/20 backdrop-blur flex items-center justify-center shrink-0">
+                      <PenTool className="w-6 h-6 text-white" />
+                    </div>
+                    <div className="flex-1 min-w-0 text-start">
+                      <span className="inline-block text-[10px] font-black uppercase tracking-widest bg-black/20 px-2.5 py-0.5 rounded-full mb-1.5">
+                        {language === 'ar' ? 'توقيع العقد مطلوب للمتابعة' : 'Action Required to Unlock Portal'}
+                      </span>
+                      <h3 id="portal-contract-lock-title" className="text-lg sm:text-xl font-extrabold leading-tight">
+                        {language === 'ar'
+                          ? 'يرجى توقيع العقد لفتح بوابة العميل'
+                          : 'Contract E-Signature Required'}
+                      </h3>
+                      <p className="text-xs sm:text-sm text-white/95 mt-1 leading-relaxed font-medium">
+                        {language === 'ar'
+                          ? 'لا يمكن منحك صلاحية الوصول إلى معلومات البوابة (الزيارات، الشهادات، الفواتير) إلا بعد توقيع العقد الإلكتروني أدناه.'
+                          : 'You cannot be given access to the portal information (visits, certificates, or invoices) unless you sign the contract below.'}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Popup Scrollable Body */}
+                <div className="p-5 sm:p-6 space-y-5 overflow-y-auto flex-1 text-start">
+                  {/* Facility Identity Only (No Sensitive Portal Data Exposed) */}
+                  <div className="p-3.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-2xl flex items-center justify-between gap-3 flex-wrap">
+                    <div className="min-w-0">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                        {language === 'ar' ? 'المنشأة المسجلة' : 'Registered Facility'}
+                      </span>
+                      <p className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                        {language === 'ar' && activeClient.nameAr ? activeClient.nameAr : activeClient.name}
+                        {activeClient.branchName ? ` (${activeClient.branchName})` : ''}
+                      </p>
+                    </div>
+                    {activeClient.contractFile && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setModalTab('preview');
+                          setShowPdfModal(true);
+                        }}
+                        className="min-h-[40px] px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shrink-0 shadow-xs"
+                      >
+                        <FileText className="w-4 h-4" />
+                        <span>{language === 'ar' ? 'عرض ملف العقد' : 'View Contract Document'}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Contract Terms Summary (if available) */}
+                  {activeClient.contractTerms && (
+                    <div className="p-4 bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-900/60 rounded-2xl space-y-1.5 max-h-40 overflow-y-auto">
+                      <div className="flex items-center gap-1.5 text-indigo-700 dark:text-indigo-300 text-xs font-bold">
+                        <FileText className="w-4 h-4 shrink-0" />
+                        <span>{language === 'ar' ? 'شروط العقد' : 'Contract Summary & Terms'}</span>
+                      </div>
+                      <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-line">
+                        {activeClient.contractTerms}
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Operations Manager Signature Status (if already captured) */}
+                  {activeClient.contractOMSignature && (
+                    <div className="p-3.5 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-2xl flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <div className="min-w-0">
+                          <span className="text-xs font-bold text-emerald-900 dark:text-emerald-200 block">
+                            {language === 'ar' ? 'توقيع مدير العمليات مكتمل' : 'Operations Manager Signed'}
+                          </span>
+                          {activeClient.contractOMSigneeName && (
+                            <span className="text-[11px] text-emerald-700 dark:text-emerald-300 block truncate">
+                              {activeClient.contractOMSigneeName}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <img
+                        src={activeClient.contractOMSignature}
+                        alt="Operations Manager Signature"
+                        className="h-10 max-w-[110px] object-contain bg-white rounded-lg p-1 border border-emerald-200 shrink-0"
+                        referrerPolicy="no-referrer"
+                      />
+                    </div>
+                  )}
+
+                  {contractSignError && (
+                    <div className="p-3.5 bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-xs rounded-xl font-bold flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                      <span>{contractSignError}</span>
+                    </div>
+                  )}
+
+                  {/* Client E-Signature Board */}
+                  <div className="space-y-2">
+                    <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                      {language === 'ar' ? 'توقيع ممثل العميل الإلكتروني *' : 'Your E-Signature (Required to Unlock) *'}
+                    </label>
+                    <SignaturePad
+                      id="portal-gate-signature-pad"
+                      placeholder={language === 'ar' ? 'ارسم توقيعك بالإصبع أو الماوس هنا' : 'Sign inside this box with your finger or mouse'}
+                      value={portalClientSignature}
+                      onChange={(sig) => {
+                        setPortalClientSignature(sig);
+                        if (contractSignError) setContractSignError(null);
+                      }}
+                      signeeName={portalClientSigneeName}
+                      onSigneeNameChange={(val) => {
+                        setPortalClientSigneeName(val);
+                        if (contractSignError) setContractSignError(null);
+                      }}
+                      signeePlaceholder={language === 'ar' ? 'اكتب اسمك الكامل وصفتك...' : 'Enter your full name & title...'}
+                    />
+                  </div>
+                </div>
+
+                {/* Popup Footer Buttons */}
+                <div className="p-4 sm:p-5 bg-slate-50 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="min-h-[46px] px-4 py-2.5 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-2 order-2 sm:order-1"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    <span>{language === 'ar' ? 'تسجيل الخروج' : 'Sign Out'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSubmitContractSignature}
+                    disabled={isSavingContractSignatures}
+                    className="min-h-[48px] flex-1 sm:flex-initial px-6 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-extrabold transition cursor-pointer flex items-center justify-center gap-2 shadow-lg disabled:opacity-50 order-1 sm:order-2"
+                  >
+                    {isSavingContractSignatures ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>{language === 'ar' ? 'جاري اعتماد التوقيع وفتح البوابة...' : 'Saving Signature & Unlocking...'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-5 h-5" />
+                        <span>{language === 'ar' ? 'توقيع العقد وفتح البوابة' : 'Sign Contract & Unlock Portal'}</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         ) : activeClient.isFranchise && isFranchiseOverviewMode ? (
@@ -7192,7 +7401,7 @@ const contractChunkCache = new Map<string, string>();
 
       {/* MODAL: PREMIUM CONTRACT PDF VIEW */}
       {showPdfModal && activeClient && (
-        <div className="fixed inset-0 z-[110] bg-slate-950/85 backdrop-blur-md flex items-start justify-center overflow-y-auto p-4 md:p-8 animate-fade-in print:p-0 print:bg-white print:backdrop-none print:static">
+        <div className="fixed inset-0 z-[130] bg-slate-950/85 backdrop-blur-md flex items-start justify-center overflow-y-auto p-4 md:p-8 animate-fade-in print:p-0 print:bg-white print:backdrop-none print:static">
           <div className="w-full max-w-4xl bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-2xl flex flex-col my-auto print:border-none print:shadow-none print:bg-white print:rounded-none">
             
             {/* Header / Actions (Hidden during print) */}
@@ -7845,7 +8054,7 @@ const contractChunkCache = new Map<string, string>();
         const qrLatestLog = qrTargetLogs[0] || null;
         return (
         <InstantQrVerificationModal
-          isOpen={showInstantQrModal}
+          isOpen={showInstantQrModal && !requiresContractSignature}
           onClose={() => {
             setShowInstantQrModal(false);
             setQrClientOverride(null);
@@ -7906,7 +8115,7 @@ const contractChunkCache = new Map<string, string>();
 
       {/* Interactive App Onboarding Tour for Clients */}
       <AppTourModal
-        isOpen={isClientTourOpen}
+        isOpen={isClientTourOpen && !requiresContractSignature}
         onClose={() => {
           setIsClientTourOpen(false);
           setIsClientTourForceReplay(false);
@@ -7950,6 +8159,7 @@ const contractChunkCache = new Map<string, string>();
           activeTab === 'messages' ||
           activeTab === 'ai_assistant' ||
           Boolean(selectedCertificateLog) ||
+          requiresContractSignature ||
           showPdfModal ||
           showServiceMenuModal ||
           showInstantQrModal
