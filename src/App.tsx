@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo, Suspense } from 'react';
 import { lazyWithRetry } from './utils/lazyWithRetry';
-import { db, auth, onAuthStateChanged, firebaseSignOut, testFirestoreConnection, reconnectFirestoreNetwork, collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, getDocFromServer, getDocsFromServer, ACTIVE_FIREBASE_PROJECT_ID, setDoc, getDocs, query, orderBy, limit, handleFirestoreError, OperationType } from './firebase';
+import { db, auth, onAuthStateChanged, firebaseSignOut, testFirestoreConnection, reconnectFirestoreNetwork, collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, getDocFromServer, getDocsFromServer, ACTIVE_FIREBASE_PROJECT_ID, setDoc, strictSetDocToCloud, strictUpdateDocToCloud, isFirestoreOfflineOrUnavailableError, getDocs, query, orderBy, limit, handleFirestoreError, OperationType } from './firebase';
 import { Client, OffDay, ServiceLog, BillingRecord } from './types';
 import {
   isAppOnlineNow,
@@ -62,6 +62,7 @@ import { AppToastDetail, showAppToast } from './utils/appToast';
 import {
   getAllFastClients,
   saveAllFastClients,
+  saveFastClient,
   getAllFastServiceLogs,
   saveAllFastServiceLogs,
   getAllFastBillingRecords,
@@ -1972,12 +1973,42 @@ export default function App() {
       if (typeof cleanedData.name === 'string') cleanedData.name = cleanedData.name.slice(0, 295);
       if (typeof cleanedData.nameAr === 'string') cleanedData.nameAr = cleanedData.nameAr.slice(0, 295);
       if (typeof cleanedData.phone === 'string') cleanedData.phone = cleanedData.phone.slice(0, 75);
+      if (typeof cleanedData.phoneTitle === 'string') cleanedData.phoneTitle = cleanedData.phoneTitle.slice(0, 115);
       if (typeof cleanedData.location === 'string') cleanedData.location = cleanedData.location.slice(0, 495);
+      if (typeof cleanedData.duration === 'string') cleanedData.duration = cleanedData.duration.slice(0, 60);
       if (typeof cleanedData.notes === 'string') cleanedData.notes = cleanedData.notes.slice(0, 9900);
       if (typeof cleanedData.paymentNotes === 'string') cleanedData.paymentNotes = cleanedData.paymentNotes.slice(0, 4900);
       if (typeof cleanedData.contractFileName === 'string') cleanedData.contractFileName = cleanedData.contractFileName.slice(0, 295);
+      if (typeof cleanedData.contractFileType === 'string') cleanedData.contractFileType = cleanedData.contractFileType.slice(0, 145);
       if (typeof cleanedData.contractOMSigneeName === 'string') cleanedData.contractOMSigneeName = cleanedData.contractOMSigneeName.slice(0, 195);
       if (typeof cleanedData.contractClientSigneeName === 'string') cleanedData.contractClientSigneeName = cleanedData.contractClientSigneeName.slice(0, 195);
+      if (typeof cleanedData.contractSignedAt === 'string') cleanedData.contractSignedAt = cleanedData.contractSignedAt.slice(0, 60);
+      if (typeof cleanedData.franchiseName === 'string') cleanedData.franchiseName = cleanedData.franchiseName.slice(0, 245);
+      if (typeof cleanedData.franchiseId === 'string') cleanedData.franchiseId = cleanedData.franchiseId.slice(0, 115);
+      if (typeof cleanedData.branchName === 'string') cleanedData.branchName = cleanedData.branchName.slice(0, 245);
+      if (typeof cleanedData.billingResponsible === 'string') cleanedData.billingResponsible = cleanedData.billingResponsible.slice(0, 38);
+      if (typeof cleanedData.vatNumber === 'string') cleanedData.vatNumber = cleanedData.vatNumber.slice(0, 60);
+      if (Array.isArray(cleanedData.additionalPhones)) cleanedData.additionalPhones = cleanedData.additionalPhones.slice(0, 20);
+      if (Array.isArray(cleanedData.additionalPhoneTitles)) cleanedData.additionalPhoneTitles = cleanedData.additionalPhoneTitles.slice(0, 20);
+      if (Array.isArray(cleanedData.trapLabels)) cleanedData.trapLabels = cleanedData.trapLabels.slice(0, 30);
+
+      for (const numKey of [
+        'latitude',
+        'longitude',
+        'pricePerClean',
+        'numberOfTraps',
+        'monthlyAmountTyped',
+        'monthlyAmountExclTax',
+        'monthlyAmountInclTax',
+        'paymentDueDayStart',
+        'paymentDueDayEnd',
+      ]) {
+        if (cleanedData[numKey] !== undefined && cleanedData[numKey] !== null) {
+          const n = Number(cleanedData[numKey]);
+          cleanedData[numKey] = Number.isFinite(n) ? n : null;
+        }
+      }
+
       Object.keys(cleanedData).forEach(key => {
         if (cleanedData[key] === undefined) {
           cleanedData[key] = null;
@@ -2007,97 +2038,121 @@ export default function App() {
         clientId = generatedId;
       }
 
-      // Perform chunking if contractFile is large (>400 KB)
-      const previousChunksCount = selectedClient?.contractChunksCount || 0;
-      if (cleanedData.contractFile === 'chunked') {
-        // Contract is already chunked and was not modified. Keep the existing chunks and metadata.
-        cleanedData.contractChunksCount = previousChunksCount;
-      } else if (cleanedData.contractFile && cleanedData.contractFile.length > 400000) {
-        const fileStr = cleanedData.contractFile;
-        const chunks: string[] = [];
-        const CHUNK_SIZE = 400000;
-        for (let i = 0; i < fileStr.length; i += CHUNK_SIZE) {
-          chunks.push(fileStr.substring(i, i + CHUNK_SIZE));
-        }
-        
-        // Save each chunk in contract_chunks subcollection
-        for (let i = 0; i < chunks.length; i++) {
-          const chunkRef = doc(db, 'clients', clientId, 'contract_chunks', `chunk_${i}`);
-          await setDoc(chunkRef, {
-            index: i,
-            data: chunks[i],
-            createdAt: new Date().toISOString()
-          });
-        }
-        
-        // Delete old extra chunks if any
-        if (previousChunksCount > chunks.length) {
-          for (let i = chunks.length; i < previousChunksCount; i++) {
-            const chunkRef = doc(db, 'clients', clientId, 'contract_chunks', `chunk_${i}`);
-            await deleteDoc(chunkRef);
-          }
-        }
-        
-        cleanedData.contractFile = "chunked";
-        cleanedData.contractChunksCount = chunks.length;
-      } else {
-        // If contract file is not chunked, delete any old chunks that might have existed
-        if (previousChunksCount > 0) {
-          for (let i = 0; i < previousChunksCount; i++) {
-            const chunkRef = doc(db, 'clients', clientId, 'contract_chunks', `chunk_${i}`);
-            await deleteDoc(chunkRef);
-          }
-        }
-        cleanedData.contractChunksCount = null;
-      }
+      const persistClientAndChunks = async (useStrictCloud: boolean) => {
+        const writeDocFn = useStrictCloud ? strictSetDocToCloud : setDoc;
+        const updateDocFn = useStrictCloud ? strictUpdateDocToCloud : updateDoc;
 
-      if (selectedClient && selectedClient.id) {
-        // Update existing client
-        const clientRef = doc(db, 'clients', selectedClient.id);
-        await updateDoc(clientRef, {
-          ...cleanedData,
-          createdAt: selectedClient.createdAt || new Date().toISOString(),
-        } as any);
-      } else {
-        // Add new client
-        // Generate a strictly unique 4-digit numeric passcode
-        const existingPasscodes = new Set(
-          clients
-            .map(c => c.passcode || '')
-            .filter(pc => /^\d{4}$/.test(pc))
-        );
-        let generatedPasscode = '';
-        let foundUnique = false;
-        let attempts = 0;
-        while (!foundUnique && attempts < 1000) {
-          attempts++;
-          const candidate = String(Math.floor(1000 + Math.random() * 9000));
-          if (!existingPasscodes.has(candidate)) {
-            generatedPasscode = candidate;
-            foundUnique = true;
+        // Perform chunking if contractFile is >200 KB so client document stays well under Firestore 1MB limit
+        const previousChunksCount = selectedClient?.contractChunksCount || 0;
+        const payloadForSave: any = { ...cleanedData };
+
+        if (payloadForSave.contractFile === 'chunked') {
+          payloadForSave.contractChunksCount = previousChunksCount;
+        } else if (payloadForSave.contractFile && payloadForSave.contractFile.length > 200000) {
+          const fileStr = payloadForSave.contractFile;
+          const chunks: string[] = [];
+          const CHUNK_SIZE = 250000;
+          for (let i = 0; i < fileStr.length; i += CHUNK_SIZE) {
+            chunks.push(fileStr.substring(i, i + CHUNK_SIZE));
           }
-        }
-        if (!generatedPasscode) {
-          // Fallback: search sequentially
-          for (let p = 1000; p <= 9999; p++) {
-            const candidate = String(p);
-            if (!existingPasscodes.has(candidate)) {
-              generatedPasscode = candidate;
-              break;
+
+          for (let i = 0; i < chunks.length; i++) {
+            const chunkRef = doc(db, 'clients', clientId!, 'contract_chunks', `chunk_${i}`);
+            await writeDocFn(chunkRef, {
+              index: i,
+              data: chunks[i],
+              createdAt: new Date().toISOString()
+            });
+          }
+
+          if (previousChunksCount > chunks.length) {
+            for (let i = chunks.length; i < previousChunksCount; i++) {
+              const chunkRef = doc(db, 'clients', clientId!, 'contract_chunks', `chunk_${i}`);
+              try {
+                await deleteDoc(chunkRef);
+              } catch (_) {}
             }
           }
+
+          payloadForSave.contractFile = 'chunked';
+          payloadForSave.contractChunksCount = chunks.length;
+        } else {
+          if (previousChunksCount > 0) {
+            for (let i = 0; i < previousChunksCount; i++) {
+              const chunkRef = doc(db, 'clients', clientId!, 'contract_chunks', `chunk_${i}`);
+              try {
+                await deleteDoc(chunkRef);
+              } catch (_) {}
+            }
+          }
+          payloadForSave.contractChunksCount = null;
         }
 
-        const newCreatedAt = new Date().toISOString();
-        const clientPayload = {
-          ...cleanedData,
-          passcode: generatedPasscode,
-          createdAt: newCreatedAt,
-        };
-        const clientRef = doc(db, 'clients', clientId);
-        await setDoc(clientRef, clientPayload);
-        setClients((prev) => (prev.some((c) => c.id === clientId) ? prev : [{ id: clientId, ...clientPayload } as Client, ...prev]));
+        if (selectedClient && selectedClient.id) {
+          const clientRef = doc(db, 'clients', selectedClient.id);
+          const updatedPayload = {
+            ...payloadForSave,
+            createdAt: selectedClient.createdAt || new Date().toISOString(),
+          };
+          await updateDocFn(clientRef, updatedPayload as any);
+          const mergedClient = { ...selectedClient, ...updatedPayload, id: selectedClient.id } as Client;
+          setClients((prev) => prev.map((c) => (c.id === selectedClient.id ? mergedClient : c)));
+          void saveFastClient(mergedClient);
+          return mergedClient;
+        } else {
+          const existingPasscodes = new Set(
+            clients
+              .map(c => c.passcode || '')
+              .filter(pc => /^\d{4}$/.test(pc))
+          );
+          let generatedPasscode = '';
+          let foundUnique = false;
+          let attempts = 0;
+          while (!foundUnique && attempts < 1000) {
+            attempts++;
+            const candidate = String(Math.floor(1000 + Math.random() * 9000));
+            if (!existingPasscodes.has(candidate)) {
+              generatedPasscode = candidate;
+              foundUnique = true;
+            }
+          }
+          if (!generatedPasscode) {
+            for (let p = 1000; p <= 9999; p++) {
+              const candidate = String(p);
+              if (!existingPasscodes.has(candidate)) {
+                generatedPasscode = candidate;
+                break;
+              }
+            }
+          }
+
+          const newCreatedAt = new Date().toISOString();
+          const clientPayload = {
+            ...payloadForSave,
+            passcode: generatedPasscode,
+            createdAt: newCreatedAt,
+          };
+          const clientRef = doc(db, 'clients', clientId!);
+          await writeDocFn(clientRef, clientPayload);
+          const savedClient = { id: clientId!, ...clientPayload } as Client;
+          setClients((prev) => (prev.some((c) => c.id === clientId) ? prev : [savedClient, ...prev]));
+          void saveFastClient(savedClient);
+          return savedClient;
+        }
+      };
+
+      let savedOfflineOnly = false;
+      try {
+        await persistClientAndChunks(true);
+      } catch (cloudErr: any) {
+        if (!isAppOnlineNow() || isFirestoreOfflineOrUnavailableError(cloudErr)) {
+          await persistClientAndChunks(false);
+          savedOfflineOnly = true;
+        } else {
+          throw cloudErr;
+        }
       }
+
       recordStaffAction(
         currentUser,
         selectedClient ? 'Updated Client Profile' : 'Created New Client',
@@ -2105,21 +2160,28 @@ export default function App() {
         selectedClient ? 'client_update' : 'client_create'
       );
       showAppToast(
-        selectedClient
+        savedOfflineOnly
+          ? (language === 'ar'
+              ? `تم حفظ العميل "${cleanedData.name}" محلياً في وضع عدم الاتصال وسيتم رفعه عند عودة الشبكة.`
+              : `Client "${cleanedData.name}" saved locally offline and will sync when back online.`)
+          : selectedClient
           ? (language === 'ar' ? `تم تحديث بيانات العميل "${cleanedData.name}" بنجاح.` : `Client "${cleanedData.name}" updated successfully.`)
           : (language === 'ar'
               ? `تم تسجيل العميل "${cleanedData.name}" كعميل نشط (${clientId}).`
               : `Client "${cleanedData.name}" registered as Active (${clientId}).`),
-        'success'
+        savedOfflineOnly ? 'warning' : 'success'
       );
       setSelectedClient(null);
       setShowForm(false);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Error submitting form data:', err);
-      window.dispatchEvent(new CustomEvent('wingi-app-toast', { detail: { id: `t_${Date.now()}`, type: 'error', message: 'Failed to save client details. Please verify connection and try again.' } }));
-      try {
-        handleFirestoreError(err, selectedClient ? OperationType.UPDATE : OperationType.CREATE, 'clients');
-      } catch (e) {}
+      const rawErr = err?.message || String(err || '');
+      const friendlyMsg =
+        language === 'ar'
+          ? `فشل حفظ بيانات العميل في السحابة: ${rawErr}`
+          : `Failed to save client to Cloud: ${rawErr}`;
+      showAppToast(friendlyMsg, 'error');
+      throw new Error(friendlyMsg);
     } finally {
       setIsSubmitting(false);
     }

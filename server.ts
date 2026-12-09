@@ -2203,7 +2203,7 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
       server: {
         middlewareMode: true,
         hmr: disableHmr ? false : { server: httpServer },
-        ...(disableHmr ? { watch: null } : {}),
+        ...(disableHmr ? { watch: null, ws: false as const } : {}),
       },
       appType: "spa",
     });

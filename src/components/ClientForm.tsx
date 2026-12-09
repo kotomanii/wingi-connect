@@ -10,6 +10,7 @@ import { useLanguage } from '../utils/LanguageContext';
 import { DEFAULT_PAYMENT_PERIODS, getClientPaymentPeriodNumbers } from '../utils/paymentScheduleUtils';
 import { showAppToast } from '../utils/appToast';
 import { encodeCanvasOptimized } from '../utils/imageUtils';
+import { AREA_COORDINATES } from '../utils/locationUtils';
 
 const API_KEY =
   process.env.GOOGLE_MAPS_PLATFORM_KEY ||
@@ -135,6 +136,7 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
   const [paysVat, setPaysVat] = useState<boolean>(false);
   const [vatNumber, setVatNumber] = useState<string>('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [errorTargetId, setErrorTargetId] = useState<string | null>(null);
 
   // Handle manual/click or preset-based location selection
   const handleLocationSelected = (lat: number, lng: number, manualLabel?: string) => {
@@ -251,6 +253,8 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
       
       setPricePerClean(150);
       setMonthlyAmountExclTax(150);
+      setMonthlyAmountTyped(150);
+      setMonthlyAmountTaxType('tax_excluded');
       setStatus('active');
       setNotes('');
       setPreferredLanguage('en');
@@ -282,6 +286,7 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
       setPaysVat(false);
       setVatNumber('');
       setFormError(null);
+      setErrorTargetId(null);
     }
   }, [initialClient]);
 
@@ -508,14 +513,19 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
 
   const failValidation = (msg: string, targetElementId?: string) => {
     setFormError(msg);
+    setErrorTargetId(targetElementId || null);
     showAppToast(msg, 'warning');
     if (targetElementId && typeof document !== 'undefined') {
       const el = document.getElementById(targetElementId);
       if (el) {
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        if (typeof (el as any).focus === 'function') {
+        const focusTarget =
+          el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA' || el.tagName === 'BUTTON'
+            ? el
+            : el.querySelector('input, select, textarea, button');
+        if (focusTarget && typeof (focusTarget as any).focus === 'function') {
           try {
-            (el as any).focus({ preventScroll: true });
+            (focusTarget as any).focus({ preventScroll: true });
           } catch (_) {}
         }
       }
@@ -525,6 +535,7 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    setErrorTargetId(null);
     if (!name.trim()) {
       return failValidation(isAr ? 'اسم العميل مطلوب' : 'Client Name is required', 'client-name-input');
     }
@@ -534,14 +545,26 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
     if (!location.trim()) {
       return failValidation(isAr ? 'عنوان موقع الخدمة مطلوب' : 'Location address is required', 'client-location-input');
     }
-    if (latitude === undefined || isNaN(Number(latitude)) || longitude === undefined || isNaN(Number(longitude))) {
-      return failValidation(
-        isAr
-          ? 'الإحداثيات الجغرافية مطلوبة: اختر إحدى مناطق العين السريعة أدناه أو انقر على الخريطة.'
-          : 'Geographic Coordinates (Latitude & Longitude) are required. Click a quick Al Ain Zone button below or click on the map.',
-        'client-location-coordinates-box'
-      );
+
+    // Resolve coordinates automatically from typed Al Ain area name if user did not manually pin the map
+    let resolvedLat: number | undefined =
+      latitude !== undefined && Number.isFinite(Number(latitude)) ? Number(latitude) : undefined;
+    let resolvedLng: number | undefined =
+      longitude !== undefined && Number.isFinite(Number(longitude)) ? Number(longitude) : undefined;
+
+    if (resolvedLat === undefined || resolvedLng === undefined) {
+      const locLower = location.toLowerCase().trim();
+      for (const [areaKey, coords] of Object.entries(AREA_COORDINATES)) {
+        if (locLower.includes(areaKey)) {
+          resolvedLat = coords.lat;
+          resolvedLng = coords.lng;
+          setLatitude(coords.lat);
+          setLongitude(coords.lng);
+          break;
+        }
+      }
     }
+
     if (duration !== 'No Contract') {
       if (!startDate) return failValidation(isAr ? 'تاريخ بداية العقد مطلوب' : 'Contract Start Date is required', 'client-startdate-input');
       if (!endDate) return failValidation(isAr ? 'تاريخ نهاية العقد مطلوب' : 'Contract End Date is required', 'client-enddate-input');
@@ -641,57 +664,65 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
     }
     const computedCleanPrice = fTimes > 0 ? Math.round((computedBase / fTimes) * 100) / 100 : 0;
 
-    await onSubmit({
-      name: name.trim(),
-      nameAr: nameAr.trim() || undefined,
-      phone: phone.trim(),
-      phoneTitle: phoneTitle.trim() || 'Owner',
-      additionalPhones: cleanedAdditionalPhones,
-      additionalPhoneTitles: cleanedAdditionalPhoneTitles,
-      location: location.trim(),
-      frequency,
-      serviceType,
-      numberOfTraps: Math.max(1, Number(numberOfTraps) || 1),
-      trapLabels: trapLabels.slice(0, Math.max(1, Number(numberOfTraps) || 1)).map(l => l.trim()),
-      duration,
-      startDate: finalStartDate,
-      endDate: finalEndDate,
-      pricePerClean: computedCleanPrice,
-      monthlyAmountTaxType,
-      monthlyAmountTyped: typedVal,
-      monthlyAmountExclTax: computedBase,
-      monthlyAmountInclTax: computedTotal,
-      status: finalStatus,
-      mostRecentVisit,
-      notes: notes.trim(),
-      latitude: Number(latitude),
-      longitude: Number(longitude),
-      paymentTiming,
-      paymentType,
-      paymentDuePeriod: isCustomDuePeriod ? `${paymentDueDayStart}-${paymentDueDayEnd}` : paymentDuePeriod,
-      paymentDueDayStart: Number(paymentDueDayStart) || 1,
-      paymentDueDayEnd: Number(paymentDueDayEnd) || 5,
-      paymentNotes: paymentNotes.trim() || undefined,
-      paysVat: Boolean(vatNumber.trim() && paysVat),
-      vatNumber: vatNumber.trim() || undefined,
-      contractTerms: contractTerms.trim() || undefined,
-      contractFile,
-      contractFileName,
-      contractFileType,
-      contractIsAlreadySigned,
-      contractOMSignature: contractIsAlreadySigned ? undefined : (contractOMSignature || undefined),
-      contractClientSignature: contractIsAlreadySigned ? undefined : (contractClientSignature || undefined),
-      contractOMSigneeName: contractIsAlreadySigned ? '' : contractOMSigneeName,
-      contractClientSigneeName: contractIsAlreadySigned ? '' : contractClientSigneeName,
-      contractSignedAt: (contractIsAlreadySigned === false && contractOMSignature && contractClientSignature) ? new Date().toISOString() : (initialClient?.contractSignedAt || ''),
-      isFranchise,
-      franchiseName: isFranchise ? franchiseName.trim() : undefined,
-      franchiseId: isFranchise ? finalFranchiseId : undefined,
-      branchName: isFranchise ? branchName.trim() : undefined,
-      billingResponsible: isFranchise ? billingResponsible : undefined,
-      preferredLanguage,
-      ...(isFranchise && finalPasscode ? { passcode: finalPasscode } : {}),
-    });
+    try {
+      await onSubmit({
+        name: name.trim(),
+        nameAr: nameAr.trim() || undefined,
+        phone: phone.trim(),
+        phoneTitle: phoneTitle.trim() || 'Owner',
+        additionalPhones: cleanedAdditionalPhones,
+        additionalPhoneTitles: cleanedAdditionalPhoneTitles,
+        location: location.trim(),
+        frequency,
+        serviceType,
+        numberOfTraps: Math.max(1, Number(numberOfTraps) || 1),
+        trapLabels: trapLabels.slice(0, Math.max(1, Number(numberOfTraps) || 1)).map(l => l.trim()),
+        duration,
+        startDate: finalStartDate,
+        endDate: finalEndDate,
+        pricePerClean: computedCleanPrice,
+        monthlyAmountTaxType,
+        monthlyAmountTyped: typedVal,
+        monthlyAmountExclTax: computedBase,
+        monthlyAmountInclTax: computedTotal,
+        status: finalStatus,
+        mostRecentVisit,
+        notes: notes.trim(),
+        latitude: resolvedLat,
+        longitude: resolvedLng,
+        paymentTiming,
+        paymentType,
+        paymentDuePeriod: isCustomDuePeriod ? `${paymentDueDayStart}-${paymentDueDayEnd}` : paymentDuePeriod,
+        paymentDueDayStart: Number(paymentDueDayStart) || 1,
+        paymentDueDayEnd: Number(paymentDueDayEnd) || 5,
+        paymentNotes: paymentNotes.trim() || undefined,
+        paysVat: Boolean(vatNumber.trim() && paysVat),
+        vatNumber: vatNumber.trim() || undefined,
+        contractTerms: contractTerms.trim() || undefined,
+        contractFile,
+        contractFileName,
+        contractFileType,
+        contractIsAlreadySigned,
+        contractOMSignature: contractIsAlreadySigned ? undefined : (contractOMSignature || undefined),
+        contractClientSignature: contractIsAlreadySigned ? undefined : (contractClientSignature || undefined),
+        contractOMSigneeName: contractIsAlreadySigned ? '' : contractOMSigneeName,
+        contractClientSigneeName: contractIsAlreadySigned ? '' : contractClientSigneeName,
+        contractSignedAt: (contractIsAlreadySigned === false && contractOMSignature && contractClientSignature) ? new Date().toISOString() : (initialClient?.contractSignedAt || ''),
+        isFranchise,
+        franchiseName: isFranchise ? franchiseName.trim() : undefined,
+        franchiseId: isFranchise ? finalFranchiseId : undefined,
+        branchName: isFranchise ? branchName.trim() : undefined,
+        billingResponsible: isFranchise ? billingResponsible : undefined,
+        preferredLanguage,
+        ...(isFranchise && finalPasscode ? { passcode: finalPasscode } : {}),
+      });
+    } catch (err: any) {
+      const errMsg =
+        err?.message ||
+        (isAr ? 'تعذر حفظ بيانات العميل في السحابة. يرجى التحقق من البيانات والمحاولة مرة أخرى.' : 'Failed to save client in Cloud. Please review details and try again.');
+      setFormError(errMsg);
+      setErrorTargetId(null);
+    }
   };
 
   return (
@@ -907,9 +938,9 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
                   </div>
                 </div>
               ) : (
-                <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl flex items-center gap-2.5">
-                  <span className="text-xs font-bold text-rose-800 uppercase tracking-wide">
-                    {isAr ? 'إجباري: اختر منطقة من العين أدناه أو انقر على الخريطة لتحديد الإحداثيات' : 'Mandatory: Tap an Al Ain Zone below or click on the map to set coordinates'}
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-center gap-2.5">
+                  <span className="text-xs font-bold text-amber-800">
+                    {isAr ? 'موصى به: اختر منطقة من العين أدناه أو انقر على الخريطة لتثبيت الدبوس بدقة (أو سيتم التحديد تلقائياً من العنوان).' : 'Recommended for GPS routing: Tap an Al Ain Zone below or click the map to pin coordinates (or auto-matched from address).'}
                   </span>
                 </div>
               )}
@@ -1846,7 +1877,12 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];
-                if (file) handleContractFileUpload(file);
+                e.target.value = '';
+                if (file) {
+                  setFormError(null);
+                  setErrorTargetId(null);
+                  handleContractFileUpload(file);
+                }
               }}
             />
             <div className="space-y-2">
@@ -2002,14 +2038,24 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
           )}
         </div>
 
-        {/* Inline Validation Error Banner */}
+        {/* Section-specific highlight reminder if contract/signature failed */}
+        {formError && (errorTargetId === 'contract-analysis-section' || errorTargetId === 'contract-signature-requirement-box') && (
+          <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs font-bold text-amber-900">
+            {formError}
+          </div>
+        )}
+
+        {/* Inline Validation / Cloud Save Error Banner */}
         {formError && (
           <div className="p-3.5 bg-rose-50 border border-rose-300 rounded-xl flex items-start gap-2.5 text-xs font-bold text-rose-800 animate-fade-in">
             <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
             <span className="flex-1">{formError}</span>
             <button
               type="button"
-              onClick={() => setFormError(null)}
+              onClick={() => {
+                setFormError(null);
+                setErrorTargetId(null);
+              }}
               className="text-rose-500 hover:text-rose-700 cursor-pointer shrink-0"
               aria-label="Dismiss error"
             >
