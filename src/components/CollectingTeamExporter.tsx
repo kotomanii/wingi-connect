@@ -776,37 +776,30 @@ export default function CollectingTeamExporter({
         }
       `}</style>
 
-      <div className={isEmbeddedTab ? "flex flex-col w-full bg-white rounded-3xl shadow-sm border border-slate-200 overflow-hidden print:shadow-none print:border-none min-h-[800px]" : "flex flex-col h-[94vh] w-full max-w-6xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden print:shadow-none print:border-none print:h-auto"}>
-        
+      <div className={isEmbeddedTab ? "flex flex-col w-full bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 overflow-hidden print:shadow-none print:border-none min-h-[760px]" : "flex flex-col h-[94vh] w-full max-w-6xl bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden print:shadow-none print:border-none print:h-auto"}>
+
         {/* Top Header */}
-        <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between no-print shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-emerald-500/20 text-emerald-400 rounded-xl border border-emerald-500/30">
-              <Truck className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm sm:text-base font-black uppercase tracking-wider">
-                  {isAr ? 'مركز تصدير وطباعة فواتير التحصيل الميداني' : 'Collector Field Invoices & Handover Suite'}
-                </h2>
-                <span className="px-2 py-0.5 rounded-full text-[9px] bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30">
-                  {isAr ? 'إيصالات مدفوعة للمندوب' : 'Pre-Marked Paid Receipts'}
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-300 mt-0.5">
-                {isAr
-                  ? 'طباعة وتصدير فواتير المستحقات والمتأخرات كإيصالات مسددة رسمياً للتسليم اليدوي للعميل عند استلام الكاش/الشيك، مع بقائها معلقة في النظام حتى تأكيد التحصيل.'
-                  : 'Export & print official PAID receipts for field collection handover while retaining UNPAID/LATE status on the system until settlement.'}
-              </p>
-            </div>
+        <div className="px-5 py-4 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 no-print shrink-0">
+          <div>
+            <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
+              {isAr ? 'التحصيل الميداني والإيصالات' : 'Field Collection & Receipts'}
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              {isAr
+                ? 'اطبع إيصالات التحصيل للمندوب. تبقى الفاتورة مفتوحة في النظام حتى يتم تأكيد استلام المبلغ.'
+                : 'Print pre-marked PAID handover receipts for your collector; bills stay open in the system until settled.'}
+            </p>
           </div>
 
-          <div className="flex items-center gap-2">
-            {onClose && (
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/60 px-2.5 py-1 rounded-lg tabular-nums">
+              {outstandingRecords.length} {isAr ? 'مستحقة' : 'due'}
+            </span>
+            {onClose && !isEmbeddedTab && (
               <button
                 type="button"
                 onClick={onClose}
-                className="p-2 text-slate-400 hover:text-white hover:bg-white/10 rounded-xl transition cursor-pointer"
+                className="p-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition cursor-pointer"
                 title={isAr ? 'إغلاق' : 'Close'}
               >
                 <X className="w-5 h-5" />
@@ -815,36 +808,21 @@ export default function CollectingTeamExporter({
           </div>
         </div>
 
-        {/* System Invariant Alert Banner */}
-        <div className="bg-amber-500/10 border-b border-amber-500/20 px-6 py-2.5 flex items-center justify-between gap-3 text-amber-900 text-xs no-print shrink-0">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0" />
-            <span className="font-bold">
-              {isAr
-                ? '🔒 حماية قيود النظام: الفواتير المطبوعة والمصدرة ستظهر كـ "تم السداد / PAID" على الورق لتسليمها للعميل، ولكنها ستبقى "غير مدفوعة / متأخرة" على النظام حتى تقوم بتسويتها في تبويب التسوية.'
-                : '🔒 Accounting Safety: Exported printed vouchers will display PAID status for field client handover, but remain UNPAID/LATE on the database until confirmed in the Settlement Desk.'}
-            </span>
-          </div>
-          <div className="text-[11px] font-mono font-bold text-amber-700 bg-amber-100/70 px-2.5 py-0.5 rounded-lg shrink-0">
-            {outstandingRecords.length} {isAr ? 'فاتورة مستحقة' : 'Outstanding Bills'}
-          </div>
-        </div>
-
-        {/* Action Tabs & Sub-Navigation */}
-        <div className="bg-slate-100/90 border-b border-slate-200 px-6 py-2.5 flex flex-col md:flex-row md:items-center justify-between gap-3 no-print shrink-0">
-          <div className="flex bg-slate-200/80 p-1 rounded-xl w-fit">
+        {/* 3-Step Navigation & Print Language */}
+        <div className="bg-slate-50 dark:bg-slate-950/50 border-b border-slate-200 dark:border-slate-800 px-5 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 no-print shrink-0">
+          <div className="flex flex-wrap bg-slate-200/70 dark:bg-slate-800 p-1 rounded-xl gap-1">
             <button
               type="button"
               onClick={() => setActiveTab('invoices_export')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-black uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer ${
+              className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer ${
                 activeTab === 'invoices_export'
-                  ? 'bg-white text-indigo-600 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
               <FileText className="w-3.5 h-3.5" />
-              <span>{isAr ? '1. فواتير وإيصالات المندوب (PAID)' : '1. Field Receipts (PAID)'}</span>
-              <span className="px-1.5 py-0.2 rounded-full text-[9px] bg-indigo-50 text-indigo-700 font-mono">
+              <span>{isAr ? '1. اختيار الإيصالات' : '1. Pick Receipts'}</span>
+              <span className="px-1.5 py-0.5 rounded text-[11px] bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-mono tabular-nums">
                 {selectedRecordsList.length}
               </span>
             </button>
@@ -852,260 +830,249 @@ export default function CollectingTeamExporter({
             <button
               type="button"
               onClick={() => setActiveTab('manifest_sheet')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-black uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer ${
+              className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer ${
                 activeTab === 'manifest_sheet'
-                  ? 'bg-white text-indigo-600 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
               <Receipt className="w-3.5 h-3.5" />
-              <span>{isAr ? '2. كشف خط سير التحصيل الميداني' : '2. Collector Run Sheet'}</span>
+              <span>{isAr ? '2. كشف خط السير' : '2. Route Sheet'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('settlement_desk')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-black uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer ${
+              className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer ${
                 activeTab === 'settlement_desk'
-                  ? 'bg-white text-emerald-700 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-              <span>{isAr ? '3. تسوية واعتماد التحصيل في النظام' : '3. Settle in System'}</span>
+              <span>{isAr ? '3. اعتماد التحصيل' : '3. Mark Paid'}</span>
             </button>
           </div>
 
-          <div className="flex items-center gap-3">
-            {/* Language Toggle for printable documents */}
-            <div className="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-slate-200">
-              <span className="text-[10px] font-bold text-slate-400 uppercase px-1.5">Print Lang:</span>
-              <button
-                type="button"
-                onClick={() => setDocumentLang('en')}
-                className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider cursor-pointer ${
-                  documentLang === 'en' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                EN
-              </button>
-              <button
-                type="button"
-                onClick={() => setDocumentLang('ar')}
-                className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider cursor-pointer ${
-                  documentLang === 'ar' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                عربي
-              </button>
-            </div>
+          <div className="flex items-center gap-2 bg-white dark:bg-slate-900 p-1 rounded-xl border border-slate-200 dark:border-slate-700 w-fit">
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400 px-2">
+              {isAr ? 'لغة الطباعة:' : 'Print:'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setDocumentLang('en')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                documentLang === 'en' ? 'bg-indigo-600 text-white' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              EN
+            </button>
+            <button
+              type="button"
+              onClick={() => setDocumentLang('ar')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                documentLang === 'ar' ? 'bg-indigo-600 text-white' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              عربي
+            </button>
           </div>
         </div>
 
         {/* Global Alert Notification */}
         {alertNotice && (
-          <div className={`px-6 py-2 text-xs font-bold flex items-center justify-between no-print animate-fade-in ${
+          <div className={`px-5 py-2.5 text-xs font-semibold flex items-center justify-between no-print animate-fade-in ${
             alertNotice.type === 'success' ? 'bg-emerald-50 text-emerald-800 border-b border-emerald-200' :
             alertNotice.type === 'error' ? 'bg-rose-50 text-rose-800 border-b border-rose-200' :
             'bg-indigo-50 text-indigo-800 border-b border-indigo-200'
           }`}>
             <span>{alertNotice.text}</span>
-            <button onClick={() => setAlertNotice(null)} className="text-slate-400 hover:text-slate-700">✕</button>
+            <button type="button" onClick={() => setAlertNotice(null)} className="text-slate-500 hover:text-slate-800 cursor-pointer">&times;</button>
           </div>
         )}
 
         {/* Main Body Content Area */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-50 space-y-6">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5 bg-slate-50 dark:bg-slate-950/30 space-y-5">
 
           {/* TAB 1: FIELD INVOICES & PRINTABLE PAID VOUCHERS */}
           {activeTab === 'invoices_export' && (
-            <div className="space-y-6 animate-fade-in">
+            <div className="space-y-5 animate-fade-in">
               {/* Filter & Collector Configuration Bar */}
-              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-                <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
-                  {/* Search and Filters */}
-                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 flex-1">
-                    <div className="relative flex-1 max-w-sm">
-                      <span className={`absolute inset-y-0 ${isRtl ? 'right-0 pr-3' : 'left-0 pl-3'} flex items-center text-slate-400`}>
-                        <Search className="w-4 h-4" />
-                      </span>
-                      <input
-                        type="text"
-                        placeholder={isAr ? 'البحث بالعميل، الهاتف، الفرع...' : 'Search by client, phone, branch...'}
-                        value={searchTerm}
-                        onChange={(e) => setSearchTerm(e.target.value)}
-                        className={`w-full ${isRtl ? 'pr-9 pl-4' : 'pl-9 pr-4'} py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/15`}
-                      />
-                    </div>
-
-                    {/* Status Filter */}
-                    <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200 text-[10px] font-bold uppercase tracking-wider">
-                      <button
-                        type="button"
-                        onClick={() => setStatusFilter('all_outstanding')}
-                        className={`px-3 py-1.5 rounded-lg cursor-pointer ${
-                          statusFilter === 'all_outstanding' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'
-                        }`}
-                      >
-                        {isAr ? 'المستحقات والمتأخرات' : 'All Outstanding'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setStatusFilter('unpaid')}
-                        className={`px-3 py-1.5 rounded-lg cursor-pointer ${
-                          statusFilter === 'unpaid' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-500'
-                        }`}
-                      >
-                        {isAr ? 'غير مدفوعة' : 'Unpaid'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setStatusFilter('late')}
-                        className={`px-3 py-1.5 rounded-lg cursor-pointer ${
-                          statusFilter === 'late' ? 'bg-rose-600 text-white shadow-xs' : 'text-slate-500'
-                        }`}
-                      >
-                        {isAr ? 'متأخرة' : 'Overdue'}
-                      </button>
-                    </div>
-
-                    {/* Client Type Toggle: All / Contracted / Ad-hoc Unregistered */}
-                    <div className="flex bg-slate-100 p-0.5 rounded-xl text-xs font-bold border border-slate-200">
-                      <button
-                        type="button"
-                        onClick={() => setClientTypeFilter('all')}
-                        className={`px-2.5 py-1.5 rounded-lg cursor-pointer transition ${
-                          clientTypeFilter === 'all' ? 'bg-white text-slate-800 shadow-xs' : 'text-slate-500 hover:text-slate-700'
-                        }`}
-                        title={isAr ? 'عرض جميع الفواتير' : 'Show all bills'}
-                      >
-                        {isAr ? 'الكل' : 'All'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setClientTypeFilter('contracted')}
-                        className={`px-2.5 py-1.5 rounded-lg cursor-pointer transition ${
-                          clientTypeFilter === 'contracted' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-500 hover:text-slate-700'
-                        }`}
-                        title={isAr ? 'فواتير عملاء العقود المسجلين' : 'Contracted Clients'}
-                      >
-                        {isAr ? 'عقود' : 'Contracts'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setClientTypeFilter('unregistered')}
-                        className={`px-2.5 py-1.5 rounded-lg cursor-pointer transition ${
-                          clientTypeFilter === 'unregistered' ? 'bg-violet-600 text-white shadow-xs' : 'text-slate-500 hover:text-violet-700'
-                        }`}
-                        title={isAr ? 'فواتير عملاء غير مسجلين / حسب الطلب' : 'Ad-hoc / Unregistered Clients'}
-                      >
-                        {isAr ? 'غير مسجلين ✨' : 'Ad-hoc ✨'}
-                      </button>
-                    </div>
-
-                    {/* Period dropdown */}
-                    {availablePeriods.length > 0 && (
-                      <select
-                        value={periodFilter}
-                        onChange={(e) => setPeriodFilter(e.target.value)}
-                        className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 font-semibold focus:outline-none"
-                      >
-                        <option value="all">{isAr ? 'جميع الشهور' : 'All Billing Months'}</option>
-                        {availablePeriods.map(p => (
-                          <option key={p} value={p}>{p}</option>
-                        ))}
-                      </select>
-                    )}
-
-                    {/* Billing Interval (Day Bracket) dropdown: 1-4, 5-10, 11-15, 16-20, 21-25, 26-31 */}
-                    <select
-                      value={periodBracketFilter}
-                      onChange={(e) => setPeriodBracketFilter(e.target.value)}
-                      className="px-3 py-2 bg-indigo-50/70 border border-indigo-200 text-indigo-900 font-bold rounded-xl text-xs focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
-                      title={isAr ? 'تصفية حسب فترة الفاتورة (أيام الشهر)' : 'Filter by billing period interval'}
-                    >
-                      <option value="all">{isAr ? '📅 جميع الفترات (١ - ٣١)' : '📅 All Intervals (1 - 31)'}</option>
-                      {DEFAULT_PAYMENT_PERIODS.map(bracket => (
-                        <option key={bracket.id} value={bracket.id}>
-                          {isAr ? bracket.nameAr : bracket.nameEn}
-                        </option>
-                      ))}
-                    </select>
+              <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs space-y-3">
+                {/* Row 1: Search & Filters */}
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="relative flex-1 min-w-[200px] max-w-sm">
+                    <span className={`absolute inset-y-0 ${isRtl ? 'right-0 pr-3' : 'left-0 pl-3'} flex items-center text-slate-400`}>
+                      <Search className="w-4 h-4" />
+                    </span>
+                    <input
+                      type="text"
+                      placeholder={isAr ? 'بحث بالعميل، الهاتف، الفرع...' : 'Search client, phone, branch...'}
+                      value={searchTerm}
+                      onChange={(e) => setSearchTerm(e.target.value)}
+                      className={`w-full min-h-[38px] ${isRtl ? 'pr-9 pl-4' : 'pl-9 pr-4'} py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600/15`}
+                    />
                   </div>
 
-                  {/* Collector Info Controls */}
-                  <div className="flex flex-wrap items-center gap-2.5 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-100">
-                    <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl">
-                      <Users className="w-3.5 h-3.5 text-indigo-600" />
-                      <span className="text-[10px] font-bold text-slate-400 uppercase">Collector:</span>
+                  {/* Status Filter */}
+                  <div className="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setStatusFilter('all_outstanding')}
+                      className={`px-3 py-1.5 rounded-lg cursor-pointer ${
+                        statusFilter === 'all_outstanding' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {isAr ? 'الكل' : 'All'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStatusFilter('unpaid')}
+                      className={`px-3 py-1.5 rounded-lg cursor-pointer ${
+                        statusFilter === 'unpaid' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {isAr ? 'غير مدفوعة' : 'Unpaid'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStatusFilter('late')}
+                      className={`px-3 py-1.5 rounded-lg cursor-pointer ${
+                        statusFilter === 'late' ? 'bg-rose-600 text-white shadow-xs' : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {isAr ? 'متأخرة' : 'Overdue'}
+                    </button>
+                  </div>
+
+                  {/* Client Type Toggle */}
+                  <div className="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700">
+                    <button
+                      type="button"
+                      onClick={() => setClientTypeFilter('all')}
+                      className={`px-3 py-1.5 rounded-lg cursor-pointer transition ${
+                        clientTypeFilter === 'all' ? 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 shadow-xs' : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {isAr ? 'الكل' : 'All'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setClientTypeFilter('contracted')}
+                      className={`px-3 py-1.5 rounded-lg cursor-pointer transition ${
+                        clientTypeFilter === 'contracted' ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs' : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {isAr ? 'عقود' : 'Contracts'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setClientTypeFilter('unregistered')}
+                      className={`px-3 py-1.5 rounded-lg cursor-pointer transition ${
+                        clientTypeFilter === 'unregistered' ? 'bg-violet-600 text-white shadow-xs' : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {isAr ? 'فوري' : 'Ad-hoc'}
+                    </button>
+                  </div>
+
+                  {availablePeriods.length > 0 && (
+                    <select
+                      value={periodFilter}
+                      onChange={(e) => setPeriodFilter(e.target.value)}
+                      className="min-h-[38px] px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-700 dark:text-slate-200 font-semibold focus:outline-none"
+                    >
+                      <option value="all">{isAr ? 'جميع الشهور' : 'All Months'}</option>
+                      {availablePeriods.map(p => (
+                        <option key={p} value={p}>{p}</option>
+                      ))}
+                    </select>
+                  )}
+
+                  <select
+                    value={periodBracketFilter}
+                    onChange={(e) => setPeriodBracketFilter(e.target.value)}
+                    className="min-h-[38px] px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-semibold rounded-xl text-xs focus:outline-none cursor-pointer"
+                  >
+                    <option value="all">{isAr ? 'كل الأيام (1 - 31)' : 'All Days (1 - 31)'}</option>
+                    {DEFAULT_PAYMENT_PERIODS.map(bracket => (
+                      <option key={bracket.id} value={bracket.id}>
+                        {isAr ? bracket.nameAr : bracket.nameEn}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Row 2: Collector Assignment & Print Actions */}
+                <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3 py-1.5 rounded-xl min-h-[38px]">
+                      <Users className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                      <span className="text-xs font-medium text-slate-500 dark:text-slate-400">{isAr ? 'المندوب:' : 'Collector:'}</span>
                       <input
                         type="text"
                         value={collectorName}
                         onChange={(e) => setCollectorName(e.target.value)}
                         placeholder="e.g. Captain Tariq"
-                        className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none w-28 sm:w-36"
+                        className="bg-transparent text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none w-28 sm:w-36"
                       />
                     </div>
 
                     <button
                       type="button"
                       onClick={() => setShowDispatchModal(true)}
-                      className="px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-black text-[10px] uppercase tracking-wider rounded-xl transition flex items-center gap-1.5 border border-indigo-200 cursor-pointer"
-                      title={isAr ? 'تعيين الفواتير المحددة للمندوب في النظام' : 'Tag selected bills as dispatched to collector'}
+                      className="min-h-[38px] px-3.5 py-2 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 font-semibold text-xs rounded-xl transition flex items-center gap-1.5 border border-indigo-200 dark:border-indigo-800 cursor-pointer"
                     >
                       <Truck className="w-3.5 h-3.5" />
-                      <span>{isAr ? 'تعيين للمندوب' : 'Dispatch Batch'}</span>
+                      <span>{isAr ? 'تعيين للمندوب' : 'Assign Collector'}</span>
                     </button>
 
-                    {/* Signature Mode Toggle */}
-                    <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200 text-[10px] font-bold uppercase tracking-wider">
+                    <div className="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold">
                       <button
                         type="button"
                         onClick={() => setSignatureMode('with_signature')}
-                        className={`px-3 py-1.5 rounded-lg cursor-pointer transition ${
-                          signatureMode === 'with_signature' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                        className={`px-3 py-1 rounded-lg cursor-pointer transition ${
+                          signatureMode === 'with_signature' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 dark:text-slate-400'
                         }`}
-                        title={isAr ? 'تضمين توقيع واسم المندوب الإلكتروني في الإيصال' : 'Print with representative digital signature name'}
                       >
-                        {isAr ? '✍️ توقيع إلكتروني' : '✍️ With Signature'}
+                        {isAr ? 'توقيع إلكتروني' : 'Digital Sign'}
                       </button>
                       <button
                         type="button"
                         onClick={() => setSignatureMode('blank_physical')}
-                        className={`px-3 py-1.5 rounded-lg cursor-pointer transition ${
-                          signatureMode === 'blank_physical' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                        className={`px-3 py-1 rounded-lg cursor-pointer transition ${
+                          signatureMode === 'blank_physical' ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-xs' : 'text-slate-600 dark:text-slate-400'
                         }`}
-                        title={isAr ? 'ترك مكان التوقيع فارغاً للتوقيع اليدوي الفعلي' : 'Leave signature area empty for physical hand signature'}
                       >
-                        {isAr ? '📝 توقيع يدوي فارغ' : '📝 Blank Physical'}
+                        {isAr ? 'توقيع يدوي' : 'Blank Sign'}
                       </button>
                     </div>
+                  </div>
 
-                    {/* View Document Standalone Button */}
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => handleOpenDocumentView('collector-print-receipts-area', documentLang === 'ar' ? 'إيصالات التحصيل الميداني الرسمية (PAID)' : 'Wingi Official Collection Receipts (PAID)')}
-                      className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs uppercase tracking-wider rounded-xl transition flex items-center gap-1.5 shadow-sm cursor-pointer"
-                      title={isAr ? 'عرض المستند الرسمي للإيصالات في نافذة منفصلة' : 'View full certified receipts document in browser'}
+                      className="min-h-[38px] px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs rounded-xl transition flex items-center gap-1.5 shadow-sm cursor-pointer"
                     >
                       <FileText className="w-4 h-4" />
-                      <span>{isAr ? 'عرض المستند' : 'View Document'}</span>
+                      <span>{isAr ? 'عرض' : 'View'}</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => handleTriggerPrint('collector-print-receipts-area', 'Wingi Official Collection Receipts')}
-                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs uppercase tracking-wider rounded-xl transition flex items-center gap-1.5 shadow-sm cursor-pointer"
+                      className="min-h-[38px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl transition flex items-center gap-1.5 shadow-sm cursor-pointer"
                     >
                       <Printer className="w-4 h-4" />
-                      <span>{isAr ? `طباعة كـ PAID (${selectedRecordsList.length})` : `Print as PAID (${selectedRecordsList.length})`}</span>
+                      <span>{isAr ? `طباعة (${selectedRecordsList.length})` : `Print PAID (${selectedRecordsList.length})`}</span>
                     </button>
                   </div>
                 </div>
 
-                {/* Selection Status & Metric Header */}
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs">
-                  <div className="flex items-center gap-3">
+                {/* Selection Status Bar */}
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 bg-slate-50 dark:bg-slate-800/70 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
+                  <div className="flex items-center gap-3 flex-wrap">
                     <label className="flex items-center gap-2 cursor-pointer select-none">
                       <input
                         type="checkbox"
@@ -1113,35 +1080,33 @@ export default function CollectingTeamExporter({
                         onChange={handleToggleSelectAll}
                         className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                       />
-                      <span className="font-bold text-slate-700">
-                        {isAr ? 'تحديد كل الفواتير المعروضة' : 'Select All Filtered Invoices'}
+                      <span className="font-semibold text-slate-700 dark:text-slate-200">
+                        {isAr ? 'تحديد الكل' : 'Select All'}
                       </span>
                     </label>
-                    <span className="text-slate-400">•</span>
-                    <span className="text-slate-600 font-medium">
-                      {isAr ? 'تم تحديد' : 'Selected'}: <strong className="font-bold text-indigo-600">{selectedRecordsList.length}</strong> {isAr ? 'من' : 'of'} {filteredRecords.length}
+                    <span className="text-slate-400">·</span>
+                    <span className="text-slate-600 dark:text-slate-300 tabular-nums">
+                      {isAr ? 'المحدد:' : 'Selected:'} <strong className="text-indigo-600 dark:text-indigo-400">{selectedRecordsList.length}</strong> / {filteredRecords.length}
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-4 text-xs font-mono">
-                    <div>
-                      <span className="text-slate-400 mr-1 text-[10px] uppercase font-sans font-bold">{isAr ? 'إجمالي المستحق المختار:' : 'Selected Sum:'}</span>
-                      <span className="font-bold text-emerald-700">د.إ {selectedOutstandingSum.toLocaleString()}</span>
-                    </div>
+                  <div className="text-xs font-mono tabular-nums">
+                    <span className="text-slate-500 dark:text-slate-400 mr-1.5 font-sans">{isAr ? 'الإجمالي المحدد:' : 'Selected Total:'}</span>
+                    <span className="font-bold text-emerald-700 dark:text-emerald-400">AED {selectedOutstandingSum.toLocaleString()}</span>
                   </div>
                 </div>
               </div>
 
               {/* Invoices List / Selection Grid */}
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
                 {filteredRecords.length === 0 ? (
-                  <div className="col-span-full bg-white p-12 rounded-2xl border border-slate-200 text-center space-y-2">
-                    <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto" />
-                    <h3 className="text-sm font-bold text-slate-800">
-                      {isAr ? 'لا توجد فواتير مستحقة أو متأخرة مطابقة' : 'No outstanding unpaid bills match criteria'}
+                  <div className="col-span-full bg-white dark:bg-slate-900 p-10 rounded-2xl border border-slate-200 dark:border-slate-800 text-center space-y-2">
+                    <CheckCircle2 className="w-9 h-9 text-emerald-500 mx-auto" />
+                    <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">
+                      {isAr ? 'لا توجد فواتير مستحقة مطابقة' : 'No matching unpaid bills'}
                     </h3>
-                    <p className="text-xs text-slate-500">
-                      {isAr ? 'جميع الفواتير تم تحصيلها أو لا توجد فواتير في هذه الفترة.' : 'All client subscriptions are fully settled or no records matched the filters.'}
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {isAr ? 'جميع الفواتير مسددة أو لا توجد فواتير مطابقة للبحث.' : 'All bills are settled or none match your current filters.'}
                     </p>
                   </div>
                 ) : (
@@ -1154,113 +1119,91 @@ export default function CollectingTeamExporter({
                       <div
                         key={record.id}
                         onClick={() => record.id && handleToggleItem(record.id)}
-                        className={`bg-white p-4 rounded-2xl border transition-all cursor-pointer relative space-y-3 ${
+                        className={`bg-white dark:bg-slate-900 p-4 rounded-xl border transition-all cursor-pointer space-y-3 ${
                           isSelected
-                            ? 'border-indigo-500 ring-2 ring-indigo-500/20 shadow-md'
-                            : 'border-slate-200 hover:border-slate-300 shadow-xs'
+                            ? 'border-indigo-500 ring-2 ring-indigo-500/20 shadow-sm'
+                            : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
                         }`}
                       >
-                        {/* Top card row */}
                         <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2.5">
+                          <div className="flex items-start gap-2.5 min-w-0">
                             <input
                               type="checkbox"
                               checked={isSelected}
-                              onChange={() => {}} // Handled by card click
-                              className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                              onChange={() => {}}
+                              className="w-4 h-4 mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 shrink-0"
                             />
-                            <div>
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <h4 className="text-xs font-black text-slate-900 uppercase tracking-wide">
-                                  {isAr && matchedClient?.nameAr ? matchedClient.nameAr : record.clientName}
-                                </h4>
-                                {record.isUnregisteredClient && (
-                                  <span className="px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-wider bg-violet-100 text-violet-800 border border-violet-200">
-                                    {isAr ? 'عميل جديد (غير مسجل)' : 'New / Unregistered'}
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-[10px] text-slate-400 font-mono">
-                                REF: #WNG-INV-{record.id ? record.id.substring(0, 8).toUpperCase() : 'TEMP'}
+                            <div className="min-w-0">
+                              <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                                {isAr && matchedClient?.nameAr ? matchedClient.nameAr : record.clientName}
+                              </h4>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                                #{record.id ? record.id.substring(0, 8).toUpperCase() : 'TEMP'}
+                                {record.isUnregisteredClient ? ` · ${isAr ? 'فوري' : 'Ad-hoc'}` : ''}
                               </p>
                             </div>
                           </div>
 
-                          <div className="text-right">
-                            <span className={`px-2 py-0.5 rounded-md text-[8.5px] font-black uppercase tracking-wider border whitespace-nowrap ${
-                              isLate ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-amber-50 text-amber-700 border-amber-200'
-                            }`}>
-                              {isLate ? (isAr ? 'متأخرة' : 'Overdue') : (isAr ? 'مستحقة' : 'Unpaid')}
-                            </span>
-                          </div>
+                          <span className={`px-2 py-0.5 rounded text-xs font-semibold border whitespace-nowrap shrink-0 ${
+                            isLate
+                              ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800/60'
+                              : 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800/60'
+                          }`}>
+                            {isLate ? (isAr ? 'متأخرة' : 'Overdue') : (isAr ? 'مستحقة' : 'Unpaid')}
+                          </span>
                         </div>
 
-                        {/* Location / Phone / Service Details */}
-                        <div className="text-[11px] text-slate-600 space-y-1 bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+                        <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1 bg-slate-50 dark:bg-slate-800/70 p-2.5 rounded-lg border border-slate-200/70 dark:border-slate-700">
                           {record.serviceName && (
-                            <p className="flex items-center gap-1.5 text-violet-900 font-bold text-[10.5px]">
-                              <span>🔧</span>
-                              <span className="truncate">{record.serviceName}</span>
-                            </p>
+                            <p className="text-violet-800 dark:text-violet-300 font-semibold truncate">{record.serviceName}</p>
                           )}
                           {(record.clientLocation || matchedClient?.location) && (
-                            <p className="flex items-center gap-1 text-slate-600 truncate">
-                              <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
-                              <span>{record.clientLocation || matchedClient?.location}</span>
+                            <p className="flex items-center gap-1 truncate">
+                              <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              <span className="truncate">{record.clientLocation || matchedClient?.location}</span>
                             </p>
                           )}
                           {(record.clientPhone || matchedClient?.phone) && (
-                            <p className="flex items-center gap-1 text-slate-600 font-mono text-[10px]">
-                              <Phone className="w-3 h-3 text-slate-400 shrink-0" />
+                            <p className="flex items-center gap-1 font-mono text-[11px]">
+                              <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                               <span>{record.clientPhone || matchedClient?.phone}</span>
                             </p>
                           )}
-                          <p className="flex items-center justify-between text-[10px] pt-1 text-slate-500 border-t border-slate-200">
-                            <span>Period: <strong>{record.billingPeriod}</strong></span>
-                            <span>Due: <strong>{record.dueDate}</strong></span>
+                          <p className="flex items-center justify-between text-[11px] pt-1 text-slate-500 dark:text-slate-400 border-t border-slate-200 dark:border-slate-700">
+                            <span>{record.billingPeriod}</span>
+                            <span className="font-mono tabular-nums">{isAr ? 'الاستحقاق:' : 'Due:'} {record.dueDate}</span>
                           </p>
                         </div>
 
-                        {/* Amount and Handover Status */}
-                        <div className="flex items-center justify-between pt-1 text-xs">
+                        <div className="flex items-center justify-between gap-2 text-xs">
                           <div>
-                            <span className="text-[9px] font-bold text-slate-400 uppercase block">Amount to Collect:</span>
-                            <span className="text-sm font-black font-mono text-slate-900">
-                              د.إ {record.amountDue.toLocaleString()}
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400 block">{isAr ? 'المبلغ المطلوب' : 'Amount Due'}</span>
+                            <span className="text-base font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                              AED {record.amountDue.toLocaleString()}
                             </span>
                           </div>
-
-                          {/* Print Ribbon Preview */}
-                          <div className="text-right">
-                            <span className="text-[9px] font-bold text-emerald-600 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1 font-mono">
-                              <Check className="w-3 h-3 stroke-[3px]" />
-                              Prints as PAID
-                            </span>
-                          </div>
+                          <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                            {isAr ? 'يُطبع كمسدد' : 'Prints PAID'}
+                          </span>
                         </div>
 
                         {record.dispatchedToCollector && (
-                          <div className="text-[9.5px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-1 rounded-lg flex items-center justify-between">
-                            <span>🚚 Dispatched to: {record.dispatchedToCollector}</span>
-                            <span className="text-[8.5px] text-indigo-500 font-normal">System: Unpaid</span>
+                          <div className="text-xs font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/50 px-2.5 py-1 rounded-lg">
+                            {isAr ? `مع المندوب: ${record.dispatchedToCollector}` : `Collector: ${record.dispatchedToCollector}`}
                           </div>
                         )}
 
-                        {/* View Single Document Action Button */}
-                        <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setPreviewVoucherRecord(record);
-                            }}
-                            className="w-full py-1.5 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 rounded-lg text-[10.5px] font-bold transition flex items-center justify-center gap-1.5 border border-slate-200 cursor-pointer"
-                            title={isAr ? 'عرض ومعاينة إيصال التحصيل الرسمي لهذا العميل' : 'View official field collection receipt for this client'}
-                          >
-                            <FileText className="w-3.5 h-3.5 text-indigo-600" />
-                            <span>{isAr ? 'عرض المستند / الإيصال' : 'View Document / Receipt'}</span>
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPreviewVoucherRecord(record);
+                          }}
+                          className="w-full min-h-[36px] py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 hover:text-indigo-700 dark:hover:text-indigo-300 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1.5 border border-slate-200 dark:border-slate-700 cursor-pointer"
+                        >
+                          <FileText className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                          <span>{isAr ? 'معاينة الإيصال' : 'Preview Receipt'}</span>
+                        </button>
                       </div>
                     );
                   })
@@ -1519,46 +1462,44 @@ export default function CollectingTeamExporter({
           {/* TAB 2: COLLECTOR MANIFEST & FIELD RUN-SHEET */}
           {activeTab === 'manifest_sheet' && (
             <div className="space-y-6 animate-fade-in">
-              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
+              <div className="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
                 <div>
-                  <h3 className="text-sm font-black text-slate-900 uppercase tracking-wider">
-                    {isAr ? 'كشف تسليم واستلام مبالغ التحصيل الميداني' : 'Collector Cash Manifest & Route Sheet'}
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    {isAr ? 'كشف خط سير التحصيل الميداني' : 'Collector Route & Cash Sheet'}
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                     {isAr
-                      ? 'قائمة منظمة يحملها المندوب مع الفواتير لتسجيل التوقيعات، المبالغ المستلمة، ونوع السداد (كاش / شيك).'
-                      : 'Printable route run-sheet for the field team to record client sign-offs, payment methods, and cash/cheque amounts.'}
+                      ? 'قائمة مطبوعة يسجل فيها المندوب طريقة الدفع وتوقيع العميل.'
+                      : 'Printable route list for recording client signatures and cash or cheque payments.'}
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => downloadElementAsPdf('collector-manifest-sheet-area', `Wingi-Collector-Field-Manifest-${handoverDate}`)}
-                    className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition flex items-center gap-1.5 shadow-sm cursor-pointer"
-                    title={isAr ? 'تحميل كشف خط السير كملف PDF فوري' : 'Download manifest sheet directly as PDF'}
+                    className="min-h-[38px] px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs rounded-xl transition flex items-center gap-1.5 shadow-sm cursor-pointer"
                   >
                     <Download className="w-4 h-4 text-amber-400" />
-                    <span>{isAr ? 'حفظ PDF' : 'Save PDF'}</span>
+                    <span>PDF</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => handleOpenDocumentView('collector-manifest-sheet-area', documentLang === 'ar' ? 'كشف تسليم واستلام مبالغ التحصيل الميداني' : 'Wingi Collector Field Manifest Run-Sheet')}
-                    className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition flex items-center gap-1.5 shadow-sm cursor-pointer"
-                    title={isAr ? 'عرض مستند كشف خط السير في نافذة مستقلة' : 'View manifest run-sheet document in standalone window'}
+                    className="min-h-[38px] px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs rounded-xl transition flex items-center gap-1.5 shadow-sm cursor-pointer"
                   >
-                    <FileText className="w-4 h-4 text-white" />
-                    <span>{isAr ? 'عرض المستند' : 'View Document'}</span>
+                    <FileText className="w-4 h-4" />
+                    <span>{isAr ? 'عرض' : 'View'}</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => handleTriggerPrint('collector-manifest-sheet-area', 'Wingi Collector Field Manifest')}
-                    className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition flex items-center gap-1.5 shadow-sm cursor-pointer"
+                    className="min-h-[38px] px-4 py-2 bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 dark:hover:bg-slate-600 text-white font-semibold text-xs rounded-xl transition flex items-center gap-1.5 shadow-sm cursor-pointer"
                   >
                     <Printer className="w-4 h-4 text-emerald-400" />
-                    <span>{isAr ? 'طباعة كشف خط السير' : 'Print Manifest Sheet'}</span>
+                    <span>{isAr ? 'طباعة الكشف' : 'Print Run Sheet'}</span>
                   </button>
                 </div>
               </div>
@@ -1667,93 +1608,86 @@ export default function CollectingTeamExporter({
 
           {/* TAB 3: SETTLEMENT DESK (MARK AS PAID IN SYSTEM AFTER PHYSICAL COLLECTION) */}
           {activeTab === 'settlement_desk' && (
-            <div className="space-y-6 animate-fade-in">
-              <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
-                  <div className="flex items-center gap-3">
-                    <div className="p-2.5 bg-emerald-50 text-emerald-600 rounded-xl border border-emerald-200">
-                      <CheckCircle2 className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <h3 className="text-sm font-black text-slate-900 uppercase tracking-wide">
-                        {isAr ? 'مكتب تسوية وتأكيد تحصيلات المندوب في النظام' : 'Collector Cash & Cheque Settlement Desk'}
-                      </h3>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        {isAr
-                          ? 'عند عودة مندوب التحصيل بالمبالغ أو الشيكات، حدد الفواتير هنا واعتمد سدادها رسمياً في النظام ودفتر الأستاذ بضغطة واحدة.'
-                          : 'When the collection team returns with funds, select the settled accounts to officially mark them as PAID in the system database.'}
-                      </p>
-                    </div>
+            <div className="space-y-5 animate-fade-in">
+              <div className="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      {isAr ? 'اعتماد التحصيل في النظام' : 'Confirm & Mark Paid'}
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      {isAr
+                        ? 'عند عودة المندوب بالمبالغ، حدد الفواتير المسددة واضغط اعتماد.'
+                        : 'Select collected invoices once the collector returns to mark them Paid in the system.'}
+                    </p>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={settlementSelectedIds.length === 0 || isSettling}
-                      onClick={() => {
-                        const targetRecs = outstandingRecords.filter(r => r.id && settlementSelectedIds.includes(r.id));
-                        handleSettlePaymentsInSystem(targetRecs);
-                      }}
-                      className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-black text-xs uppercase tracking-wider rounded-xl transition flex items-center gap-2 shadow-md cursor-pointer"
-                    >
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>
-                        {isSettling 
-                          ? (isAr ? 'جاري التسوية...' : 'Settling...') 
-                          : (isAr ? `اعتماد سداد في النظام (${settlementSelectedIds.length})` : `Settle & Mark Paid in System (${settlementSelectedIds.length})`)}
-                      </span>
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    disabled={settlementSelectedIds.length === 0 || isSettling}
+                    onClick={() => {
+                      const targetRecs = outstandingRecords.filter(r => r.id && settlementSelectedIds.includes(r.id));
+                      handleSettlePaymentsInSystem(targetRecs);
+                    }}
+                    className="min-h-[40px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold text-xs rounded-xl transition flex items-center gap-2 shadow-sm cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>
+                      {isSettling
+                        ? (isAr ? 'جاري التسوية...' : 'Saving...')
+                        : (isAr ? `اعتماد السداد (${settlementSelectedIds.length})` : `Mark Selected Paid (${settlementSelectedIds.length})`)}
+                    </span>
+                  </button>
                 </div>
 
                 {/* Settlement Controls Bar */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 dark:bg-slate-800/70 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
                   <div>
-                    <label className="block text-[9px] font-bold text-slate-400 uppercase mb-1">
-                      {isAr ? 'طريقة الاستلام' : 'Payment Method Received'}
+                    <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                      {isAr ? 'طريقة الدفع' : 'Payment Method'}
                     </label>
                     <select
                       value={settlementMethod}
                       onChange={(e: any) => setSettlementMethod(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 font-bold text-slate-800 focus:outline-none"
+                      className="w-full min-h-[38px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 font-semibold text-slate-800 dark:text-slate-100 focus:outline-none"
                     >
-                      <option value="cash">💵 Cash (نقدي)</option>
-                      <option value="cheque">📄 Cheque (شيك بنكي)</option>
-                      <option value="bank_transfer">🏛️ Bank Transfer (تحويل)</option>
-                      <option value="card">💳 POS / Card (بطاقة)</option>
+                      <option value="cash">{isAr ? 'نقدي (Cash)' : 'Cash'}</option>
+                      <option value="cheque">{isAr ? 'شيك بنكي (Cheque)' : 'Cheque'}</option>
+                      <option value="bank_transfer">{isAr ? 'تحويل بنكي' : 'Bank Transfer'}</option>
+                      <option value="card">{isAr ? 'بطاقة (POS / Card)' : 'POS / Card'}</option>
                     </select>
                   </div>
 
                   <div>
-                    <label className="block text-[9px] font-bold text-slate-400 uppercase mb-1">
-                      {isAr ? 'تاريخ التسوية والتحصيل' : 'Settlement Date'}
+                    <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                      {isAr ? 'تاريخ الاستلام' : 'Settlement Date'}
                     </label>
                     <input
                       type="date"
                       value={settlementDate}
                       onChange={(e) => setSettlementDate(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 font-mono text-slate-800 focus:outline-none"
+                      className="w-full min-h-[38px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 font-mono text-slate-800 dark:text-slate-100 focus:outline-none"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-[9px] font-bold text-slate-400 uppercase mb-1">
-                      {isAr ? 'ملاحظات ورقم الشيك / الإيصال' : 'Notes / Cheque / Receipt Reference'}
+                    <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                      {isAr ? 'رقم الشيك / ملاحظة' : 'Reference / Note'}
                     </label>
                     <input
                       type="text"
-                      placeholder="e.g. Cheque #49201 deposited"
+                      placeholder="e.g. Cheque #49201"
                       value={settlementNotes}
                       onChange={(e) => setSettlementNotes(e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-800 focus:outline-none"
+                      className="w-full min-h-[38px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-800 dark:text-slate-100 focus:outline-none"
                     />
                   </div>
                 </div>
 
                 {/* Table of Bills to Settle */}
-                <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                  <table className="w-full text-left text-xs border-collapse">
-                    <thead className="bg-slate-100 text-[9px] font-bold uppercase text-slate-500">
+                <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+                  <table className={`w-full ${isAr ? 'text-right' : 'text-left'} text-xs border-collapse tabular-nums`}>
+                    <thead className="bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300">
                       <tr>
                         <th className="p-3 w-10 text-center">
                           <input
@@ -1769,26 +1703,26 @@ export default function CollectingTeamExporter({
                             className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                           />
                         </th>
-                        <th className="p-3">Client & Period</th>
-                        <th className="p-3 text-right">Amount Due</th>
-                        <th className="p-3 text-center">Dispatched Status</th>
-                        <th className="p-3 text-center">Current System Status</th>
-                        <th className="p-3 text-center">Action</th>
+                        <th className="p-3">{isAr ? 'العميل والشهر' : 'Client & Month'}</th>
+                        <th className={`p-3 ${isAr ? 'text-left' : 'text-right'}`}>{isAr ? 'المبلغ المستحق' : 'Amount Due'}</th>
+                        <th className="p-3 text-center">{isAr ? 'المندوب' : 'Collector'}</th>
+                        <th className="p-3 text-center">{isAr ? 'الحالة' : 'Status'}</th>
+                        <th className="p-3 text-center">{isAr ? 'إجراء' : 'Action'}</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-200">
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                       {outstandingRecords.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="text-center py-12 text-slate-400">
-                            <CheckCircle2 className="w-8 h-8 text-emerald-400 mx-auto mb-2" />
-                            <p className="text-[10px] font-bold uppercase">All invoices are settled and paid in system!</p>
+                          <td colSpan={6} className="text-center py-10 text-slate-400">
+                            <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto mb-2" />
+                            <p className="text-xs font-semibold">{isAr ? 'جميع الفواتير مسددة في النظام' : 'All bills are settled in the system'}</p>
                           </td>
                         </tr>
                       ) : (
                         outstandingRecords.map((record) => {
                           const isSelected = settlementSelectedIds.includes(record.id || '');
                           return (
-                            <tr key={record.id} className={`hover:bg-slate-50 ${isSelected ? 'bg-emerald-50/40' : ''}`}>
+                            <tr key={record.id} className={`hover:bg-slate-50 dark:hover:bg-slate-800/50 ${isSelected ? 'bg-emerald-50/40 dark:bg-emerald-950/30' : ''}`}>
                               <td className="p-3 text-center">
                                 <input
                                   type="checkbox"
@@ -1804,23 +1738,23 @@ export default function CollectingTeamExporter({
                                 />
                               </td>
                               <td className="p-3">
-                                <span className="font-bold text-slate-800 uppercase block">{record.clientName}</span>
-                                <span className="text-[10px] text-slate-400">Period: {record.billingPeriod} • Due: {record.dueDate}</span>
+                                <span className="font-bold text-slate-800 dark:text-slate-100 block">{record.clientName}</span>
+                                <span className="text-[11px] text-slate-500 dark:text-slate-400">{record.billingPeriod} · {isAr ? 'الاستحقاق:' : 'Due:'} {record.dueDate}</span>
                               </td>
-                              <td className="p-3 text-right font-mono font-bold text-slate-900">
-                                د.إ {record.amountDue.toLocaleString()}
+                              <td className={`p-3 ${isAr ? 'text-left' : 'text-right'} font-mono font-bold text-slate-900 dark:text-slate-100`}>
+                                AED {record.amountDue.toLocaleString()}
                               </td>
-                              <td className="p-3 text-center text-[10px]">
+                              <td className="p-3 text-center text-xs">
                                 {record.dispatchedToCollector ? (
-                                  <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold">
-                                    🚚 {record.dispatchedToCollector}
+                                  <span className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-semibold">
+                                    {record.dispatchedToCollector}
                                   </span>
                                 ) : (
-                                  <span className="text-slate-400 text-[9px]">— Not Dispatched —</span>
+                                  <span className="text-slate-400">—</span>
                                 )}
                               </td>
                               <td className="p-3 text-center">
-                                <span className="px-2 py-0.5 rounded-full text-[8.5px] font-bold uppercase bg-amber-50 text-amber-700 border border-amber-200">
+                                <span className="px-2 py-0.5 rounded text-xs font-semibold bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60">
                                   {record.status}
                                 </span>
                               </td>
@@ -1828,9 +1762,9 @@ export default function CollectingTeamExporter({
                                 <button
                                   type="button"
                                   onClick={() => handleSettlePaymentsInSystem([record])}
-                                  className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] uppercase tracking-wider rounded-lg transition cursor-pointer"
+                                  className="min-h-[34px] px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-lg transition cursor-pointer"
                                 >
-                                  Settle Paid
+                                  {isAr ? 'تأكيد السداد' : 'Mark Paid'}
                                 </button>
                               </td>
                             </tr>
@@ -1846,28 +1780,29 @@ export default function CollectingTeamExporter({
 
         </div>
 
-        {/* Modal Footer Controls */}
-        <div className="px-6 py-4 bg-slate-900 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print shrink-0">
-          <div className="text-xs text-slate-300">
-            {isAr ? 'المحدد حالياً للطباعة/التصدير:' : 'Active selection:'}{' '}
-            <strong className="text-emerald-400">{selectedRecordsList.length}</strong> {isAr ? 'فاتورة بمبلغ إجمالي' : 'bills totaling'}{' '}
-            <strong className="text-emerald-400 font-mono">د.إ {selectedOutstandingSum.toLocaleString()}</strong>
+        {/* Footer Controls */}
+        <div className="px-5 py-3.5 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print shrink-0">
+          <div className="text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+            {isAr ? 'المحدد للطباعة:' : 'Selected:'}{' '}
+            <strong className="text-indigo-600 dark:text-indigo-400">{selectedRecordsList.length}</strong> {isAr ? 'فاتورة' : 'bills'} ·{' '}
+            <strong className="text-emerald-700 dark:text-emerald-400 font-mono">AED {selectedOutstandingSum.toLocaleString()}</strong>
           </div>
 
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 text-xs font-bold uppercase tracking-wider text-slate-400 hover:text-white transition cursor-pointer"
-            >
-              {isAr ? 'إغلاق' : 'Close'}
-            </button>
+          <div className="flex items-center gap-2">
+            {!isEmbeddedTab && onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-h-[38px] px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition cursor-pointer"
+              >
+                {isAr ? 'إغلاق' : 'Close'}
+              </button>
+            )}
 
-            {/* View Document Button */}
             <button
               type="button"
               onClick={() => handleOpenDocumentView('collector-print-receipts-area', documentLang === 'ar' ? 'إيصالات التحصيل الميداني الرسمية (PAID)' : 'Wingi Official Collection Receipts (PAID)')}
-              className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition flex items-center gap-1.5 shadow-md cursor-pointer"
+              className="min-h-[38px] px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs rounded-xl transition flex items-center gap-1.5 shadow-sm cursor-pointer"
             >
               <FileText className="w-4 h-4" />
               <span>{isAr ? 'عرض المستند' : 'View Document'}</span>
@@ -1876,10 +1811,10 @@ export default function CollectingTeamExporter({
             <button
               type="button"
               onClick={() => handleTriggerPrint('collector-print-receipts-area', 'Wingi Official Collection Receipts')}
-              className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs uppercase tracking-wider rounded-xl transition flex items-center gap-2 shadow-lg cursor-pointer"
+              className="min-h-[38px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl transition flex items-center gap-1.5 shadow-sm cursor-pointer"
             >
               <Printer className="w-4 h-4" />
-              <span>{isAr ? 'طباعة الإيصالات (Marked PAID)' : 'Print Collection Receipts (PAID)'}</span>
+              <span>{isAr ? 'طباعة الإيصالات (PAID)' : 'Print Receipts (PAID)'}</span>
             </button>
           </div>
         </div>

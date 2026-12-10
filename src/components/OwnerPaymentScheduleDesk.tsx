@@ -440,254 +440,229 @@ export default function OwnerPaymentScheduleDesk({
         </div>
       )}
 
-      {/* Top Banner: Executive Owner Console Header */}
-      <div className="relative overflow-hidden bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-3xl p-6 sm:p-8 border border-indigo-900/40 shadow-xl">
-        <div className="absolute top-0 right-0 -mt-8 -mr-8 w-64 h-64 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute bottom-0 left-0 -mb-8 -ml-8 w-64 h-64 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
-
-        <div className="relative flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 text-[11px] font-black uppercase tracking-wider">
-              <Crown className="w-3.5 h-3.5" />
-              <span>{isAr ? 'لوحة تحكم المالك الحصرية' : 'Executive Owner Only Console'}</span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white flex items-center gap-3">
-              <span>{isAr ? 'فترات سداد العملاء ومواعيد الفواتير' : 'Client Monthly Payment Due Periods'}</span>
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-300 max-w-3xl leading-relaxed">
-              {isAr
-                ? 'حدد لكل عميل موعد وفترة سداد فاتورته الشهرية (مثال: من ١ إلى ٥ أو من ٥ إلى ١٠ من الشهر كحد أقصى). يقوم النظام تلقائياً بفرز مكتب الحسابات وتقسيم الدخل بحيث تظهر المبالغ المستحقة في أول الشهر أولاً.'
-                : 'Define each client\'s monthly payment window (e.g. 1st-5th, 5th-10th, 10th-15th...). The Accounting Desk and Income Split manager will automatically sort clients paying on the 1st of the month first.'}
-            </p>
+      {/* Clean Single-Elevation Header */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400 text-xs font-semibold">
+            <Crown className="w-4 h-4 shrink-0" />
+            <span>{isAr ? 'لوحة المالك' : 'Owner Control'}</span>
           </div>
+          <h1 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white">
+            {isAr ? 'مواعيد سداد العملاء الشهرية' : 'Client Monthly Payment Windows'}
+          </h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-2xl">
+            {isAr
+              ? 'اختر أيام السداد لكل عميل لترتيب الفواتير وتقسيم الدخل تلقائياً حسب أولوية التحصيل.'
+              : 'Pick which days of the month each client pays so billing and income split automatically prioritize early payers.'}
+          </p>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <button
-              onClick={handleExportCSV}
-              className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 text-white text-xs font-bold transition flex items-center gap-2 cursor-pointer shadow-sm"
-              title="Export CSV"
-            >
-              <Download className="w-4 h-4 text-emerald-400" />
-              <span>{isAr ? 'تصدير جدول (CSV)' : 'Export CSV'}</span>
-            </button>
-            <button
-              onClick={handlePrint}
-              className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 text-white text-xs font-bold transition flex items-center gap-2 cursor-pointer shadow-sm"
-              title="Print Table"
-            >
-              <Printer className="w-4 h-4 text-sky-400" />
-              <span>{isAr ? 'طباعة' : 'Print'}</span>
-            </button>
-          </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleExportCSV}
+            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold transition flex items-center gap-2 cursor-pointer"
+          >
+            <Download className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            <span>{isAr ? 'تصدير CSV' : 'Export CSV'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handlePrint}
+            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 text-white text-xs font-semibold transition flex items-center gap-2 cursor-pointer"
+          >
+            <Printer className="w-4 h-4" />
+            <span>{isAr ? 'طباعة' : 'Print'}</span>
+          </button>
         </div>
       </div>
 
-      {/* Preset Waves Overview & Cash Flow Projection Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">
+      {/* Unified Period Filter Strip (Single Clear Control) */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-9 gap-2 tabular-nums">
+        <button
+          type="button"
+          onClick={() => setSelectedPeriodFilter('all')}
+          className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+            selectedPeriodFilter === 'all'
+              ? 'bg-slate-900 dark:bg-indigo-600 text-white border-slate-900 dark:border-indigo-600'
+              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 text-slate-900 dark:text-white'
+          }`}
+        >
+          <div className="text-xs font-bold">{isAr ? 'جميع العملاء' : 'All Clients'}</div>
+          <div className={`text-[11px] mt-0.5 ${selectedPeriodFilter === 'all' ? 'text-slate-300 dark:text-indigo-100' : 'text-slate-500 dark:text-slate-400'}`}>
+            {clients.length} {isAr ? 'عميل' : 'clients'}
+          </div>
+        </button>
+
         {DEFAULT_PAYMENT_PERIODS.map(preset => {
           const stats = periodMetrics.periodMap[preset.id] || { count: 0, totalRevenue: 0 };
           const isSelected = selectedPeriodFilter === preset.id;
           return (
             <button
               key={preset.id}
+              type="button"
               onClick={() => setSelectedPeriodFilter(isSelected ? 'all' : preset.id)}
-              className={`p-4 rounded-2xl border text-left transition-all relative overflow-hidden cursor-pointer ${
+              className={`p-3 rounded-xl border text-left transition cursor-pointer ${
                 isSelected
-                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-md ring-2 ring-indigo-400/40'
+                  ? 'bg-indigo-600 text-white border-indigo-600'
                   : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-700'
               }`}
             >
-              <div className="flex items-center justify-between gap-1 mb-2">
-                <span className={`text-[11px] font-black uppercase tracking-wider px-2 py-0.5 rounded-lg border font-mono ${
-                  isSelected
-                    ? 'bg-white/20 border-white/30 text-white'
-                    : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
-                }`}>
+              <div className="flex items-center justify-between gap-1">
+                <span className={`text-xs font-mono font-bold ${isSelected ? 'text-white' : 'text-slate-900 dark:text-white'}`}>
                   {preset.shortLabelEn}
                 </span>
-                <span className={`text-[10px] font-bold ${isSelected ? 'text-indigo-200' : 'text-slate-400'}`}>
-                  {stats.count} {isAr ? 'عميل' : 'clients'}
+                <span className={`text-[11px] font-medium ${isSelected ? 'text-indigo-100' : 'text-slate-400'}`}>
+                  {stats.count}
                 </span>
               </div>
-              <div className="space-y-0.5">
-                <div className={`text-base font-black truncate ${isSelected ? 'text-white' : 'text-slate-900 dark:text-white'}`}>
-                  AED {stats.totalRevenue.toLocaleString()}
-                </div>
-                <div className={`text-[10px] font-medium line-clamp-1 ${isSelected ? 'text-indigo-100' : 'text-slate-500 dark:text-slate-400'}`}>
-                  {isAr ? preset.shortLabelAr : `Days ${preset.shortLabelEn}`}
-                </div>
+              <div className={`text-xs font-semibold truncate mt-0.5 ${isSelected ? 'text-white' : 'text-slate-700 dark:text-slate-300'}`}>
+                {stats.totalRevenue.toLocaleString()} AED
               </div>
             </button>
           );
         })}
+
+        <button
+          type="button"
+          onClick={() => setSelectedPeriodFilter(selectedPeriodFilter === 'custom' ? 'all' : 'custom')}
+          className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+            selectedPeriodFilter === 'custom'
+              ? 'bg-violet-600 text-white border-violet-600'
+              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-violet-300 dark:hover:border-violet-700 text-slate-900 dark:text-white'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-xs font-bold">{isAr ? 'مخصص' : 'Custom'}</span>
+            <span className={`text-[11px] ${selectedPeriodFilter === 'custom' ? 'text-violet-100' : 'text-slate-400'}`}>
+              {periodMetrics.periodMap.custom?.count || 0}
+            </span>
+          </div>
+          <div className={`text-[11px] mt-0.5 truncate ${selectedPeriodFilter === 'custom' ? 'text-violet-100' : 'text-slate-500 dark:text-slate-400'}`}>
+            {(periodMetrics.periodMap.custom?.totalRevenue || 0).toLocaleString()} AED
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSelectedPeriodFilter(selectedPeriodFilter === 'unassigned' ? 'all' : 'unassigned')}
+          className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+            selectedPeriodFilter === 'unassigned'
+              ? 'bg-amber-600 text-white border-amber-600'
+              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-amber-300 dark:hover:border-amber-700 text-slate-900 dark:text-white'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-xs font-bold">{isAr ? 'غير محدد' : 'Unset'}</span>
+            <span className={`text-[11px] ${selectedPeriodFilter === 'unassigned' ? 'text-amber-100' : 'text-slate-400'}`}>
+              {periodMetrics.periodMap.unassigned?.count || 0}
+            </span>
+          </div>
+          <div className={`text-[11px] mt-0.5 truncate ${selectedPeriodFilter === 'unassigned' ? 'text-amber-100' : 'text-slate-500 dark:text-slate-400'}`}>
+            {(periodMetrics.periodMap.unassigned?.totalRevenue || 0).toLocaleString()} AED
+          </div>
+        </button>
       </div>
 
-      {/* Filter & Controls Bar */}
-      <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
-        <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
-          {/* Search Input */}
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={e => setSearchTerm(e.target.value)}
-              placeholder={isAr ? 'ابحث عن عميل بالاسم، الكود (#101)، رقم الهاتف، أو المنطقة...' : 'Search by client code (#101), name, phone, or location...'}
-              className="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
-            />
-            {searchTerm && (
-              <button
-                onClick={() => setSearchTerm('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-
-          {/* Quick Period Filter Pills */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0">
+      {/* Search, Sort & Bulk Action Bar */}
+      <div className="bg-white dark:bg-slate-900 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="relative flex-1 max-w-md">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={searchTerm}
+            onChange={e => setSearchTerm(e.target.value)}
+            placeholder={isAr ? 'ابحث باسم العميل، الكود (#101)، أو الهاتف...' : 'Search client name, code (#101), or phone...'}
+            className="w-full min-h-[40px] pl-10 pr-8 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
+          />
+          {searchTerm && (
             <button
-              onClick={() => setSelectedPeriodFilter('all')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition shrink-0 cursor-pointer ${
-                selectedPeriodFilter === 'all'
-                  ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-sm'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200'
-              }`}
+              type="button"
+              onClick={() => setSearchTerm('')}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
             >
-              {isAr ? 'الكل' : 'All'} ({clients.length})
+              <X className="w-4 h-4" />
             </button>
-            {DEFAULT_PAYMENT_PERIODS.map(preset => {
-              const count = periodMetrics.periodMap[preset.id]?.count || 0;
-              return (
-                <button
-                  key={preset.id}
-                  onClick={() => setSelectedPeriodFilter(preset.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition shrink-0 flex items-center gap-1.5 cursor-pointer ${
-                    selectedPeriodFilter === preset.id
-                      ? 'bg-indigo-600 text-white shadow-sm'
-                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200'
-                  }`}
-                >
-                  <span>{preset.shortLabelEn}</span>
-                  <span className={`text-[10px] px-1.5 py-0.2 rounded-md ${
-                    selectedPeriodFilter === preset.id ? 'bg-white/20 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
-                  }`}>
-                    {count}
-                  </span>
-                </button>
-              );
-            })}
-            <button
-              onClick={() => setSelectedPeriodFilter('custom')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition shrink-0 flex items-center gap-1.5 cursor-pointer ${
-                selectedPeriodFilter === 'custom'
-                  ? 'bg-violet-600 text-white shadow-sm'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200'
-              }`}
-            >
-              <span>{isAr ? 'مخصص' : 'Custom'}</span>
-              <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-slate-200 dark:bg-slate-700">
-                {periodMetrics.periodMap.custom?.count || 0}
-              </span>
-            </button>
-            <button
-              onClick={() => setSelectedPeriodFilter('unassigned')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition shrink-0 flex items-center gap-1.5 cursor-pointer ${
-                selectedPeriodFilter === 'unassigned'
-                  ? 'bg-amber-600 text-white shadow-sm'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200'
-              }`}
-            >
-              <span>{isAr ? 'غير محدد' : 'Unassigned'}</span>
-              <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-slate-200 dark:bg-slate-700">
-                {periodMetrics.periodMap.unassigned?.count || 0}
-              </span>
-            </button>
-          </div>
+          )}
         </div>
 
-        {/* Sorting and Batch Action Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-          <div className="flex items-center gap-3">
-            <span className="text-slate-400 font-bold uppercase tracking-wider text-[10px]">
-              {isAr ? 'الترتيب حسب:' : 'Sort By:'}
-            </span>
-            <div className="flex items-center gap-1">
-              <button
-                onClick={() => {
-                  if (sortBy === 'period') setSortOrder(prev => (prev === 'asc' ? 'desc' : 'asc'));
-                  else { setSortBy('period'); setSortOrder('asc'); }
-                }}
-                className={`px-2.5 py-1 rounded-lg font-bold flex items-center gap-1 cursor-pointer ${
-                  sortBy === 'period'
-                    ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <span>{isAr ? 'موعد السداد (أول الشهر أولاً)' : 'Due Period (1st of month first)'}</span>
-                {sortBy === 'period' && <ArrowUpDown className="w-3 h-3" />}
-              </button>
-              <button
-                onClick={() => {
-                  if (sortBy === 'code') setSortOrder(prev => (prev === 'asc' ? 'desc' : 'asc'));
-                  else { setSortBy('code'); setSortOrder('asc'); }
-                }}
-                className={`px-2.5 py-1 rounded-lg font-bold flex items-center gap-1 cursor-pointer ${
-                  sortBy === 'code'
-                    ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <span>{isAr ? 'كود العميل' : 'Client Code'}</span>
-                {sortBy === 'code' && <ArrowUpDown className="w-3 h-3" />}
-              </button>
-              <button
-                onClick={() => {
-                  if (sortBy === 'revenue') setSortOrder(prev => (prev === 'asc' ? 'desc' : 'asc'));
-                  else { setSortBy('revenue'); setSortOrder('desc'); }
-                }}
-                className={`px-2.5 py-1 rounded-lg font-bold flex items-center gap-1 cursor-pointer ${
-                  sortBy === 'revenue'
-                    ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <span>{isAr ? 'قيمة العقد الشهري' : 'Monthly Value'}</span>
-                {sortBy === 'revenue' && <ArrowUpDown className="w-3 h-3" />}
-              </button>
-            </div>
-          </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-slate-500 dark:text-slate-400 font-medium">
+            {isAr ? 'ترتيب:' : 'Sort:'}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              if (sortBy === 'period') setSortOrder(prev => (prev === 'asc' ? 'desc' : 'asc'));
+              else { setSortBy('period'); setSortOrder('asc'); }
+            }}
+            className={`min-h-[36px] px-3 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer transition ${
+              sortBy === 'period'
+                ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800'
+                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <span>{isAr ? 'موعد السداد' : 'Due Window'}</span>
+            {sortBy === 'period' && <ArrowUpDown className="w-3.5 h-3.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (sortBy === 'code') setSortOrder(prev => (prev === 'asc' ? 'desc' : 'asc'));
+              else { setSortBy('code'); setSortOrder('asc'); }
+            }}
+            className={`min-h-[36px] px-3 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer transition ${
+              sortBy === 'code'
+                ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800'
+                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <span>{isAr ? 'الكود' : 'Code'}</span>
+            {sortBy === 'code' && <ArrowUpDown className="w-3.5 h-3.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (sortBy === 'revenue') setSortOrder(prev => (prev === 'asc' ? 'desc' : 'asc'));
+              else { setSortBy('revenue'); setSortOrder('desc'); }
+            }}
+            className={`min-h-[36px] px-3 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer transition ${
+              sortBy === 'revenue'
+                ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800'
+                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <span>{isAr ? 'القيمة الشهرية' : 'Monthly Value'}</span>
+            {sortBy === 'revenue' && <ArrowUpDown className="w-3.5 h-3.5" />}
+          </button>
 
-          <div className="flex items-center gap-2">
-            {selectedClientIds.length > 0 && (
-              <button
-                onClick={() => setShowBatchModal(true)}
-                className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-sm"
-              >
-                <Sliders className="w-3.5 h-3.5" />
-                <span>{isAr ? `تعديل مجمع (${selectedClientIds.length})` : `Bulk Update (${selectedClientIds.length})`}</span>
-              </button>
-            )}
-            <span className="text-slate-400 font-medium text-[11px]">
-              {isAr
-                ? `عرض ${filteredAndSortedClients.length} من إجمالي ${clients.length} عميل`
-                : `Showing ${filteredAndSortedClients.length} of ${clients.length} clients`}
-            </span>
-          </div>
+          {selectedClientIds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowBatchModal(true)}
+              className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <Sliders className="w-3.5 h-3.5" />
+              <span>{isAr ? `تحديث (${selectedClientIds.length})` : `Update (${selectedClientIds.length})`}</span>
+            </button>
+          )}
+
+          <span className="text-slate-400 text-xs tabular-nums pl-1">
+            {filteredAndSortedClients.length}/{clients.length}
+          </span>
         </div>
       </div>
 
-      {/* Main Client Due Periods Table & Cards */}
-      <div className="space-y-3">
+      {/* Main Client Due Periods List */}
+      <div className="space-y-2.5 tabular-nums">
         {filteredAndSortedClients.length === 0 ? (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-12 text-center space-y-3">
-            <Calendar className="w-12 h-12 text-slate-300 mx-auto" />
-            <div className="text-base font-black text-slate-800 dark:text-slate-200">
-              {isAr ? 'لا توجد نتائج مطابقة' : 'No clients found matching the selected filter'}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 text-center space-y-2">
+            <Calendar className="w-10 h-10 text-slate-300 dark:text-slate-600 mx-auto" />
+            <div className="text-sm font-bold text-slate-800 dark:text-slate-200">
+              {isAr ? 'لا توجد نتائج مطابقة' : 'No clients match this filter'}
             </div>
-            <p className="text-xs text-slate-400 max-w-sm mx-auto">
-              {isAr ? 'جرب البحث باسم أو كود آخر أو تصفية فترات أخرى.' : 'Try changing your search terms or clearing the period filter.'}
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {isAr ? 'جرب تغيير البحث أو اختيار فترة أخرى.' : 'Try adjusting your search or switching periods.'}
             </p>
           </div>
         ) : (
@@ -701,15 +676,15 @@ export default function OwnerPaymentScheduleDesk({
             return (
               <div
                 key={client.id}
-                className={`bg-white dark:bg-slate-900 border rounded-2xl p-4 sm:p-5 transition-all shadow-xs hover:shadow-md ${
+                className={`bg-white dark:bg-slate-900 border rounded-2xl p-4 transition ${
                   isSelected
-                    ? 'border-indigo-500 bg-indigo-50/10'
-                    : 'border-slate-200 dark:border-slate-800'
+                    ? 'border-indigo-500 ring-1 ring-indigo-500/30'
+                    : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
                 }`}
               >
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                  {/* Left Column: Client Identification */}
-                  <div className="flex items-start gap-3 min-w-0 max-w-md">
+                <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3.5">
+                  {/* Left: Client Identity & Key Info */}
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
                     <input
                       type="checkbox"
                       checked={isSelected}
@@ -721,86 +696,64 @@ export default function OwnerPaymentScheduleDesk({
                           setSelectedClientIds(prev => prev.filter(i => i !== id));
                         }
                       }}
-                      className="mt-1 w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 cursor-pointer"
+                      className="mt-1 w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 dark:border-slate-700 cursor-pointer"
                     />
 
                     <div className="space-y-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-xs font-black font-mono px-2 py-0.5 rounded-md bg-slate-900 text-amber-300 dark:bg-slate-800">
+                        <span className="text-xs font-mono font-bold text-indigo-600 dark:text-indigo-400">
                           #{client.clientUniqueCode || '—'}
                         </span>
-                        <h3 className="text-sm font-black text-slate-900 dark:text-white truncate">
-                          {client.name}
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                          {isAr && client.nameAr ? client.nameAr : client.name}
                         </h3>
-                        {client.nameAr && (
-                          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400" dir="rtl">
-                            ({client.nameAr})
-                          </span>
-                        )}
-                        <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full border ${
-                          client.status === 'active'
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800'
-                            : 'bg-slate-100 text-slate-600 border-slate-200'
-                        }`}>
-                          {client.status}
+                        <span className={`text-xs font-medium ${client.status === 'active' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}`}>
+                          · {client.status}
                         </span>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                        <span className="flex items-center gap-1">
-                          <MapPin className="w-3 h-3 text-slate-400" />
-                          <span className="truncate max-w-[200px]">{client.location || 'Al Ain, UAE'}</span>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                        <span className="font-semibold text-slate-800 dark:text-slate-200">
+                          AED {monthlyRevenue.toLocaleString()}/mo
                         </span>
-                        <span className="flex items-center gap-1">
-                          <Phone className="w-3 h-3 text-slate-400" />
-                          <span>{client.phone}</span>
-                        </span>
-                        <span className="flex items-center gap-1 font-bold text-slate-700 dark:text-slate-300">
-                          <DollarSign className="w-3 h-3 text-emerald-500" />
-                          <span>AED {monthlyRevenue.toLocaleString()}/mo</span>
+                        <span>·</span>
+                        <span className="truncate max-w-[200px]">{client.location || 'Al Ain, UAE'}</span>
+                        {client.phone && (
+                          <>
+                            <span>·</span>
+                            <span className="font-mono">{client.phone}</span>
+                          </>
+                        )}
+                        <span>·</span>
+                        <span className="font-semibold text-indigo-600 dark:text-indigo-400">
+                          {periodDisplay.label}
                         </span>
                       </div>
 
                       {client.paymentNotes && (
-                        <div className="text-[11px] text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/40 px-2.5 py-1 rounded-lg border border-indigo-100 dark:border-indigo-900/60 inline-flex items-center gap-1.5 mt-1">
-                          <Info className="w-3 h-3 shrink-0" />
-                          <span>{client.paymentNotes}</span>
-                        </div>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          {client.paymentNotes}
+                        </p>
                       )}
                     </div>
                   </div>
 
-                  {/* Middle Column: Current Assigned Period Badge */}
-                  <div className="flex items-center gap-3">
-                    <div className="text-left">
-                      <div className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1">
-                        {isAr ? 'فترة السداد المعتمدة:' : 'Active Due Window:'}
-                      </div>
-                      <div className={`px-3 py-1.5 rounded-xl border font-bold text-xs flex items-center gap-2 ${periodDisplay.badgeColor}`}>
-                        <Calendar className="w-3.5 h-3.5" />
-                        <span>{periodDisplay.label}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Right Column: 1-Click Preset Buttons */}
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1 hidden sm:inline">
-                      {isAr ? 'تحديد سريع:' : 'Quick Set:'}
-                    </span>
+                  {/* Right: 1-Tap Period Selector Buttons */}
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     {DEFAULT_PAYMENT_PERIODS.map(preset => {
                       const isActive = start === preset.startDay && end === preset.endDay;
                       return (
                         <button
                           key={preset.id}
+                          type="button"
                           disabled={isUpdatingThis}
                           onClick={() => handleQuickAssignPeriod(client, preset)}
-                          className={`px-2.5 py-1.5 rounded-xl text-xs font-black transition cursor-pointer font-mono ${
+                          className={`min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-mono font-semibold transition cursor-pointer ${
                             isActive
-                              ? 'bg-indigo-600 text-white shadow-sm ring-2 ring-indigo-400/40'
+                              ? 'bg-indigo-600 text-white shadow-xs'
                               : 'bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
                           } ${isUpdatingThis ? 'opacity-50 cursor-not-allowed' : ''}`}
-                          title={`Assign to ${preset.labelEn}`}
+                          title={preset.labelEn}
                         >
                           {preset.shortLabelEn}
                         </button>
@@ -808,21 +761,22 @@ export default function OwnerPaymentScheduleDesk({
                     })}
 
                     <button
+                      type="button"
                       onClick={() => openCustomModal(client)}
-                      className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 flex items-center gap-1 transition cursor-pointer"
-                      title="Set custom days or owner notes"
+                      className="min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center gap-1.5 transition cursor-pointer"
                     >
-                      <Edit2 className="w-3 h-3" />
-                      <span>{isAr ? 'مخصص...' : 'Custom...'}</span>
+                      <Edit2 className="w-3.5 h-3.5" />
+                      <span>{isAr ? 'مخصص' : 'Custom'}</span>
                     </button>
 
                     {onSendWhatsApp && (
                       <button
+                        type="button"
                         onClick={() => onSendWhatsApp(client, 'payment_reminder')}
-                        className="p-1.5 rounded-xl text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition cursor-pointer"
+                        className="min-h-[38px] px-2.5 py-1.5 rounded-lg text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition cursor-pointer flex items-center gap-1 text-xs font-semibold"
                         title={isAr ? 'إرسال تذكير بموعد السداد عبر واتساب' : 'Send WhatsApp Payment Reminder'}
                       >
-                        <Send className="w-4 h-4" />
+                        <Send className="w-3.5 h-3.5" />
                       </button>
                     )}
                   </div>

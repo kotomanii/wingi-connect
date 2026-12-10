@@ -1797,25 +1797,21 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
   return (
     <div className="space-y-6 animate-fade-in" dir={isRtl ? 'rtl' : 'ltr'}>
       
-      {/* Banner / Title Header */}
-      <div className="bg-white rounded-3xl p-6 md:p-8 border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center md:justify-between gap-6 relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-64 h-64 bg-indigo-500/5 rounded-full blur-3xl pointer-events-none"></div>
-        <div className="space-y-2 relative z-10">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-100 whitespace-nowrap">
-            <ShoppingCart className="w-3.5 h-3.5" />
-            {t('tabConsumables')}
-          </div>
-          <h2 className="text-2xl md:text-3xl font-black text-slate-900 tracking-tight leading-none">
-            {language === 'ar' ? 'إدارة مشتريات المستهلكات والمصروفات' : 'Consumables & Operational Expenses'}
+      {/* Clean Single-Elevation Header */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div className="space-y-1">
+          <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <ShoppingCart className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span>{language === 'ar' ? 'المستودع والمشتريات' : 'Stock & Purchases'}</span>
           </h2>
-          <p className="text-xs text-slate-400 font-medium">
-            {language === 'ar' 
-              ? 'تسجيل مشتريات أسطول الصهاريج والمستلزمات الطارئة مع إرفاق الفاتورة بشكل إلزامي وحفظ التاريخ التشغيلي.' 
-              : 'Log suction fleet supplies, PPE, and operational products with mandatory invoice attachment and automatic monthly grouping.'}
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {language === 'ar'
+              ? 'تابع كميات المخزون وسجّل فواتير الشراء مع مسح تلقائي للصور.'
+              : 'Track consumable stock levels and log purchase receipts with automatic AI scanning.'}
           </p>
         </div>
 
-        <div className="shrink-0 relative z-10 flex flex-wrap items-center gap-2">
+        <div className="shrink-0 flex flex-wrap items-center gap-2">
           {!showForm && canExportReports && (
             <button
               type="button"
@@ -1823,32 +1819,33 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                 const targetTab = activeTab === 'inventory' ? 'inventory' : activeTab === 'invoice_history' ? 'invoices_history' : 'expenses';
                 window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: targetTab } }));
               }}
-              className="inline-flex items-center justify-center gap-2 px-4 py-3.5 bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-600 hover:from-emerald-700 hover:to-indigo-700 text-white font-black text-xs uppercase tracking-wider rounded-2xl shadow-lg active:scale-95 transition-all cursor-pointer border border-emerald-400/30"
-              title={language === 'ar' ? 'تصدير التقارير الضريبية المعتمدة لبرامج المحاسبة (UAE VAT Export)' : 'Export Official UAE VAT Reports & Excel / PDF'}
+              className="min-h-[40px] inline-flex items-center justify-center gap-2 px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold text-xs rounded-xl transition cursor-pointer"
+              title={language === 'ar' ? 'تصدير التقارير الضريبية' : 'Export VAT & Reports'}
             >
-              <Download className="w-4 h-4" />
-              <span>{language === 'ar' ? 'تصدير ضريبي معتمد (UAE VAT Export)' : 'UAE VAT 201 Export'}</span>
-              <span className="text-[9px] px-1.5 py-0.5 rounded bg-black/25 font-mono font-black">FTA</span>
+              <Download className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              <span>{language === 'ar' ? 'تصدير الضريبة (FTA)' : 'VAT 201 Export'}</span>
             </button>
           )}
           {!showForm ? (
             <button
+              type="button"
               onClick={() => setShowForm(true)}
-              className="inline-flex items-center justify-center gap-2 px-6 py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs uppercase tracking-widest rounded-2xl shadow-lg hover:shadow-indigo-600/20 active:scale-95 transition-all cursor-pointer"
+              className="min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs rounded-xl shadow-xs transition cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              {t('addExpenseBtn')}
+              <span>{t('addExpenseBtn')}</span>
             </button>
           ) : (
             <button
+              type="button"
               onClick={() => {
                 setShowForm(false);
                 stopCamera();
               }}
-              className="inline-flex items-center justify-center gap-2 px-6 py-3.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 font-extrabold text-xs uppercase tracking-widest rounded-2xl active:scale-95 transition-all cursor-pointer"
+              className="min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold text-xs rounded-xl transition cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" />
-              {language === 'ar' ? 'العودة للقائمة' : 'Back to Ledger'}
+              <span>{language === 'ar' ? 'رجوع للقائمة' : 'Back to List'}</span>
             </button>
           )}
         </div>
@@ -1856,63 +1853,57 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
 
       {/* Success Alert Banner */}
       {submitSuccess && (
-        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-4 rounded-2xl flex items-center gap-3 animate-fade-in">
-          <Check className="w-5 h-5 text-emerald-600 bg-emerald-100 rounded-full p-0.5 shrink-0" />
-          <span className="text-xs font-bold uppercase tracking-wider">{t('expenseSaved')}</span>
+        <div className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 p-3.5 rounded-2xl flex items-center gap-3 animate-fade-in">
+          <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          <span className="text-xs font-semibold">{t('expenseSaved')}</span>
         </div>
       )}
 
-      {/* Sub-Tabs Switcher Bar */}
+      {/* Clean 3-Tab Switcher */}
       {!showForm && (
-        <div className="bg-slate-100 p-1.5 rounded-2xl border border-slate-200 flex flex-col sm:flex-row gap-2 shadow-xs">
+        <div className="bg-slate-100 dark:bg-slate-950 p-1 rounded-xl border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row gap-1">
           <button
             type="button"
             onClick={() => setActiveTab('inventory')}
-            className={`flex-1 py-3 px-5 rounded-xl font-extrabold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2.5 cursor-pointer ${
+            className={`flex-1 min-h-[40px] py-2 px-4 rounded-lg font-semibold text-xs transition flex items-center justify-center gap-2 cursor-pointer ${
               activeTab === 'inventory'
-                ? 'bg-white text-indigo-700 shadow-sm border border-indigo-100'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
-            <Boxes className="w-4 h-4 text-indigo-600" />
-            <span>{language === 'ar' ? 'مخزون المستلزمات والعهد' : 'Inventory & Job Stock'}</span>
-            <span className={`px-2 py-0.5 rounded-full text-[10px] font-black tabular-nums whitespace-nowrap ${
-              lowStockCount > 0 ? 'bg-amber-100 text-amber-800' : 'bg-slate-200 text-slate-700'
-            }`}>
-              {inventoryItems.length} {language === 'ar' ? 'عنصر' : 'items'}
+            <Boxes className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+            <span>{language === 'ar' ? 'المخزون' : 'Stock'}</span>
+            <span className={`text-[11px] tabular-nums ${lowStockCount > 0 ? 'text-amber-600 dark:text-amber-400 font-bold' : 'text-slate-400'}`}>
+              ({inventoryItems.length})
             </span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveTab('purchases')}
-            className={`flex-1 py-3 px-5 rounded-xl font-extrabold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2.5 cursor-pointer ${
+            className={`flex-1 min-h-[40px] py-2 px-4 rounded-lg font-semibold text-xs transition flex items-center justify-center gap-2 cursor-pointer ${
               activeTab === 'purchases'
-                ? 'bg-white text-indigo-700 shadow-sm border border-indigo-100'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
-            <ShoppingCart className="w-4 h-4 text-indigo-600" />
-            <span>{language === 'ar' ? 'سجل المشتريات والفواتير' : 'Purchases & Expense Logs'}</span>
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-slate-200 text-slate-700">
-              {filteredExpenses.length} {language === 'ar' ? 'سجل' : 'logs'}
-            </span>
+            <ShoppingCart className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            <span>{language === 'ar' ? 'المشتريات' : 'Purchases'}</span>
+            <span className="text-[11px] text-slate-400 tabular-nums">({filteredExpenses.length})</span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveTab('invoice_history')}
-            className={`flex-1 py-3 px-5 rounded-xl font-extrabold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2.5 cursor-pointer ${
+            className={`flex-1 min-h-[40px] py-2 px-4 rounded-lg font-semibold text-xs transition flex items-center justify-center gap-2 cursor-pointer ${
               activeTab === 'invoice_history'
-                ? 'bg-white text-indigo-700 shadow-sm border border-indigo-100'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
-            <History className="w-4 h-4 text-indigo-600" />
-            <span>{language === 'ar' ? 'أرشيف الفواتير المسجلة' : 'Registered Invoice History'}</span>
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-indigo-50 text-indigo-700 border border-indigo-200/60">
-              {filteredExpenses.length} {language === 'ar' ? 'فاتورة' : 'invoices'}
-            </span>
+            <History className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+            <span>{language === 'ar' ? 'سجل الإيصالات' : 'Saved Receipts'}</span>
+            <span className="text-[11px] text-slate-400 tabular-nums">({filteredExpenses.length})</span>
           </button>
         </div>
       )}
@@ -2456,11 +2447,11 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                       )}
                     </div>
 
-                    {/* Status Pill */}
-                    <div className="bg-slate-900/80 backdrop-blur-md px-3 py-1.5 rounded-full border border-slate-800/80 shadow-md flex items-center gap-1.5">
-                      <div className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-ping"></div>
-                      <span className="text-[8px] font-black uppercase tracking-widest text-emerald-400 font-mono">
-                        {language === 'ar' ? 'ضبط بؤري نشط' : 'Autofocus Active'}
+                    {/* Camera Status Label */}
+                    <div className="bg-slate-900/80 backdrop-blur-md px-3 py-1 rounded-lg border border-slate-800/80 flex items-center gap-1.5">
+                      <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full" />
+                      <span className="text-[10px] font-semibold text-emerald-400">
+                        {language === 'ar' ? 'التركيز التلقائي نشط' : 'Autofocus Active'}
                       </span>
                     </div>
                   </div>
@@ -2646,240 +2637,187 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                 </div>
               )}
 
-              {/* Environmental/Mandatory Notice */}
-              <div className="bg-slate-50 border border-slate-200 p-4 rounded-2xl text-[10px] font-medium leading-relaxed text-slate-400 space-y-2">
-                <p className="font-bold text-slate-600 uppercase tracking-wide">
-                  {language === 'ar' ? 'ملاحظة هامة للاسترداد والتدقيق:' : 'Mandatory Auditor Covenant:'}
-                </p>
-                <p>
-                  {language === 'ar'
-                    ? 'بموجب إرشادات التدقيق المالي لبلدية العين لعام 2026، يجب أن ترفق جميع مستندات الشراء بفاتورة رسمية صالحة (صورة أو PDF). لن يتم قبول أي قيود مجهولة المصدر دون سند فاتورة قانوني.'
-                    : 'In compliance with Al Ain environmental regulatory and municipal auditing guidelines 2026, all consumable and suction fleet procurement must bundle a clear invoice capture. Shadow ledger modifications are strictly prohibited.'}
-                </p>
-              </div>
+              {/* Concise Attachment Note */}
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {language === 'ar'
+                  ? 'أرفق صورة أو ملف PDF للفاتورة — سيتم قراءة البيانات وتعبئة الحقول تلقائياً.'
+                  : 'Attach a clear receipt photo or PDF — details are auto-filled automatically.'}
+              </p>
             </div>
           </div>
         </div>
       ) : activeTab === 'inventory' ? (
         /* Inventory / Job Stock View */
-        <div className="space-y-6">
-          {/* Low Stock Banner Alert */}
+        <div className="space-y-4">
+          {/* Calm Low Stock Banner */}
           {lowStockCount > 0 && (
-            <div className="p-4 bg-amber-50 border border-amber-200/80 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs animate-fade-in">
-              <div className="flex items-center gap-3">
-                <div className="p-2.5 bg-amber-500 text-white rounded-xl shrink-0 shadow-xs">
-                  <AlertTriangle className="w-5 h-5 animate-bounce" />
-                </div>
-                <div>
-                  <p className="text-xs font-bold text-amber-950 uppercase tracking-wider font-mono">
-                    {language === 'ar' ? 'تنبيه انخفاض مخزون المستلزمات' : 'Low Job Stock Alert'}
-                  </p>
-                  <p className="text-[11px] text-amber-800 font-medium leading-relaxed">
-                    {language === 'ar'
-                      ? `وصل رصيد (${lowStockCount}) من المستلزمات إلى الحد الأدنى التشغيلي (${lowStockItems.map(i => i.arabicName || i.name).join(', ')}). يُرجى الترتيب لإعادة التزويد.`
-                      : `${lowStockCount} item(s) are at or below minimum threshold (${lowStockItems.map(i => i.name).join(', ')}). Please arrange reorder.`}
-                  </p>
-                </div>
+            <div className="p-3.5 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 rounded-2xl flex items-center gap-3">
+              <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />
+              <div className="text-xs">
+                <span className="font-bold text-amber-900 dark:text-amber-200">
+                  {language === 'ar' ? 'تنبيه انخفاض المخزون:' : 'Low Stock:'}{' '}
+                </span>
+                <span className="text-amber-800 dark:text-amber-300">
+                  {lowStockCount} {language === 'ar' ? 'صنف وصل للحد الأدنى' : 'item(s) low'} ({lowStockItems.map(i => i.arabicName || i.name).join(', ')})
+                </span>
               </div>
             </div>
           )}
 
           {/* Inventory Filter Bar & Add Item Trigger */}
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 space-y-4">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              
-              {/* Search Input */}
-              <div className="relative flex-1">
-                <Search className={`absolute ${isRtl ? 'right-3.5' : 'left-3.5'} top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400`} />
-                <input
-                  type="text"
-                  value={inventorySearch}
-                  onChange={(e) => setInventorySearch(e.target.value)}
-                  placeholder={language === 'ar' ? 'بحث باسم المستلزم (أكياس، قفازات، كلور...)' : 'Search consumable (bags, gloves, chlorine...)'}
-                  className={`w-full ${isRtl ? 'pr-10 pl-4' : 'pl-10 pr-4'} py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:bg-white focus:border-indigo-500 transition-all`}
-                />
-              </div>
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="relative flex-1">
+              <Search className={`absolute ${isRtl ? 'right-3.5' : 'left-3.5'} top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400`} />
+              <input
+                type="text"
+                value={inventorySearch}
+                onChange={(e) => setInventorySearch(e.target.value)}
+                placeholder={language === 'ar' ? 'ابحث باسم المستلزم...' : 'Search stock item...'}
+                className={`w-full min-h-[40px] ${isRtl ? 'pr-10 pl-4' : 'pl-10 pr-4'} py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500`}
+              />
+            </div>
 
-              {/* Category Filter */}
-              <div className="w-full lg:w-48">
-                <select
-                  value={inventoryCategoryFilter}
-                  onChange={(e) => setInventoryCategoryFilter(e.target.value)}
-                  className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:bg-white focus:border-indigo-500 transition-all"
-                >
-                  <option value="all">{language === 'ar' ? 'جميع الفئات' : 'All Categories'}</option>
-                  {CATEGORIES.map((cat) => (
-                    <option key={cat} value={cat}>{cat}</option>
-                  ))}
-                </select>
-              </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={inventoryCategoryFilter}
+                onChange={(e) => setInventoryCategoryFilter(e.target.value)}
+                className="min-h-[40px] px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none"
+              >
+                <option value="all">{language === 'ar' ? 'جميع الفئات' : 'All Categories'}</option>
+                {CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>{cat}</option>
+                ))}
+              </select>
 
-              {/* Stock Status Filter */}
-              <div className="w-full lg:w-44">
-                <select
-                  value={inventoryStatusFilter}
-                  onChange={(e) => setInventoryStatusFilter(e.target.value as any)}
-                  className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:bg-white focus:border-indigo-500 transition-all"
-                >
-                  <option value="all">{language === 'ar' ? 'جميع الحالات' : 'All Stock Levels'}</option>
-                  <option value="good">{language === 'ar' ? 'مخزون كافٍ' : 'Good Stock'}</option>
-                  <option value="low">{language === 'ar' ? 'منخفض / منتهي' : 'Low / Out of Stock'}</option>
-                </select>
-              </div>
+              <select
+                value={inventoryStatusFilter}
+                onChange={(e) => setInventoryStatusFilter(e.target.value as any)}
+                className="min-h-[40px] px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none"
+              >
+                <option value="all">{language === 'ar' ? 'كل الحالات' : 'All Levels'}</option>
+                <option value="good">{language === 'ar' ? 'متوفر' : 'Good Stock'}</option>
+                <option value="low">{language === 'ar' ? 'منخفض / نفذ' : 'Low / Empty'}</option>
+              </select>
 
-              {/* Actions: Clear All & Add New Consumable Item */}
-              <div className="flex items-center gap-2">
-                {inventoryItems.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleClearAllInventory}
-                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs uppercase tracking-wider rounded-xl transition cursor-pointer shrink-0 active:scale-95"
-                    title={language === 'ar' ? 'مسح وتفريغ كافة عناصر المخزون' : 'Clear all inventory items'}
-                  >
-                    <Trash2 className="w-4 h-4 text-rose-600" />
-                    <span>{language === 'ar' ? 'تفريغ المخزون' : 'Clear All'}</span>
-                  </button>
-                )}
-
+              {inventoryItems.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setEditingInventoryItem(null);
-                    resetInventoryForm();
-                    setShowAddInventoryModal(true);
-                  }}
-                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl shadow-sm transition cursor-pointer shrink-0 active:scale-95"
+                  onClick={handleClearAllInventory}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 bg-rose-50 dark:bg-rose-950/30 hover:bg-rose-100 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-800/60 font-semibold text-xs rounded-xl transition cursor-pointer"
                 >
-                  <PackagePlus className="w-4 h-4" />
-                  <span>{language === 'ar' ? '+ إضافة مستلزم للمخزون' : '+ Add Consumable Item'}</span>
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{language === 'ar' ? 'تفريغ' : 'Clear'}</span>
                 </button>
-              </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingInventoryItem(null);
+                  resetInventoryForm();
+                  setShowAddInventoryModal(true);
+                }}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl transition cursor-pointer"
+              >
+                <PackagePlus className="w-4 h-4" />
+                <span>{language === 'ar' ? 'إضافة صنف' : 'Add Item'}</span>
+              </button>
             </div>
           </div>
 
           {/* Inventory Grid List */}
           {inventoryLoading ? (
-            <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center text-slate-400 font-mono text-xs flex flex-col items-center justify-center space-y-3">
-              <Loader2 className="w-8 h-8 animate-spin text-indigo-600" />
-              <span>{language === 'ar' ? 'جاري تحميل قائمة المخزون...' : 'Loading job stock inventory...'}</span>
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-10 text-center text-slate-400 text-xs flex flex-col items-center justify-center space-y-3">
+              <Loader2 className="w-7 h-7 animate-spin text-indigo-600" />
+              <span>{language === 'ar' ? 'جاري تحميل المخزون...' : 'Loading stock...'}</span>
             </div>
           ) : filteredInventory.length === 0 ? (
-            <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center space-y-4 max-w-2xl mx-auto">
-              <Boxes className="w-12 h-12 text-indigo-400 mx-auto" />
-              <div className="space-y-2">
-                <p className="text-sm font-extrabold text-slate-800">
-                  {language === 'ar' ? 'مخزون المستلزمات والعهد فارغ حالياً' : 'Job Stock Inventory is Currently Empty'}
-                </p>
-                <p className="text-xs text-slate-500 max-w-lg mx-auto leading-relaxed">
-                  {language === 'ar'
-                    ? 'يتم إضافة وتحديث عناصر المخزون تلقائياً بمجرد تسجيل أي فاتورة جديدة في "سجل الفواتير والمشتريات". يمكنك أيضاً إضافة عناصر يدوياً باستخدام الزر أعلاه.'
-                    : 'Inventory items are added and restocked automatically whenever a new purchase invoice is logged in the Purchase Log. You can also add items manually using the button above.'}
-                </p>
-              </div>
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-10 text-center space-y-2 max-w-xl mx-auto">
+              <Boxes className="w-10 h-10 text-slate-300 dark:text-slate-600 mx-auto" />
+              <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                {language === 'ar' ? 'المخزون فارغ حالياً' : 'Stock is empty'}
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {language === 'ar'
+                  ? 'أضف أصنافاً يدوياً أو سيتم تحديثها تلقائياً عند تسجيل فواتير الشراء.'
+                  : 'Add items manually or they will update automatically when you log purchases.'}
+              </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 tabular-nums">
               {filteredInventory.map((item) => {
                 const isLow = item.quantity <= item.minThreshold;
                 const isCritical = item.quantity <= 0;
 
                 return (
-                  <div 
+                  <div
                     key={item.id}
-                    className={`bg-white rounded-3xl border transition-all duration-200 p-6 flex flex-col justify-between space-y-5 shadow-xs hover:shadow-md ${
-                      isCritical 
-                        ? 'border-rose-300 ring-2 ring-rose-500/10 bg-rose-50/10' 
-                        : isLow 
-                          ? 'border-amber-300 ring-2 ring-amber-500/10 bg-amber-50/10' 
-                          : 'border-slate-200 hover:border-slate-300'
+                    className={`bg-white dark:bg-slate-900 rounded-2xl border transition p-4 flex flex-col justify-between space-y-4 ${
+                      isCritical
+                        ? 'border-rose-300 dark:border-rose-800'
+                        : isLow
+                          ? 'border-amber-300 dark:border-amber-800'
+                          : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
                     }`}
                   >
-                    <div className="space-y-3">
-                      {/* Header row: category + stock status badge */}
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="px-2.5 py-1 bg-slate-100 text-slate-700 text-[10px] font-extrabold uppercase tracking-wider rounded-lg border border-slate-200/60">
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="text-slate-500 dark:text-slate-400 font-medium truncate">
                           {item.category}
                         </span>
-
-                        {isCritical ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-rose-100 text-rose-800 text-[10px] font-black uppercase tracking-wider rounded-lg border border-rose-200 whitespace-nowrap">
-                            <AlertCircle className="w-3 h-3 text-rose-600" />
-                            {language === 'ar' ? 'نفذ المخزون' : 'Out of Stock'}
-                          </span>
-                        ) : isLow ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-100 text-amber-800 text-[10px] font-black uppercase tracking-wider rounded-lg border border-amber-200">
-                            <AlertTriangle className="w-3 h-3 text-amber-600" />
-                            {language === 'ar' ? 'مخزون منخفض' : 'Low Stock Alert'}
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-50 text-emerald-700 text-[10px] font-black uppercase tracking-wider rounded-lg border border-emerald-200">
-                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                            {language === 'ar' ? 'متوفر' : 'In Stock'}
-                          </span>
-                        )}
+                        <span className={`font-semibold whitespace-nowrap ${
+                          isCritical
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : isLow
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : 'text-emerald-600 dark:text-emerald-400'
+                        }`}>
+                          {isCritical
+                            ? (language === 'ar' ? 'نفذ' : 'Out of Stock')
+                            : isLow
+                              ? (language === 'ar' ? 'منخفض' : 'Low Stock')
+                              : (language === 'ar' ? 'متوفر' : 'In Stock')}
+                        </span>
                       </div>
 
-                      {/* Title & Arabic Title */}
                       <div>
-                        <h3 className="text-base font-extrabold text-slate-900 leading-snug">
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white leading-snug">
                           {item.name}
                         </h3>
                         {item.arabicName && (
-                          <p className="text-xs font-semibold text-slate-500 font-arabic mt-0.5" dir="rtl">
+                          <p className="text-xs text-slate-500 dark:text-slate-400 font-arabic mt-0.5" dir="rtl">
                             {item.arabicName}
                           </p>
                         )}
                       </div>
 
-                      {/* Quantity & Lifespan Highlight */}
-                      <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200 space-y-3">
-                        <div className="flex items-baseline justify-between">
-                          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 font-mono">
-                            {language === 'ar' ? 'الكمية المتاحة' : 'Current Quantity'}
+                      <div className="bg-slate-50 dark:bg-slate-950/60 rounded-xl p-3 border border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2">
+                        <div>
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                            {language === 'ar' ? 'المتوفر' : 'Available'}
                           </span>
-                          <div className="text-right">
-                            <span className="text-2xl font-black text-slate-900 font-mono">
-                              {item.quantity.toLocaleString()}
-                            </span>
-                            <span className="text-xs font-bold text-slate-500 ml-1">
-                              {item.unit}
-                            </span>
-                          </div>
+                          <span className="text-xl font-bold text-slate-900 dark:text-white">
+                            {item.quantity.toLocaleString()} <span className="text-xs font-medium text-slate-500">{item.unit}</span>
+                          </span>
                         </div>
-
-                        {/* Estimated Lifespan / Duration */}
-                        <div className="pt-2.5 border-t border-slate-200/60 flex items-center gap-2 text-xs font-bold text-indigo-900 bg-indigo-50/60 p-2.5 rounded-xl border border-indigo-100/60">
-                          <Clock className="w-4 h-4 text-indigo-600 shrink-0" />
-                          <div className="flex-1">
-                            <span className="block text-[9px] uppercase tracking-wider text-indigo-500 font-mono font-black">
-                              {language === 'ar' ? 'المدة التقديرية للاستهلاك:' : 'Est. Usage Lifespan:'}
-                            </span>
-                            <span className="text-xs font-extrabold text-indigo-950">
-                              {item.estimatedLifespan}
-                            </span>
+                        {item.estimatedLifespan && (
+                          <div className="text-right text-xs">
+                            <span className="text-[11px] text-slate-400 block">{language === 'ar' ? 'المدة المقدرة' : 'Est. Lifespan'}</span>
+                            <span className="font-semibold text-indigo-600 dark:text-indigo-400">{item.estimatedLifespan}</span>
                           </div>
-                        </div>
+                        )}
                       </div>
 
-                      {/* Notes & Last updated */}
-                      {item.notes && (
-                        <p className="text-xs text-slate-500 font-medium leading-relaxed bg-slate-50/50 p-2.5 rounded-xl border border-slate-100">
-                          {item.notes}
-                        </p>
-                      )}
-
-                      <div className="text-[10px] text-slate-400 font-mono flex items-center justify-between pt-1">
-                        <span>{language === 'ar' ? 'الحد الأدنى:' : 'Min Threshold:'} {item.minThreshold} {item.unit}</span>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between">
+                        <span>{language === 'ar' ? 'الحد الأدنى:' : 'Min:'} {item.minThreshold} {item.unit}</span>
                         {item.lastRestocked && (
-                          <span>{language === 'ar' ? 'تاريخ التحديث:' : 'Updated:'} {item.lastRestocked}</span>
+                          <span>{language === 'ar' ? 'تحديث:' : 'Updated:'} {item.lastRestocked}</span>
                         )}
                       </div>
                     </div>
 
-                    {/* Action Buttons Footer */}
-                    <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                    <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 flex-1">
-                        {/* Deduct / Record Use button */}
                         <button
                           type="button"
                           onClick={() => {
@@ -2888,14 +2826,12 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                             setStockAdjustAmount(1);
                             setStockAdjustReason('');
                           }}
-                          className="flex-1 py-2 px-3 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl font-black text-[11px] uppercase tracking-wider transition flex items-center justify-center gap-1 cursor-pointer active:scale-95"
-                          title={language === 'ar' ? 'تسجيل استهلاك كمية من المستلزم' : 'Record usage / deduct stock'}
+                          className="flex-1 min-h-[38px] py-1.5 px-3 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 rounded-xl font-semibold text-xs transition flex items-center justify-center gap-1 cursor-pointer"
                         >
                           <Minus className="w-3.5 h-3.5" />
                           <span>{language === 'ar' ? 'استهلاك' : 'Use'}</span>
                         </button>
 
-                        {/* Restock button */}
                         <button
                           type="button"
                           onClick={() => {
@@ -2904,29 +2840,27 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                             setStockAdjustAmount(10);
                             setStockAdjustReason('');
                           }}
-                          className="flex-1 py-2 px-3 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl font-black text-[11px] uppercase tracking-wider transition flex items-center justify-center gap-1 cursor-pointer active:scale-95"
-                          title={language === 'ar' ? 'إعادة تزويد أو إضافة كمية' : 'Restock / add stock'}
+                          className="flex-1 min-h-[38px] py-1.5 px-3 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 rounded-xl font-semibold text-xs transition flex items-center justify-center gap-1 cursor-pointer"
                         >
                           <Plus className="w-3.5 h-3.5" />
                           <span>{language === 'ar' ? 'تزويد' : 'Restock'}</span>
                         </button>
                       </div>
 
-                      {/* Edit & Delete */}
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
                           onClick={() => handleEditInventoryItem(item)}
-                          className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded-xl transition cursor-pointer"
-                          title={language === 'ar' ? 'تعديل بيانات المستلزم' : 'Edit item details'}
+                          className="min-h-[38px] min-w-[38px] flex items-center justify-center text-slate-400 hover:text-indigo-600 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition cursor-pointer"
+                          title={language === 'ar' ? 'تعديل' : 'Edit'}
                         >
                           <Edit2 className="w-4 h-4" />
                         </button>
                         <button
                           type="button"
                           onClick={() => handleDeleteInventoryItem(item.id)}
-                          className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition cursor-pointer"
-                          title={language === 'ar' ? 'حذف من المخزون' : 'Delete item'}
+                          className="min-h-[38px] min-w-[38px] flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-xl transition cursor-pointer"
+                          title={language === 'ar' ? 'حذف' : 'Delete'}
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -2940,96 +2874,48 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
         </div>
       ) : activeTab === 'invoice_history' ? (
         /* Registered Invoice History Archive Tab */
-        <div className="space-y-6">
-          {/* Top Banner Notice */}
-          <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-3xl p-6 text-white border border-indigo-900/50 shadow-xl relative overflow-hidden">
-            <div className="absolute top-0 right-0 w-80 h-80 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 relative z-10">
-              <div className="space-y-1.5">
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">
-                  <Lock className="w-3.5 h-3.5 text-amber-300" />
-                  <span>{language === 'ar' ? 'أرشيف موثق ومحمي برمز المرور' : 'Passcode-Secured Invoice Archive'}</span>
-                </div>
-                <h3 className="text-xl md:text-2xl font-black tracking-tight text-white">
-                  {language === 'ar' ? 'أرشيف الفواتير المدخلة والمسجلة' : 'Registered Invoice History & Archive'}
-                </h3>
-                <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
-                  {language === 'ar'
-                    ? 'أرشيف زمني شامل لكافة فواتير المشتريات والمصروفات المسجلة. جميع عمليات (التعديل، الحذف، التنزيل) محمية ومقيدة برمز المرور السري ويتم تدوينها بشكل دائم في سجل تدقيق IT Desk.'
-                    : 'Complete chronological archive of all registered procurement and expense invoices. All actions (Edit, Delete, Download) strictly enforce 4-digit passcode verification and permanent IT audit logging.'}
-                </p>
-              </div>
-
-              {/* Security Shield Stats Badge */}
-              <div className="p-4 bg-white/5 border border-white/10 rounded-2xl flex items-center gap-3.5 backdrop-blur-sm shrink-0">
-                <div className="p-3 bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded-xl">
-                  <ShieldAlert className="w-6 h-6" />
-                </div>
-                <div className="text-left">
-                  <span className="block text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">
-                    {language === 'ar' ? 'حماية التدقيق' : 'Audit Clearance'}
-                  </span>
-                  <span className="block text-sm font-black text-emerald-400 font-mono">
-                    100% {language === 'ar' ? 'مشفر برمز المرور' : 'PIN Protected'}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-
+        <div className="space-y-4">
           {/* Metrics Summary Strip */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-1">
-              <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 font-mono block">
-                {language === 'ar' ? 'إجمالي الفواتير المسجلة' : 'Total Registered Invoices'}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 tabular-nums">
+            <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800">
+              <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
+                {language === 'ar' ? 'إجمالي الإيصالات' : 'Saved Receipts'}
               </span>
-              <p className="text-2xl font-black text-slate-900 font-mono">
+              <p className="text-xl font-bold text-slate-900 dark:text-white mt-0.5">
                 {userAccessibleExpenses.length}
               </p>
-              <span className="text-[10px] text-slate-400">
-                {language === 'ar' ? 'سجلات محفوظة في الأرشيف' : 'Archived purchase records'}
-              </span>
             </div>
 
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-1">
-              <span className="text-[10px] font-black uppercase tracking-wider text-indigo-500 font-mono block">
-                {language === 'ar' ? 'إجمالي المبالغ المفَوْترة' : 'Cumulative Invoiced Spend'}
+            <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800">
+              <span className="text-xs font-medium text-indigo-600 dark:text-indigo-400 block">
+                {language === 'ar' ? 'إجمالي المشتريات' : 'Total Spend (incl. VAT)'}
               </span>
-              <p className="text-2xl font-black text-indigo-700 font-mono">
-                {userAccessibleExpenses.reduce((sum, e) => sum + (e.totalPrice ?? (e.vatAmount ? e.totalAmount + e.vatAmount : e.totalAmount)), 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-xs font-bold text-slate-500">AED</span>
+              <p className="text-xl font-bold text-indigo-700 dark:text-indigo-300 mt-0.5">
+                {userAccessibleExpenses.reduce((sum, e) => sum + (e.totalPrice ?? (e.vatAmount ? e.totalAmount + e.vatAmount : e.totalAmount)), 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED
               </p>
-              <span className="text-[10px] text-slate-400">
-                {language === 'ar' ? 'شاملة ضريبة القيمة المضافة 5%' : 'Inclusive of 5% UAE VAT'}
-              </span>
             </div>
 
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-1">
-              <span className="text-[10px] font-black uppercase tracking-wider text-emerald-600 font-mono block">
-                {language === 'ar' ? 'فواتير بمرفقات عالية الدقة' : 'High-Res Invoices Stored'}
+            <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800">
+              <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400 block">
+                {language === 'ar' ? 'بمرفقات محفوظة' : 'With Receipt Files'}
               </span>
-              <p className="text-2xl font-black text-emerald-700 font-mono">
+              <p className="text-xl font-bold text-emerald-700 dark:text-emerald-300 mt-0.5">
                 {userAccessibleExpenses.filter(e => !!e.invoiceFile).length}
               </p>
-              <span className="text-[10px] text-slate-400">
-                {language === 'ar' ? 'جاهزة للمعاينة والتنزيل الآمن' : 'Ready for secure download'}
-              </span>
             </div>
 
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-1">
-              <span className="text-[10px] font-black uppercase tracking-wider text-purple-600 font-mono block">
-                {language === 'ar' ? 'متوسط قيمة الفاتورة' : 'Average Invoice Value'}
+            <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800">
+              <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
+                {language === 'ar' ? 'متوسط الفاتورة' : 'Average Receipt'}
               </span>
-              <p className="text-2xl font-black text-purple-700 font-mono">
-                {(userAccessibleExpenses.length > 0 ? (userAccessibleExpenses.reduce((sum, e) => sum + e.totalAmount, 0) / userAccessibleExpenses.length) : 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-xs font-bold text-slate-500">AED</span>
+              <p className="text-xl font-bold text-slate-900 dark:text-white mt-0.5">
+                {(userAccessibleExpenses.length > 0 ? (userAccessibleExpenses.reduce((sum, e) => sum + e.totalAmount, 0) / userAccessibleExpenses.length) : 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED
               </p>
-              <span className="text-[10px] text-slate-400">
-                {language === 'ar' ? 'لكل عملية شراء مسجلة' : 'Per registered transaction'}
-              </span>
             </div>
           </div>
 
           {/* Archive Search & Filter Bar */}
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 space-y-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5">
             <div className="flex flex-col md:flex-row items-center justify-between gap-3">
               {/* Search */}
               <div className="relative flex-1 w-full">
@@ -3316,57 +3202,36 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
             </div>
           )}
           
-          {/* Quick Filter Controls / Stats Panel */}
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 space-y-6">
-            
-            {/* Quick stats totals */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              
-              {/* Total Filtered Expenses */}
-              <div className="p-5 bg-indigo-50/40 rounded-2xl border border-indigo-100 flex items-center justify-between">
-                <div className="space-y-1">
-                  <span className="block text-[10px] font-black uppercase tracking-wider text-indigo-500 font-mono">
-                    {language === 'ar' ? 'إجمالي المشتريات المصفاة' : 'Filtered Total Cost'}
-                  </span>
-                  <p className="text-2xl font-black text-indigo-900 font-mono leading-none">
-                    {canSeeAllFinancialLogs
-                      ? `${totalInvoicedFiltered.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED`
-                      : '••• AED'}
-                  </p>
-                </div>
-                <div className="p-3 bg-indigo-600 text-white rounded-xl">
-                  <DollarSign className="w-5 h-5" />
-                </div>
+          {/* Compact Purchases Summary & Filter Panel */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 tabular-nums">
+              <div className="p-3.5 bg-indigo-50/50 dark:bg-indigo-950/20 rounded-xl border border-indigo-200/60 dark:border-indigo-800/50">
+                <span className="block text-xs font-medium text-indigo-700 dark:text-indigo-400">
+                  {language === 'ar' ? 'إجمالي المشتريات' : 'Total Spend'}
+                </span>
+                <p className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white mt-0.5">
+                  {canSeeAllFinancialLogs
+                    ? `${totalInvoicedFiltered.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED`
+                    : '••• AED'}
+                </p>
               </div>
 
-              {/* Filtered items quantity */}
-              <div className="p-5 bg-emerald-50/40 rounded-2xl border border-emerald-100 flex items-center justify-between">
-                <div className="space-y-1">
-                  <span className="block text-[10px] font-black uppercase tracking-wider text-emerald-500 font-mono">
-                    {language === 'ar' ? 'إجمالي عدد القطع المشتراة' : 'Procured Items Count'}
-                  </span>
-                  <p className="text-2xl font-black text-emerald-900 font-mono leading-none">
-                    {itemsCountFiltered.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 3 })} <span className="text-xs font-extrabold">{language === 'ar' ? 'وحدة' : 'Units'}</span>
-                  </p>
-                </div>
-                <div className="p-3 bg-emerald-600 text-white rounded-xl">
-                  <Layers className="w-5 h-5" />
-                </div>
+              <div className="p-3.5 bg-emerald-50/50 dark:bg-emerald-950/20 rounded-xl border border-emerald-200/60 dark:border-emerald-800/50">
+                <span className="block text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                  {language === 'ar' ? 'إجمالي الكمية' : 'Items Purchased'}
+                </span>
+                <p className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white mt-0.5">
+                  {itemsCountFiltered.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 3 })} {language === 'ar' ? 'وحدة' : 'Units'}
+                </p>
               </div>
 
-              {/* Active Submissions */}
-              <div className="p-5 bg-slate-50 rounded-2xl border border-slate-200 flex items-center justify-between">
-                <div className="space-y-1">
-                  <span className="block text-[10px] font-black uppercase tracking-wider text-slate-400 font-mono">
-                    {language === 'ar' ? 'إجمالي سجلات الفواتير' : 'Invoices Registered'}
-                  </span>
-                  <p className="text-2xl font-black text-slate-900 font-mono leading-none">
-                    {filteredExpenses.length} <span className="text-xs font-extrabold">{language === 'ar' ? 'فاتورة' : 'Docs'}</span>
-                  </p>
-                </div>
-                <div className="p-3 bg-slate-800 text-white rounded-xl">
-                  <FileText className="w-5 h-5" />
-                </div>
+              <div className="p-3.5 bg-slate-50 dark:bg-slate-950/60 rounded-xl border border-slate-200 dark:border-slate-800">
+                <span className="block text-xs font-medium text-slate-500 dark:text-slate-400">
+                  {language === 'ar' ? 'عدد الفواتير' : 'Logged Receipts'}
+                </span>
+                <p className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white mt-0.5">
+                  {filteredExpenses.length} {language === 'ar' ? 'فاتورة' : 'Receipts'}
+                </p>
               </div>
             </div>
 

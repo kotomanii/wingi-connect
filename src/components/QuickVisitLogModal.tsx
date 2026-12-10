@@ -28,7 +28,7 @@ import {
   buildAlignedMediaMeta,
 } from '../utils/trapUtils';
 import { encodeCanvasOptimized } from '../utils/imageUtils';
-import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
+import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { getCurrentHHMM, getLocalDateStr } from '../utils/locationUtils';
 import {
   getEffectiveServiceLogDate,
@@ -1266,8 +1266,8 @@ export default function QuickVisitLogModal({
                       <div className="space-y-1.5">
                         <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">
                           {isAr
-                            ? `المجدولين (${visitDate === todayStr ? 'اليوم' : visitDate}):`
-                            : `Due on ${visitDate === todayStr ? 'Today' : visitDate} (tap to pick):`}
+                            ? `المجدولين (${visitDate === todayStr ? 'اليوم' : formatDateDDMMYYYY(visitDate)}):`
+                            : `Due on ${visitDate === todayStr ? 'Today' : formatDateDDMMYYYY(visitDate)} (tap to pick):`}
                         </span>
                         <div className="flex flex-wrap gap-1.5">
                           {scheduledForDateClients.map((c) => (

@@ -672,215 +672,159 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
         </div>
       )}
 
-      {/* Main Top Header & High-Level Switcher */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-sm space-y-6">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 to-purple-600 text-white flex items-center justify-center shadow-lg shadow-indigo-500/20">
-              <Split className="w-6 h-6" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-xl font-black uppercase tracking-tight text-slate-900 dark:text-white">
-                  {isAr ? 'تقسيم دخل العملاء والمصروفات' : 'Client Income Split & Expenses Portal'}
-                </h2>
-                <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-black uppercase tracking-wider bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800">
-                  TREASURY
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium mt-0.5">
-                {isAr 
-                  ? 'تخصيص مستحقات العملاء المتاحين لسداد الفواتير (مثال: عميل 118 لسداد الواي فاي)، وعرض المصروفات المأخوذة من كل عميل بدقة.'
-                  : "Designate available client revenue to cover corporate bills (e.g. Client 118 for WiFi), and trace all expenses taken from each client."}
-              </p>
-            </div>
+      {/* Clean Header & Summary Strip */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Split className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+              <span>{isAr ? 'تقسيم دخل العملاء والمصروفات' : 'Income Split & Client Bills'}</span>
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              {isAr
+                ? 'اربط دخل كل عميل شهري بمصروفات وفواتير الشركة لتتبع الصافي المتبقي بوضوح.'
+                : 'Assign client monthly fees to cover company bills and track remaining cash.'}
+            </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            {/* Show/Hide Numerical Values */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setRevealRevenues(!revealRevenues)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[11px] font-extrabold uppercase tracking-wider border transition cursor-pointer bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700"
-              title={isAr ? 'إظهار / إخفاء قيم الإيرادات المالية' : 'Show / Hide financial revenue numbers'}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700"
             >
-              {revealRevenues ? <EyeOff className="w-3.5 h-3.5 text-slate-500" /> : <Eye className="w-3.5 h-3.5 text-slate-500" />}
+              {revealRevenues ? <EyeOff className="w-4 h-4 text-slate-500" /> : <Eye className="w-4 h-4 text-slate-500" />}
               <span>{revealRevenues ? (isAr ? 'إخفاء الأرقام' : 'Hide Figures') : (isAr ? 'إظهار الأرقام' : 'Show Figures')}</span>
             </button>
 
-            {/* Quick Preload Demo Data */}
             {allocations.length === 0 && (
               <button
                 type="button"
                 onClick={handleSeedDefaults}
                 disabled={isSubmitting}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[11px] font-extrabold uppercase tracking-wider bg-amber-500 hover:bg-amber-400 text-slate-950 transition cursor-pointer shadow-xs"
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 transition cursor-pointer"
               >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>{isAr ? 'تحميل أمثلة افتراضية' : 'Load Sample Bills'}</span>
+                <Sparkles className="w-4 h-4" />
+                <span>{isAr ? 'تحميل أمثلة' : 'Load Examples'}</span>
               </button>
             )}
 
-            {/* Allocate New Bill Button */}
             <button
               type="button"
               onClick={() => handleOpenAddModal()}
-              className="inline-flex items-center gap-2 px-4.5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition shadow-md shadow-indigo-600/20 active:scale-95 cursor-pointer"
+              className="min-h-[40px] inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold transition cursor-pointer shadow-xs"
             >
               <Plus className="w-4 h-4" />
-              <span>{isAr ? 'تخصيص مصروف لعميل' : 'Split Revenue to Bill'}</span>
+              <span>{isAr ? 'تخصيص مصروف لعميل' : 'Assign Bill to Client'}</span>
             </button>
           </div>
         </div>
 
-        {/* Global Financial Metrics Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-2">
-          {/* Total Client Contract Income */}
-          <div className="bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-2xl p-4.5 space-y-2">
-            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
-              <span className="text-[10px] font-black uppercase tracking-widest font-mono">
-                {isAr ? 'إجمالي إيراد العقود الشهري' : 'Total Monthly Contract Revenue'}
-              </span>
-              <div className="w-8 h-8 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
-                <DollarSign className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl font-black font-mono tracking-tight text-slate-900 dark:text-white">
-                {revealRevenues ? `${totalMonthlyIncome.toLocaleString()} AED` : '•••••••• AED'}
-              </span>
-            </div>
-            <div className="flex items-center gap-2 text-[10px] font-medium text-slate-500 dark:text-slate-400">
-              <span className="text-emerald-600 dark:text-emerald-400 font-bold">{availableClients.length} {isAr ? 'متاح للتقسيم' : 'available'}</span>
-              <span>•</span>
-              <span className="text-slate-400">{paidAndUsedClients.length} {isAr ? 'تم سدادها في المحاسبة' : 'paid & used'}</span>
-            </div>
+        {/* Compact 4-Column Summary Strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-1 tabular-nums">
+          <div className="bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
+              {isAr ? 'إجمالي دخل العقود' : 'Monthly Contracts'}
+            </span>
+            <span className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white block mt-0.5">
+              {revealRevenues ? `${totalMonthlyIncome.toLocaleString()} AED` : '•••• AED'}
+            </span>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              {availableClients.length} {isAr ? 'متاح' : 'open'} · {paidAndUsedClients.length} {isAr ? 'مسدد' : 'paid'}
+            </span>
           </div>
 
-          {/* Allocated Bills & Expenses */}
-          <div className="bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/60 rounded-2xl p-4.5 space-y-2">
-            <div className="flex items-center justify-between text-amber-700 dark:text-amber-400">
-              <span className="text-[10px] font-black uppercase tracking-widest font-mono">
-                {isAr ? 'إجمالي المصروفات المأخوذة' : 'Total Expenses Allocated'}
-              </span>
-              <div className="w-8 h-8 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center">
-                <Split className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl font-black font-mono tracking-tight text-amber-700 dark:text-amber-400">
-                {revealRevenues ? `${totalAllocatedExpenses.toLocaleString()} AED` : '•••••••• AED'}
-              </span>
-            </div>
-            <p className="text-[10px] text-amber-600/80 dark:text-amber-500/80 font-medium">
-              {allocations.length} {isAr ? 'بند مصروف مأخوذ من العملاء' : 'expenses taken from clients'}
-            </p>
+          <div className="bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-800/50 rounded-xl p-3.5">
+            <span className="text-xs font-medium text-amber-700 dark:text-amber-400 block">
+              {isAr ? 'المخصص للفواتير' : 'Allocated to Bills'}
+            </span>
+            <span className="text-lg sm:text-xl font-bold text-amber-700 dark:text-amber-400 block mt-0.5">
+              {revealRevenues ? `${totalAllocatedExpenses.toLocaleString()} AED` : '•••• AED'}
+            </span>
+            <span className="text-[11px] text-amber-700/80 dark:text-amber-400/80">
+              {allocations.length} {isAr ? 'بند مصروف' : 'bills assigned'}
+            </span>
           </div>
 
-          {/* Actual Paid Out to Date */}
-          <div className="bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/60 rounded-2xl p-4.5 space-y-2">
-            <div className="flex items-center justify-between text-emerald-700 dark:text-emerald-400">
-              <span className="text-[10px] font-black uppercase tracking-widest font-mono">
-                {isAr ? 'المسدد فعلياً حتى الآن' : 'Actual Paid Out Bills'}
-              </span>
-              <div className="w-8 h-8 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
-                <CheckCircle2 className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl font-black font-mono tracking-tight text-emerald-700 dark:text-emerald-400">
-                {revealRevenues ? `${totalPaidExpenses.toLocaleString()} AED` : '•••••••• AED'}
-              </span>
-            </div>
-            <p className="text-[10px] text-emerald-600/80 dark:text-emerald-500/80 font-medium">
-              {allocations.filter(a => a.status === 'paid').length} {isAr ? 'فاتورة تم تسديدها' : 'bills settled with receipts'}
-            </p>
+          <div className="bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/70 dark:border-emerald-800/50 rounded-xl p-3.5">
+            <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400 block">
+              {isAr ? 'المسدد فعلياً' : 'Paid Bills'}
+            </span>
+            <span className="text-lg sm:text-xl font-bold text-emerald-700 dark:text-emerald-400 block mt-0.5">
+              {revealRevenues ? `${totalPaidExpenses.toLocaleString()} AED` : '•••• AED'}
+            </span>
+            <span className="text-[11px] text-emerald-700/80 dark:text-emerald-400/80">
+              {allocations.filter(a => a.status === 'paid').length} {isAr ? 'تم سداده' : 'settled'}
+            </span>
           </div>
 
-          {/* Net Retained Operating Balance */}
-          <div className="bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-200 dark:border-indigo-800/60 rounded-2xl p-4.5 space-y-2">
-            <div className="flex items-center justify-between text-indigo-700 dark:text-indigo-400">
-              <span className="text-[10px] font-black uppercase tracking-widest font-mono">
-                {isAr ? 'صافي الفائض للخزينة' : 'Net Retained Treasury'}
-              </span>
-              <div className="w-8 h-8 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
-                <TrendingUp className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl font-black font-mono tracking-tight text-indigo-700 dark:text-indigo-400">
-                {revealRevenues ? `${totalNetRetainedProfit.toLocaleString()} AED` : '•••••••• AED'}
-              </span>
-            </div>
-            <p className="text-[10px] text-indigo-600/80 dark:text-indigo-500/80 font-medium">
-              {totalMonthlyIncome > 0 
-                ? `${Math.round((totalNetRetainedProfit / totalMonthlyIncome) * 100)}% ${isAr ? 'فائض بعد تغطية الفواتير' : 'surplus after coverage'}`
+          <div className="bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-200/70 dark:border-indigo-800/50 rounded-xl p-3.5">
+            <span className="text-xs font-medium text-indigo-700 dark:text-indigo-400 block">
+              {isAr ? 'الفائض المتبقي' : 'Net Surplus'}
+            </span>
+            <span className="text-lg sm:text-xl font-bold text-indigo-700 dark:text-indigo-400 block mt-0.5">
+              {revealRevenues ? `${totalNetRetainedProfit.toLocaleString()} AED` : '•••• AED'}
+            </span>
+            <span className="text-[11px] text-indigo-700/80 dark:text-indigo-400/80">
+              {totalMonthlyIncome > 0
+                ? `${Math.round((totalNetRetainedProfit / totalMonthlyIncome) * 100)}% ${isAr ? 'صافي متبقي' : 'retained'}`
                 : '100%'}
-            </p>
+            </span>
           </div>
         </div>
 
-        {/* PRIMARY VIEW NAVIGATION TABS (The Two Pages) */}
-        <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-2 p-1.5 bg-slate-100 dark:bg-slate-800 rounded-2xl">
-              <button
-                type="button"
-                onClick={() => setActiveMainPageTab('income_split')}
-                className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer ${
-                  activeMainPageTab === 'income_split'
-                    ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <Split className="w-4 h-4" />
-                <span>{isAr ? 'تقسيم الدخل والعملاء المتاحين' : 'Income Split & Available Clients'}</span>
-                <span className="px-1.5 py-0.5 rounded-md text-[9px] font-mono font-bold bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800">
-                  {availableClients.length}
-                </span>
-              </button>
+        {/* Simple Two-View Switcher */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 w-full sm:w-auto">
+            <button
+              type="button"
+              onClick={() => setActiveMainPageTab('income_split')}
+              className={`flex-1 sm:flex-initial min-h-[38px] inline-flex items-center justify-center gap-2 px-4 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                activeMainPageTab === 'income_split'
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Split className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+              <span>{isAr ? 'العملاء وتقسيم الدخل' : 'By Client'}</span>
+              <span className="text-[11px] text-slate-400 tabular-nums">({availableClients.length})</span>
+            </button>
 
+            <button
+              type="button"
+              onClick={() => setActiveMainPageTab('client_expenses')}
+              className={`flex-1 sm:flex-initial min-h-[38px] inline-flex items-center justify-center gap-2 px-4 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                activeMainPageTab === 'client_expenses'
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Receipt className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>{isAr ? 'تقرير المصروفات المأخوذة' : 'Assigned Bills Report'}</span>
+              <span className="text-[11px] text-slate-400 tabular-nums">({allocations.length})</span>
+            </button>
+          </div>
+
+          {activeMainPageTab === 'client_expenses' && (
+            <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setActiveMainPageTab('client_expenses')}
-                className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer ${
-                  activeMainPageTab === 'client_expenses'
-                    ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
+                onClick={handleExportCSV}
+                className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-semibold transition cursor-pointer"
               >
-                <Receipt className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                <span>{isAr ? 'المصروفات المأخوذة من العملاء' : 'Expenses Taken from Clients'}</span>
-                <span className="px-1.5 py-0.5 rounded-md text-[9px] font-mono font-bold bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
-                  {allocations.length}
-                </span>
+                <Download className="w-3.5 h-3.5" />
+                <span>{isAr ? 'تصدير CSV' : 'Export CSV'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handlePrintReport}
+                className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-semibold transition cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>{isAr ? 'طباعة' : 'Print'}</span>
               </button>
             </div>
-
-            {/* View-specific actions */}
-            {activeMainPageTab === 'client_expenses' && (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleExportCSV}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-extrabold uppercase tracking-wider transition cursor-pointer"
-                  title="Export to CSV"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>{isAr ? 'تصدير CSV' : 'Export CSV'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handlePrintReport}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-extrabold uppercase tracking-wider transition cursor-pointer"
-                  title="Print Report"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>{isAr ? 'طباعة التقرير' : 'Print'}</span>
-                </button>
-              </div>
-            )}
-          </div>
+          )}
         </div>
       </div>
 
@@ -888,117 +832,72 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
       {/* VIEW 1: CLIENT INCOME SPLIT & AVAILABLE CLIENTS                           */}
       {/* ========================================================================= */}
       {activeMainPageTab === 'income_split' && (
-        <div className="space-y-6 animate-fade-in">
-          {/* Availability Filter & Explanation Header */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 shadow-sm space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="text-sm font-black uppercase tracking-wider text-slate-900 dark:text-white flex items-center gap-2">
-                  <Building2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                  <span>{isAr ? 'تخصيص دخل العملاء المتاحين' : 'Available Client Revenue Splits'}</span>
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 font-medium mt-0.5">
-                  {isAr 
-                    ? 'عندما يسدد العميل فاتورته في المحاسبة، تعتبر أمواله قد استخدمت ويتم استبعاده من قائمة المتاحين للتقسيم.' 
-                    : 'When a client pays their bill in Accounting, their money has been utilized and they are excluded from available splits.'}
-                </p>
-              </div>
+        <div className="space-y-4 animate-fade-in">
+          {/* Simple Filter Strip */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {clientAvailabilityFilter === 'available'
+                ? (isAr
+                    ? `عرض ${availableClients.length} عميل غير مسدد ومتاح لتخصيص فواتير عليه.`
+                    : `Showing ${availableClients.length} unpaid clients open for bill assignment.`)
+                : clientAvailabilityFilter === 'paid_used'
+                  ? (isAr
+                      ? `عرض ${paidAndUsedClients.length} عميل سددوا فواتيرهم بالفعل في المحاسبة.`
+                      : `Showing ${paidAndUsedClients.length} clients whose payments are already settled.`)
+                  : (isAr ? `عرض جميع العملاء (${clients.length}).` : `Showing all ${clients.length} clients.`)}
+            </p>
 
-              {/* Availability Filter Tabs */}
-              <div className="flex items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setClientAvailabilityFilter('available')}
-                  className={`px-3 py-1.5 rounded-lg text-[11px] font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 ${
-                    clientAvailabilityFilter === 'available'
-                      ? 'bg-indigo-600 text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                  }`}
-                >
-                  <Unlock className="w-3.5 h-3.5" />
-                  <span>{isAr ? 'العملاء المتاحون' : 'Available'}</span>
-                  <span className={`px-1.5 py-0.2 rounded-md text-[9px] font-mono font-bold ${
-                    clientAvailabilityFilter === 'available' ? 'bg-indigo-700 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
-                  }`}>
-                    {availableClients.length}
-                  </span>
-                </button>
+            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 shrink-0 tabular-nums">
+              <button
+                type="button"
+                onClick={() => setClientAvailabilityFilter('available')}
+                className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  clientAvailabilityFilter === 'available'
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {isAr ? `متاح (${availableClients.length})` : `Available (${availableClients.length})`}
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() => setClientAvailabilityFilter('paid_used')}
-                  className={`px-3 py-1.5 rounded-lg text-[11px] font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 ${
-                    clientAvailabilityFilter === 'paid_used'
-                      ? 'bg-emerald-600 text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                  }`}
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>{isAr ? 'مسدد ومستخدم' : 'Paid & Used'}</span>
-                  <span className={`px-1.5 py-0.2 rounded-md text-[9px] font-mono font-bold ${
-                    clientAvailabilityFilter === 'paid_used' ? 'bg-emerald-700 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
-                  }`}>
-                    {paidAndUsedClients.length}
-                  </span>
-                </button>
+              <button
+                type="button"
+                onClick={() => setClientAvailabilityFilter('paid_used')}
+                className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  clientAvailabilityFilter === 'paid_used'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {isAr ? `مسدد (${paidAndUsedClients.length})` : `Paid (${paidAndUsedClients.length})`}
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() => setClientAvailabilityFilter('all')}
-                  className={`px-3 py-1.5 rounded-lg text-[11px] font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 ${
-                    clientAvailabilityFilter === 'all'
-                      ? 'bg-slate-800 text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                  }`}
-                >
-                  <span>{isAr ? 'الكل' : 'All'}</span>
-                  <span className={`px-1.5 py-0.2 rounded-md text-[9px] font-mono font-bold ${
-                    clientAvailabilityFilter === 'all' ? 'bg-slate-700 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
-                  }`}>
-                    {clients.length}
-                  </span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => setClientAvailabilityFilter('all')}
+                className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  clientAvailabilityFilter === 'all'
+                    ? 'bg-slate-900 dark:bg-slate-700 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {isAr ? `الكل (${clients.length})` : `All (${clients.length})`}
+              </button>
             </div>
-
-            {/* Filter Explanation Notification */}
-            {clientAvailabilityFilter === 'available' && (
-              <div className="p-3 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-900/60 flex items-center gap-2.5 text-xs text-indigo-900 dark:text-indigo-200">
-                <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                <span>
-                  {isAr 
-                    ? `عرض ${availableClients.length} عميل متاح للتقسيم. العملاء الذين سددوا فواتيرهم في المحاسبة تم استبعادهم تلقائياً لأن أموالهم تم استخدامها.`
-                    : `Showing ${availableClients.length} clients available for income allocation. Clients who paid their bill in Accounting are excluded as their funds are already utilized.`}
-                </span>
-              </div>
-            )}
-
-            {clientAvailabilityFilter === 'paid_used' && (
-              <div className="p-3 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/60 flex items-center gap-2.5 text-xs text-emerald-900 dark:text-emerald-200">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span>
-                  {isAr 
-                    ? `هؤلاء العملاء (${paidAndUsedClients.length}) سددوا فواتيرهم في قسم المحاسبة وتم صرف واستخدام أموالهم، لذلك لا تتاح مبالغهم للتقسيم الجديد.`
-                    : `These clients (${paidAndUsedClients.length}) paid their bill in Accounting and their funds have already been used. They cannot be allocated to new bills.`}
-                </span>
-              </div>
-            )}
           </div>
 
-          {/* Client Bento Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {/* Client Cards Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 tabular-nums">
             {displayedClientsForSplit.length === 0 ? (
-              <div className="col-span-full p-12 text-center bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-800 rounded-3xl space-y-3">
-                <Building2 className="w-10 h-10 text-slate-300 dark:text-slate-600 mx-auto" />
-                <h4 className="text-sm font-black uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                  {clientAvailabilityFilter === 'available' 
-                    ? (isAr ? 'لا يوجد عملاء متاحون حالياً' : 'No Available Clients Currently')
-                    : (isAr ? 'لا يوجد عملاء في هذا التصنيف' : 'No Clients Found in this Category')}
-                </h4>
-                <p className="text-xs text-slate-400 max-w-md mx-auto">
+              <div className="col-span-full p-10 text-center bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-800 rounded-2xl space-y-2">
+                <Building2 className="w-9 h-9 text-slate-300 dark:text-slate-600 mx-auto" />
+                <h4 className="text-sm font-bold text-slate-800 dark:text-slate-200">
                   {clientAvailabilityFilter === 'available'
-                    ? (isAr ? 'جميع العملاء الحاليين قد سددوا فواتيرهم في المحاسبة وتم استخدام أموالهم، أو لا توجد عقود مسجلة بعد.' : 'All clients have either paid their bills in Accounting and had their money used, or no clients are registered.')
-                    : (isAr ? 'قم بالتبديل للتصنيف الآخر لعرض العملاء' : 'Switch category to view clients')}
+                    ? (isAr ? 'لا يوجد عملاء متاحون حالياً' : 'No open clients right now')
+                    : (isAr ? 'لا يوجد عملاء في هذا التصنيف' : 'No clients in this filter')}
+                </h4>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {isAr ? 'بدّل بين الفلاتر أعلاه لعرض باقي العملاء.' : 'Switch filters above to see other clients.'}
                 </p>
               </div>
             ) : (
@@ -1020,98 +919,86 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
                 const accountingStatus = getClientAccountingStatus(client.id);
 
                 return (
-                  <div 
+                  <div
                     key={client.id}
-                    className={`bg-white dark:bg-slate-900 border rounded-3xl p-5 shadow-sm space-y-4 transition-all hover:shadow-md ${
-                      isPaidAndUsed 
-                        ? 'border-emerald-200 dark:border-emerald-900/50 bg-gradient-to-b from-white to-emerald-50/20 dark:from-slate-900 dark:to-emerald-950/10' 
-                        : isOverAllocated 
-                          ? 'border-rose-300 dark:border-rose-900/60 ring-1 ring-rose-400/20' 
-                          : 'border-slate-200 dark:border-slate-800'
+                    className={`bg-white dark:bg-slate-900 border rounded-2xl p-4 space-y-3.5 transition ${
+                      isPaidAndUsed
+                        ? 'border-emerald-200 dark:border-emerald-900/50'
+                        : isOverAllocated
+                          ? 'border-rose-300 dark:border-rose-800'
+                          : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
                     }`}
                   >
                     {/* Card Header */}
                     <div className="flex items-start justify-between gap-2">
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span className="px-2 py-0.5 rounded-md font-mono text-[10px] font-black uppercase bg-indigo-600 text-white shadow-2xs">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2 text-xs">
+                          <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
                             #{clientCode}
                           </span>
-                          {accountingStatus.isUpfrontPrepaid ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-mono text-[9px] font-black uppercase bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700">
-                              <ShieldCheck className="w-2.5 h-2.5" />
-                              <span>{isAr ? `مدفوع مقدماً (${accountingStatus.upfrontDetails?.monthsPaid} أشهر) معفى` : `Prepaid (${accountingStatus.upfrontDetails?.monthsPaid} mo) Exempt`}</span>
-                            </span>
-                          ) : isPaidAndUsed ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-mono text-[9px] font-black uppercase bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                              <CheckCircle2 className="w-2.5 h-2.5" />
-                              <span>{isAr ? 'مسدد في المحاسبة' : 'Paid in Accounting'}</span>
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-mono text-[9px] font-black uppercase bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800">
-                              <Unlock className="w-2.5 h-2.5" />
-                              <span>{isAr ? 'متاح للتقسيم' : 'Available for Split'}</span>
-                            </span>
-                          )}
+                          <span className="text-slate-300 dark:text-slate-700">·</span>
+                          <span className={`font-medium ${
+                            accountingStatus.isUpfrontPrepaid || isPaidAndUsed
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-slate-500 dark:text-slate-400'
+                          }`}>
+                            {accountingStatus.isUpfrontPrepaid
+                              ? (isAr ? `مدفوع مقدماً (${accountingStatus.upfrontDetails?.monthsPaid} ش)` : `Prepaid ${accountingStatus.upfrontDetails?.monthsPaid} mo`)
+                              : isPaidAndUsed
+                                ? (isAr ? 'مسدد' : 'Paid')
+                                : (isAr ? 'متاح' : 'Available')}
+                          </span>
                         </div>
-                        <h4 className="text-sm font-black text-slate-900 dark:text-white truncate max-w-[210px]" title={client.name}>
+                        <h4 className="text-sm font-bold text-slate-900 dark:text-white truncate" title={client.name}>
                           {(isAr && client.nameAr) ? client.nameAr : client.name}
                         </h4>
-                        <div className="flex items-center gap-1.5 pt-0.5">
-                          <span className="inline-flex items-center gap-1 text-[9px] font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-900/50 border border-indigo-200/70 dark:border-indigo-800 px-1.5 py-0.5 rounded font-mono" title={isAr ? 'موعد سداد الفاتورة الشهرية' : 'Monthly Payment Window'}>
-                            <span>🗓️ {formatPaymentPeriodDisplay(client, isAr ? 'ar' : 'en').label}</span>
-                          </span>
-                          {accountingStatus.isUpfrontPrepaid && (
-                            <span className="text-[9px] font-mono text-emerald-600 dark:text-emerald-400 font-bold">
-                              • {isAr ? `حتى ${accountingStatus.upfrontDetails?.paidThroughDate}` : `until ${accountingStatus.upfrontDetails?.paidThroughDate}`}
-                            </span>
-                          )}
-                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {formatPaymentPeriodDisplay(client, isAr ? 'ar' : 'en').label}
+                          {accountingStatus.isUpfrontPrepaid && accountingStatus.upfrontDetails?.paidThroughDate
+                            ? ` · ${isAr ? 'حتى' : 'until'} ${accountingStatus.upfrontDetails.paidThroughDate}`
+                            : ''}
+                        </p>
                       </div>
 
-                      {/* Quick Assign Bill Button */}
                       {!isPaidAndUsed ? (
                         <button
                           type="button"
                           onClick={() => handleOpenAddModal(client.id)}
-                          className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 text-slate-600 dark:text-slate-300 hover:text-indigo-600 transition cursor-pointer"
-                          title={isAr ? `تخصيص مصروف لـ ${client.name}` : `Assign new bill to ${client.name}`}
+                          className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 text-xs font-semibold flex items-center gap-1 transition cursor-pointer shrink-0"
+                          title={isAr ? `تخصيص مصروف لـ ${client.name}` : `Assign bill to ${client.name}`}
                         >
-                          <Plus className="w-4 h-4" />
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>{isAr ? 'إضافة' : 'Add Bill'}</span>
                         </button>
                       ) : (
-                        <div 
-                          className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-400"
-                          title={
-                            accountingStatus.isUpfrontPrepaid
-                              ? (isAr ? `العميل سدد مقدماً لـ ${accountingStatus.upfrontDetails?.monthsPaid} أشهر حتى ${accountingStatus.upfrontDetails?.paidThroughDate} - لا يُحدد على فواتير هذه الفترة` : `Client paid upfront for ${accountingStatus.upfrontDetails?.monthsPaid} months through ${accountingStatus.upfrontDetails?.paidThroughDate} - exempt from current bills`)
-                              : (isAr ? 'تم سداد الفاتورة واستخدام الأموال' : 'Bill paid in accounting & money used')
-                          }
+                        <span
+                          className="p-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-400 shrink-0"
+                          title={isAr ? 'تم سداد الفاتورة واستخدام الأموال' : 'Paid in accounting'}
                         >
-                          <Lock className="w-4 h-4" />
-                        </div>
+                          <Lock className="w-3.5 h-3.5" />
+                        </span>
                       )}
                     </div>
 
-                    {/* Progress bar of revenue split */}
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-[10px] font-bold">
-                        <span className="text-slate-400 uppercase tracking-wider">
-                          {isAr ? 'نسبة استهلاك الدخل في الفواتير' : 'Revenue Allocated to Bills'}
+                    {/* Revenue Split Progress */}
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-slate-500 dark:text-slate-400">
+                          {isAr ? 'نسبة التخصيص' : 'Used for bills'}
                         </span>
-                        <span className={`font-mono ${isOverAllocated ? 'text-rose-600 dark:text-rose-400 font-black' : 'text-slate-700 dark:text-slate-300'}`}>
+                        <span className={`font-semibold ${isOverAllocated ? 'text-rose-600 dark:text-rose-400' : 'text-slate-700 dark:text-slate-200'}`}>
                           {allocPercentage}%
                         </span>
                       </div>
-                      <div className="w-full h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                        <div 
-                          className={`h-full transition-all duration-500 ${
+                      <div className="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                        <div
+                          className={`h-full transition-all duration-300 ${
                             isPaidAndUsed
                               ? 'bg-emerald-500'
-                              : isOverAllocated 
-                                ? 'bg-rose-500' 
-                                : allocPercentage > 80 
-                                  ? 'bg-amber-500' 
+                              : isOverAllocated
+                                ? 'bg-rose-500'
+                                : allocPercentage > 80
+                                  ? 'bg-amber-500'
                                   : 'bg-indigo-600'
                           }`}
                           style={{ width: `${Math.min(100, allocPercentage)}%` }}
@@ -1119,80 +1006,67 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
                       </div>
                     </div>
 
-                    {/* Split Breakdown Numbers */}
-                    <div className="grid grid-cols-3 gap-2 pt-1 border-t border-slate-100 dark:border-slate-800/80 text-center">
-                      <div className="p-2 bg-slate-50 dark:bg-slate-950/40 rounded-xl">
-                        <span className="block text-[8px] uppercase tracking-wider text-slate-400 font-bold">
-                          {isAr ? 'الدخل' : 'Revenue'}
-                        </span>
-                        <span className="block text-xs font-black font-mono text-slate-800 dark:text-slate-200 mt-0.5">
+                    {/* Clean 3-Column Numbers */}
+                    <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+                      <div>
+                        <span className="text-slate-400 block text-[11px]">{isAr ? 'الدخل' : 'Income'}</span>
+                        <span className="font-bold text-slate-900 dark:text-white">
                           {revealRevenues ? `${monthlyRevenue.toLocaleString()}` : '••••'}
                         </span>
                       </div>
-                      <div className="p-2 bg-amber-50/60 dark:bg-amber-950/30 rounded-xl">
-                        <span className="block text-[8px] uppercase tracking-wider text-amber-600 dark:text-amber-400 font-bold">
-                          {isAr ? 'الفواتير' : 'Bills'}
-                        </span>
-                        <span className="block text-xs font-black font-mono text-amber-700 dark:text-amber-300 mt-0.5">
+                      <div>
+                        <span className="text-amber-600 dark:text-amber-400 block text-[11px]">{isAr ? 'الفواتير' : 'Bills'}</span>
+                        <span className="font-bold text-amber-700 dark:text-amber-300">
                           {revealRevenues ? `${allocatedTotal.toLocaleString()}` : '••••'}
                         </span>
                       </div>
-                      <div className={`p-2 rounded-xl ${netRetained >= 0 ? 'bg-emerald-50/60 dark:bg-emerald-950/30' : 'bg-rose-50/60 dark:bg-rose-950/30'}`}>
-                        <span className={`block text-[8px] uppercase tracking-wider font-bold ${netRetained >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
-                          {isAr ? 'الفائض' : 'Net'}
+                      <div className="text-right">
+                        <span className={`block text-[11px] ${netRetained >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                          {isAr ? 'المتبقي' : 'Left'}
                         </span>
-                        <span className={`block text-xs font-black font-mono mt-0.5 ${netRetained >= 0 ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700 dark:text-rose-300'}`}>
+                        <span className={`font-bold ${netRetained >= 0 ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-700 dark:text-rose-300'}`}>
                           {revealRevenues ? `${netRetained.toLocaleString()}` : '••••'}
                         </span>
                       </div>
                     </div>
 
-                    {/* Assigned Bills List for this Client */}
-                    <div className="space-y-1.5 pt-1">
-                      <span className="text-[9px] font-black uppercase tracking-widest text-slate-400 block font-mono">
-                        {isAr ? 'الفواتير المعينة:' : 'Assigned Expense Targets:'}
-                      </span>
-                      {clientAllocs.length === 0 ? (
-                        <div className="p-2.5 rounded-xl border border-dashed border-slate-200 dark:border-slate-800 text-center text-[10px] text-slate-400 font-medium">
-                          {isAr ? 'لم يتم ربط فواتير بهذا العميل بعد' : 'No bills designated yet.'}
-                        </div>
-                      ) : (
-                        <div className="space-y-1.5 max-h-36 overflow-y-auto pr-0.5 scrollbar-thin">
-                          {clientAllocs.map(alloc => (
-                            <div 
-                              key={alloc.id}
-                              className="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-slate-950/50 border border-slate-200 dark:border-slate-800 text-xs"
-                            >
-                              <div className="min-w-0 pr-2">
-                                <span className="block font-extrabold text-[11px] text-slate-800 dark:text-slate-200 truncate">
-                                  {alloc.targetPurpose}
-                                </span>
-                                <span className="block text-[9px] font-mono text-slate-400">
-                                  {alloc.billingMonth}
-                                </span>
-                              </div>
-                              <div className="text-right shrink-0 flex items-center gap-1.5">
-                                <span className="font-black font-mono text-xs text-indigo-600 dark:text-indigo-400">
-                                  {revealRevenues ? `${alloc.allocatedAmount} AED` : '••••'}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => handleTogglePaidStatus(alloc)}
-                                  className={`p-1 rounded-md text-[9px] font-mono font-bold transition cursor-pointer ${
-                                    alloc.status === 'paid' 
-                                      ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300' 
-                                      : 'bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300'
-                                  }`}
-                                  title={alloc.status === 'paid' ? 'Marked as Paid' : 'Pending Payment'}
-                                >
-                                  {alloc.status === 'paid' ? <Check className="w-3 h-3" /> : <Clock className="w-3 h-3" />}
-                                </button>
-                              </div>
+                    {/* Assigned Bills List */}
+                    {clientAllocs.length > 0 && (
+                      <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800 max-h-36 overflow-y-auto">
+                        {clientAllocs.map(alloc => (
+                          <div
+                            key={alloc.id}
+                            className="flex items-center justify-between gap-2 p-2 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <span className="block font-semibold text-slate-800 dark:text-slate-200 truncate">
+                                {alloc.targetPurpose}
+                              </span>
+                              <span className="block text-[11px] text-slate-400">
+                                {alloc.billingMonth}
+                              </span>
                             </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+                            <div className="shrink-0 flex items-center gap-2">
+                              <span className="font-semibold text-indigo-600 dark:text-indigo-400">
+                                {revealRevenues ? `${alloc.allocatedAmount} AED` : '••••'}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleTogglePaidStatus(alloc)}
+                                className={`min-h-[28px] px-2 rounded-md text-[11px] font-semibold transition cursor-pointer flex items-center gap-1 ${
+                                  alloc.status === 'paid'
+                                    ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'
+                                    : 'bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300'
+                                }`}
+                                title={alloc.status === 'paid' ? 'Paid' : 'Mark as Paid'}
+                              >
+                                {alloc.status === 'paid' ? <Check className="w-3 h-3" /> : <Clock className="w-3 h-3" />}
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 );
               })
@@ -1202,51 +1076,42 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
       )}
 
       {/* ========================================================================= */}
-      {/* VIEW 2: EXPENSES TAKEN FROM CLIENTS (THE NEW DEDICATED REPORT PAGE)       */}
+      {/* VIEW 2: EXPENSES TAKEN FROM CLIENTS                                       */}
       {/* ========================================================================= */}
       {activeMainPageTab === 'client_expenses' && (
-        <div className="space-y-6 animate-fade-in">
-          {/* Sub-view Controls & Filtering */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-sm space-y-5">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div>
-                <h3 className="text-sm font-black uppercase tracking-wider text-slate-900 dark:text-white flex items-center gap-2">
-                  <Receipt className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                  <span>{isAr ? 'المصروفات والفواتير المأخوذة من العملاء' : 'Expenses Taken from Client Revenues'}</span>
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 font-medium mt-0.5">
-                  {isAr 
-                    ? 'عرض جميع المصروفات المدخلة ومصدرها الدقيق (تم أخذ كل مصروف من أي عميل ومقدار المبلغ المخصوم).'
-                    : 'Track every entered expense and verify which client it was taken from, along with receipts and payment status.'}
-                </p>
-              </div>
+        <div className="space-y-4 animate-fade-in">
+          {/* Clean Filter Bar */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <span className="text-sm font-bold text-slate-900 dark:text-white">
+                {isAr ? 'المصروفات والفواتير المخصصة' : 'Bills Assigned to Client Income'}
+              </span>
 
-              {/* View Mode Toggle: Grouped by Client vs Detailed Ledger */}
-              <div className="flex items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl shrink-0">
+              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 shrink-0">
                 <button
                   type="button"
                   onClick={() => setExpensesViewMode('grouped_by_client')}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 ${
+                  className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
                     expensesViewMode === 'grouped_by_client'
-                      ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
                   <Building2 className="w-3.5 h-3.5" />
-                  <span>{isAr ? 'مجمعة حسب العميل' : 'Grouped by Client'}</span>
+                  <span>{isAr ? 'حسب العميل' : 'Grouped by Client'}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setExpensesViewMode('detailed_ledger')}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 ${
+                  className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
                     expensesViewMode === 'detailed_ledger'
-                      ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
                   <Layers className="w-3.5 h-3.5" />
-                  <span>{isAr ? 'جدول المصروفات الكامل' : 'All Expenses Ledger'}</span>
+                  <span>{isAr ? 'كل الفواتير' : 'All Bills Table'}</span>
                 </button>
               </div>
             </div>

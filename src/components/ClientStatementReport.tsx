@@ -407,40 +407,36 @@ export default function ClientStatementReport({
       )}
 
       {/* Top Filter & Action Bar */}
-      <div className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm space-y-4 no-print">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-sm space-y-4 no-print">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          
           {/* Header Title and Count */}
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 shadow-xs">
-              <FileText className="w-6 h-6" />
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
+                {isAr ? 'كشوفات حسابات العملاء' : 'Client Statements & Reports'}
+              </h3>
+              <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 px-2 py-0.5 rounded-md tabular-nums">
+                {filteredRecords.length} {isAr ? 'سجل' : 'records'}
+              </span>
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-base font-black text-slate-900 uppercase tracking-tight">
-                  {isAr ? 'كشف حسابات وتقارير العملاء والتحصيل المالي' : 'Client Statements & Printable Collections Suite'}
-                </h3>
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-indigo-500/10 text-indigo-700 font-mono">
-                  {filteredRecords.length} {isAr ? 'سجل' : 'Records'}
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {isAr 
-                  ? 'عرض وتصفية العملاء (المسددين، غير المسددين، المتأخرين) وطباعة كشف حساب رسمي معتمد وبصيغة PDF' 
-                  : 'Filter by Paid, Unpaid, Overdue status, view full breakdown, and print official certified financial statements'}
-              </p>
-            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              {isAr
+                ? 'صفِّ الحسابات واطبع أو شارك كشف حساب رسمي بصيغة PDF.'
+                : 'Filter accounts, review balances, and print or share official PDF statements.'}
+            </p>
           </div>
 
           {/* Action Buttons */}
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             {/* Language Toggle for Statement */}
-            <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 text-[10px] font-black">
+            <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold">
               <button
                 type="button"
                 onClick={() => setDocumentLang('ar')}
                 className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
-                  documentLang === 'ar' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-500 hover:text-slate-800'
+                  documentLang === 'ar'
+                    ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
                 عربي
@@ -449,88 +445,79 @@ export default function ClientStatementReport({
                 type="button"
                 onClick={() => setDocumentLang('en')}
                 className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
-                  documentLang === 'en' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-500 hover:text-slate-800'
+                  documentLang === 'en'
+                    ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
                 English
               </button>
             </div>
 
-            {/* Copy Summary */}
             <button
               type="button"
               onClick={handleCopySummary}
-              className="px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs uppercase tracking-wider transition flex items-center gap-1.5 border border-slate-200 cursor-pointer"
+              className="min-h-[38px] px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold rounded-xl text-xs transition flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 cursor-pointer"
               title={isAr ? 'نسخ ملخص تقرير الحسابات' : 'Copy executive statement summary'}
             >
-              {copiedSummary ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4 text-slate-500" />}
-              <span>{copiedSummary ? (isAr ? 'تم النسخ!' : 'Copied!') : (isAr ? 'نسخ الملخص' : 'Copy Summary')}</span>
+              {copiedSummary ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4 text-slate-500 dark:text-slate-400" />}
+              <span>{copiedSummary ? (isAr ? 'تم النسخ' : 'Copied') : (isAr ? 'نسخ الملخص' : 'Copy')}</span>
             </button>
 
-            {/* View Document Standalone */}
             <button
               type="button"
               onClick={handleOpenPrintWindow}
-              className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs uppercase tracking-wider transition flex items-center gap-1.5 shadow-sm cursor-pointer"
-              title={isAr ? 'عرض الكشف المالي الرسمي في نافذة مستقلة' : 'View official financial statement document in standalone window'}
+              className="min-h-[38px] px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-xl text-xs transition flex items-center gap-1.5 shadow-sm cursor-pointer"
             >
-              <FileText className="w-4 h-4 text-indigo-200" />
-              <span>{isAr ? 'عرض المستند' : 'View Document'}</span>
+              <FileText className="w-4 h-4" />
+              <span>{isAr ? 'عرض' : 'View'}</span>
             </button>
 
-            {/* Share Document Button with Web Share API and Fallback */}
             <div className="inline-flex rounded-xl shadow-sm">
               <button
                 type="button"
                 onClick={handleShareStatement}
                 disabled={isSharing}
-                className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold rounded-l-xl rtl:rounded-l-none rtl:rounded-r-xl text-xs uppercase tracking-wider transition flex items-center gap-1.5 shadow-sm cursor-pointer"
-                title={isAr ? 'مشاركة كشف الحساب (Web Share API / تنزيل PDF)' : 'Share statement (Web Share API / Download)'}
+                className="min-h-[38px] px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold rounded-l-xl rtl:rounded-l-none rtl:rounded-r-xl text-xs transition flex items-center gap-1.5 cursor-pointer"
               >
-                {isSharing ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-white" />
-                ) : (
-                  <Share2 className="w-4 h-4 text-white" />
-                )}
-                <span>{isSharing ? (isAr ? 'جارِ المشاركة...' : 'Sharing...') : (isAr ? 'مشاركة المستند' : 'Share Document')}</span>
+                {isSharing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Share2 className="w-4 h-4" />}
+                <span>{isSharing ? (isAr ? 'جارِ المشاركة...' : 'Sharing...') : (isAr ? 'مشاركة' : 'Share')}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setIsShareModalOpen(true)}
-                className="px-2.5 py-2.5 bg-emerald-700 hover:bg-emerald-600 text-white rounded-r-xl rtl:rounded-r-none rtl:rounded-l-xl text-xs font-bold transition flex items-center cursor-pointer border-l rtl:border-l-0 rtl:border-r border-emerald-800"
-                title={isAr ? 'خيارات إضافية (جوجل درايف / واتساب)' : 'More options'}
+                className="min-h-[38px] px-2.5 py-2 bg-emerald-700 hover:bg-emerald-600 text-white rounded-r-xl rtl:rounded-r-none rtl:rounded-l-xl text-xs font-semibold transition flex items-center cursor-pointer border-l rtl:border-l-0 rtl:border-r border-emerald-800"
+                title={isAr ? 'خيارات إضافية' : 'More share options'}
               >
                 <ChevronDown className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            {/* Direct PDF Download */}
             <button
               type="button"
               onClick={handleExportPdf}
               disabled={isExportingPdf}
-              className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-xl text-xs uppercase tracking-wider transition flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
+              className="min-h-[38px] px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white font-semibold rounded-xl text-xs transition flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
             >
               <Download className="w-4 h-4 text-emerald-400" />
-              <span>{isExportingPdf ? (isAr ? 'جارِ التحميل...' : 'Exporting...') : (isAr ? 'تحميل PDF' : 'Download PDF')}</span>
+              <span>{isExportingPdf ? (isAr ? 'جارِ التحميل...' : 'Saving...') : 'PDF'}</span>
             </button>
 
-            {/* Standalone Print */}
             <button
               type="button"
               onClick={handleOpenPrintWindow}
-              className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl text-xs uppercase tracking-wider transition flex items-center gap-1.5 shadow-sm cursor-pointer"
-              title={isAr ? 'فتح الكشف في نافذة منفصلة للطباعة المباشرة' : 'Open in standalone window for direct high-resolution printing'}
+              className="min-h-[38px] px-3.5 py-2 bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 dark:hover:bg-slate-600 text-white font-semibold rounded-xl text-xs transition flex items-center gap-1.5 shadow-sm cursor-pointer"
             >
               <Printer className="w-4 h-4 text-emerald-400" />
-              <span>{isAr ? 'طباعة الكشف' : 'Print Statement'}</span>
+              <span>{isAr ? 'طباعة' : 'Print'}</span>
             </button>
 
             {onClose && (
               <button
                 type="button"
                 onClick={onClose}
-                className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+                className="p-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition cursor-pointer"
+                aria-label="Close"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -538,108 +525,51 @@ export default function ClientStatementReport({
           </div>
         </div>
 
-        {/* Filter Controls Row */}
-        <div className="pt-2 border-t border-slate-200 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
-          
-          {/* 1. Payment Status Selector */}
-          <div>
-            <label className="block text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1">
-              {isAr ? 'حالة السداد والتحصيل' : 'Payment Status Filter'}
-            </label>
-            <div className="relative">
-              <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value as any)}
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer appearance-none"
-              >
-                <option value="all">{isAr ? '📊 جميع الحسابات (الكل)' : '📊 All Accounts & Records'}</option>
-                <option value="paid">{isAr ? '✅ المسددون بالكامل (Paid)' : '✅ Fully Paid Clients'}</option>
-                <option value="unpaid">{isAr ? '⏳ غير المسددين المعلقين (Unpaid)' : '⏳ Unpaid / Pending'}</option>
-                <option value="late">{isAr ? '🚨 المتأخرون عن السداد (Overdue / Late)' : '🚨 Overdue / Past Due'}</option>
-                <option value="partial">{isAr ? '🌓 مسدد جزئياً (Partial Paid)' : '🌓 Partial Payments'}</option>
-              </select>
-              <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-3 pointer-events-none" />
-            </div>
-          </div>
+        {/* One-Tap Status Filter Strip */}
+        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+          {[
+            { id: 'all', label: isAr ? `الكل (${billingRecords.length})` : `All (${billingRecords.length})`, activeClass: 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900' },
+            { id: 'paid', label: isAr ? 'مدفوعة' : 'Paid', activeClass: 'bg-emerald-600 text-white' },
+            { id: 'unpaid', label: isAr ? 'غير مدفوعة' : 'Unpaid', activeClass: 'bg-indigo-600 text-white' },
+            { id: 'late', label: isAr ? 'متأخرة' : 'Overdue', activeClass: 'bg-rose-600 text-white' },
+            { id: 'partial', label: isAr ? 'سداد جزئي' : 'Partial', activeClass: 'bg-amber-500 text-slate-950' }
+          ].map(tab => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setStatusFilter(tab.id as any)}
+              className={`min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                statusFilter === tab.id
+                  ? `${tab.activeClass} shadow-xs`
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
 
-          {/* 2. Billing Period Selector */}
+        {/* Compact Filter Inputs */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {/* Live Search */}
           <div>
-            <label className="block text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1">
-              {isAr ? 'فترة الفوترة / الشهر' : 'Billing Cycle / Period'}
+            <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">
+              {isAr ? 'بحث' : 'Search'}
             </label>
             <div className="relative">
-              <select
-                value={periodFilter}
-                onChange={(e) => setPeriodFilter(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer appearance-none"
-              >
-                <option value="all">{isAr ? '📅 كافة الفترات والأشهر' : '📅 All Billing Periods'}</option>
-                {availablePeriods.map(p => (
-                  <option key={p} value={p}>{p}</option>
-                ))}
-              </select>
-              <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-3 pointer-events-none" />
-            </div>
-          </div>
-
-          {/* 3. Franchise / Branch Filter */}
-          <div>
-            <label className="block text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1">
-              {isAr ? 'نوع المنشأة والفرع' : 'Branch / Entity Type'}
-            </label>
-            <div className="relative">
-              <select
-                value={franchiseFilter}
-                onChange={(e) => setFranchiseFilter(e.target.value as any)}
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer appearance-none"
-              >
-                <option value="all">{isAr ? '🏢 جميع العملاء' : '🏢 All Client Types'}</option>
-                <option value="franchise">{isAr ? '🌐 شبكات الفرانشايز والفروع' : '🌐 Franchise Networks Only'}</option>
-                <option value="independent">{isAr ? '🏬 المنشآت الفردية المستقلة' : '🏬 Independent Outlets'}</option>
-              </select>
-              <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-3 pointer-events-none" />
-            </div>
-          </div>
-
-          {/* 4. Sort Order */}
-          <div>
-            <label className="block text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1">
-              {isAr ? 'ترتيب السجلات بحسب' : 'Sort Criteria'}
-            </label>
-            <div className="relative">
-              <select
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as any)}
-                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer appearance-none"
-              >
-                <option value="outstanding_desc">{isAr ? 'الأعلى متبقي مستحق (مديونية)' : 'Highest Outstanding Balance'}</option>
-                <option value="invoiced_desc">{isAr ? 'الأعلى قيمة فاتورة' : 'Highest Total Invoiced'}</option>
-                <option value="due_date">{isAr ? 'تاريخ الاستحقاق' : 'Due Date (Earliest)'}</option>
-                <option value="name_asc">{isAr ? 'اسم العميل (أبجدياً)' : 'Client Name (A - Z)'}</option>
-              </select>
-              <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-3 pointer-events-none" />
-            </div>
-          </div>
-
-          {/* 5. Live Search Filter */}
-          <div>
-            <label className="block text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1">
-              {isAr ? 'بحث سريع' : 'Live Search'}
-            </label>
-            <div className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3 pointer-events-none" />
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
-                placeholder={isAr ? 'اسم العميل، الهاتف، الموقع...' : 'Client name, phone, area...'}
+                placeholder={isAr ? 'اسم العميل، الهاتف، المنطقة...' : 'Client name, phone, area...'}
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pl-9 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                className="w-full min-h-[38px] pl-9 pr-8 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-medium text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
               />
               {searchTerm && (
                 <button
                   type="button"
                   onClick={() => setSearchTerm('')}
-                  className="absolute right-3 top-3 text-slate-400 hover:text-slate-600 text-xs font-bold"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs font-bold cursor-pointer"
                 >
                   &times;
                 </button>
@@ -647,124 +577,115 @@ export default function ClientStatementReport({
             </div>
           </div>
 
-        </div>
+          {/* Billing Period Selector */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">
+              {isAr ? 'الشهر / الفترة' : 'Billing Month'}
+            </label>
+            <div className="relative">
+              <select
+                value={periodFilter}
+                onChange={(e) => setPeriodFilter(e.target.value)}
+                className="w-full min-h-[38px] px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer appearance-none"
+              >
+                <option value="all">{isAr ? 'جميع الشهور' : 'All Months'}</option>
+                {availablePeriods.map(p => (
+                  <option key={p} value={p}>{p}</option>
+                ))}
+              </select>
+              <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
+          </div>
 
-        {/* Quick Filter Status Badges */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-1">
-          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mr-1">
-            {isAr ? 'تصفية سريعة:' : 'Quick Filters:'}
-          </span>
-          <button
-            type="button"
-            onClick={() => setStatusFilter('all')}
-            className={`px-3 py-1 rounded-xl text-[10px] font-extrabold uppercase transition cursor-pointer ${
-              statusFilter === 'all' ? 'bg-slate-900 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-          >
-            {isAr ? 'جميع العملاء' : 'All Clients'} ({billingRecords.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setStatusFilter('paid')}
-            className={`px-3 py-1 rounded-xl text-[10px] font-extrabold uppercase transition flex items-center gap-1 cursor-pointer ${
-              statusFilter === 'paid' ? 'bg-emerald-600 text-white shadow-xs' : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-            }`}
-          >
-            <CheckCircle2 className="w-3 h-3" />
-            <span>{isAr ? 'المسددون' : 'Paid'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setStatusFilter('unpaid')}
-            className={`px-3 py-1 rounded-xl text-[10px] font-extrabold uppercase transition flex items-center gap-1 cursor-pointer ${
-              statusFilter === 'unpaid' ? 'bg-indigo-600 text-white shadow-xs' : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
-            }`}
-          >
-            <Clock className="w-3 h-3" />
-            <span>{isAr ? 'غير المسددين (معلق)' : 'Unpaid'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setStatusFilter('late')}
-            className={`px-3 py-1 rounded-xl text-[10px] font-extrabold uppercase transition flex items-center gap-1 cursor-pointer ${
-              statusFilter === 'late' ? 'bg-rose-600 text-white shadow-xs' : 'bg-rose-50 text-rose-700 hover:bg-rose-100'
-            }`}
-          >
-            <AlertTriangle className="w-3 h-3" />
-            <span>{isAr ? 'المتأخرون عن السداد' : 'Overdue / Late'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setStatusFilter('partial')}
-            className={`px-3 py-1 rounded-xl text-[10px] font-extrabold uppercase transition flex items-center gap-1 cursor-pointer ${
-              statusFilter === 'partial' ? 'bg-amber-500 text-slate-950 font-black shadow-xs' : 'bg-amber-50 text-amber-800 hover:bg-amber-100'
-            }`}
-          >
-            <span>{isAr ? 'سداد جزئي' : 'Partial Paid'}</span>
-          </button>
+          {/* Branch Type Filter */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">
+              {isAr ? 'نوع العميل' : 'Client Type'}
+            </label>
+            <div className="relative">
+              <select
+                value={franchiseFilter}
+                onChange={(e) => setFranchiseFilter(e.target.value as any)}
+                className="w-full min-h-[38px] px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer appearance-none"
+              >
+                <option value="all">{isAr ? 'جميع العملاء' : 'All Clients'}</option>
+                <option value="franchise">{isAr ? 'فروع وعلامات تجارية' : 'Franchise Branches'}</option>
+                <option value="independent">{isAr ? 'منشآت مستقلة' : 'Independent Sites'}</option>
+              </select>
+              <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
+          </div>
+
+          {/* Sort Order */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">
+              {isAr ? 'الترتيب حسب' : 'Sort By'}
+            </label>
+            <div className="relative">
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as any)}
+                className="w-full min-h-[38px] px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer appearance-none"
+              >
+                <option value="outstanding_desc">{isAr ? 'الأعلى متبقي مستحق' : 'Highest Balance Due'}</option>
+                <option value="invoiced_desc">{isAr ? 'الأعلى قيمة فاتورة' : 'Highest Invoiced'}</option>
+                <option value="due_date">{isAr ? 'تاريخ الاستحقاق' : 'Earliest Due Date'}</option>
+                <option value="name_asc">{isAr ? 'اسم العميل (أ - ي)' : 'Client Name (A - Z)'}</option>
+              </select>
+              <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* KPI Cards for the Current Selection */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5 no-print">
-        
-        {/* Total Invoiced */}
-        <div className="bg-white border border-slate-200 p-4.5 rounded-2xl shadow-xs space-y-1">
-          <div className="flex items-center justify-between text-slate-400">
-            <span className="text-[10px] font-black uppercase tracking-wider">{isAr ? 'إجمالي المفوتر' : 'Total Invoiced'}</span>
-            <Receipt className="w-4 h-4 text-indigo-500" />
-          </div>
-          <p className="text-xl font-black font-mono text-slate-900">AED {totalInvoiced.toLocaleString()}</p>
-          <p className="text-[10px] text-slate-400">{filteredRecords.length} {isAr ? 'فاتورة' : 'Invoices'}</p>
+      {/* KPI Strip for the Current Selection */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 no-print">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl space-y-1">
+          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">
+            {isAr ? 'إجمالي المفوتر' : 'Total Invoiced'}
+          </span>
+          <p className="text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">AED {totalInvoiced.toLocaleString()}</p>
+          <p className="text-[11px] text-slate-400 tabular-nums">{filteredRecords.length} {isAr ? 'فاتورة' : 'invoices'}</p>
         </div>
 
-        {/* Total Collected */}
-        <div className="bg-white border border-emerald-100 p-4.5 rounded-2xl shadow-xs space-y-1 bg-emerald-50/20">
-          <div className="flex items-center justify-between text-emerald-600">
-            <span className="text-[10px] font-black uppercase tracking-wider">{isAr ? 'إجمالي المحصل' : 'Total Collected'}</span>
-            <CheckCircle2 className="w-4 h-4" />
-          </div>
-          <p className="text-xl font-black font-mono text-emerald-700">AED {totalPaid.toLocaleString()}</p>
-          <p className="text-[10px] text-emerald-600 font-semibold">{collectionRate}% {isAr ? 'نسبة التحصيل' : 'Recovery Rate'}</p>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl space-y-1">
+          <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 block">
+            {isAr ? 'المحصل' : 'Collected'}
+          </span>
+          <p className="text-lg font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">AED {totalPaid.toLocaleString()}</p>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">{collectionRate}% {isAr ? 'تحصيل' : 'collected'}</p>
         </div>
 
-        {/* Total Outstanding */}
-        <div className="bg-white border border-indigo-100 p-4.5 rounded-2xl shadow-xs space-y-1 bg-indigo-50/20">
-          <div className="flex items-center justify-between text-indigo-600">
-            <span className="text-[10px] font-black uppercase tracking-wider">{isAr ? 'إجمالي المتبقي المستحق' : 'Outstanding Balance'}</span>
-            <Clock className="w-4 h-4" />
-          </div>
-          <p className="text-xl font-black font-mono text-indigo-700">AED {totalOutstanding.toLocaleString()}</p>
-          <p className="text-[10px] text-indigo-500 font-semibold">{uniqueClientsCount} {isAr ? 'عميل' : 'Unique Clients'}</p>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl space-y-1">
+          <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-400 block">
+            {isAr ? 'المتبقي' : 'Outstanding'}
+          </span>
+          <p className="text-lg font-bold font-mono tabular-nums text-indigo-700 dark:text-indigo-400">AED {totalOutstanding.toLocaleString()}</p>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">{uniqueClientsCount} {isAr ? 'عميل' : 'clients'}</p>
         </div>
 
-        {/* Total Overdue */}
-        <div className="bg-white border border-rose-100 p-4.5 rounded-2xl shadow-xs space-y-1 bg-rose-50/20">
-          <div className="flex items-center justify-between text-rose-600">
-            <span className="text-[10px] font-black uppercase tracking-wider">{isAr ? 'المتأخرات المتجاوزة للموعد' : 'Overdue Arrears'}</span>
-            <AlertTriangle className="w-4 h-4" />
-          </div>
-          <p className="text-xl font-black font-mono text-rose-700">AED {totalOverdue.toLocaleString()}</p>
-          <p className="text-[10px] text-rose-500 font-semibold">{isAr ? 'تتطلب متابعة فورية' : 'Requires Follow-up'}</p>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl space-y-1">
+          <span className="text-xs font-semibold text-rose-700 dark:text-rose-400 block">
+            {isAr ? 'المتأخرات' : 'Overdue'}
+          </span>
+          <p className="text-lg font-bold font-mono tabular-nums text-rose-700 dark:text-rose-400">AED {totalOverdue.toLocaleString()}</p>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">{isAr ? 'تتطلب متابعة' : 'Needs follow-up'}</p>
         </div>
 
-        {/* Collection Efficiency */}
-        <div className="bg-slate-900 text-white p-4.5 rounded-2xl shadow-xs space-y-1.5 flex flex-col justify-between">
+        <div className="col-span-2 sm:col-span-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl flex flex-col justify-between space-y-2">
           <div>
-            <div className="flex items-center justify-between text-slate-400">
-              <span className="text-[10px] font-black uppercase tracking-wider text-slate-300">{isAr ? 'كفاءة التحصيل' : 'Collection Rate'}</span>
-              <Sparkles className="w-4 h-4 text-emerald-400" />
-            </div>
-            <p className="text-xl font-black font-mono text-emerald-400">{collectionRate}%</p>
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">
+              {isAr ? 'نسبة التحصيل' : 'Collection Rate'}
+            </span>
+            <p className="text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">{collectionRate}%</p>
           </div>
-          <div className="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
-            <div 
-              className={`h-full transition-all duration-500 ${collectionRate > 75 ? 'bg-emerald-400' : collectionRate > 40 ? 'bg-amber-400' : 'bg-rose-400'}`}
+          <div className="w-full bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
+            <div
+              className={`h-full transition-all duration-500 ${collectionRate > 75 ? 'bg-emerald-500' : collectionRate > 40 ? 'bg-amber-500' : 'bg-rose-500'}`}
               style={{ width: `${Math.min(100, Math.max(5, collectionRate))}%` }}
             />
           </div>
         </div>
-
       </div>
 
       {/* OFFICIAL PRINTABLE STATEMENT SHEET */}

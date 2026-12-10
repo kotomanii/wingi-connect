@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   Navigation,
   MapPin,
-  Compass,
   ExternalLink,
   Phone,
   MessageSquare,
@@ -14,7 +13,6 @@ import {
   Check,
   Share2,
   RotateCcw,
-  AlertCircle,
   Calendar,
   Building2,
   X,
@@ -26,9 +24,11 @@ import {
   Search,
   Trash2,
   Plus,
-  Wifi,
   WifiOff,
-  Truck
+  Truck,
+  ChevronDown,
+  ChevronUp,
+  User,
 } from 'lucide-react';
 import { db, collection, doc, onSnapshot, setDoc, deleteDoc } from '../firebase';
 import { downloadElementAsPdf, sendWhatsAppWithPdf } from '../utils/pdfGenerator';
@@ -1158,120 +1158,123 @@ export default function TripView({
   const pendingCount = stops.filter((s) => s.status === 'pending').length;
 
   return (
-    <div className="space-y-6 animate-fade-in pb-12">
-      {/* Top Header Card */}
-      <div className="bg-slate-900 dark:bg-slate-950 text-white p-6 rounded-3xl shadow-xl border border-slate-800 relative overflow-hidden">
-        {/* Background Decorative Pattern */}
-        <div className="absolute top-0 right-0 -mt-10 -mr-10 w-64 h-64 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none"></div>
-        <div className="absolute bottom-0 left-0 -mb-10 -ml-10 w-64 h-64 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none"></div>
-
-        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+    <div className="space-y-4 sm:space-y-5 animate-fade-in pb-12">
+      {/* Driver Route Hero Card */}
+      <div className="bg-slate-900 dark:bg-slate-950 text-white p-5 sm:p-6 rounded-2xl border border-slate-800 shadow-sm">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[10px] font-black uppercase tracking-widest rounded-full whitespace-nowrap">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-300">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-400">
                 <Navigation className="w-3.5 h-3.5" />
-                <span>{isAr ? 'وحدة الملاحة الميدانية GPS' : 'GPS Field Route Navigator'}</span>
+                <span>{isAr ? 'مسار السائق الميداني' : 'Driver GPS Route'}</span>
               </span>
-              <span className="text-[10px] font-mono text-slate-400 font-bold bg-slate-800 px-2.5 py-0.5 rounded-full border border-slate-700 whitespace-nowrap tabular-nums">
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums font-semibold text-white">
                 {formatDateDDMMYYYY(selectedDateStr)}
               </span>
 
-              {/* Offline Recording & Auto-Sync Status Badge */}
-              <div className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 border whitespace-nowrap ${
-                isOnline 
-                  ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20' 
-                  : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-              }`}>
-                {isOnline ? <Wifi className="w-3 h-3 text-emerald-400" /> : <WifiOff className="w-3 h-3 text-rose-400" />}
-                <span>{isOnline ? (isAr ? 'سحابي (Online)' : 'Online Cloud') : (isAr ? 'وضع أوفلاين (Offline Mode)' : 'Offline Mode')}</span>
-              </div>
+              {!isOnline && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1 text-rose-300 font-semibold">
+                    <WifiOff className="w-3.5 h-3.5" />
+                    <span>{isAr ? 'وضع أوفلاين' : 'Offline Mode'}</span>
+                  </span>
+                </>
+              )}
 
               {offlinePendingCount > 0 && (
                 <button
                   type="button"
                   onClick={triggerOfflineSync}
                   disabled={isOfflineSyncing || !isOnline}
-                  className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30 transition cursor-pointer"
-                  title="Auto-syncs automatically in background when online"
+                  className="px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 bg-amber-500/20 text-amber-200 border border-amber-500/40 hover:bg-amber-500/30 transition cursor-pointer"
                 >
-                  <RefreshCw className={`w-3 h-3 text-amber-400 ${isOfflineSyncing ? 'animate-spin' : ''}`} />
+                  <RefreshCw className={`w-3.5 h-3.5 text-amber-300 ${isOfflineSyncing ? 'animate-spin' : ''}`} />
                   <span>
-                    {isOfflineSyncing 
-                      ? (isAr ? 'مزامنة...' : 'Syncing...') 
-                      : (isAr ? `${offlinePendingCount} زيارات بانتظار المزامنة` : `${offlinePendingCount} Queued`)}
+                    {isOfflineSyncing
+                      ? isAr
+                        ? 'جاري المزامنة...'
+                        : 'Syncing...'
+                      : isAr
+                      ? `مزامنة ${offlinePendingCount} زيارات`
+                      : `Sync ${offlinePendingCount} Queued`}
                   </span>
                 </button>
               )}
             </div>
 
             {lastSyncNotice && (
-              <div className="px-3 py-1 bg-emerald-500/20 border border-emerald-500/40 rounded-xl text-xs text-emerald-300 font-bold flex items-center gap-2 animate-fade-in">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <div className="px-3 py-1.5 bg-emerald-500/20 border border-emerald-500/40 rounded-xl text-xs text-emerald-200 font-medium flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                 <span>{lastSyncNotice}</span>
               </div>
             )}
 
-            <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white flex items-center gap-2.5">
-              <span>{isAr ? 'مسار الرحلة الميدانية والملاحة المتعددة' : 'Field Route & GPS Multi-Stop Navigator'}</span>
-            </h1>
-            <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
-              {isAr
-                ? 'خطة تنقلات الفرق الميدانية وتتبع المحطات مع إمكانية إرسال المسار الميداني كاملاً إلى خرائط جوجل لتشغيل الملاحة الصوتية المباشرة (Multi-Stop Navigation).'
-                : 'Plan operational team field dispatches, optimize visit stop sequences, and launch Google Maps multi-stop turn-by-turn route navigation directly.'}
-            </p>
+            <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
+              {isAr ? 'خطة رحلة اليوم والتوجيه المباشر' : 'Daily Route & Turn-by-Turn Navigation'}
+            </h2>
+
+            {/* Clean Inline Summary Metrics (no boxed KPI bloat) */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm text-slate-300 tabular-nums pt-0.5">
+              <span>
+                <strong className="text-white font-semibold">{stops.length}</strong>{' '}
+                {isAr ? 'محطات' : 'stops'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="text-emerald-400">
+                <strong className="font-semibold">{completedCount}</strong>{' '}
+                {isAr ? 'مكتملة' : 'done'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="text-amber-300">
+                <strong className="font-semibold">{pendingCount}</strong>{' '}
+                {isAr ? 'متبقية' : 'left'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono text-indigo-300">
+                ~{totalTripKm.toFixed(1)} km
+              </span>
+            </div>
           </div>
 
-          {/* Start Trip Hero Action Button + Multi-Leg Split Support */}
-          <div className="flex flex-col items-stretch sm:items-end gap-2 shrink-0">
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+          {/* Primary Driver Action: Launch Google Maps + Share */}
+          <div className="flex flex-col items-stretch sm:items-end gap-2.5 shrink-0">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => handleStartTrip(safeLegIndex)}
                 disabled={!stops.length}
-                className="px-6 py-4 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-slate-950 font-black text-xs sm:text-sm uppercase tracking-wider rounded-2xl shadow-xl hover:shadow-2xl hover:scale-[1.02] active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-2.5 border border-emerald-300 disabled:opacity-50 disabled:pointer-events-none group"
+                className="min-h-[48px] px-5 py-3 bg-emerald-500 hover:bg-emerald-400 active:scale-[0.99] text-slate-950 font-bold text-sm rounded-xl transition cursor-pointer flex items-center justify-center gap-2.5 disabled:opacity-50 disabled:pointer-events-none shadow-sm"
               >
-                <Navigation className="w-5 h-5 fill-slate-950 stroke-slate-950 group-hover:rotate-12 transition-transform" />
-                <div className="text-left font-sans">
-                  <span className="block font-black text-xs sm:text-sm leading-none text-slate-950">
-                    {routeLegs.length > 1
-                      ? isAr
-                        ? `بدء المرحلة ${safeLegIndex + 1} عبر الخرائط`
-                        : `START LEG ${safeLegIndex + 1} ON GOOGLE MAPS`
-                      : isAr
-                      ? 'بدء الرحلة عبر خرائط جوجل'
-                      : 'START TRIP ON GOOGLE MAPS'}
-                  </span>
-                  <span className="block text-[9px] font-bold text-slate-900/80 uppercase tracking-widest mt-1">
-                    {routeLegs.length > 1
-                      ? isAr
-                        ? `المحطات ${safeLegIndex * 10 + 1} إلى ${safeLegIndex * 10 + (routeLegs[safeLegIndex]?.length || 0)}`
-                        : `Stops ${safeLegIndex * 10 + 1}–${safeLegIndex * 10 + (routeLegs[safeLegIndex]?.length || 0)} of ${stops.length}`
-                      : isAr
-                      ? `توجيه مباشر لـ ${stops.length} محطات`
-                      : `Multi-Stop Navigation (${stops.length} Stops)`}
-                  </span>
-                </div>
-                <ExternalLink className="w-4 h-4 text-slate-950 ml-1" />
+                <Navigation className="w-4 h-4 fill-slate-950 stroke-slate-950 shrink-0" />
+                <span className="whitespace-nowrap">
+                  {routeLegs.length > 1
+                    ? isAr
+                      ? `فتح المرحلة ${safeLegIndex + 1} في الخرائط`
+                      : `Start Leg ${safeLegIndex + 1} in Maps`
+                    : isAr
+                    ? `بدء الرحلة في خرائط جوجل (${stops.length})`
+                    : `Start Route in Google Maps (${stops.length})`}
+                </span>
+                <ExternalLink className="w-4 h-4 text-slate-950 shrink-0" />
               </button>
 
               <button
                 type="button"
                 onClick={() => setShowShareModal(true)}
                 disabled={!stops.length}
-                className="px-4 py-4 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-2xl transition border border-slate-700 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                title={isAr ? 'مشاركة المسار عبر الواتساب' : 'Share Route via WhatsApp'}
+                className="min-h-[48px] px-4 py-3 bg-slate-800 hover:bg-slate-700 text-white font-semibold text-sm rounded-xl transition border border-slate-700 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
               >
-                <Share2 className="w-4.5 h-4.5 text-emerald-400" />
-                <span className="hidden sm:inline text-[11px] font-black uppercase tracking-wider">
-                  {isAr ? 'مشاركة المسار' : 'Share Route'}
-                </span>
+                <Share2 className="w-4 h-4 text-emerald-400" />
+                <span>{isAr ? 'مشاركة' : 'Share Route'}</span>
               </button>
             </div>
 
             {routeLegs.length > 1 && (
               <div className="flex flex-wrap items-center gap-1.5 bg-slate-800/80 p-1.5 rounded-xl border border-slate-700">
-                <span className="text-[10px] font-bold text-slate-300 px-1.5">
-                  {isAr ? 'تقسيم 10 محطات:' : 'Google Maps Legs (10 max):'}
+                <span className="text-xs font-medium text-slate-300 px-1.5">
+                  {isAr ? 'المراحل (10 محطات كحد أقصى):' : 'Legs (10 max):'}
                 </span>
                 {routeLegs.map((leg, lIdx) => {
                   const startSeq = lIdx * 10 + 1;
@@ -1281,7 +1284,7 @@ export default function TripView({
                       key={lIdx}
                       type="button"
                       onClick={() => setActiveLegIndex(lIdx)}
-                      className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold transition cursor-pointer ${
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-mono font-semibold transition cursor-pointer ${
                         safeLegIndex === lIdx
                           ? 'bg-emerald-500 text-slate-950'
                           : 'bg-slate-900 text-slate-300 hover:bg-slate-700'
@@ -1295,54 +1298,23 @@ export default function TripView({
             )}
           </div>
         </div>
-
-        {/* Key Operational Metrics */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6 pt-6 border-t border-slate-800/80 font-mono">
-          <div className="bg-slate-800/60 p-3 rounded-2xl border border-slate-700">
-            <span className="block text-[9px] font-extrabold uppercase tracking-widest text-slate-400 font-sans">
-              {isAr ? 'إجمالي المحطات' : 'Total Stops'}
-            </span>
-            <span className="text-lg font-black text-white">{stops.length}</span>
-          </div>
-
-          <div className="bg-slate-800/60 p-3 rounded-2xl border border-slate-700">
-            <span className="block text-[9px] font-extrabold uppercase tracking-widest text-emerald-400 font-sans">
-              {isAr ? 'المكتملة' : 'Completed'}
-            </span>
-            <span className="text-lg font-black text-emerald-400">{completedCount}</span>
-          </div>
-
-          <div className="bg-slate-800/60 p-3 rounded-2xl border border-slate-700">
-            <span className="block text-[9px] font-extrabold uppercase tracking-widest text-amber-400 font-sans">
-              {isAr ? 'المتبقية' : 'Pending'}
-            </span>
-            <span className="text-lg font-black text-amber-400">{pendingCount}</span>
-          </div>
-
-          <div className="bg-slate-800/60 p-3 rounded-2xl border border-slate-700">
-            <span className="block text-[9px] font-extrabold uppercase tracking-widest text-indigo-400 font-sans">
-              {isAr ? 'مسافة الطريق المقدرة' : 'Est. Distance'}
-            </span>
-            <span className="text-lg font-black text-indigo-300">~{totalTripKm.toFixed(1)} km</span>
-          </div>
-        </div>
       </div>
 
-      {/* Date & Start Depot Controls */}
-      <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
-          {/* Date Selector */}
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 font-sans">
+      {/* Date, Route Actions & Collapsible Dispatch Settings */}
+      <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3 shadow-xs">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          {/* Trip Date Selector */}
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
               <Calendar className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-              <span>{isAr ? 'تاريخ الرحلة:' : 'Trip Date:'}</span>
-            </div>
+              <span>{isAr ? 'التاريخ:' : 'Date:'}</span>
+            </label>
 
             <input
               type="date"
               value={selectedDateStr}
               onChange={(e) => setSelectedDateStr(e.target.value)}
-              className="px-3.5 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono"
+              className="min-h-[42px] px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono"
             />
 
             {(() => {
@@ -1351,13 +1323,13 @@ export default function TripView({
               tmr.setDate(tmr.getDate() + 1);
               const localTomorrowStr = getLocalDateStr(tmr);
               return (
-                <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs">
+                <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
                   <button
                     type="button"
                     onClick={() => setSelectedDateStr(localTodayStr)}
-                    className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase transition cursor-pointer ${
+                    className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
                       selectedDateStr === localTodayStr
-                        ? 'bg-emerald-600 text-white shadow-xs'
+                        ? 'bg-white dark:bg-slate-700 text-emerald-600 dark:text-emerald-300 shadow-2xs'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
@@ -1367,9 +1339,9 @@ export default function TripView({
                   <button
                     type="button"
                     onClick={() => setSelectedDateStr(localTomorrowStr)}
-                    className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase transition cursor-pointer ${
+                    className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
                       selectedDateStr === localTomorrowStr
-                        ? 'bg-emerald-600 text-white shadow-xs'
+                        ? 'bg-white dark:bg-slate-700 text-emerald-600 dark:text-emerald-300 shadow-2xs'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
@@ -1380,40 +1352,40 @@ export default function TripView({
             })()}
           </div>
 
-          {/* Optimization & Reorder Actions */}
+          {/* Route Sequence Tools */}
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setShowAddStopModal(true)}
-              className="px-3.5 py-2 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[42px] px-3.5 py-2 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
             >
-              <Plus className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-              <span>{isAr ? '+ إضافة محطة جديدة' : '+ Add Stop'}</span>
+              <Plus className="w-4 h-4" />
+              <span>{isAr ? 'إضافة محطة' : 'Add Stop'}</span>
             </button>
 
             <button
               type="button"
               onClick={handleOptimizeRoute}
               disabled={stops.length <= 1 || isLocatingGps}
-              className="px-3.5 py-2 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="min-h-[42px] px-3.5 py-2 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               {isLocatingGps ? (
-                <RefreshCw className="w-3.5 h-3.5 animate-spin text-indigo-600 dark:text-indigo-400" />
+                <RefreshCw className="w-4 h-4 animate-spin" />
               ) : (
-                <Sparkles className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                <Sparkles className="w-4 h-4" />
               )}
-              <span>{isAr ? 'تحسين المسار (الأقرب أولاً)' : 'Optimize Route (Nearest First)'}</span>
+              <span>{isAr ? 'ترتيب الأقرب أولاً' : 'Optimize Order'}</span>
             </button>
 
             {hasCustomLayout && (
               <button
                 type="button"
                 onClick={handleResetRouteLayout}
-                className="px-3 py-2 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-                title={isAr ? 'استعادة الجدول التلقائي لهذا اليوم' : 'Reset custom order & removed stops'}
+                className="min-h-[42px] px-3 py-2 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                title={isAr ? 'استعادة الترتيب التلقائي لهذا اليوم' : 'Reset custom order & removed stops'}
               >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>{isAr ? 'إعادة الترتيب' : 'Reset Order'}</span>
+                <RotateCcw className="w-4 h-4" />
+                <span>{isAr ? 'استعادة' : 'Reset'}</span>
               </button>
             )}
 
@@ -1421,117 +1393,124 @@ export default function TripView({
               type="button"
               onClick={handleCopyRouteLink}
               disabled={!stops.length}
-              className="px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="min-h-[42px] px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
             >
-              {isCopiedRouteLink ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5 text-slate-500" />}
-              <span>{isCopiedRouteLink ? (isAr ? 'تم نسخ الرابط!' : 'Copied!') : (isAr ? 'نسخ رابط الخريطة' : 'Copy Route Link')}</span>
+              {isCopiedRouteLink ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4 text-slate-500" />}
+              <span>{isCopiedRouteLink ? (isAr ? 'تم النسخ' : 'Copied') : (isAr ? 'نسخ الرابط' : 'Copy Link')}</span>
             </button>
           </div>
         </div>
 
-        {/* Fleet Vehicle & Assigned Driver Dispatch Row */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 rounded-xl text-xs">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 flex items-center justify-center shrink-0">
-              <Truck className="w-4 h-4" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <label className="block text-[9px] font-black uppercase tracking-wider text-slate-400 mb-0.5">
-                {isAr ? 'المركبة / الصهريج المخصص للرحلة' : 'Assigned Dispatch Vehicle'}
-              </label>
-              <select
-                value={selectedVehicleId}
-                onChange={(e) => handleVehicleSelectionChange(e.target.value)}
-                className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              >
-                <option value="">{isAr ? '— اختر مركبة الأسطول —' : '— Select Fleet Vehicle —'}</option>
-                {fleetVehicles.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.plateNumber} · {v.name}{v.assignedDriverName ? ` (${v.assignedDriverName})` : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2.5">
-            <div className="flex-1 min-w-0">
-              <label className="block text-[9px] font-black uppercase tracking-wider text-slate-400 mb-0.5">
-                {isAr ? 'السائق / الفني المسؤول عن المسار' : 'Assigned Driver / Field Lead'}
-              </label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  list="trip-driver-suggestions"
-                  value={selectedDriverName}
-                  onChange={(e) => setSelectedDriverName(e.target.value)}
-                  onBlur={(e) => handleDriverSelectionChange(e.target.value)}
-                  placeholder={isAr ? 'اسم السائق أو الفني...' : 'Driver or technician name...'}
-                  className="flex-1 px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-                <datalist id="trip-driver-suggestions">
-                  {staffDrivers.map((u) => (
-                    <option key={u.id} value={u.name} />
-                  ))}
-                </datalist>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Starting Point Bar */}
-        <div className="p-3.5 bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 rounded-xl text-xs space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className={`w-8 h-8 rounded-lg flex items-center justify-center font-bold shrink-0 ${useLiveMapsOrigin ? 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-400' : 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-400'}`}>
-                {useLiveMapsOrigin ? <Navigation className="w-4 h-4" /> : <Building2 className="w-4 h-4" />}
-              </div>
-              <div>
-                <span className="block text-[9px] font-black uppercase tracking-wider text-slate-400">
-                  {isAr ? 'نقطة انطلاق الرحلة:' : 'Starting Point:'}
+        {/* 1-Line Collapsible Dispatch Settings Summary (Vehicle, Driver, Start Point) */}
+        <div className="border-t border-slate-100 dark:border-slate-800 pt-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/70 rounded-xl">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-700 dark:text-slate-200 min-w-0">
+              <span className="inline-flex items-center gap-1.5 font-semibold">
+                <Truck className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span>
+                  {selectedVehicleObj
+                    ? `${selectedVehicleObj.plateNumber} · ${selectedVehicleObj.name}`
+                    : isAr
+                    ? 'مركبة غير محددة'
+                    : 'No Vehicle Assigned'}
                 </span>
-                <p className="font-extrabold text-slate-800 dark:text-slate-200">
-                  {useLiveMapsOrigin
-                    ? (isAr ? 'موقع الجهاز المباشر (GPS التلقائي في خرائط جوجل)' : 'Live Device GPS (Google Maps Auto)')
-                    : depotCoords.name}
-                </p>
-                <span className="text-[10px] font-mono text-slate-400">
-                  {useLiveMapsOrigin
-                    ? (isAr ? 'يبدأ التوجيه تلقائياً من موقعك الفعلي عند فتح خرائط جوجل' : 'Google Maps starts from your current GPS location automatically')
-                    : `${depotCoords.lat.toFixed(4)}, ${depotCoords.lng.toFixed(4)}`}
+              </span>
+              <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+              <span className="inline-flex items-center gap-1.5">
+                <User className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                <span>{selectedDriverName || (isAr ? 'بدون سائق' : 'No Driver')}</span>
+              </span>
+              <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+              <span className="inline-flex items-center gap-1.5">
+                {useLiveMapsOrigin ? (
+                  <Navigation className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                ) : (
+                  <Building2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                )}
+                <span>
+                  {isAr ? 'الانطلاق:' : 'Start:'}{' '}
+                  <strong>
+                    {useLiveMapsOrigin
+                      ? isAr
+                        ? 'GPS المباشر'
+                        : 'Live GPS'
+                      : depotCoords.name}
+                  </strong>
                 </span>
-              </div>
+              </span>
             </div>
 
             <button
               type="button"
               onClick={() => setShowOriginPicker((v) => !v)}
-              className="px-3.5 py-2 bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition flex items-center justify-center gap-1.5 shrink-0 cursor-pointer shadow-2xs"
+              className="min-h-[38px] px-3 py-1.5 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
             >
-              <MapPin className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-              <span>{showOriginPicker ? (isAr ? 'إغلاق' : 'Close') : (isAr ? 'اختيار نقطة بداية أخرى' : 'Choose Starting Point')}</span>
+              <span>{showOriginPicker ? (isAr ? 'إخفاء الإعدادات' : 'Done') : (isAr ? 'تعديل المركبة ونقطة الانطلاق' : 'Change Vehicle / Start')}</span>
+              {showOriginPicker ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
             </button>
           </div>
 
           {showOriginPicker && (
-            <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800 space-y-3 animate-fade-in">
-              {/* Quick Presets (Live GPS + Al Ain Areas) */}
-              <div className="space-y-1.5">
-                <span className="block text-[9px] font-black uppercase tracking-wider text-slate-400">
-                  {isAr ? 'اختر نقطة البداية:' : 'Select starting point:'}
+            <div className="mt-3 p-4 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-xl space-y-4 animate-fade-in">
+              {/* Fleet Vehicle & Driver */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    {isAr ? 'المركبة المخصصة للرحلة' : 'Dispatch Vehicle'}
+                  </label>
+                  <select
+                    value={selectedVehicleId}
+                    onChange={(e) => handleVehicleSelectionChange(e.target.value)}
+                    className="w-full min-h-[42px] px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  >
+                    <option value="">{isAr ? '— اختر مركبة الأسطول —' : '— Select Fleet Vehicle —'}</option>
+                    {fleetVehicles.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.plateNumber} · {v.name}
+                        {v.assignedDriverName ? ` (${v.assignedDriverName})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    {isAr ? 'السائق / الفني المسؤول' : 'Driver / Field Lead'}
+                  </label>
+                  <input
+                    type="text"
+                    list="trip-driver-suggestions"
+                    value={selectedDriverName}
+                    onChange={(e) => setSelectedDriverName(e.target.value)}
+                    onBlur={(e) => handleDriverSelectionChange(e.target.value)}
+                    placeholder={isAr ? 'اسم السائق أو الفني...' : 'Driver or technician name...'}
+                    className="w-full min-h-[42px] px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                  <datalist id="trip-driver-suggestions">
+                    {staffDrivers.map((u) => (
+                      <option key={u.id} value={u.name} />
+                    ))}
+                  </datalist>
+                </div>
+              </div>
+
+              {/* Starting Point Presets + Coordinates Input */}
+              <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <span className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  {isAr ? 'نقطة انطلاق الرحلة:' : 'Starting Point:'}
                 </span>
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
                     onClick={handleSelectLiveGpsOrigin}
-                    className={`px-2.5 py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer flex items-center gap-1 transition ${
+                    className={`min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer flex items-center gap-1.5 transition ${
                       useLiveMapsOrigin
-                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                        : 'bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 text-indigo-800 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-white dark:bg-slate-900 hover:bg-indigo-50 text-indigo-700 dark:text-indigo-300 border-slate-200 dark:border-slate-700'
                     }`}
                   >
-                    <Navigation className="w-3 h-3" />
-                    <span>{isAr ? 'موقع الجهاز المباشر (GPS افتراضي)' : 'Live Device GPS (Default)'}</span>
+                    <Navigation className="w-3.5 h-3.5" />
+                    <span>{isAr ? 'موقع الجهاز المباشر (GPS)' : 'Live Device GPS'}</span>
                   </button>
 
                   <button
@@ -1540,10 +1519,10 @@ export default function TripView({
                       updateStartingPoint(DEFAULT_DEPOT);
                       setShowOriginPicker(false);
                     }}
-                    className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold cursor-pointer transition ${
+                    className={`min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer transition ${
                       !useLiveMapsOrigin && depotCoords.name === DEFAULT_DEPOT.name
                         ? 'bg-emerald-600 text-white border-emerald-600'
-                        : 'bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                        : 'bg-white dark:bg-slate-900 hover:bg-emerald-50 text-emerald-700 dark:text-emerald-300 border-slate-200 dark:border-slate-700'
                     }`}
                   >
                     {isAr ? 'المستودع الرئيسي (الصناعية)' : 'HQ Depot (Sanaiya)'}
@@ -1574,7 +1553,7 @@ export default function TripView({
                           updateStartingPoint({ name: areaTitle, lat: c.lat, lng: c.lng });
                           setShowOriginPicker(false);
                         }}
-                        className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold cursor-pointer transition ${
+                        className={`min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition ${
                           isSelected
                             ? 'bg-slate-900 dark:bg-emerald-600 text-white border-slate-900'
                             : 'bg-white dark:bg-slate-900 hover:bg-indigo-50 dark:hover:bg-indigo-950 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
@@ -1585,24 +1564,23 @@ export default function TripView({
                     );
                   })}
                 </div>
-              </div>
 
-              {/* Paste Google Maps Link or lat,lng */}
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="text"
-                  value={customOriginInput}
-                  onChange={(e) => setCustomOriginInput(e.target.value)}
-                  placeholder={isAr ? 'أو الصق إحداثيات (24.2075, 55.7447) أو رابط خرائط جوجل...' : 'Or paste coordinates (24.2075, 55.7447) or Google Maps URL...'}
-                  className="flex-1 px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-[11px] font-medium text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-                <button
-                  type="button"
-                  onClick={handleApplyCustomOrigin}
-                  className="px-3.5 py-1.5 bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 text-white rounded-lg text-[10px] font-black uppercase tracking-wider transition cursor-pointer shrink-0"
-                >
-                  {isAr ? 'تعيين' : 'Set Origin'}
-                </button>
+                <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                  <input
+                    type="text"
+                    value={customOriginInput}
+                    onChange={(e) => setCustomOriginInput(e.target.value)}
+                    placeholder={isAr ? 'أو الصق إحداثيات (24.2075, 55.7447) أو رابط خرائط جوجل...' : 'Or paste coordinates (24.2075, 55.7447) or Google Maps link...'}
+                    className="flex-1 min-h-[40px] px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleApplyCustomOrigin}
+                    className="min-h-[40px] px-4 py-2 bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold transition cursor-pointer shrink-0"
+                  >
+                    {isAr ? 'تطبيق' : 'Set Start'}
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -1610,40 +1588,48 @@ export default function TripView({
       </div>
 
       {/* Filter / Search inside stops */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
-            placeholder={isAr ? 'ابحث عن عميل في رحلة اليوم...' : 'Search clients in today\'s trip...'}
+            placeholder={isAr ? 'ابحث عن عميل أو منطقة في رحلة اليوم...' : 'Search client or area in this route...'}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-10 pr-4 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl text-xs font-bold text-slate-800 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            className="w-full min-h-[44px] pl-10 pr-4 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-sm text-slate-800 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
           />
         </div>
 
-        <div className="text-xs text-slate-500 font-bold font-mono">
-          {filteredStops.length} / {stops.length} {isAr ? 'عملاء مجدولين' : 'Scheduled Clients'}
+        <div className="text-xs text-slate-500 dark:text-slate-400 font-semibold tabular-nums">
+          {filteredStops.length} / {stops.length} {isAr ? 'محطات مجدولة' : 'stops'}
         </div>
       </div>
 
       {/* Multi-Stop Sequence Cards */}
       {!stops.length ? (
-        <div className="p-12 text-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl space-y-3">
+        <div className="p-10 text-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl space-y-3">
           <div className="w-12 h-12 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-400 mx-auto flex items-center justify-center">
             <Calendar className="w-6 h-6" />
           </div>
-          <h3 className="text-sm font-extrabold text-slate-700 dark:text-slate-200 uppercase tracking-wider">
-            {isAr ? 'لا يوجد خدمات مجدولة لهذا التاريخ' : 'No Visits Scheduled For This Date'}
+          <h3 className="text-base font-bold text-slate-800 dark:text-white">
+            {isAr ? 'لا توجد زيارات مجدولة لهذا التاريخ' : 'No stops scheduled for this date'}
           </h3>
-          <p className="text-xs text-slate-400 max-w-md mx-auto">
+          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
             {isAr
-              ? 'اختر تاريخاً آخر من الأعلى أو تحقق من عقد العميل وجدول مواعيد الخدمات.'
-              : 'Select a different date above or verify active client contract schedules.'}
+              ? 'اختر تاريخاً آخر من الأعلى أو اضغط إضافة محطة لإدراج عميل في مسار اليوم.'
+              : 'Pick another date above or add a client stop manually to build this route.'}
           </p>
+          <button
+            type="button"
+            onClick={() => setShowAddStopModal(true)}
+            className="min-h-[44px] px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{isAr ? 'إضافة محطة للرحلة' : 'Add Stop to Route'}</span>
+          </button>
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-3">
           {filteredStops.map((stop) => {
             const trueIndex = stops.findIndex((s) => s.clientId === stop.clientId);
             const clientName = isAr && stop.client.nameAr ? stop.client.nameAr : stop.client.name;
@@ -1655,38 +1641,36 @@ export default function TripView({
             return (
               <div
                 key={stop.clientId}
-                className={`p-5 bg-white dark:bg-slate-900 rounded-3xl border transition-all shadow-sm hover:shadow-md ${
+                className={`p-4 sm:p-5 bg-white dark:bg-slate-900 rounded-2xl border transition ${
                   stop.status === 'done'
-                    ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/10'
+                    ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/20 dark:bg-emerald-950/10'
                     : stop.status === 'rescheduled'
-                    ? 'border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/10'
-                    : 'border-slate-200 dark:border-slate-800'
+                    ? 'border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/15 dark:bg-indigo-950/10'
+                    : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
                 }`}
               >
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                  {/* Left: Sequence Number & Client Details */}
-                  <div className="flex items-start gap-4">
-                    {/* Sequence Badge */}
+                  {/* Left: Sequence & Stop Info */}
+                  <div className="flex items-start gap-3.5 min-w-0">
                     <div className="flex flex-col items-center gap-1 shrink-0">
                       <div
-                        className={`w-10 h-10 rounded-2xl flex items-center justify-center font-black text-sm shadow-sm tabular-nums ${
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold text-sm tabular-nums ${
                           stop.status === 'done'
                             ? 'bg-emerald-600 text-white'
                             : stop.status === 'rescheduled'
                             ? 'bg-indigo-600 text-white'
-                            : 'bg-slate-900 dark:bg-slate-800 text-white'
+                            : 'bg-slate-900 dark:bg-slate-700 text-white'
                         }`}
                       >
                         #{stop.sequence}
                       </div>
 
-                      {/* Reorder Up/Down & Delete using trueIndex */}
-                      <div className="flex flex-col items-center gap-0.5">
+                      <div className="flex items-center gap-0.5">
                         <button
                           type="button"
                           onClick={() => handleMoveStop(trueIndex, 'up')}
                           disabled={trueIndex <= 0}
-                          className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-white disabled:opacity-20 cursor-pointer"
+                          className="p-1.5 text-slate-400 hover:text-slate-800 dark:hover:text-white disabled:opacity-25 cursor-pointer rounded-md"
                           title="Move Up"
                         >
                           <ArrowUp className="w-3.5 h-3.5" />
@@ -1695,7 +1679,7 @@ export default function TripView({
                           type="button"
                           onClick={() => handleMoveStop(trueIndex, 'down')}
                           disabled={trueIndex < 0 || trueIndex >= stops.length - 1}
-                          className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-white disabled:opacity-20 cursor-pointer"
+                          className="p-1.5 text-slate-400 hover:text-slate-800 dark:hover:text-white disabled:opacity-25 cursor-pointer rounded-md"
                           title="Move Down"
                         >
                           <ArrowDown className="w-3.5 h-3.5" />
@@ -1703,118 +1687,186 @@ export default function TripView({
                         <button
                           type="button"
                           onClick={() => handleDeleteStop(trueIndex)}
-                          className="p-1 text-rose-400 hover:text-rose-600 dark:hover:text-rose-300 transition cursor-pointer mt-1"
-                          title={isAr ? 'حذف المحطة' : 'Delete Stop'}
+                          className="p-1.5 text-rose-400 hover:text-rose-600 dark:hover:text-rose-300 transition cursor-pointer rounded-md"
+                          title={isAr ? 'حذف المحطة' : 'Remove Stop'}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </div>
 
-                    {/* Main Client Info */}
-                    <div className="space-y-1.5">
-                      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-                        <h3 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-tight">
+                    <div className="space-y-1.5 min-w-0">
+                      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                        <h3 className="text-base font-bold text-slate-900 dark:text-white">
                           {clientName}
                         </h3>
                         {secondName && secondName !== clientName && (
-                          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                             · {secondName}
                           </span>
                         )}
                         {stop.client.branchName && (
-                          <span className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400">
+                          <span className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
                             · {stop.client.branchName}
                           </span>
                         )}
-                        <span className="text-[10px] font-mono font-bold text-amber-700 dark:text-amber-400 uppercase">
-                          · {stop.client.serviceType}
-                        </span>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400 font-medium">
-                        <span className="flex items-center gap-1">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
+                        <span className="inline-flex items-center gap-1">
                           <MapPin className="w-3.5 h-3.5 text-rose-500 shrink-0" />
                           <span>{stop.locationName}</span>
-                        </span>
-
-                        <span className="flex items-center gap-1 font-mono text-[11px]">
-                          <Compass className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                          <span>
-                            {stop.latitude.toFixed(4)}, {stop.longitude.toFixed(4)}
-                          </span>
                           {!stop.hasExactCoords && (
-                            <span className="text-[9px] text-amber-600 dark:text-amber-400 font-sans font-semibold ml-1">
-                              ({isAr ? 'منطقة تقريبية' : 'Approx Area'})
+                            <span className="text-amber-600 dark:text-amber-400">
+                              ({isAr ? 'منطقة تقريبية' : 'approx.'})
                             </span>
                           )}
                         </span>
-
-                        <span className="flex items-center gap-1 font-mono text-[11px] text-emerald-600 dark:text-emerald-400 font-bold">
-                          <span>{stop.client.phone}</span>
-                        </span>
+                        <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+                        <span>{stop.client.serviceType}</span>
+                        {stop.client.phone && (
+                          <>
+                            <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+                            <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                              {stop.client.phone}
+                            </span>
+                          </>
+                        )}
                       </div>
 
-                      {/* Status badge, Arrival chip & Off Day notice */}
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {/* Clean Inline Status + Arrival Line */}
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs pt-0.5">
                         <span
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-widest ${
+                          className={`inline-flex items-center gap-1.5 font-semibold ${
                             stop.status === 'done'
-                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300'
+                              ? 'text-emerald-700 dark:text-emerald-400'
                               : stop.status === 'rescheduled'
-                              ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950/80 dark:text-indigo-300'
-                              : 'bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300'
+                              ? 'text-indigo-700 dark:text-indigo-400'
+                              : 'text-amber-700 dark:text-amber-400'
                           }`}
                         >
-                          <CheckCircle2 className="w-3 h-3" />
+                          {stop.status === 'done' ? (
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                          ) : stop.status === 'rescheduled' ? (
+                            <RefreshCw className="w-3.5 h-3.5" />
+                          ) : (
+                            <Clock className="w-3.5 h-3.5" />
+                          )}
                           <span>
                             {stop.status === 'done'
                               ? isAr
                                 ? 'مكتمل وموثق'
-                                : 'Verified Done'
+                                : 'Completed'
                               : stop.status === 'rescheduled'
                               ? isAr
-                                ? 'إعادة جدولة'
+                                ? 'مؤجل لهذا اليوم'
                                 : 'Rescheduled'
                               : isAr
-                              ? 'في الانتظار'
-                              : 'Pending Dispatch'}
+                              ? 'في انتظار التنفيذ'
+                              : 'Pending'}
                           </span>
                         </span>
 
                         {(arrivedAt || (stop.log?.timeIn && stop.log.timeIn !== '00:00')) && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
-                            <Clock className="w-3 h-3" />
+                          <span className="inline-flex items-center gap-1 font-mono text-indigo-700 dark:text-indigo-300">
+                            <Clock className="w-3.5 h-3.5" />
                             <span>
                               {stop.status === 'done' && stop.log?.timeIn
-                                ? `${stop.log.timeIn} – ${stop.log.timeOut || ''}`
-                                : `${isAr ? 'وصل:' : 'Arrived'} ${arrivedAt || stop.log?.timeIn}`}
+                                ? `${stop.log.timeIn}${stop.log.timeOut ? ` – ${stop.log.timeOut}` : ''}`
+                                : `${isAr ? 'الوصول:' : 'Arrived'} ${arrivedAt || stop.log?.timeIn}`}
                             </span>
                           </span>
                         )}
 
                         {stop.isOffDay && (
-                          <span className="text-[9px] font-bold text-amber-700 bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 px-2 py-0.5 rounded-full">
-                            ⚠️ {isAr ? 'عطلة رسمية:' : 'Company Off-Day:'} {stop.offDayReason}
+                          <span className="text-amber-700 dark:text-amber-300 font-medium">
+                            {isAr ? 'عطلة:' : 'Off-Day:'} {stop.offDayReason}
                           </span>
                         )}
                       </div>
                     </div>
                   </div>
 
-                  {/* Right: Direct Field Actions & Visit Completion */}
-                  <div className="flex flex-wrap items-center gap-2 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-100 dark:border-slate-800">
-                    {/* Direct Call */}
+                  {/* Right: Touch-Friendly Driver Action Bar (44px+ targets) */}
+                  <div className="flex flex-wrap items-center gap-2 shrink-0 pt-3 lg:pt-0 border-t lg:border-t-0 border-slate-100 dark:border-slate-800">
+                    {/* Primary Action: Log Visit / Edit Log */}
+                    <button
+                      type="button"
+                      onClick={() => openLogModalForStop(stop)}
+                      className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                        stop.status === 'done'
+                          ? 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700'
+                          : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>
+                        {stop.status === 'done'
+                          ? isAr
+                            ? 'تعديل السجل'
+                            : 'Edit Log'
+                          : isAr
+                          ? 'تسجيل الزيارة'
+                          : 'Log Visit'}
+                      </span>
+                    </button>
+
+                    {/* 1-Tap Arrival Check-in */}
+                    {isPending && (
+                      <button
+                        type="button"
+                        onClick={() => handleMarkArrived(stop)}
+                        className="min-h-[44px] px-3.5 py-2 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                        title={isAr ? 'تسجيل وقت الوصول الآن' : 'Record current time as arrival'}
+                      >
+                        <Clock className="w-4 h-4" />
+                        <span>{arrivedAt ? arrivedAt : isAr ? 'وصلت' : 'Arrived'}</span>
+                      </button>
+                    )}
+
+                    {/* Navigate Single Stop */}
+                    <a
+                      href={singleStopNavUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[44px] px-3.5 py-2 bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white rounded-xl text-xs font-semibold transition flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    >
+                      <Navigation className="w-4 h-4 text-emerald-400" />
+                      <span>{isAr ? 'الموقع' : 'Navigate'}</span>
+                    </a>
+
+                    {/* Move / Reschedule Date */}
+                    <button
+                      type="button"
+                      onClick={() => handleOpenShiftModal(stop)}
+                      className="min-h-[44px] px-3.5 py-2 bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-slate-700 text-indigo-700 dark:text-indigo-300 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                      title={isAr ? 'تغيير موعد الزيارة' : 'Move / Reschedule Date'}
+                    >
+                      <RefreshCw className="w-4 h-4" />
+                      <span>{isAr ? 'تأجيل' : 'Move'}</span>
+                    </button>
+
+                    {/* Certificate / Job Card */}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedStopForCert(stop)}
+                      className="min-h-[44px] px-3.5 py-2 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                      title={isAr ? 'الشهادة وبطاقة العمل' : 'Certificate & Job Card'}
+                    >
+                      <FileText className="w-4 h-4" />
+                      <span>{isAr ? 'الشهادة' : 'Cert'}</span>
+                    </button>
+
+                    {/* Call & WhatsApp */}
                     <a
                       href={`tel:${stop.client.phone}`}
-                      className="px-3 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5"
-                      title="Call Phone"
+                      className="min-h-[44px] px-3 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                      title={isAr ? 'اتصال' : 'Call'}
                     >
-                      <Phone className="w-3.5 h-3.5 text-indigo-600" />
+                      <Phone className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                       <span className="hidden sm:inline">{isAr ? 'اتصال' : 'Call'}</span>
                     </a>
 
-                    {/* Direct WhatsApp */}
                     <a
                       href={`https://wa.me/${stop.client.phone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
                         isAr
@@ -1823,79 +1875,12 @@ export default function TripView({
                       )}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs font-bold transition flex items-center gap-1.5"
+                      className="min-h-[44px] px-3 py-2 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                      title="WhatsApp"
                     >
-                      <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
+                      <MessageSquare className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                       <span className="hidden sm:inline">WhatsApp</span>
                     </a>
-
-                    {/* Single Stop Navigation */}
-                    <a
-                      href={singleStopNavUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-3 py-2 bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition shadow-sm flex items-center gap-1.5"
-                    >
-                      <Navigation className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>{isAr ? 'خرائط' : 'Navigate'}</span>
-                    </a>
-
-                    {/* Arrived Check-in */}
-                    {isPending && (
-                      <button
-                        type="button"
-                        onClick={() => handleMarkArrived(stop)}
-                        className="px-3 py-2 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
-                        title={isAr ? 'تسجيل وقت الوصول الآن' : 'Record current time as arrival'}
-                      >
-                        <Clock className="w-3.5 h-3.5" />
-                        <span>{arrivedAt ? arrivedAt : isAr ? 'وصلت' : 'Arrived'}</span>
-                      </button>
-                    )}
-
-                    {/* Primary Action: Complete & Log Visit directly in Trip Mode */}
-                    <button
-                      type="button"
-                      onClick={() => openLogModalForStop(stop)}
-                      className={`px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition shadow-sm flex items-center gap-1.5 cursor-pointer ${
-                        stop.status === 'done'
-                          ? 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700'
-                          : 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                      }`}
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>
-                        {stop.status === 'done'
-                          ? isAr
-                            ? 'تعديل السجل'
-                            : 'Edit Log'
-                          : isAr
-                          ? 'توثيق الزيارة'
-                          : 'Log Visit'}
-                      </span>
-                    </button>
-
-                    {/* Shift / Reschedule Date Button */}
-                    <button
-                      type="button"
-                      onClick={() => handleOpenShiftModal(stop)}
-                      className="px-3 py-2 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
-                      title={isAr ? 'ترحيل وتغيير تاريخ الزيارة' : 'Shift / Reschedule Visit Date'}
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">{isAr ? 'ترحيل' : 'Shift'}</span>
-                    </button>
-
-                    {/* View Certificate / Job Card Button */}
-                    <button
-                      type="button"
-                      onClick={() => setSelectedStopForCert(stop)}
-                      className="px-3 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition shadow-sm flex items-center gap-1.5 cursor-pointer"
-                      title={isAr ? 'بطاقة العمل والشهادة' : 'Job Card & Cert'}
-                    >
-                      <FileText className="w-3.5 h-3.5" />
-                      <span className="hidden xl:inline">{isAr ? 'الشهادة' : 'Cert'}</span>
-                    </button>
                   </div>
                 </div>
               </div>
@@ -1906,49 +1891,50 @@ export default function TripView({
 
       {/* Share Route WhatsApp Modal */}
       {showShareModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/80 backdrop-blur-md p-4 animate-fade-in">
-          <div className="bg-white dark:bg-slate-900 w-full max-w-xl rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 animate-fade-in">
+          <div className="bg-white dark:bg-slate-900 w-full max-w-xl rounded-2xl p-5 sm:p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <div className="flex items-center gap-2">
                 <Share2 className="w-5 h-5 text-emerald-600" />
-                <h3 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider">
-                  {isAr ? 'مشاركة مسار الرحلة الميدانية' : 'Share Field Route Dispatch'}
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  {isAr ? 'مشاركة مسار الرحلة' : 'Share Route Dispatch'}
                 </h3>
               </div>
               <button
                 onClick={() => setShowShareModal(false)}
-                className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-white transition rounded-lg cursor-pointer"
+                className="p-2 text-slate-400 hover:text-slate-800 dark:hover:text-white transition rounded-xl cursor-pointer"
+                aria-label="Close"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <div className="space-y-2">
-              <label className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
-                {isAr ? 'معاينة نص الرسالة المرسلة للفريق الميداني:' : 'WhatsApp Route Dispatch Message Preview:'}
+              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                {isAr ? 'نص رسالة الواتساب للفريق:' : 'WhatsApp Route Message Preview:'}
               </label>
               <textarea
                 readOnly
                 value={generateWhatsAppRouteText()}
-                className="w-full h-56 p-4 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl font-mono text-xs text-slate-800 dark:text-slate-200 leading-relaxed focus:outline-none resize-none"
+                className="w-full h-56 p-4 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl font-mono text-xs text-slate-800 dark:text-slate-200 leading-relaxed focus:outline-none resize-none"
               />
             </div>
 
-            <div className="flex flex-col sm:flex-row items-center gap-3 pt-2">
+            <div className="flex flex-col sm:flex-row items-center gap-2.5 pt-2">
               <button
                 onClick={handleShareWhatsAppRoute}
-                className="w-full sm:flex-1 py-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-black uppercase tracking-wider transition flex items-center justify-center gap-2 cursor-pointer shadow-md"
+                className="w-full sm:flex-1 min-h-[44px] py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
               >
                 <MessageSquare className="w-4 h-4" />
-                <span>{isAr ? 'إرسال مباشر عبر الواتساب' : 'Send via WhatsApp'}</span>
+                <span>{isAr ? 'إرسال عبر واتساب' : 'Send via WhatsApp'}</span>
               </button>
 
               <button
                 onClick={handleCopyRouteLink}
-                className="w-full sm:flex-1 py-3 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-extrabold uppercase tracking-wider transition flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full sm:flex-1 min-h-[44px] py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold transition flex items-center justify-center gap-2 cursor-pointer"
               >
                 {isCopiedRouteLink ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4 text-slate-500" />}
-                <span>{isCopiedRouteLink ? (isAr ? 'تم النسخ!' : 'Copied!') : (isAr ? 'نسخ الرابط فقط' : 'Copy Route URL')}</span>
+                <span>{isCopiedRouteLink ? (isAr ? 'تم النسخ' : 'Copied!') : (isAr ? 'نسخ رابط الخريطة' : 'Copy Map Link')}</span>
               </button>
             </div>
           </div>
@@ -2129,23 +2115,26 @@ export default function TripView({
 
       {/* Add Stop Modal */}
       {showAddStopModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-5 animate-scale-in text-left" dir={isAr ? 'rtl' : 'ltr'}>
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl space-y-4 animate-scale-in text-left" dir={isAr ? 'rtl' : 'ltr'}>
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3.5">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-bold">
                   <Plus className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-black text-slate-900 dark:text-white uppercase tracking-tight">
-                    {isAr ? 'إضافة محطة جديدة إلى مسار الرحلة' : 'Add Client Stop to Route'}
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                    {isAr ? 'إضافة محطة إلى مسار الرحلة' : 'Add Client Stop to Route'}
                   </h3>
-                  <p className="text-xs text-slate-500 font-medium">{formatDateDDMMYYYY(selectedDateStr)}</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                    {formatDateDDMMYYYY(selectedDateStr)}
+                  </p>
                 </div>
               </div>
               <button
                 onClick={() => setShowAddStopModal(false)}
-                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 flex items-center justify-center text-slate-500 cursor-pointer"
+                className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 flex items-center justify-center text-slate-500 cursor-pointer"
+                aria-label="Close"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2153,13 +2142,13 @@ export default function TripView({
 
             <div className="space-y-3">
               <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
-                  placeholder={isAr ? 'البحث عن عميل لإضافته...' : 'Search client to add to route...'}
+                  placeholder={isAr ? 'ابحث عن عميل لإضافته...' : 'Search client to add...'}
                   value={addStopSearch}
                   onChange={(e) => setAddStopSearch(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-white"
+                  className="w-full min-h-[44px] pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
               </div>
 
@@ -2176,24 +2165,24 @@ export default function TripView({
                     return (
                       <div
                         key={client.id}
-                        className="p-3 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-between hover:border-emerald-500 transition"
+                        className="p-3 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-between gap-2 hover:border-emerald-500 transition"
                       >
-                        <div>
-                          <h4 className="text-xs font-black text-slate-900 dark:text-white uppercase">{client.name}</h4>
-                          <p className="text-[10px] text-slate-500 font-mono">{client.location || 'Al Ain'} • {client.id}</p>
+                        <div className="min-w-0">
+                          <h4 className="text-sm font-bold text-slate-900 dark:text-white truncate">{client.name}</h4>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">{client.location || 'Al Ain'}</p>
                         </div>
                         <button
                           onClick={() => handleAddClientAsStop(client)}
                           disabled={alreadyAdded || isSavingAddStop}
-                          className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition ${
+                          className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition shrink-0 ${
                             alreadyAdded || isSavingAddStop
-                              ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                              ? 'bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-400 cursor-not-allowed'
                               : 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
                           }`}
                         >
                           {alreadyAdded
                             ? isAr
-                              ? 'مضاف مسبقاً'
+                              ? 'مضاف'
                               : 'Added'
                             : isSavingAddStop
                             ? '...'
@@ -2212,18 +2201,18 @@ export default function TripView({
 
       {/* Shift / Reschedule Stop Date Modal */}
       {shiftStopTarget && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-5 animate-scale-in text-left" dir={isAr ? 'rtl' : 'ltr'}>
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl space-y-4 animate-scale-in text-left" dir={isAr ? 'rtl' : 'ltr'}>
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <div className="flex items-center gap-2.5">
                 <div className="p-2 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 rounded-xl">
                   <RefreshCw className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-xs font-black uppercase tracking-wider text-slate-900 dark:text-white">
-                    {isAr ? 'ترحيل وتغيير موعد الزيارة' : 'Shift & Reschedule Stop Date'}
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                    {isAr ? 'تغيير موعد الزيارة' : 'Move Visit Date'}
                   </h3>
-                  <p className="text-[11px] text-slate-500 font-semibold truncate max-w-[230px]">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 font-medium truncate max-w-[230px]">
                     {shiftStopTarget.client.name}
                   </p>
                 </div>
@@ -2231,65 +2220,66 @@ export default function TripView({
               <button
                 type="button"
                 onClick={() => setShiftStopTarget(null)}
-                className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-white rounded-lg cursor-pointer"
+                className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-white rounded-lg cursor-pointer"
+                aria-label="Close"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveShiftStop} className="space-y-4">
+            <form onSubmit={handleSaveShiftStop} className="space-y-3.5">
               <div>
-                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
                   {isAr ? 'التاريخ الحالي' : 'Current Scheduled Date'}
                 </label>
                 <input
                   type="text"
                   disabled
                   value={formatDateDDMMYYYY(shiftStopTarget.currentDateStr)}
-                  className="w-full px-3 py-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold text-slate-500 cursor-not-allowed"
+                  className="w-full min-h-[42px] px-3 py-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-semibold text-slate-500 cursor-not-allowed"
                 />
               </div>
 
               <div>
-                <label className="block text-[10px] font-extrabold uppercase tracking-wider text-indigo-700 dark:text-indigo-400 mb-1">
-                  {isAr ? 'التاريخ الجديد (يتزامن تلقائياً مع كل التبويبات)' : 'New Date (Syncs All Schedule Tabs)'}
+                <label className="block text-xs font-semibold text-indigo-700 dark:text-indigo-400 mb-1">
+                  {isAr ? 'التاريخ الجديد' : 'New Date'}
                 </label>
                 <input
                   type="date"
                   required
                   value={shiftNewDate}
                   onChange={(e) => setShiftNewDate(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-indigo-50/50 dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700 rounded-xl text-xs font-mono font-bold text-indigo-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 bg-indigo-50/50 dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700 rounded-xl text-sm font-mono font-semibold text-indigo-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
                     {isAr ? 'وقت البدء' : 'Time In'}
                   </label>
                   <input
                     type="time"
                     value={shiftTimeIn}
                     onChange={(e) => setShiftTimeIn(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold text-slate-800 dark:text-white"
+                    className="w-full min-h-[42px] px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-semibold text-slate-800 dark:text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
                     {isAr ? 'وقت الانتهاء' : 'Time Out'}
                   </label>
                   <input
                     type="time"
                     value={shiftTimeOut}
                     onChange={(e) => setShiftTimeOut(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold text-slate-800 dark:text-white"
+                    className="w-full min-h-[42px] px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-semibold text-slate-800 dark:text-white"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
                   {isAr ? 'ملاحظات' : 'Reason / Notes'}
                 </label>
                 <input
@@ -2297,30 +2287,30 @@ export default function TripView({
                   placeholder={isAr ? 'مثال: بطلب العميل / تعديل خط السير' : 'e.g. Client requested / route change'}
                   value={shiftComments}
                   onChange={(e) => setShiftComments(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-white"
+                  className="w-full min-h-[42px] px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-white"
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => setShiftStopTarget(null)}
-                  className="px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-600 dark:text-slate-300 rounded-xl text-xs font-bold uppercase cursor-pointer"
+                  className="min-h-[42px] px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-600 dark:text-slate-300 rounded-xl text-xs font-semibold cursor-pointer"
                 >
                   {isAr ? 'إلغاء' : 'Cancel'}
                 </button>
                 <button
                   type="submit"
                   disabled={isSavingShiftStop}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-sm cursor-pointer disabled:opacity-50"
+                  className="min-h-[42px] px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
                 >
                   {isSavingShiftStop
                     ? isAr
                       ? 'جاري الحفظ...'
                       : 'Saving...'
                     : isAr
-                    ? 'حفظ وترحيل'
-                    : 'Save & Shift'}
+                    ? 'حفظ وتأجيل'
+                    : 'Save New Date'}
                 </button>
               </div>
             </form>

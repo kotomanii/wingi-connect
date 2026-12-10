@@ -1,23 +1,18 @@
 import React, { useState, useRef } from 'react';
 import { Client } from '../types';
 import WingiLogo from './WingiLogo';
-import { 
-  Printer, 
-  X, 
-  FileText, 
-  Building, 
-  MapPin, 
-  Phone, 
-  ShieldCheck, 
-  Calendar, 
-  Download, 
-  ExternalLink,
-  CheckCircle2,
+import ClientLookupInput from './ClientLookupInput';
+import {
+  Printer,
+  X,
+  FileText,
+  ShieldCheck,
   Info,
-  Search,
   Share2,
   Loader2,
-  ChevronDown
+  ExternalLink,
+  CheckCircle2,
+  ChevronDown,
 } from 'lucide-react';
 import { DocumentShareModal } from './DocumentShareModal';
 import { shareOrDownloadPdf } from '../utils/pdfGenerator';
@@ -35,10 +30,9 @@ export const MunicipalLogBookModal: React.FC<MunicipalLogBookModalProps> = ({
   clients,
   initialClientId,
   onClose,
-  language = 'ar'
+  language = 'ar',
 }) => {
   const [selectedClientId, setSelectedClientId] = useState<string>(initialClientId || (clients[0]?.id || ''));
-  const [clientSearch, setClientSearch] = useState('');
   const [docLanguage, setDocLanguage] = useState<'ar' | 'en' | 'bilingual'>('bilingual');
   const [rowCount, setRowCount] = useState<number>(12);
   const [includeInstructions, setIncludeInstructions] = useState<boolean>(true);
@@ -47,27 +41,16 @@ export const MunicipalLogBookModal: React.FC<MunicipalLogBookModalProps> = ({
   const [shareToast, setShareToast] = useState<string | null>(null);
   const printAreaRef = useRef<HTMLDivElement>(null);
 
-  const selectedClient = clients.find(c => c.id === selectedClientId) || clients[0];
-
-  const filteredClients = clients.filter(c => 
-    c.name.toLowerCase().includes(clientSearch.toLowerCase()) ||
-    (c.nameAr && c.nameAr.toLowerCase().includes(clientSearch.toLowerCase())) ||
-    (c.location && c.location.toLowerCase().includes(clientSearch.toLowerCase()))
-  );
+  const selectedClient = clients.find((c) => c.id === selectedClientId) || clients[0];
 
   const handlePrint = () => {
     window.print();
   };
 
-  /**
-   * Implements the Web Share API in the document view.
-   * When clicked: checks if 'navigator.share' is supported.
-   * If so, shares the generated blob as a file; if not supported, falls back to a standard download link.
-   */
   const handleShareLogBook = async () => {
     if (isSharing) return;
     setIsSharing(true);
-    setShareToast(language === 'ar' ? 'جاري تجهيز السجل للمشاركة...' : 'Preparing Log Book PDF for sharing...');
+    setShareToast(language === 'ar' ? 'جاري تجهيز ملف PDF للمشاركة...' : 'Preparing PDF log book...');
 
     try {
       const el = document.getElementById('municipal-logbook-print-area') || printAreaRef.current;
@@ -75,21 +58,25 @@ export const MunicipalLogBookModal: React.FC<MunicipalLogBookModalProps> = ({
         setIsShareModalOpen(true);
         return;
       }
-      const clientClean = (selectedClient?.name || 'Client').replace(/[^\w\s\u0600-\u06FF-]/gi, '').trim().replace(/\s+/g, '_');
+      const clientClean = (selectedClient?.name || 'Client')
+        .replace(/[^\w\s\u0600-\u06FF-]/gi, '')
+        .trim()
+        .replace(/\s+/g, '_');
       const filename = `Wingi_Municipal_LogBook_${clientClean}_${Date.now()}.pdf`;
-      const title = docLanguage === 'en'
-        ? 'Al Ain Municipality Approved Grease Trap Client Log Book'
-        : 'سجل صيانة ومتابعة مصائد الدهون المعتمد (بلدية مدينة العين)';
+      const title =
+        docLanguage === 'en'
+          ? 'Al Ain Municipality Approved Grease Trap Client Log Book'
+          : 'سجل صيانة ومتابعة مصائد الدهون المعتمد (بلدية مدينة العين)';
 
       const res = await shareOrDownloadPdf(el, filename, {
         title,
-        text: title
+        text: title,
       });
 
       if (res.shared) {
-        setShareToast(language === 'ar' ? 'تمت مشاركة السجل كملف PDF بنجاح!' : 'Log Book shared successfully as PDF file!');
+        setShareToast(language === 'ar' ? 'تمت مشاركة السجل بنجاح' : 'Log Book shared as PDF');
       } else if (res.downloaded) {
-        setShareToast(language === 'ar' ? 'تم تنزيل السجل كملف PDF على جهازك' : 'Log Book downloaded as PDF file');
+        setShareToast(language === 'ar' ? 'تم تنزيل ملف PDF على جهازك' : 'Log Book downloaded as PDF');
       }
     } catch (err) {
       console.error('Share logbook error:', err);
@@ -118,7 +105,7 @@ export const MunicipalLogBookModal: React.FC<MunicipalLogBookModalProps> = ({
           <style>
             @page {
               size: A4 landscape;
-              margin: 10mm;
+              margin: 8mm;
             }
             @media print {
               .no-print { display: none !important; }
@@ -126,8 +113,7 @@ export const MunicipalLogBookModal: React.FC<MunicipalLogBookModalProps> = ({
             body {
               font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
               color: #0f172a;
-              background-color: #ffffff;
-              padding: 0;
+              background-color: #f8fafc;
               margin: 0;
               -webkit-print-color-adjust: exact;
               print-color-adjust: exact;
@@ -141,81 +127,30 @@ export const MunicipalLogBookModal: React.FC<MunicipalLogBookModalProps> = ({
             }
           </style>
         </head>
-        <body class="p-6 bg-slate-100 min-h-screen">
-          <div class="max-w-6xl mx-auto mb-6 flex flex-wrap items-center justify-between gap-3 no-print bg-slate-900 text-white p-4 rounded-2xl shadow-xl">
+        <body class="p-6 min-h-screen">
+          <div class="max-w-6xl mx-auto mb-5 flex flex-wrap items-center justify-between gap-3 no-print bg-white border border-slate-200 p-4 rounded-2xl shadow-sm">
             <div class="flex items-center gap-2">
-              <button onclick="if(window.history.length > 1){window.history.back();}else{window.close();}" class="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95 border border-slate-700">
-                <span>←</span>
-                <span>${docLanguage === 'en' ? 'Back' : 'رجوع'}</span>
+              <button onclick="window.close()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl cursor-pointer transition">
+                ${docLanguage === 'en' ? 'Close' : 'إغلاق'}
               </button>
-              <button onclick="window.close()" class="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
-                <span>✕</span>
-                <span>${docLanguage === 'en' ? 'Close Document' : 'إغلاق المستند'}</span>
-              </button>
-            </div>
-            <div class="text-xs font-black uppercase tracking-wider text-slate-300 hidden md:block">
-              🛡️ ${docLanguage === 'en' ? 'Al Ain Municipality Approved Grease Trap Client Log Book' : 'سجل صيانة ومتابعة مصائد الدهون المعتمد (بلدية مدينة العين)'}
+              <span class="text-sm font-bold text-slate-900 hidden sm:inline">
+                ${docLanguage === 'en' ? 'Al Ain Municipality Grease Trap Log Book' : 'سجل بلدية مدينة العين لمصائد الدهون'}
+              </span>
             </div>
             <div class="flex items-center gap-2">
-              <!-- Share Button & Dropdown -->
-              <div class="relative inline-block text-left no-print">
-                <button type="button" onclick="document.getElementById('share-dropdown').classList.toggle('hidden')" class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
-                  <span>📤</span>
-                  <span>${docLanguage === 'en' ? 'Share' : 'مشاركة'}</span>
-                </button>
-                <div id="share-dropdown" class="hidden absolute ${docLanguage === 'en' ? 'right-0' : 'left-0'} mt-2 w-72 bg-slate-900 border border-slate-700 text-white rounded-2xl shadow-2xl p-2.5 z-50 text-xs">
-                  <div class="px-3 py-1.5 border-b border-slate-800 font-extrabold text-slate-300 flex items-center justify-between text-xs">
-                    <span>${docLanguage === 'en' ? 'Save & Share Document (PDF):' : 'حفظ ومشاركة ملف المستند (PDF):'}</span>
-                    <button onclick="document.getElementById('share-dropdown').classList.add('hidden')" class="text-slate-400 hover:text-white cursor-pointer">&times;</button>
-                  </div>
-                  <button onclick="window.print();" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-emerald-600/20 text-slate-200 hover:text-emerald-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
-                    <span class="text-base">💾</span>
-                    <div>
-                      <div class="font-bold text-xs">${docLanguage === 'en' ? 'Save as PDF File to Device' : 'حفظ كملف PDF في جهازك'}</div>
-                      <div class="text-[10px] text-slate-400">${docLanguage === 'en' ? 'Download and save PDF to your chosen folder' : 'حفظ ملف المستند في المجلد أو الموقع المحدد'}</div>
-                    </div>
-                  </button>
-                  <button onclick="window.print(); setTimeout(() => window.open('https://drive.google.com/drive/u/0/my-drive', '_blank'), 1000);" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-amber-600/20 text-slate-200 hover:text-amber-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
-                    <span class="text-base">📁</span>
-                    <div>
-                      <div class="font-bold text-xs">Google Drive</div>
-                      <div class="text-[10px] text-slate-400">${docLanguage === 'en' ? 'Save as PDF & upload to Google Drive' : 'حفظ كـ PDF ورفع في مجلد جوجل درايف'}</div>
-                    </div>
-                  </button>
-                  <button onclick="window.print(); setTimeout(() => window.open('https://api.whatsapp.com', '_blank'), 1000);" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-emerald-600/20 text-slate-200 hover:text-emerald-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
-                    <span class="text-base">💬</span>
-                    <div>
-                      <div class="font-bold text-xs">WhatsApp</div>
-                      <div class="text-[10px] text-slate-400">${docLanguage === 'en' ? 'Save as PDF to attach in WhatsApp' : 'حفظ كـ PDF وإرفاقه في محادثة واتساب'}</div>
-                    </div>
-                  </button>
-                </div>
-              </div>
-
-              <button onclick="window.print()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
-                <span>🖨️</span>
-                <span>${docLanguage === 'en' ? 'Print Log Book' : 'طباعة السجل (Print)'}</span>
+              <button onclick="window.print()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl cursor-pointer transition">
+                ${docLanguage === 'en' ? 'Print / Save PDF' : 'طباعة / حفظ PDF'}
               </button>
             </div>
           </div>
 
-          <div class="max-w-6xl mx-auto bg-white p-6 rounded-2xl shadow-xl border border-slate-200 print:shadow-none print:border-none print:p-0">
+          <div class="max-w-6xl mx-auto bg-white p-6 rounded-2xl border border-slate-200 shadow-sm print:shadow-none print:border-none print:p-0">
             ${content}
-          </div>
-
-          <!-- Floating Sticky Close Button -->
-          <div class="no-print fixed bottom-6 right-6 z-50">
-            <button onclick="window.close()" class="px-5 py-3 bg-slate-900/90 hover:bg-slate-950 text-white font-black text-xs rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-2 backdrop-blur-md cursor-pointer transition active:scale-95">
-              <span>✕</span>
-              <span>${docLanguage === 'en' ? 'Close Document' : 'إغلاق المستند'}</span>
-            </button>
           </div>
 
           <script>
             window.addEventListener('keydown', function(e) {
-              if (e.key === 'Escape') {
-                window.close();
-              }
+              if (e.key === 'Escape') window.close();
             });
           </script>
         </body>
@@ -224,11 +159,11 @@ export const MunicipalLogBookModal: React.FC<MunicipalLogBookModalProps> = ({
     win.document.close();
   };
 
-  const isAr = docLanguage === 'ar' || docLanguage === 'bilingual';
+  const isDarkModeActive =
+    typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-2 sm:p-4 overflow-y-auto animate-fade-in print:p-0 print:bg-white print:backdrop-blur-none">
-      {/* Custom Print Style Element */}
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 p-2 sm:p-4 overflow-y-auto animate-fade-in print:p-0 print:bg-white">
       <style>{`
         @media print {
           body * {
@@ -245,6 +180,8 @@ export const MunicipalLogBookModal: React.FC<MunicipalLogBookModalProps> = ({
             margin: 0;
             padding: 0;
             background: white !important;
+            border: none !important;
+            box-shadow: none !important;
           }
           .no-print {
             display: none !important;
@@ -256,465 +193,409 @@ export const MunicipalLogBookModal: React.FC<MunicipalLogBookModalProps> = ({
         }
       `}</style>
 
-      <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-6xl w-full max-h-[96vh] flex flex-col shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden print:border-none print:shadow-none print:max-w-none print:max-h-none print:rounded-none">
-        
-        {/* Modal Top Control Bar (Hidden on Print) */}
-        <div className="no-print bg-slate-900 text-white px-6 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-emerald-500/20 text-emerald-400 rounded-2xl border border-emerald-500/30">
-              <FileText className="w-6 h-6" />
+      <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-6xl w-full max-h-[95vh] flex flex-col shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden print:border-none print:shadow-none print:max-w-none print:max-h-none print:rounded-none">
+        {/* Clean Single Top Bar (Hidden on Print) */}
+        <div className="no-print bg-white dark:bg-slate-900 px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 rounded-xl shrink-0">
+              <FileText className="w-5 h-5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-black uppercase tracking-wide">
-                  {language === 'ar' ? 'سجل صيانة ومتابعة مصائد الدهون المعتمد (بلدية مدينة العين)' : 'Al Ain Municipality Approved Grease Trap Client Log Book'}
-                </h2>
-                <span className="text-[9px] bg-emerald-500/20 text-emerald-300 font-mono font-bold px-2 py-0.5 rounded-full border border-emerald-400/30">
-                  PRINTABLE LOG BOOK
-                </span>
-              </div>
-              <p className="text-xs text-slate-400">
-                {language === 'ar' 
-                  ? 'نموذج رسمي مخصص للطباعة وتسليمه للمنشأة لتدوين زيارات الفنيين ومطابقة اشتراطات الرقابة والتفتيش'
-                  : 'Official printable log book for client sites to record technician maintenance visits & municipal compliance.'}
+            <div className="min-w-0">
+              <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white truncate">
+                {language === 'ar'
+                  ? 'سجل بلدية العين المعتمد للمنشآت'
+                  : 'Municipal Site Maintenance Log Book'}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                {language === 'ar'
+                  ? 'اختر المنشأة ثم اطبع السجل أو احفظه كملف PDF لتسليمه للموقع'
+                  : 'Pick a site, adjust options, and print or share the compliance sheet'}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={handleOpenInNewTab}
-              className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs rounded-xl flex items-center gap-1.5 transition cursor-pointer shadow-sm"
-              title="Open full print document in new tab"
+              onClick={handlePrint}
+              className="min-h-[42px] px-4 py-2 bg-slate-900 dark:bg-emerald-600 hover:bg-slate-800 dark:hover:bg-emerald-500 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
             >
-              <ExternalLink className="w-4 h-4" />
-              <span>{language === 'ar' ? 'فتح في نافذة مستقلة' : 'Open in New Tab'}</span>
+              <Printer className="w-4 h-4" />
+              <span>{language === 'ar' ? 'طباعة' : 'Print'}</span>
             </button>
 
-            {/* Share Document Button with Web Share API and Fallback */}
-            <div className="inline-flex rounded-xl shadow-sm">
+            <div className="inline-flex rounded-xl overflow-hidden border border-emerald-600 dark:border-emerald-700">
               <button
                 type="button"
                 onClick={handleShareLogBook}
                 disabled={isSharing}
-                className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-black text-xs rounded-l-xl rtl:rounded-l-none rtl:rounded-r-xl flex items-center gap-1.5 transition cursor-pointer shadow-sm"
-                title={language === 'ar' ? 'مشاركة السجل (Web Share API / تنزيل PDF)' : 'Share Municipal Log Book (Web Share API / Download)'}
+                className="min-h-[42px] px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
               >
                 {isSharing ? (
                   <Loader2 className="w-4 h-4 animate-spin text-white" />
                 ) : (
                   <Share2 className="w-4 h-4" />
                 )}
-                <span>{isSharing ? (language === 'ar' ? 'جاري المشاركة...' : 'Sharing...') : (language === 'ar' ? 'مشاركة السجل' : 'Share Log Book')}</span>
+                <span>{isSharing ? (language === 'ar' ? 'جاري التحضير...' : 'Preparing...') : (language === 'ar' ? 'مشاركة / PDF' : 'Share PDF')}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setIsShareModalOpen(true)}
-                className="px-2 py-2 bg-emerald-700 hover:bg-emerald-600 text-white rounded-r-xl rtl:rounded-r-none rtl:rounded-l-xl text-xs font-bold transition flex items-center cursor-pointer border-l rtl:border-l-0 rtl:border-r border-emerald-800"
-                title={language === 'ar' ? 'خيارات إضافية' : 'More options'}
+                className="min-h-[42px] px-2.5 py-2 bg-emerald-700 hover:bg-emerald-600 text-white text-xs transition flex items-center cursor-pointer border-l rtl:border-l-0 rtl:border-r border-emerald-500/40"
+                title={language === 'ar' ? 'خيارات مشاركة إضافية' : 'More share options'}
               >
-                <ChevronDown className="w-3.5 h-3.5" />
+                <ChevronDown className="w-4 h-4" />
               </button>
             </div>
 
             <button
               type="button"
-              onClick={handlePrint}
-              className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white font-black text-xs rounded-xl flex items-center gap-1.5 transition cursor-pointer shadow-md"
+              onClick={handleOpenInNewTab}
+              className="min-h-[42px] px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 font-semibold text-xs rounded-xl flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
             >
-              <Printer className="w-4 h-4" />
-              <span>{language === 'ar' ? 'طباعة السجل (Print)' : 'Print Log Book'}</span>
+              <ExternalLink className="w-4 h-4" />
+              <span>{language === 'ar' ? 'نافذة جديدة' : 'New Tab'}</span>
             </button>
 
             <button
               type="button"
               onClick={onClose}
-              className="px-3.5 py-2 bg-rose-900/60 hover:bg-rose-800 border border-rose-700/60 text-rose-200 hover:text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5"
-              title="Close Log Book Document"
+              className="min-h-[42px] min-w-[42px] p-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 rounded-xl transition cursor-pointer flex items-center justify-center"
+              aria-label="Close Log Book"
+              title={language === 'ar' ? 'إغلاق' : 'Close'}
             >
               <X className="w-4 h-4" />
-              <span>{language === 'ar' ? 'إغلاق المستند' : 'Close Document'}</span>
             </button>
           </div>
         </div>
 
         {/* Share Toast Banner */}
         {shareToast && (
-          <div className="no-print mx-6 my-2 p-2.5 bg-emerald-950/90 border border-emerald-500/40 rounded-xl text-emerald-200 text-xs font-bold flex items-center gap-2 animate-fade-in">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <div className="no-print mx-5 mt-3 p-3 bg-emerald-50 dark:bg-emerald-950/70 border border-emerald-200 dark:border-emerald-800 rounded-xl text-emerald-800 dark:text-emerald-200 text-xs font-semibold flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
             <span>{shareToast}</span>
           </div>
         )}
 
-        {/* Options & Client Selector Toolbar (Hidden on Print) */}
-        <div className="no-print bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 px-6 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shrink-0 text-xs">
-          {/* Client Selection */}
-          <div className="flex flex-1 items-center gap-3">
-            <span className="font-bold text-slate-700 dark:text-slate-300 shrink-0">
-              {language === 'ar' ? 'اختر المنشأة / العميل:' : 'Select Client / Establishment:'}
+        {/* Clean 1-Row Setup Bar: Searchable Client Picker + Simple Options */}
+        <div className="no-print bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shrink-0">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 flex-1 max-w-lg">
+            <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 shrink-0">
+              {language === 'ar' ? 'المنشأة:' : 'Client Site:'}
             </span>
-            <div className="relative flex-1 max-w-md">
-              <select
+            <div className="flex-1">
+              <ClientLookupInput
+                clients={clients}
                 value={selectedClientId}
-                onChange={(e) => setSelectedClientId(e.target.value)}
-                className="w-full appearance-none bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 rounded-xl px-3.5 py-2 pr-8 font-bold shadow-2xs focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
-              >
-                {clients.map(c => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} {c.nameAr ? `(${c.nameAr})` : ''} - {c.location || 'Al Ain'}
-                  </option>
-                ))}
-              </select>
+                onChange={setSelectedClientId}
+                language={language}
+                variant={isDarkModeActive ? 'dark' : 'light'}
+                inputClassName="w-full min-h-[42px] pl-9 pr-14 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
             </div>
           </div>
 
-          {/* Configuration Controls */}
           <div className="flex flex-wrap items-center gap-3">
-            {/* Language switch */}
-            <div className="flex items-center gap-1.5 bg-slate-200 dark:bg-slate-700 p-1 rounded-xl font-bold">
-              <button
-                type="button"
-                onClick={() => setDocLanguage('bilingual')}
-                className={`px-2.5 py-1 rounded-lg text-[11px] transition ${
-                  docLanguage === 'bilingual' ? 'bg-white dark:bg-slate-800 text-emerald-600 shadow-2xs font-black' : 'text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                {language === 'ar' ? 'عربي / English' : 'Bilingual'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setDocLanguage('ar')}
-                className={`px-2.5 py-1 rounded-lg text-[11px] transition ${
-                  docLanguage === 'ar' ? 'bg-white dark:bg-slate-800 text-emerald-600 shadow-2xs font-black' : 'text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                عربي فقط
-              </button>
-              <button
-                type="button"
-                onClick={() => setDocLanguage('en')}
-                className={`px-2.5 py-1 rounded-lg text-[11px] transition ${
-                  docLanguage === 'en' ? 'bg-white dark:bg-slate-800 text-emerald-600 shadow-2xs font-black' : 'text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                English Only
-              </button>
+            {/* Sheet Language Switch */}
+            <div className="inline-flex items-center gap-1 bg-slate-200/70 dark:bg-slate-800 p-1 rounded-xl">
+              {([
+                { id: 'bilingual', label: language === 'ar' ? 'ثنائي اللغة' : 'Bilingual' },
+                { id: 'ar', label: 'العربية' },
+                { id: 'en', label: 'English' },
+              ] as const).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setDocLanguage(opt.id)}
+                  className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                    docLanguage === opt.id
+                      ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-2xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
 
-            {/* Row count selector */}
+            {/* Row Count Quick Buttons */}
             <div className="flex items-center gap-1.5">
-              <span className="text-slate-500 font-bold">{language === 'ar' ? 'عدد الأسطر:' : 'Rows:'}</span>
-              <select
-                value={rowCount}
-                onChange={(e) => setRowCount(Number(e.target.value))}
-                className="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg px-2 py-1 font-mono font-bold"
-              >
-                <option value={8}>8 {language === 'ar' ? 'أسطر' : 'Rows'}</option>
-                <option value={12}>12 {language === 'ar' ? 'سطراً' : 'Rows'}</option>
-                <option value={16}>16 {language === 'ar' ? 'سطراً' : 'Rows'}</option>
-                <option value={20}>20 {language === 'ar' ? 'سطراً' : 'Rows'}</option>
-              </select>
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                {language === 'ar' ? 'الأسطر:' : 'Rows:'}
+              </span>
+              <div className="inline-flex items-center gap-1 bg-slate-200/70 dark:bg-slate-800 p-1 rounded-xl">
+                {[8, 12, 16, 20].map((num) => (
+                  <button
+                    key={num}
+                    type="button"
+                    onClick={() => setRowCount(num)}
+                    className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-mono font-semibold transition cursor-pointer tabular-nums ${
+                      rowCount === num
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {num}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            {/* Toggle instructions */}
-            <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+            {/* Municipality Guidelines Toggle */}
+            <label className="min-h-[40px] px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={includeInstructions}
                 onChange={(e) => setIncludeInstructions(e.target.checked)}
-                className="rounded text-emerald-600 focus:ring-emerald-500"
+                className="w-4 h-4 accent-emerald-600 rounded"
               />
-              <span>{language === 'ar' ? 'إظهار اشتراطات بلدية العين' : 'Municipality Guidelines'}</span>
+              <span>{language === 'ar' ? 'إرشادات البلدية' : 'Municipality Rules'}</span>
             </label>
           </div>
         </div>
 
-        {/* Printable View Area */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-8 bg-slate-100 dark:bg-slate-950">
+        {/* Printable Document Preview Area */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-100 dark:bg-slate-950">
           <div
             id="municipal-logbook-print-area"
             ref={printAreaRef}
-            className="bg-white text-slate-900 p-6 sm:p-8 rounded-2xl shadow-md border border-slate-300 space-y-5 max-w-5xl mx-auto"
+            className="bg-white text-slate-900 p-5 sm:p-8 rounded-2xl border border-slate-300 shadow-xs space-y-5 max-w-5xl mx-auto"
             dir={docLanguage === 'en' ? 'ltr' : 'rtl'}
           >
             {/* Header with Dual Branding & Municipality Reference */}
             <div className="border-b-2 border-slate-900 pb-4">
-              <div className="flex justify-between items-start gap-4">
-                {/* Left / Service Provider side */}
-                <div className="flex items-center gap-3">
+              <div className="flex flex-col sm:flex-row justify-between items-start gap-4">
+                <div className="flex items-center gap-3.5">
                   <WingiLogo size="sm" showTagline={false} />
-                  <div className="space-y-0.5">
-                    <h1 className="text-xs sm:text-sm font-black text-slate-950 uppercase tracking-tight">
+                  <div className="space-y-1">
+                    <h1 className="text-xs sm:text-sm font-bold text-slate-950">
                       {docLanguage !== 'en' && 'شركة وينجي لتنظيف مصائد الدهون وإزالة النفايات ذ.م.م - ش.ش.و'}
                       {docLanguage === 'bilingual' && <br />}
-                      {docLanguage !== 'ar' && 'WINGI For Grease Traps Cleaning & Wastes Removal L.L.C -S.P.C'}
+                      {docLanguage !== 'ar' && 'WINGI For Grease Traps Cleaning & Wastes Removal L.L.C - S.P.C'}
                     </h1>
-                    <p className="text-[9px] font-bold text-emerald-700 uppercase tracking-wider">
+                    <p className="text-[11px] font-semibold text-emerald-700">
                       {docLanguage === 'ar' && 'مقاول معتمد لإدارة النفايات السائلة ومصائد الدهون - بلدية مدينة العين'}
                       {docLanguage === 'en' && 'Approved Liquid Waste & Grease Trap Contractor - Al Ain City Municipality'}
-                      {docLanguage === 'bilingual' && 'مقاول معتمد لدى بلدية مدينة العين • Approved Contractor - Al Ain Municipality'}
+                      {docLanguage === 'bilingual' && 'مقاول معتمد لدى بلدية مدينة العين · Approved Contractor - Al Ain Municipality'}
                     </p>
-                    <p className="text-[8.5px] font-mono text-slate-600 font-bold">
-                      TRN: 100483928100003 • Commercial Reg / License No: CN-4938210
+                    <p className="text-[10px] font-mono text-slate-600">
+                      TRN: 100483928100003 · License: CN-4938210 · info@wingico.com · +971 54 305 6752
                     </p>
-                    <div className="flex flex-wrap items-center gap-2 text-[8.5px] font-mono font-bold text-slate-500 mt-0.5">
-                      <span className="text-indigo-600">✉ info@wingico.com</span>
-                      <span>•</span>
-                      <span className="text-emerald-700">🌐 wingico.com</span>
-                      <span>•</span>
-                      <span>📞 +971 54 305 6752</span>
-                    </div>
                   </div>
                 </div>
 
-                {/* Right / Municipality Document Title Badge */}
-                <div className="text-center sm:text-end shrink-0 border-2 border-emerald-600 bg-emerald-50 px-3.5 py-2 rounded-xl">
-                  <h2 className="text-xs font-black text-emerald-950 uppercase">
+                {/* Municipality Document Box */}
+                <div className="text-start sm:text-end shrink-0 border-2 border-emerald-700 bg-emerald-50/70 px-4 py-2.5 rounded-xl">
+                  <h2 className="text-xs sm:text-sm font-bold text-emerald-950">
                     {docLanguage !== 'en' && 'سجل صيانة ومتابعة مصائد الدهون'}
                     {docLanguage === 'bilingual' && <br />}
                     {docLanguage !== 'ar' && 'Grease Trap Maintenance & Inspection Log Book'}
                   </h2>
-                  <p className="text-[8.5px] font-extrabold text-emerald-800 mt-0.5">
-                    {docLanguage !== 'en' && 'وفقاً لاشتراطات ومعايير بلدية مدينة العين وقسم الصحة العامة والبيئة'}
+                  <p className="text-[10px] font-semibold text-emerald-800 mt-0.5">
+                    {docLanguage !== 'en' && 'وفقاً لاشتراطات بلدية مدينة العين وقسم الصحة العامة والبيئة'}
                     {docLanguage === 'en' && 'Compliant with Al Ain Municipality Public Health & Environmental Directives'}
                   </p>
-                  <p className="text-[8px] font-mono font-bold text-slate-500 mt-0.5">
-                    LOG REF: AAM-WNG-{(selectedClient?.id || 'CLIENT').substring(0, 6).toUpperCase()} • ISSUED: {formatDateTimeDDMMYYYY(new Date())}
+                  <p className="text-[10px] font-mono text-slate-600 mt-1 tabular-nums">
+                    REF: AAM-WNG-{(selectedClient?.id || 'CLIENT').substring(0, 6).toUpperCase()} · {formatDateTimeDDMMYYYY(new Date())}
                   </p>
                 </div>
               </div>
             </div>
 
             {/* Establishment / Client Details Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-300 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-300 text-xs">
               <div className="space-y-0.5">
-                <span className="text-[9px] font-black uppercase text-slate-500 block">
-                  {docLanguage !== 'en' ? 'اسم المنشأة / العميل:' : 'Establishment Name:'}
+                <span className="text-[10px] font-bold text-slate-500 block">
+                  {docLanguage !== 'en' ? 'اسم المنشأة / العميل' : 'Establishment Name'}
                 </span>
-                <p className="font-extrabold text-slate-950 text-sm">
-                  {selectedClient?.name}
-                  {selectedClient?.nameAr && <span className="block text-xs font-bold text-emerald-800">{selectedClient.nameAr}</span>}
+                <p className="font-bold text-slate-950 text-sm">
+                  {selectedClient?.name || '—'}
+                  {selectedClient?.nameAr && (
+                    <span className="block text-xs font-semibold text-emerald-800">{selectedClient.nameAr}</span>
+                  )}
                 </p>
               </div>
 
               <div className="space-y-0.5">
-                <span className="text-[9px] font-black uppercase text-slate-500 block">
-                  {docLanguage !== 'en' ? 'الموقع والمنطقة (العين):' : 'Location & Sector (Al Ain):'}
+                <span className="text-[10px] font-bold text-slate-500 block">
+                  {docLanguage !== 'en' ? 'الموقع والفرع' : 'Location & Branch'}
                 </span>
-                <p className="font-bold text-slate-800">
+                <p className="font-semibold text-slate-800">
                   {selectedClient?.location || 'Al Ain City, UAE'}
                 </p>
-                <p className="text-[9px] text-slate-500 font-mono">
-                  {selectedClient?.branchName ? `Branch: ${selectedClient.branchName}` : ''}
+                {selectedClient?.branchName && (
+                  <p className="text-[11px] text-slate-600">{selectedClient.branchName}</p>
+                )}
+              </div>
+
+              <div className="space-y-0.5">
+                <span className="text-[10px] font-bold text-slate-500 block">
+                  {docLanguage !== 'en' ? 'سعة ونوع المصيدة' : 'Grease Trap Specs'}
+                </span>
+                <p className="font-semibold text-slate-800">
+                  {selectedClient?.trapCapacity ? `${selectedClient.trapCapacity} Gallons` : 'Standard 100–250 Gal'}
+                </p>
+                <p className="text-[11px] text-slate-600">
+                  {selectedClient?.serviceType || 'GTC'}
                 </p>
               </div>
 
               <div className="space-y-0.5">
-                <span className="text-[9px] font-black uppercase text-slate-500 block">
-                  {docLanguage !== 'en' ? 'مواصفات مصيدة الدهون:' : 'Grease Trap Specs:'}
+                <span className="text-[10px] font-bold text-slate-500 block">
+                  {docLanguage !== 'en' ? 'دورية الصيانة والهاتف' : 'Frequency & Phone'}
                 </span>
-                <p className="font-bold text-slate-800">
-                  {selectedClient?.trapCapacity ? `${selectedClient.trapCapacity} Gallons` : 'Standard 100-250 Gallons'}
+                <p className="font-semibold text-emerald-800">
+                  {selectedClient?.frequency || 'Monthly Routine'}
                 </p>
-                <p className="text-[9px] text-slate-500">
-                  {docLanguage !== 'en' ? 'نوع الخدمة:' : 'Service Type:'} {selectedClient?.serviceType || 'GTC'}
-                </p>
-              </div>
-
-              <div className="space-y-0.5">
-                <span className="text-[9px] font-black uppercase text-slate-500 block">
-                  {docLanguage !== 'en' ? 'دورية وتكرار الصيانة:' : 'Service Frequency:'}
-                </span>
-                <p className="font-bold text-emerald-800">
-                  {selectedClient?.frequency || 'Monthly Routine / شهري'}
-                </p>
-                <p className="text-[9px] text-slate-500 font-mono">
-                  Tel: {selectedClient?.phone || '+971 50 123 4567'}
+                <p className="text-[11px] text-slate-600 font-mono">
+                  {selectedClient?.phone || '+971 54 305 6752'}
                 </p>
               </div>
             </div>
 
             {/* Official Inspection & Maintenance Log Table */}
             <div>
-              <div className="flex justify-between items-center mb-1.5">
-                <h3 className="text-xs font-black uppercase tracking-wider text-slate-900 flex items-center gap-1.5">
+              <div className="flex flex-wrap justify-between items-center gap-2 mb-2">
+                <h3 className="text-xs sm:text-sm font-bold text-slate-900 flex items-center gap-1.5">
                   <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                  <span>{docLanguage !== 'en' ? 'جدول تسجيل زيارات الشفط والصيانة الميدانية' : 'Field Suction & Maintenance Visit Records'}</span>
+                  <span>
+                    {docLanguage !== 'en'
+                      ? 'جدول تسجيل زيارات الشفط والصيانة الميدانية'
+                      : 'Technician Service & Maintenance Records'}
+                  </span>
                 </h3>
-                <span className="text-[8.5px] text-slate-500 font-bold">
-                  {docLanguage !== 'en' ? 'يتم التعبئة والتوقيع يدوياً من قبل الفني ومسؤول المحل عند كل زيارة' : 'Manually filled and signed by technician and store manager on each visit'}
+                <span className="text-[11px] text-slate-500">
+                  {docLanguage !== 'en'
+                    ? 'يتم التعبئة والتوقيع يدوياً من قبل الفني ومسؤول المنشأة عند كل زيارة'
+                    : 'Completed and signed on-site by the technician and site manager after each visit'}
                 </span>
               </div>
 
-              <table className="w-full text-[9.5px] border border-slate-400">
+              <table className="w-full text-[10px] border border-slate-400">
                 <thead>
-                  <tr className="bg-slate-100 text-slate-800 font-black text-center uppercase tracking-tight">
-                    <th className="p-1.5 border border-slate-400 w-8">#</th>
-                    <th className="p-1.5 border border-slate-400 w-28">
+                  <tr className="bg-slate-100 text-slate-900 font-bold text-center">
+                    <th className="p-2 border border-slate-400 w-8">#</th>
+                    <th className="p-2 border border-slate-400 w-28">
                       {docLanguage !== 'en' && 'تاريخ ووقت الزيارة'}
                       {docLanguage === 'bilingual' && <br />}
                       {docLanguage !== 'ar' && 'Date & Time'}
                       <br />
-                      <span className="text-[7.5px] font-mono font-semibold text-slate-500">dd-mm-yyyy hh:mm</span>
+                      <span className="text-[8.5px] font-mono font-normal text-slate-500">DD-MM-YYYY HH:MM</span>
                     </th>
-                    <th className="p-1.5 border border-slate-400 w-24">
-                      {docLanguage !== 'en' && 'سمك طبقة الدهون (سم)'}
+                    <th className="p-2 border border-slate-400 w-24">
+                      {docLanguage !== 'en' && 'سمك الدهون (سم)'}
                       {docLanguage === 'bilingual' && <br />}
-                      {docLanguage !== 'ar' && 'Grease Layer (cm)'}
+                      {docLanguage !== 'ar' && 'Grease (cm)'}
                     </th>
-                    <th className="p-1.5 border border-slate-400 w-24">
+                    <th className="p-2 border border-slate-400 w-24">
                       {docLanguage !== 'en' && 'حجم السحب (جالون)'}
                       {docLanguage === 'bilingual' && <br />}
-                      {docLanguage !== 'ar' && 'Suction Vol (Gal)'}
+                      {docLanguage !== 'ar' && 'Volume (Gal)'}
                     </th>
-                    <th className="p-1.5 border border-slate-400 w-36">
-                      {docLanguage !== 'en' && 'حالة التنظيف والكشط'}
+                    <th className="p-2 border border-slate-400 w-36">
+                      {docLanguage !== 'en' && 'العمل المنفذ'}
                       {docLanguage === 'bilingual' && <br />}
-                      {docLanguage !== 'ar' && 'Cleaning / Flushing'}
+                      {docLanguage !== 'ar' && 'Work Performed'}
                     </th>
-                    <th className="p-1.5 border border-slate-400 w-32">
-                      {docLanguage !== 'en' && 'اسم الفني ورقم الصهريج'}
+                    <th className="p-2 border border-slate-400 w-32">
+                      {docLanguage !== 'en' && 'اسم الفني والصهريج'}
                       {docLanguage === 'bilingual' && <br />}
-                      {docLanguage !== 'ar' && 'Tech Name & Tanker'}
+                      {docLanguage !== 'ar' && 'Technician & Tanker'}
                     </th>
-                    <th className="p-1.5 border border-slate-400 w-32">
-                      {docLanguage !== 'en' && 'توقيع وختم مسؤول المحل'}
+                    <th className="p-2 border border-slate-400 w-32">
+                      {docLanguage !== 'en' && 'توقيع مسؤول المنشأة'}
                       {docLanguage === 'bilingual' && <br />}
                       {docLanguage !== 'ar' && 'Manager Signature'}
                     </th>
-                    <th className="p-1.5 border border-slate-400 w-32">
+                    <th className="p-2 border border-slate-400 w-32">
                       {docLanguage !== 'en' && 'ملاحظات مفتش البلدية'}
                       {docLanguage === 'bilingual' && <br />}
-                      {docLanguage !== 'ar' && 'Municipality Inspector'}
+                      {docLanguage !== 'ar' && 'Inspector Notes'}
                     </th>
                   </tr>
                 </thead>
                 <tbody>
                   {Array.from({ length: rowCount }).map((_, index) => (
-                    <tr key={index} className="h-9 hover:bg-slate-50 transition">
-                      <td className="border border-slate-300 text-center font-mono font-bold text-slate-500">
+                    <tr key={index} className="h-10">
+                      <td className="border border-slate-300 text-center font-mono font-semibold text-slate-600 tabular-nums">
                         {index + 1}
                       </td>
-                      <td className="border border-slate-300 text-center font-mono"></td>
-                      <td className="border border-slate-300 text-center font-mono"></td>
-                      <td className="border border-slate-300 text-center font-mono"></td>
+                      <td className="border border-slate-300"></td>
+                      <td className="border border-slate-300"></td>
+                      <td className="border border-slate-300"></td>
                       <td className="border border-slate-300 text-center">
-                        <div className="flex justify-around items-center text-[7.5px] text-slate-400 px-1">
-                          <span>[ ] تنظيف كامل</span>
-                          <span>[ ] تسليك</span>
-                          <span>[ ] غسيل</span>
+                        <div className="flex justify-around items-center text-[8.5px] text-slate-500 px-1">
+                          <span>[ ] {docLanguage === 'en' ? 'Clean' : 'تنظيف'}</span>
+                          <span>[ ] {docLanguage === 'en' ? 'Flush' : 'تسليك'}</span>
+                          <span>[ ] {docLanguage === 'en' ? 'Wash' : 'غسيل'}</span>
                         </div>
                       </td>
-                      <td className="border border-slate-300 text-center"></td>
-                      <td className="border border-slate-300 text-center"></td>
-                      <td className="border border-slate-300 text-center"></td>
+                      <td className="border border-slate-300"></td>
+                      <td className="border border-slate-300"></td>
+                      <td className="border border-slate-300"></td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
 
-            {/* Municipality Directives & Emergency Contacts */}
+            {/* Municipality Directives */}
             {includeInstructions && (
-              <div className="bg-amber-50/80 border border-amber-300 p-3 rounded-xl space-y-1 text-[8.5px] text-amber-950">
-                <div className="flex items-center gap-1.5 font-black uppercase text-amber-900">
-                  <Info className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+              <div className="bg-amber-50/70 border border-amber-300 p-3.5 rounded-xl space-y-1.5 text-[10px] text-amber-950">
+                <div className="flex items-center gap-1.5 font-bold text-amber-900">
+                  <Info className="w-4 h-4 text-amber-700 shrink-0" />
                   <span>
-                    {docLanguage !== 'en' 
-                      ? 'تعليمات واشتراطات بلدية مدينة العين الخاصة بمصائد الدهون في المنشآت التجارية والغذائية:'
-                      : 'Al Ain Municipality Mandatory Directives for Commercial Food & Grease Trap Establishments:'}
+                    {docLanguage !== 'en'
+                      ? 'اشتراطات بلدية مدينة العين لمصائد الدهون في المنشآت الغذائية والتجارية:'
+                      : 'Al Ain Municipality Directives for Commercial Kitchen & Grease Trap Sites:'}
                   </span>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-0.5 leading-normal">
-                  <p>• {docLanguage !== 'en' ? 'يجب الاحتفاظ بهذا السجل داخل المنشأة وعرضه لمفتشي البلدية والصحة العامة عند كل تفتيش دوري.' : 'Keep this log book on-site at all times for municipal health and environmental audits.'}</p>
-                  <p>• {docLanguage !== 'en' ? 'يُحظر تماماً تصريف زيوت القلي المستعملة أو الشحوم في شبكة الصرف الصحي العامة.' : 'Prohibited to discharge cooking oils or fats directly into the public sewer network.'}</p>
-                  <p>• {docLanguage !== 'en' ? 'يتم التخلص من الشحوم المسحوبة حصرياً في محطات المعالجة المعتمدة لبلدية العين.' : 'Disposal must strictly occur at certified Al Ain municipal wastewater plants.'}</p>
-                  <p>• {docLanguage !== 'en' ? 'طوارئ وعمليات وينجي: info@wingico.com • wingico.com • 971543056752+ • طوارئ بلدية العين: 800555' : 'Wingi Operations: info@wingico.com • wingico.com • +971 54 305 6752 • Al Ain Municipality: 800555'}</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 leading-relaxed">
+                  <p>· {docLanguage !== 'en' ? 'يجب حفظ هذا السجل داخل المنشأة وتقديمه لمفتشي البلدية عند الطلب.' : 'Keep this log book on-site for municipal health and environmental inspections.'}</p>
+                  <p>· {docLanguage !== 'en' ? 'يُمنع تصريف زيوت القلي أو الشحوم في شبكة الصرف الصحي العامة.' : 'Never discharge used cooking oil or grease into public sewer lines.'}</p>
+                  <p>· {docLanguage !== 'en' ? 'يتم تفريغ الشحوم المسحوبة في محطات المعالجة المعتمدة لبلدية العين فقط.' : 'Extracted waste is disposed of strictly at approved Al Ain municipal treatment plants.'}</p>
+                  <p>· {docLanguage !== 'en' ? 'عمليات وينجي: +971 54 305 6752 · طوارئ بلدية العين: 800555' : 'Wingi Operations: +971 54 305 6752 · Al Ain Municipality: 800555'}</p>
                 </div>
               </div>
             )}
 
-            {/* Signatures & Stamp Footer */}
-            <div className="border-t-2 border-slate-900 pt-3 flex justify-between items-center text-xs">
-              <div className="space-y-1">
-                <p className="text-[9px] font-black uppercase text-slate-500">
-                  {docLanguage !== 'en' ? 'ختم واعتماد شركة وينجي (المقاول المعتمد):' : 'Wingi Authorized Stamp & Certification:'}
+            {/* Signatures & Stamps Footer */}
+            <div className="border-t-2 border-slate-900 pt-4 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-bold text-slate-600">
+                  {docLanguage !== 'en' ? 'ختم واعتماد شركة وينجي (المقاول المعتمد)' : 'Wingi Authorized Stamp'}
                 </p>
-                <div className="w-36 h-12 border border-dashed border-slate-300 rounded-lg flex items-center justify-center text-[8px] text-slate-400 italic">
-                  Official Seal / الختم الرسمي
+                <div className="w-48 h-14 border border-dashed border-slate-400 rounded-xl flex items-center justify-center text-[10px] text-slate-400">
+                  {docLanguage !== 'en' ? 'الختم الرسمي' : 'Official Seal'}
                 </div>
               </div>
 
-              <div className="text-center">
-                <p className="text-[9px] font-black uppercase text-slate-500">
-                  {docLanguage !== 'en' ? 'الرمز التعريفي والتحقق الذكي:' : 'Verification QR:'}
+              <div className="space-y-1.5 sm:text-end sm:flex sm:flex-col sm:items-end">
+                <p className="text-[11px] font-bold text-slate-600">
+                  {docLanguage !== 'en' ? 'ختم وتوقيع المنشأة / مسؤول الموقع' : 'Establishment Stamp & Manager Signature'}
                 </p>
-                <div className="w-12 h-12 mx-auto bg-slate-900 p-1 rounded-md text-white flex flex-col items-center justify-center font-mono text-[7px]">
-                  <span>QR CODE</span>
-                  <span>VERIFIED</span>
-                </div>
-              </div>
-
-              <div className="space-y-1 text-end">
-                <p className="text-[9px] font-black uppercase text-slate-500">
-                  {docLanguage !== 'en' ? 'ختم المنشأة ومسؤول المطعم / المنشأة:' : 'Establishment Store Manager Stamp:'}
-                </p>
-                <div className="w-36 h-12 border border-dashed border-slate-300 rounded-lg flex items-center justify-center text-[8px] text-slate-400 italic">
-                  Client Stamp / ختم المنشأة
+                <div className="w-48 h-14 border border-dashed border-slate-400 rounded-xl flex items-center justify-center text-[10px] text-slate-400">
+                  {docLanguage !== 'en' ? 'ختم المنشأة' : 'Client Stamp'}
                 </div>
               </div>
             </div>
 
-            {/* Official Contact Strip */}
-            <div className="pt-2 text-center border-t border-slate-200 text-[8.5px] font-mono text-slate-500 font-bold flex flex-wrap justify-center items-center gap-3">
-              <span className="text-indigo-600">✉ info@wingico.com</span>
-              <span>•</span>
-              <span className="text-emerald-700">🌐 wingico.com</span>
-              <span>•</span>
-              <span>📞 +971 54 305 6752</span>
+            <div className="pt-2 text-center border-t border-slate-200 text-[10px] font-mono text-slate-500">
+              info@wingico.com · wingico.com · +971 54 305 6752
             </div>
-
           </div>
         </div>
-
-        {/* Modal Bottom Close Bar (no-print) */}
-        <div className="p-4 bg-slate-900 border-t border-slate-800 flex items-center justify-between no-print shrink-0">
-          <span className="text-xs text-slate-400">
-            {language === 'ar' ? 'انتهيت من مراجعة السجل البلدي؟' : 'Finished reviewing Municipal Log Book?'}
-          </span>
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={handleShareLogBook}
-              disabled={isSharing}
-              className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-lg active:scale-95"
-            >
-              {isSharing ? (
-                <Loader2 className="w-4 h-4 animate-spin text-white" />
-              ) : (
-                <Share2 className="w-4 h-4" />
-              )}
-              <span>{isSharing ? (language === 'ar' ? 'جاري المشاركة...' : 'Sharing...') : (language === 'ar' ? 'مشاركة السجل' : 'Share Log Book')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-5 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-lg active:scale-95"
-            >
-              <X className="w-4 h-4" />
-              <span>{language === 'ar' ? '✕ إغلاق المستند والرجوع' : '✕ Close Document & Return'}</span>
-            </button>
-          </div>
-        </div>
-
       </div>
 
       {/* Interactive Document Share Modal */}
       <DocumentShareModal
         isOpen={isShareModalOpen}
         onClose={() => setIsShareModalOpen(false)}
-        title={docLanguage === 'en' ? 'Al Ain Municipality Approved Grease Trap Client Log Book' : 'سجل صيانة ومتابعة مصائد الدهون المعتمد (بلدية مدينة العين)'}
+        title={
+          docLanguage === 'en'
+            ? 'Al Ain Municipality Approved Grease Trap Client Log Book'
+            : 'سجل صيانة ومتابعة مصائد الدهون المعتمد (بلدية مدينة العين)'
+        }
         documentType="logbook"
         clientName={selectedClient?.name || 'Client'}
         refCode={`MUNI-LOG-${selectedClient?.id || 'WG'}`}

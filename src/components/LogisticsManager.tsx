@@ -17,6 +17,7 @@ import {
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 import { showAppToast } from '../utils/appToast';
 import { getClientCoordinates } from '../utils/locationUtils';
+import { formatDateDDMMYYYY } from '../utils/dateFormat';
 
 export { getClientCoordinates };
 
@@ -294,61 +295,68 @@ export default function LogisticsManager({
     ['technician', 'operator', 'manager', 'owner', 'admin'].includes((u.role || '').toLowerCase())
   );
 
+  const offDayPresets = [
+    'Public Holiday',
+    'Eid Break',
+    'Fleet Maintenance',
+    'Municipality Inspection',
+  ];
+
   return (
-    <div id="logistics-manager-container" className="space-y-6">
-      {/* Sub-Navigation */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-1">
+    <div id="logistics-manager-container" className="space-y-5">
+      {/* Segmented Sub-Navigation */}
+      <div className="inline-flex flex-wrap items-center gap-1 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl border border-slate-200/70 dark:border-slate-800">
         <button
           type="button"
           onClick={() => setActiveSubTab('off-days')}
-          className={`px-4 py-2.5 text-xs font-bold uppercase tracking-wider transition-all duration-150 border-b-2 cursor-pointer flex items-center gap-2 whitespace-nowrap shrink-0 ${
+          className={`min-h-[42px] px-4 py-2 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-2 whitespace-nowrap shrink-0 ${
             activeSubTab === 'off-days'
-              ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
-              : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+              ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
           <CalendarOff className="w-4 h-4" />
           <span>Company Off-Days</span>
-          <span className="font-mono tabular-nums text-[11px] opacity-75">({offDays.length})</span>
+          <span className="font-mono tabular-nums text-xs opacity-75">({offDays.length})</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveSubTab('fleet')}
-          className={`px-4 py-2.5 text-xs font-bold uppercase tracking-wider transition-all duration-150 border-b-2 cursor-pointer flex items-center gap-2 whitespace-nowrap shrink-0 ${
+          className={`min-h-[42px] px-4 py-2 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-2 whitespace-nowrap shrink-0 ${
             activeSubTab === 'fleet'
-              ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
-              : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+              ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
           <Truck className="w-4 h-4" />
           <span>Fleet Vehicles & Drivers</span>
-          <span className="font-mono tabular-nums text-[11px] opacity-75">({vehicles.length})</span>
+          <span className="font-mono tabular-nums text-xs opacity-75">({vehicles.length})</span>
         </button>
       </div>
 
       {/* TAB 1: COMPANY OFF-DAYS */}
       {activeSubTab === 'off-days' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-2xl shadow-sm space-y-4">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 rounded-2xl shadow-xs space-y-4">
             <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-100">
-                {editingOffDay ? 'Edit Off-Day / Holiday' : 'Register Off-Day / Holiday'}
+              <h4 className="text-base font-bold text-slate-900 dark:text-white">
+                {editingOffDay ? 'Edit Off-Day' : 'Add Company Off-Day'}
               </h4>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
                 {editingOffDay
-                  ? 'Modify registered company holiday settings or date constraints.'
-                  : 'Pending visits scheduled on an off-day automatically shift to the next working day across calendars and trip routes.'}
+                  ? 'Update the holiday date or reason below.'
+                  : 'Scheduled visits on an off-day automatically skip to the next working day.'}
               </p>
             </div>
 
-            <form onSubmit={handleSaveOffDay} className="space-y-4 pt-2">
+            <form onSubmit={handleSaveOffDay} className="space-y-4">
               <div>
-                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
-                  Holiday Date
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                  Off-Day Date
                 </label>
                 <div className="relative">
-                  <span className="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
+                  <span className="absolute inset-y-0 left-0 flex items-center pl-3.5 text-slate-400 pointer-events-none">
                     <Calendar className="w-4 h-4" />
                   </span>
                   <input
@@ -356,31 +364,47 @@ export default function LogisticsManager({
                     required
                     value={newOffDate}
                     onChange={(e) => setNewOffDate(e.target.value)}
-                    className="w-full pl-9 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-600/15 focus:border-indigo-600 text-xs text-slate-900 dark:text-white font-mono"
+                    className="w-full min-h-[44px] pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm text-slate-900 dark:text-white font-mono"
                   />
                 </div>
               </div>
 
-              <div>
-                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
-                  Reason / Description
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Reason
                 </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {offDayPresets.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setNewReason(preset)}
+                      className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-xs font-medium transition cursor-pointer ${
+                        newReason === preset
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. Eid Al Fitr, National Day, Fleet Inspection"
+                  placeholder="Or type custom reason..."
                   value={newReason}
                   onChange={(e) => setNewReason(e.target.value)}
-                  className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-600/15 focus:border-indigo-600 text-xs text-slate-900 dark:text-white"
+                  className="w-full min-h-[44px] px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm text-slate-900 dark:text-white"
                 />
               </div>
 
-              <div className="flex gap-2">
+              <div className="flex gap-2 pt-1">
                 {editingOffDay && (
                   <button
                     type="button"
                     onClick={handleCancelOffEdit}
-                    className="flex-1 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-xl text-[10px] font-bold uppercase tracking-widest py-3 transition cursor-pointer whitespace-nowrap shrink-0"
+                    className="flex-1 min-h-[44px] border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-xl text-xs font-semibold py-2.5 transition cursor-pointer whitespace-nowrap shrink-0"
                   >
                     Cancel
                   </button>
@@ -388,8 +412,10 @@ export default function LogisticsManager({
                 <button
                   type="submit"
                   disabled={isSubmittingOff}
-                  className={`flex-1 text-white text-[10px] font-bold uppercase tracking-widest py-3 px-4 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0 ${
-                    editingOffDay ? 'bg-indigo-600 hover:bg-indigo-500' : 'bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500'
+                  className={`flex-1 min-h-[44px] text-white text-xs font-bold py-2.5 px-4 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0 ${
+                    editingOffDay
+                      ? 'bg-indigo-600 hover:bg-indigo-500'
+                      : 'bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500'
                   }`}
                 >
                   {editingOffDay ? (
@@ -400,7 +426,7 @@ export default function LogisticsManager({
                   ) : (
                     <>
                       <Plus className="w-4 h-4" />
-                      <span>{isSubmittingOff ? 'Adding...' : 'Register Off-Day'}</span>
+                      <span>{isSubmittingOff ? 'Adding...' : 'Add Off-Day'}</span>
                     </>
                   )}
                 </button>
@@ -408,19 +434,24 @@ export default function LogisticsManager({
             </form>
           </div>
 
-          <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-2xl shadow-sm space-y-4">
-            <h4 className="text-xs font-bold uppercase tracking-widest text-indigo-600 dark:text-indigo-400">
-              Registered Non-Service Dates
-            </h4>
+          <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 rounded-2xl shadow-xs space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="text-base font-bold text-slate-900 dark:text-white">
+                Scheduled Non-Service Dates
+              </h4>
+              <span className="text-xs text-slate-500 dark:text-slate-400 font-medium tabular-nums">
+                {offDays.length} total
+              </span>
+            </div>
 
             {offDays.length === 0 ? (
               <div className="text-center py-12 text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
                 <Calendar className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto mb-2" />
-                <p className="text-[11px] font-bold uppercase tracking-wider">No Company Off-Days Registered</p>
-                <p className="text-xs mt-1 text-slate-400">All scheduled services will follow regular contract calendars.</p>
+                <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">No Company Off-Days Added</p>
+                <p className="text-xs mt-1 text-slate-400">Regular contract schedules will run on all days.</p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[420px] overflow-y-auto pr-1">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[460px] overflow-y-auto pr-1">
                 {offDays
                   .slice()
                   .sort((a, b) => (a.date || '').localeCompare(b.date || ''))
@@ -430,23 +461,23 @@ export default function LogisticsManager({
                       className="p-3.5 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 rounded-xl flex items-center justify-between gap-3 hover:border-slate-300 dark:hover:border-slate-600 transition"
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="p-2.5 bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 rounded-lg shrink-0">
+                        <div className="p-2.5 bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 rounded-xl shrink-0">
                           <CalendarOff className="w-4 h-4" />
                         </div>
                         <div className="min-w-0">
-                          <h5 className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                          <h5 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                             {day.reason}
                           </h5>
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums mt-0.5">
-                            {day.date}
+                          <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums mt-0.5">
+                            {formatDateDDMMYYYY(day.date)}
                           </p>
                         </div>
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           onClick={() => handleEditOffClick(day)}
-                          className={`p-1.5 rounded-lg transition cursor-pointer ${
+                          className={`p-2 rounded-lg transition cursor-pointer ${
                             editingOffDay?.id === day.id
                               ? 'bg-indigo-100 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400'
                               : 'text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-slate-700'
@@ -462,14 +493,14 @@ export default function LogisticsManager({
                             <button
                               type="button"
                               onClick={() => day.id && handleDeleteOffDay(day.id)}
-                              className="px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[10px] font-bold uppercase cursor-pointer whitespace-nowrap shrink-0"
+                              className="min-h-[34px] px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
                             >
                               Confirm
                             </button>
                             <button
                               type="button"
                               onClick={() => setDeleteConfirmId(null)}
-                              className="px-2 py-1 bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-lg text-[10px] font-bold uppercase cursor-pointer whitespace-nowrap shrink-0"
+                              className="min-h-[34px] px-2.5 py-1 bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
                             >
                               No
                             </button>
@@ -478,7 +509,7 @@ export default function LogisticsManager({
                           <button
                             type="button"
                             onClick={() => day.id && setDeleteConfirmId(day.id)}
-                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/60 rounded-lg transition cursor-pointer"
+                            className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/60 rounded-lg transition cursor-pointer"
                             title="Remove Holiday"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -495,35 +526,35 @@ export default function LogisticsManager({
 
       {/* TAB 2: FLEET VEHICLES & DRIVERS */}
       {activeSubTab === 'fleet' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
           {/* Add / Edit Vehicle Form */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-2xl shadow-sm space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 rounded-2xl shadow-xs space-y-4">
             <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-100">
-                {editingVehicle ? 'Edit Fleet Vehicle' : 'Register Service Vehicle'}
+              <h4 className="text-base font-bold text-slate-900 dark:text-white">
+                {editingVehicle ? 'Edit Fleet Vehicle' : 'Add Service Vehicle'}
               </h4>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                Assign tanker plates, tank capacities, and primary field drivers so daily Trip routes can dispatch to specific trucks.
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                Add trucks and assign their default driver so daily GPS routes select them in one click.
               </p>
             </div>
 
-            <form onSubmit={handleSaveVehicle} className="space-y-3.5 pt-1">
+            <form onSubmit={handleSaveVehicle} className="space-y-3.5">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
                     Vehicle Name *
                   </label>
                   <input
                     type="text"
                     required
-                    placeholder="e.g. Vacuum Truck 1"
+                    placeholder="e.g. Tanker 1"
                     value={vehicleName}
                     onChange={(e) => setVehicleName(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                    className="w-full min-h-[42px] px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
                     Plate Number *
                   </label>
                   <input
@@ -532,20 +563,20 @@ export default function LogisticsManager({
                     placeholder="e.g. AUH-54821"
                     value={plateNumber}
                     onChange={(e) => setPlateNumber(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono uppercase text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                    className="w-full min-h-[42px] px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-mono uppercase text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
                     Vehicle Type
                   </label>
                   <select
                     value={vehicleType}
                     onChange={(e) => setVehicleType(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                    className="w-full min-h-[42px] px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   >
                     <option value="Vacuum Tanker">Vacuum Tanker</option>
                     <option value="Service Van">Service Van</option>
@@ -554,8 +585,8 @@ export default function LogisticsManager({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
-                    Tank Capacity (L)
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Capacity (Liters)
                   </label>
                   <input
                     type="number"
@@ -564,19 +595,19 @@ export default function LogisticsManager({
                     placeholder="2000"
                     value={capacityLiters}
                     onChange={(e) => setCapacityLiters(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono tabular-nums text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                    className="w-full min-h-[42px] px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-mono tabular-nums text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
-                  Default Driver / Technician
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Default Driver
                 </label>
                 <select
                   value={assignedDriverId}
                   onChange={(e) => handleSelectDriverProfile(e.target.value)}
-                  className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                  className="w-full min-h-[42px] px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 >
                   <option value="">-- Unassigned / Custom Name --</option>
                   {driverCandidates.map((staff) => (
@@ -589,19 +620,19 @@ export default function LogisticsManager({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
-                    Driver Display Name
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Driver Name
                   </label>
                   <input
                     type="text"
                     placeholder="Driver full name"
                     value={assignedDriverName}
                     onChange={(e) => setAssignedDriverName(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                    className="w-full min-h-[42px] px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
                     Driver Phone
                   </label>
                   <input
@@ -609,43 +640,47 @@ export default function LogisticsManager({
                     placeholder="+971 50..."
                     value={assignedDriverPhone}
                     onChange={(e) => setAssignedDriverPhone(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                    className="w-full min-h-[42px] px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
-                  Operational Status
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Vehicle Status
                 </label>
                 <div className="grid grid-cols-3 gap-1.5">
-                  {(['active', 'maintenance', 'retired'] as const).map((st) => (
+                  {([
+                    { id: 'active', label: 'Active' },
+                    { id: 'maintenance', label: 'Maintenance' },
+                    { id: 'retired', label: 'Retired' },
+                  ] as const).map((st) => (
                     <button
-                      key={st}
+                      key={st.id}
                       type="button"
-                      onClick={() => setVehicleStatus(st)}
-                      className={`py-2 px-2 rounded-xl text-[10px] font-bold uppercase tracking-wider border transition cursor-pointer whitespace-nowrap shrink-0 ${
-                        vehicleStatus === st
+                      onClick={() => setVehicleStatus(st.id)}
+                      className={`min-h-[40px] py-2 px-2 rounded-xl text-xs font-semibold border transition cursor-pointer whitespace-nowrap shrink-0 ${
+                        vehicleStatus === st.id
                           ? 'bg-indigo-600 text-white border-indigo-600'
                           : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                       }`}
                     >
-                      {st}
+                      {st.label}
                     </button>
                   ))}
                 </div>
               </div>
 
               <div>
-                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
                   Notes
                 </label>
                 <input
                   type="text"
-                  placeholder="Optional inspection date, hose specs, or municipal permit"
+                  placeholder="Optional inspection notes or permit info"
                   value={vehicleNotes}
                   onChange={(e) => setVehicleNotes(e.target.value)}
-                  className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                  className="w-full min-h-[42px] px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               </div>
 
@@ -654,7 +689,7 @@ export default function LogisticsManager({
                   <button
                     type="button"
                     onClick={resetVehicleForm}
-                    className="flex-1 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-xl text-[10px] font-bold uppercase tracking-widest py-3 transition cursor-pointer whitespace-nowrap shrink-0"
+                    className="flex-1 min-h-[44px] border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-xl text-xs font-semibold py-2.5 transition cursor-pointer whitespace-nowrap shrink-0"
                   >
                     Cancel
                   </button>
@@ -662,7 +697,7 @@ export default function LogisticsManager({
                 <button
                   type="submit"
                   disabled={isSubmittingVehicle}
-                  className="flex-1 bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-bold uppercase tracking-widest py-3 px-4 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+                  className="flex-1 min-h-[44px] bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold py-2.5 px-4 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
                   {editingVehicle ? <Edit2 className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
                   <span>
@@ -670,7 +705,7 @@ export default function LogisticsManager({
                       ? 'Saving...'
                       : editingVehicle
                       ? 'Save Vehicle'
-                      : 'Add Fleet Vehicle'}
+                      : 'Add Vehicle'}
                   </span>
                 </button>
               </div>
@@ -678,12 +713,12 @@ export default function LogisticsManager({
           </div>
 
           {/* Registered Fleet Roster */}
-          <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-2xl shadow-sm space-y-4">
+          <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 rounded-2xl shadow-xs space-y-4">
             <div className="flex items-center justify-between gap-2">
-              <h4 className="text-xs font-bold uppercase tracking-widest text-indigo-600 dark:text-indigo-400">
-                Registered Service Fleet ({vehicles.length})
+              <h4 className="text-base font-bold text-slate-900 dark:text-white">
+                Service Fleet ({vehicles.length})
               </h4>
-              <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+              <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
                 {vehicles.filter((v) => v.status === 'active').length} active ready
               </span>
             </div>
@@ -691,13 +726,13 @@ export default function LogisticsManager({
             {vehicles.length === 0 ? (
               <div className="text-center py-12 text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
                 <Truck className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto mb-2" />
-                <p className="text-[11px] font-bold uppercase tracking-wider">No Fleet Vehicles Registered</p>
+                <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">No Fleet Vehicles Added</p>
                 <p className="text-xs mt-1 text-slate-400">
-                  Register your tankers and vans on the left to assign vehicles to daily routes.
+                  Add your service trucks on the left to assign them to daily routes.
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 max-h-[520px] overflow-y-auto pr-1">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 max-h-[540px] overflow-y-auto pr-1">
                 {vehicles.map((v) => (
                   <div
                     key={v.id}
@@ -705,30 +740,28 @@ export default function LogisticsManager({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
-                            {v.name}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums mt-0.5">
-                          <span className="font-bold text-slate-700 dark:text-slate-200">{v.plateNumber}</span>
+                        <span className="text-sm font-bold text-slate-900 dark:text-white block truncate">
+                          {v.name}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                          <span className="font-mono font-bold text-slate-700 dark:text-slate-200">{v.plateNumber}</span>
                           {v.type && (
                             <>
                               <span aria-hidden="true">·</span>
-                              <span className="font-sans">{v.type}</span>
+                              <span>{v.type}</span>
                             </>
                           )}
                           {v.capacityLiters ? (
                             <>
                               <span aria-hidden="true">·</span>
-                              <span>{v.capacityLiters} L</span>
+                              <span className="font-mono">{v.capacityLiters} L</span>
                             </>
                           ) : null}
                         </div>
                       </div>
 
                       <span
-                        className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase shrink-0 ${
+                        className={`inline-flex items-center gap-1 text-xs font-semibold capitalize shrink-0 ${
                           v.status === 'active'
                             ? 'text-emerald-600 dark:text-emerald-400'
                             : v.status === 'maintenance'
@@ -747,7 +780,7 @@ export default function LogisticsManager({
                       </span>
                     </div>
 
-                    <div className="space-y-1 text-xs text-slate-600 dark:text-slate-300 border-t border-slate-200/80 dark:border-slate-700/80 pt-2.5">
+                    <div className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300 border-t border-slate-200/80 dark:border-slate-700/80 pt-2.5">
                       <div className="flex items-center gap-1.5">
                         <User className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
                         <span className="font-semibold">
@@ -755,13 +788,16 @@ export default function LogisticsManager({
                         </span>
                       </div>
                       {v.assignedDriverPhone && (
-                        <div className="flex items-center gap-1.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                          <Phone className="w-3 h-3 shrink-0" />
+                        <a
+                          href={`tel:${v.assignedDriverPhone}`}
+                          className="inline-flex items-center gap-1.5 font-mono text-xs text-indigo-600 dark:text-indigo-400 hover:underline"
+                        >
+                          <Phone className="w-3.5 h-3.5 shrink-0" />
                           <span>{v.assignedDriverPhone}</span>
-                        </div>
+                        </a>
                       )}
                       {v.notes && (
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 italic truncate">
+                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                           {v.notes}
                         </p>
                       )}
@@ -771,9 +807,9 @@ export default function LogisticsManager({
                       <button
                         type="button"
                         onClick={() => handleEditVehicleClick(v)}
-                        className="px-2.5 py-1.5 bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-lg text-[10px] font-bold uppercase cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0"
+                        className="min-h-[36px] px-3 py-1.5 bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-semibold cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
                       >
-                        <Edit2 className="w-3 h-3" />
+                        <Edit2 className="w-3.5 h-3.5" />
                         <span>Edit</span>
                       </button>
 
@@ -782,14 +818,14 @@ export default function LogisticsManager({
                           <button
                             type="button"
                             onClick={() => v.id && handleDeleteVehicle(v.id)}
-                            className="px-2.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[10px] font-bold uppercase cursor-pointer whitespace-nowrap shrink-0"
+                            className="min-h-[36px] px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
                           >
                             Confirm
                           </button>
                           <button
                             type="button"
                             onClick={() => setDeleteVehicleConfirmId(null)}
-                            className="px-2 py-1.5 bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-lg text-[10px] font-bold uppercase cursor-pointer whitespace-nowrap shrink-0"
+                            className="min-h-[36px] px-2.5 py-1.5 bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
                           >
                             No
                           </button>
@@ -798,7 +834,7 @@ export default function LogisticsManager({
                         <button
                           type="button"
                           onClick={() => v.id && setDeleteVehicleConfirmId(v.id)}
-                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/60 rounded-lg transition cursor-pointer"
+                          className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/60 rounded-lg transition cursor-pointer"
                           title="Delete Vehicle"
                         >
                           <Trash2 className="w-4 h-4" />

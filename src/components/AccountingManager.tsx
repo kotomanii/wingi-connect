@@ -1171,355 +1171,248 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
     <div id="accounting-manager-container" className="space-y-6">
       
       {/* Workspace Top Navigation Bar */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-slate-200 shadow-sm">
-        <div className="flex items-center gap-1.5 overflow-x-auto p-1">
-          <button
-            type="button"
-            onClick={() => {
-              setAccountingViewMode('ledger');
-              setSelectedMonthFolder(null);
-            }}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold uppercase tracking-wider transition flex items-center gap-2 cursor-pointer ${
-              accountingViewMode === 'ledger' && !selectedMonthFolder
-                ? 'bg-slate-900 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <Receipt className="w-4 h-4 text-indigo-400" />
-            <span>{isAr ? 'دفتر الفواتير النشطة' : 'Active Invoices Ledger'}</span>
-            <span className="ml-1 px-2 py-0.5 rounded-full text-[9px] bg-indigo-500/20 text-indigo-600 font-mono font-bold">
-              {activeLedgerRecords.length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setAccountingViewMode('monthly_folders');
-              setSelectedMonthFolder(null);
-            }}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold uppercase tracking-wider transition flex items-center gap-2 cursor-pointer ${
-              accountingViewMode === 'monthly_folders' || selectedMonthFolder
-                ? 'bg-slate-900 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <FolderArchive className="w-4 h-4 text-amber-400" />
-            <span>{isAr ? 'مجلدات الفواتير المكتملة والشهرية' : 'Monthly Archived Folders'}</span>
-            <span className="ml-1 px-2 py-0.5 rounded-full text-[9px] bg-amber-500/20 text-amber-600 font-mono font-bold">
-              {monthFolderKeys.length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setAccountingViewMode('invoice_history');
-              setSelectedMonthFolder(null);
-            }}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold uppercase tracking-wider transition flex items-center gap-2 cursor-pointer ${
-              accountingViewMode === 'invoice_history'
-                ? 'bg-slate-900 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <History className="w-4 h-4 text-purple-400" />
-            <span>{isAr ? 'سجل تاريخ الفواتير الشامل' : 'Invoice History & Audit'}</span>
-            <span className="ml-1 px-2 py-0.5 rounded-full text-[9px] bg-purple-500/20 text-purple-600 font-mono font-bold">
-              {billingRecords.length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setAccountingViewMode('analytics');
-              setSelectedMonthFolder(null);
-            }}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold uppercase tracking-wider transition flex items-center gap-2 cursor-pointer ${
-              accountingViewMode === 'analytics'
-                ? 'bg-slate-900 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <BarChart3 className="w-4 h-4 text-emerald-400" />
-            <span>{isAr ? 'ملخص ومقارنة الإيرادات' : 'Monthly Financial Summaries'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setAccountingViewMode('client_statement_report');
-              setSelectedMonthFolder(null);
-            }}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold uppercase tracking-wider transition flex items-center gap-2 cursor-pointer ${
-              accountingViewMode === 'client_statement_report'
-                ? 'bg-slate-900 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <FileText className="w-4 h-4 text-cyan-400" />
-            <span>{isAr ? 'كشف حسابات وتقارير العملاء والطباعة' : 'Client Statements & Reports'}</span>
-            <span className="ml-1 px-2 py-0.5 rounded-full text-[9px] bg-cyan-500/20 text-cyan-600 font-mono font-bold">
-              {billingRecords.length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setAccountingViewMode('collector_field_invoices');
-              setSelectedMonthFolder(null);
-            }}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold uppercase tracking-wider transition flex items-center gap-2 cursor-pointer ${
-              accountingViewMode === 'collector_field_invoices'
-                ? 'bg-slate-900 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <Truck className="w-4 h-4 text-emerald-400" />
-            <span>{isAr ? 'فواتير وإيصالات التحصيل الميداني' : 'Collector Field Invoices & Handover'}</span>
-            <span className="ml-1 px-2 py-0.5 rounded-full text-[9px] bg-emerald-500/20 text-emerald-600 font-mono font-bold">
-              {billingRecords.filter(r => r.status !== 'paid' && ((r.amountPaid || 0) < (r.amountDue || 0))).length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setAccountingViewMode('aged_receivables');
-              setSelectedMonthFolder(null);
-            }}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold uppercase tracking-wider transition flex items-center gap-2 cursor-pointer ${
-              accountingViewMode === 'aged_receivables'
-                ? 'bg-rose-900 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <Clock className="w-4 h-4 text-rose-400" />
-            <span>{isAr ? 'أعمار الديون والتحصيل (30/60/90+)' : 'Aged Debt & Collections'}</span>
-            <span className="ml-1 px-2 py-0.5 rounded-full text-[9px] bg-rose-500/20 text-rose-600 font-mono font-bold">
-              {agedReceivablesData.totalOutstanding.toLocaleString()} AED
-            </span>
-          </button>
-        </div>
-
-        {/* Action Buttons Dropdown Menu */}
-        <div className="relative shrink-0 flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setLogBookInitialClientId(undefined);
-              setShowMunicipalLogBookModal(true);
-            }}
-            className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl text-[10px] uppercase tracking-wider transition flex items-center justify-center gap-1.5 shadow-sm cursor-pointer border border-emerald-500"
-            title={isAr ? 'طباعة وتصدير سجل متابعة وصيانة مصائد الدهون المعتمد لدى بلدية العين' : 'Official Al Ain Municipality Printable Client Grease Trap Log Book'}
-          >
-            <FileText className="w-3.5 h-3.5 text-emerald-200" />
-            <span>{isAr ? 'سجل بلدية العين (Log Book)' : 'Municipal Log Book'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              triggerAlert(isAr ? 'تم مزامنة وتحديث البيانات من قاعدة بيانات فايرستور بنجاح!' : 'Data synced and refreshed from Firestore database successfully!', 'success');
-            }}
-            className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl text-[10px] uppercase tracking-wider transition flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
-            title={isAr ? 'تحديث ومزامنة البيانات من فايرستور' : 'Sync and refresh data from Firestore'}
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>{isAr ? 'مزامنة / تحديث' : 'Sync / Refresh'}</span>
-          </button>
-
-          {/* Official UAE VAT 201 & Tax Invoices Export Button */}
-          {canExportReports && (
+      <div className="bg-white dark:bg-slate-900 p-3 sm:p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs space-y-3">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+          {/* 7 Sub-Tabs */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 xl:pb-0">
             <button
               type="button"
               onClick={() => {
-                window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'invoices_monthly' } }));
+                setAccountingViewMode('ledger');
+                setSelectedMonthFolder(null);
               }}
-              className="px-3.5 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-black rounded-xl text-[10px] uppercase tracking-wider transition flex items-center justify-center gap-1.5 shadow-sm cursor-pointer border border-emerald-400/30"
-              title={isAr ? 'تصدير إقرارات وفواتير ضريبة القيمة المضافة UAE VAT 201' : 'Official UAE VAT 201 Tax Invoices & Reports Export'}
+              className={`min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition flex items-center gap-2 cursor-pointer ${
+                accountingViewMode === 'ledger' && !selectedMonthFolder
+                  ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
             >
-              <Download className="w-3.5 h-3.5" />
-              <span>{isAr ? 'تصدير ضريبي معتمد (UAE VAT Export)' : 'UAE VAT 201 Export'}</span>
-              <span className="text-[8px] px-1 py-0.2 rounded bg-black/25 font-mono font-black">FTA</span>
+              <Receipt className="w-4 h-4 text-indigo-500" />
+              <span>{isAr ? 'الفواتير النشطة' : 'Active Bills'}</span>
+              <span className="px-1.5 py-0.5 rounded-md text-[11px] bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 font-mono font-bold tabular-nums">
+                {activeLedgerRecords.length}
+              </span>
             </button>
-          )}
 
-          {/* Quick Actions Dropdown Toggle */}
-          <div className="relative">
             <button
               type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                const dropdown = document.getElementById('accounting-actions-dropdown');
-                if (dropdown) {
-                  dropdown.classList.toggle('hidden');
-                }
+              onClick={() => {
+                setAccountingViewMode('monthly_folders');
+                setSelectedMonthFolder(null);
               }}
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-xl text-[10px] uppercase tracking-wider transition flex items-center gap-2 shadow-sm cursor-pointer"
+              className={`min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition flex items-center gap-2 cursor-pointer ${
+                accountingViewMode === 'monthly_folders' || selectedMonthFolder
+                  ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
             >
-              <span>{isAr ? '⚡ إجراءات العمليات المالية' : '⚡ Financial Operations'}</span>
-              <ChevronDown className="w-3.5 h-3.5" />
+              <FolderArchive className="w-4 h-4 text-amber-500" />
+              <span>{isAr ? 'المجلدات الشهرية' : 'Month Folders'}</span>
+              <span className="px-1.5 py-0.5 rounded-md text-[11px] bg-amber-500/15 text-amber-700 dark:text-amber-300 font-mono font-bold tabular-nums">
+                {monthFolderKeys.length}
+              </span>
             </button>
 
-            {/* Dropdown Menu List */}
-            <div id="accounting-actions-dropdown" className="hidden absolute right-0 mt-2 w-64 bg-white border border-slate-200 rounded-2xl shadow-xl z-50 p-2 space-y-1 animate-fade-in">
-              {canExportReports && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'invoices_history' } }));
-                    document.getElementById('accounting-actions-dropdown')?.classList.add('hidden');
-                  }}
-                  className="w-full text-start px-3 py-2.5 hover:bg-emerald-50 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-2.5 transition cursor-pointer border-b border-slate-100"
-                >
-                  <div className="p-1.5 bg-emerald-100 text-emerald-800 rounded-lg">
-                    <Download className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <span className="block text-[11px] font-black text-emerald-900">{isAr ? 'تصدير ضريبة القيمة المضافة UAE VAT 201' : 'UAE VAT 201 Tax Invoices Export'}</span>
-                    <span className="block text-[9px] text-slate-500 font-normal">{isAr ? 'تنزيل Excel / PDF / CSV جاهز لبرامج المحاسبة' : 'Download Excel / PDF / Accounting CSV'}</span>
-                  </div>
-                </button>
-              )}
+            <button
+              type="button"
+              onClick={() => {
+                setAccountingViewMode('invoice_history');
+                setSelectedMonthFolder(null);
+              }}
+              className={`min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition flex items-center gap-2 cursor-pointer ${
+                accountingViewMode === 'invoice_history'
+                  ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <History className="w-4 h-4 text-purple-500" />
+              <span>{isAr ? 'سجل الفواتير' : 'Audit & History'}</span>
+              <span className="px-1.5 py-0.5 rounded-md text-[11px] bg-purple-500/15 text-purple-700 dark:text-purple-300 font-mono font-bold tabular-nums">
+                {billingRecords.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setAccountingViewMode('analytics');
+                setSelectedMonthFolder(null);
+              }}
+              className={`min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition flex items-center gap-2 cursor-pointer ${
+                accountingViewMode === 'analytics'
+                  ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <BarChart3 className="w-4 h-4 text-emerald-500" />
+              <span>{isAr ? 'ملخص الشهور' : 'Monthly Summary'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setAccountingViewMode('client_statement_report');
+                setSelectedMonthFolder(null);
+              }}
+              className={`min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition flex items-center gap-2 cursor-pointer ${
+                accountingViewMode === 'client_statement_report'
+                  ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <FileText className="w-4 h-4 text-cyan-500" />
+              <span>{isAr ? 'كشوفات العملاء' : 'Statements'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setAccountingViewMode('collector_field_invoices');
+                setSelectedMonthFolder(null);
+              }}
+              className={`min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition flex items-center gap-2 cursor-pointer ${
+                accountingViewMode === 'collector_field_invoices'
+                  ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Truck className="w-4 h-4 text-emerald-500" />
+              <span>{isAr ? 'التحصيل الميداني' : 'Field Collection'}</span>
+              <span className="px-1.5 py-0.5 rounded-md text-[11px] bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-mono font-bold tabular-nums">
+                {billingRecords.filter(r => r.status !== 'paid' && ((r.amountPaid || 0) < (r.amountDue || 0))).length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setAccountingViewMode('aged_receivables');
+                setSelectedMonthFolder(null);
+              }}
+              className={`min-h-[38px] px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition flex items-center gap-2 cursor-pointer ${
+                accountingViewMode === 'aged_receivables'
+                  ? 'bg-rose-700 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Clock className="w-4 h-4 text-rose-500" />
+              <span>{isAr ? 'المتأخرات 30/60/90+' : 'Overdue 30/60/90+'}</span>
+              <span className="px-1.5 py-0.5 rounded-md text-[11px] bg-rose-500/15 text-rose-700 dark:text-rose-300 font-mono font-bold tabular-nums">
+                {agedReceivablesData.totalOutstanding.toLocaleString()}
+              </span>
+            </button>
+          </div>
+
+          {/* Primary Tools */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setLogBookInitialClientId(undefined);
+                setShowMunicipalLogBookModal(true);
+              }}
+              className="min-h-[38px] px-3.5 py-2 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 font-semibold rounded-xl text-xs transition flex items-center gap-1.5 cursor-pointer border border-emerald-200 dark:border-emerald-800"
+              title={isAr ? 'طباعة سجل صيانة بلدية العين' : 'Al Ain Municipality Printable Log Book'}
+            >
+              <FileText className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              <span>{isAr ? 'سجل البلدية' : 'Log Book'}</span>
+            </button>
+
+            {canExportReports && (
               <button
                 type="button"
                 onClick={() => {
-                  setShowMunicipalLogBookModal(true);
-                  document.getElementById('accounting-actions-dropdown')?.classList.add('hidden');
+                  window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'invoices_monthly' } }));
                 }}
-                className="w-full text-start px-3 py-2.5 hover:bg-slate-50 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-2.5 transition cursor-pointer"
+                className="min-h-[38px] px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-xs transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+                title={isAr ? 'تصدير إقرارات وفواتير ضريبة القيمة المضافة UAE VAT 201' : 'UAE VAT 201 Tax Reports & Invoices Export'}
               >
-                <div className="p-1.5 bg-emerald-50 text-emerald-600 rounded-lg">
-                  <FileText className="w-4 h-4" />
-                </div>
-                <div>
-                  <span className="block text-[11px] font-black">{isAr ? 'سجل بلدية العين المعتمد' : 'Municipal Client Log Book'}</span>
-                  <span className="block text-[9px] text-slate-400 font-normal">{isAr ? 'طباعة سجل يدوي لمفتشي البلدية' : 'Print manual log book for municipality'}</span>
-                </div>
+                <Download className="w-4 h-4" />
+                <span>{isAr ? 'تصدير الضريبة (VAT 201)' : 'UAE VAT Export'}</span>
               </button>
+            )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  setCollectorExportSelectedIds([]);
-                  setShowCollectorExportModal(true);
-                  document.getElementById('accounting-actions-dropdown')?.classList.add('hidden');
-                }}
-                className="w-full text-start px-3 py-2.5 hover:bg-slate-50 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-2.5 transition cursor-pointer"
-              >
-                <div className="p-1.5 bg-emerald-50 text-emerald-600 rounded-lg">
-                  <Truck className="w-4 h-4" />
-                </div>
-                <div>
-                  <span className="block text-[11px] font-black">{isAr ? 'تصدير للتحصيل (PAID)' : 'Export for Collectors'}</span>
-                  <span className="block text-[9px] text-slate-400 font-normal">{isAr ? 'إيصالات مسددة لمندوبي التحصيل الميداني' : 'Mark PAID receipts for field agents'}</span>
-                </div>
-              </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAccountingViewMode('client_statement_report');
-                    setSelectedMonthFolder(null);
-                    document.getElementById('accounting-actions-dropdown')?.classList.add('hidden');
-                  }}
-                  className="w-full text-start px-3 py-2.5 hover:bg-slate-50 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-2.5 transition cursor-pointer"
-                >
-                  <div className="p-1.5 bg-indigo-50 text-indigo-600 rounded-lg">
-                    <Printer className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <span className="block text-[11px] font-black">{isAr ? 'طباعة كشف الحسابات' : 'Statements & Print'}</span>
-                    <span className="block text-[9px] text-slate-400 font-normal">{isAr ? 'عرض وطباعة كشوفات العملاء الرسمية' : 'Official statements & batch print'}</span>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleAutoArchiveFinishedMonths();
-                    document.getElementById('accounting-actions-dropdown')?.classList.add('hidden');
-                  }}
-                  className="w-full text-start px-3 py-2.5 hover:bg-slate-50 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-2.5 transition cursor-pointer"
-                >
-                  <div className="p-1.5 bg-amber-50 text-amber-600 rounded-lg">
-                    <Sparkles className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <span className="block text-[11px] font-black">{isAr ? 'أرشفة الأشهر المنتهية' : 'Archive Finished Months'}</span>
-                    <span className="block text-[9px] text-slate-400 font-normal">{isAr ? 'نقل الفواتير المسددة لمجلدات الأرشيف' : 'Move paid invoices to archive folders'}</span>
-                  </div>
-                </button>
-              </div>
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                triggerAlert(isAr ? 'تم تحديث البيانات بنجاح.' : 'Data synced successfully.', 'success');
+              }}
+              className="min-h-[38px] px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold rounded-xl text-xs transition flex items-center gap-1.5 cursor-pointer border border-slate-200 dark:border-slate-700"
+              title={isAr ? 'تحديث ومزامنة البيانات' : 'Sync data'}
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>{isAr ? 'تحديث' : 'Sync'}</span>
+            </button>
           </div>
         </div>
+      </div>
 
       {/* KPI Financial Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        {/* KPI: Total Invoiced */}
-        <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm flex items-center justify-between">
-          <div className="space-y-1">
-            <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-              {isAr ? 'إجمالي المبالغ المفوترة' : 'Total Invoiced'}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl flex items-center justify-between gap-2">
+          <div>
+            <span className="block text-xs font-semibold text-slate-500 dark:text-slate-400">
+              {isAr ? 'إجمالي المفوتر' : 'Total Invoiced'}
             </span>
-            <span className="text-xl font-bold font-mono text-slate-800"> د.إ {totalInvoiced.toLocaleString()} </span>
-            <span className="block text-[9px] text-slate-400 font-medium">
-              {isAr ? 'إجمالي كشوفات جميع الفترات' : 'All periods statement total'}
+            <span className="text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 block mt-0.5">
+              AED {totalInvoiced.toLocaleString()}
+            </span>
+            <span className="block text-[11px] text-slate-400 mt-0.5">
+              {isAr ? 'جميع الفترات' : 'All periods'}
             </span>
           </div>
-          <div className="p-3 bg-blue-50 text-blue-600 rounded-xl border border-blue-100">
+          <div className="p-2.5 bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 rounded-xl shrink-0">
             <Receipt className="w-5 h-5" />
           </div>
         </div>
 
-        {/* KPI: Collected sum */}
-        <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm flex items-center justify-between">
-          <div className="space-y-1">
-            <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-              {isAr ? 'الإيرادات المحصلة' : 'Revenue Collected'}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl flex items-center justify-between gap-2">
+          <div>
+            <span className="block text-xs font-semibold text-slate-500 dark:text-slate-400">
+              {isAr ? 'المحصل' : 'Collected'}
             </span>
-            <span className="text-xl font-bold font-mono text-emerald-600"> د.إ {totalCollected.toLocaleString()} </span>
-            <span className="block text-[9px] text-emerald-600 font-bold block bg-emerald-50 w-fit px-1.5 rounded uppercase text-[8px] tracking-wider">
-              {totalInvoiced > 0 ? Math.round((totalCollected / totalInvoiced) * 100) : 0}% {isAr ? 'نسبة التحصيل' : 'recovery rate'}
+            <span className="text-lg sm:text-xl font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400 block mt-0.5">
+              AED {totalCollected.toLocaleString()}
+            </span>
+            <span className="block text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold mt-0.5 tabular-nums">
+              {totalInvoiced > 0 ? Math.round((totalCollected / totalInvoiced) * 100) : 0}% {isAr ? 'نسبة التحصيل' : 'collected'}
             </span>
           </div>
-          <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl border border-emerald-100">
+          <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 rounded-xl shrink-0">
             <DollarSign className="w-5 h-5" />
           </div>
         </div>
 
-        {/* KPI: Pending Collected */}
-        <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm flex items-center justify-between">
-          <div className="space-y-1">
-            <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-              {isAr ? 'إجمالي المبالغ غير المدفوعة' : 'Total Unpaid'}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl flex items-center justify-between gap-2">
+          <div>
+            <span className="block text-xs font-semibold text-slate-500 dark:text-slate-400">
+              {isAr ? 'غير المدفوع' : 'Unpaid'}
             </span>
-            <span className="text-xl font-bold font-mono text-indigo-600"> د.إ {totalOutstanding.toLocaleString()} </span>
-            <span className="block text-[9px] text-slate-400 font-medium font-semibold">
-              {isAr ? 'في انتظار التحقق من الدفع' : 'Awaiting payment verification'}
+            <span className="text-lg sm:text-xl font-bold font-mono tabular-nums text-indigo-700 dark:text-indigo-400 block mt-0.5">
+              AED {totalOutstanding.toLocaleString()}
+            </span>
+            <span className="block text-[11px] text-slate-400 mt-0.5">
+              {isAr ? 'بانتظار التحصيل' : 'Awaiting payment'}
             </span>
           </div>
-          <div className="p-3 bg-indigo-50 text-indigo-600 rounded-xl border border-indigo-100">
+          <div className="p-2.5 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 rounded-xl shrink-0">
             <Clock className="w-5 h-5" />
           </div>
         </div>
 
-        {/* KPI: Overdue sum */}
-        <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm flex items-center justify-between">
-          <div className="space-y-1">
-            <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-              {isAr ? 'المتأخرات / الفواتير المستحقة' : 'Overdue / Late'}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl flex items-center justify-between gap-2">
+          <div>
+            <span className="block text-xs font-semibold text-slate-500 dark:text-slate-400">
+              {isAr ? 'المتأخرات' : 'Overdue'}
             </span>
-            <span className="text-xl font-bold font-mono text-rose-600"> د.إ {totalLate.toLocaleString()} </span>
-            <span className="block text-[9px] text-rose-500 font-bold uppercase tracking-wider">
-              {billingRecords.filter(r => r.status === 'late').length} {isAr ? 'حسابات متأخرة' : 'late accounts'}
+            <span className="text-lg sm:text-xl font-bold font-mono tabular-nums text-rose-700 dark:text-rose-400 block mt-0.5">
+              AED {totalLate.toLocaleString()}
+            </span>
+            <span className="block text-[11px] text-rose-600 dark:text-rose-400 font-semibold mt-0.5 tabular-nums">
+              {billingRecords.filter(r => r.status === 'late').length} {isAr ? 'فواتير متأخرة' : 'overdue bills'}
             </span>
           </div>
-          <div className="p-3 bg-rose-50 text-rose-600 rounded-xl border border-rose-100">
+          <div className="p-2.5 bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 rounded-xl shrink-0">
             <AlertTriangle className="w-5 h-5" />
           </div>
         </div>
@@ -1527,36 +1420,33 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
 
       {/* VIEW MODE 1: MONTHLY ARCHIVED FOLDERS HUB */}
       {accountingViewMode === 'monthly_folders' && selectedMonthFolder === null && (
-        <div className="space-y-6 animate-fade-in">
-          {/* Monthly Folders Hub Banner */}
-          <div className="bg-slate-900 text-white p-6 rounded-2xl shadow-md border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <FolderArchive className="w-6 h-6 text-amber-400" />
-                <h3 className="text-base font-black uppercase tracking-wider">
-                  {isAr ? 'مجلدات الفواتير الشهرية والأرشيف المالي' : 'Monthly Invoice Archives & Summaries'}
-                </h3>
-              </div>
-              <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
+        <div className="space-y-5 animate-fade-in">
+          {/* Monthly Folders Header */}
+          <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
+                {isAr ? 'مجلدات الفواتير الشهرية' : 'Monthly Invoice Folders'}
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 {isAr
-                  ? 'تتم أرشفة الفواتير تلقائياً لكل شهر بملف منفصل. يمكنك التعديل والحذف وتوليد التقرير المالي الموحد لكل شهر.'
-                  : 'Invoices are organized into dedicated monthly archive folders. Open any folder to edit, delete, review summaries, or export official monthly financial statements.'}
+                  ? 'افتح أي شهر لمراجعة الفواتير، تسجيل دفعات، أو طباعة تقرير الشهر.'
+                  : 'Open any month folder to review bills, edit invoices, or export a monthly report.'}
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => {
                   setUpfrontModalClient(null);
                   setShowUpfrontPaymentModal(true);
                 }}
-                className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer shadow-sm"
+                className="min-h-[38px] px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-xl text-xs transition flex items-center gap-1.5 cursor-pointer shadow-xs"
               >
                 <CreditCard className="w-4 h-4" />
-                {isAr ? 'تسجيل دفعة مقدمة (عدة أشهر)' : 'Record Upfront Payment'}
+                <span>{isAr ? 'تسجيل دفعة مقدمة' : 'Upfront Payment'}</span>
               </button>
               {showNewFolderInput ? (
-                <div className="flex items-center gap-2 bg-slate-800 border border-amber-400/50 rounded-xl p-1.5 shadow-md animate-fade-in">
+                <div className="flex items-center gap-2 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl p-1 animate-fade-in">
                   <input
                     type="text"
                     value={newFolderName}
@@ -1573,7 +1463,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                     }}
                     placeholder={isAr ? 'مثال: September 2026' : 'e.g. September 2026'}
                     autoFocus
-                    className="px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white placeholder-slate-400 outline-none focus:border-amber-400 w-40"
+                    className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-100 outline-none w-40"
                   />
                   <button
                     type="button"
@@ -1585,14 +1475,14 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                         setNewFolderName('');
                       }
                     }}
-                    className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-lg text-[10px] uppercase tracking-wider cursor-pointer"
+                    className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold rounded-lg text-xs cursor-pointer"
                   >
                     {isAr ? 'إنشاء' : 'Create'}
                   </button>
                   <button
                     type="button"
                     onClick={() => { setShowNewFolderInput(false); setNewFolderName(''); }}
-                    className="p-1.5 text-slate-400 hover:text-white cursor-pointer"
+                    className="p-1.5 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
                     aria-label="Cancel folder creation"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -1602,23 +1492,23 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                 <button
                   type="button"
                   onClick={() => setShowNewFolderInput(true)}
-                  className="px-4 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold rounded-xl text-xs uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer shadow-sm"
+                  className="min-h-[38px] px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold rounded-xl text-xs transition flex items-center gap-1.5 cursor-pointer shadow-xs"
                 >
                   <Plus className="w-4 h-4" />
-                  {isAr ? 'إنشاء مجلد شهر جديد' : 'New Month Folder'}
+                  <span>{isAr ? 'مجلد شهر جديد' : 'New Month Folder'}</span>
                 </button>
               )}
             </div>
           </div>
 
           {/* Monthly Folders Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {monthFolderKeys.length === 0 ? (
-              <div className="col-span-full bg-white border border-slate-200 p-12 rounded-2xl text-center space-y-3">
-                <FolderArchive className="w-12 h-12 text-slate-300 mx-auto" />
-                <h4 className="text-sm font-bold text-slate-700 uppercase tracking-wider">No Month Folders Available</h4>
-                <p className="text-xs text-slate-400 max-w-md mx-auto">
-                  Create invoices with a specified billing period or click "Archive Finished Months" to group existing invoices automatically.
+              <div className="col-span-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-10 rounded-2xl text-center space-y-2">
+                <FolderArchive className="w-10 h-10 text-slate-300 dark:text-slate-600 mx-auto" />
+                <h4 className="text-sm font-bold text-slate-700 dark:text-slate-200">{isAr ? 'لا توجد مجلدات شهرية' : 'No Month Folders Yet'}</h4>
+                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                  {isAr ? 'أنشئ فاتورة لشهر جديد أو استخدم أرشفة الأشهر المنتهية.' : 'Create an invoice for a billing month or archive finished months.'}
                 </p>
               </div>
             ) : (
@@ -1631,59 +1521,54 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                   <div
                     key={key}
                     onClick={() => setSelectedMonthFolder(key)}
-                    className="bg-white border border-slate-200 hover:border-indigo-400 rounded-2xl p-6 shadow-sm hover:shadow-md transition-all cursor-pointer group flex flex-col justify-between space-y-4 relative overflow-hidden"
+                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-400 dark:hover:border-indigo-500 rounded-2xl p-5 shadow-xs hover:shadow-md transition-all cursor-pointer group flex flex-col justify-between space-y-4"
                   >
-                    <div className="absolute top-0 right-0 w-24 h-24 bg-gradient-to-bl from-indigo-50 to-transparent rounded-bl-full pointer-events-none" />
-
                     <div className="space-y-3">
-                      {/* Folder Top Bar */}
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex items-center gap-3">
-                          <div className="p-3 bg-amber-50 group-hover:bg-amber-100 text-amber-600 rounded-xl transition border border-amber-200/60">
-                            <Folder className="w-6 h-6" />
+                          <div className="p-2.5 bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 rounded-xl border border-amber-200/70 dark:border-amber-800/50">
+                            <Folder className="w-5 h-5" />
                           </div>
                           <div>
-                            <h4 className="text-sm font-extrabold text-slate-900 group-hover:text-indigo-600 transition flex items-center gap-1.5">
+                            <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition">
                               {folder.folderName}
                             </h4>
-                            <span className="text-[10px] text-slate-400 font-medium font-mono">
-                              {folder.records.length} {folder.records.length === 1 ? 'Invoice' : 'Invoices'}
+                            <span className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                              {folder.records.length} {folder.records.length === 1 ? (isAr ? 'فاتورة' : 'bill') : (isAr ? 'فواتير' : 'bills')}
                             </span>
                           </div>
                         </div>
 
-                        <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider ${
-                          isCurrentMonth 
-                            ? 'bg-indigo-50 text-indigo-700 border border-indigo-200' 
-                            : 'bg-slate-100 text-slate-600 border border-slate-200'
+                        <span className={`px-2 py-0.5 rounded-md text-xs font-semibold ${
+                          isCurrentMonth
+                            ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
                         }`}>
-                          {isCurrentMonth ? (isAr ? 'الدورة الحالية' : 'Active Cycle') : (isAr ? 'شهر مكتمل ومؤرشف' : 'Completed & Archived')}
+                          {isCurrentMonth ? (isAr ? 'الحالي' : 'Current') : (isAr ? 'مؤرشف' : 'Archived')}
                         </span>
                       </div>
 
-                      {/* Financial Summary Breakdown */}
-                      <div className="grid grid-cols-3 gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200 text-center">
+                      <div className="grid grid-cols-3 gap-2 bg-slate-50 dark:bg-slate-800/70 p-3 rounded-xl border border-slate-200 dark:border-slate-700 text-center tabular-nums">
                         <div>
-                          <span className="block text-[8px] font-bold text-slate-400 uppercase tracking-widest">Billed</span>
-                          <span className="text-xs font-bold font-mono text-slate-800">د.إ {folder.totalBilled.toLocaleString()}</span>
+                          <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">{isAr ? 'المفوتر' : 'Billed'}</span>
+                          <span className="text-xs font-bold font-mono text-slate-800 dark:text-slate-100">AED {folder.totalBilled.toLocaleString()}</span>
                         </div>
                         <div>
-                          <span className="block text-[8px] font-bold text-emerald-500 uppercase tracking-widest">Collected</span>
-                          <span className="text-xs font-bold font-mono text-emerald-600">د.إ {folder.totalCollected.toLocaleString()}</span>
+                          <span className="block text-[11px] font-medium text-emerald-600 dark:text-emerald-400">{isAr ? 'المحصل' : 'Collected'}</span>
+                          <span className="text-xs font-bold font-mono text-emerald-600 dark:text-emerald-400">AED {folder.totalCollected.toLocaleString()}</span>
                         </div>
                         <div>
-                          <span className="block text-[8px] font-bold text-rose-400 uppercase tracking-widest">Unpaid</span>
-                          <span className="text-xs font-bold font-mono text-rose-600">د.إ {folder.totalOutstanding.toLocaleString()}</span>
+                          <span className="block text-[11px] font-medium text-rose-600 dark:text-rose-400">{isAr ? 'المتبقي' : 'Unpaid'}</span>
+                          <span className="text-xs font-bold font-mono text-rose-600 dark:text-rose-400">AED {folder.totalOutstanding.toLocaleString()}</span>
                         </div>
                       </div>
 
-                      {/* Recovery Progress Bar */}
                       <div className="space-y-1">
-                        <div className="flex items-center justify-between text-[10px]">
-                          <span className="font-bold text-slate-500 uppercase tracking-wider">Collection Efficiency</span>
-                          <span className="font-bold font-mono text-emerald-600">{folder.collectionRate}%</span>
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-medium text-slate-500 dark:text-slate-400">{isAr ? 'نسبة التحصيل' : 'Collection Rate'}</span>
+                          <span className="font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400">{folder.collectionRate}%</span>
                         </div>
-                        <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden border border-slate-200/60">
+                        <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                           <div
                             className="h-full bg-emerald-500 rounded-full transition-all duration-500"
                             style={{ width: `${folder.collectionRate}%` }}
@@ -1693,10 +1578,10 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                     </div>
 
                     {/* Card Footer */}
-                    <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-indigo-600 group-hover:text-indigo-700">
-                      <span className="flex items-center gap-1">
+                    <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs font-semibold text-indigo-600 dark:text-indigo-400 group-hover:text-indigo-700 dark:group-hover:text-indigo-300">
+                      <span className="flex items-center gap-1.5">
                         <FolderArchive className="w-3.5 h-3.5" />
-                        {isAr ? 'فتح المجلد والملخص المالي' : 'Open Folder & Summary'}
+                        {isAr ? 'فتح المجلد' : 'Open Folder'}
                       </span>
                       <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
                     </div>
@@ -1710,23 +1595,23 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
 
       {/* VIEW MODE 1.B: SINGLE MONTH FOLDER DIRECTORY VIEW */}
       {(accountingViewMode === 'monthly_folders' || selectedMonthFolder !== null) && selectedMonthFolder !== null && (
-        <div className="space-y-6 animate-fade-in">
+        <div className="space-y-5 animate-fade-in">
           {/* Breadcrumb & Top Bar */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
             <div className="flex items-center gap-3">
               <button
                 type="button"
                 onClick={() => setSelectedMonthFolder(null)}
-                className="flex items-center gap-1.5 px-3 py-2 text-xs font-extrabold text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-xl transition cursor-pointer"
+                className="min-h-[38px] flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl transition cursor-pointer"
               >
                 <ArrowLeft className="w-4 h-4" />
-                <span>{isAr ? 'الرجوع للمجلدات' : 'Back to Month Folders'}</span>
+                <span>{isAr ? 'رجوع' : 'Back'}</span>
               </button>
-              <div className="h-4 w-px bg-slate-200 hidden sm:block" />
+              <div className="h-4 w-px bg-slate-200 dark:bg-slate-700 hidden sm:block" />
               <div className="flex items-center gap-2">
                 <Folder className="w-5 h-5 text-amber-500" />
-                <h3 className="text-sm font-extrabold text-slate-900 uppercase tracking-wider">
-                  {selectedMonthFolder} {isAr ? 'مجلد فواتير شهر' : 'Archived Invoices Folder'}
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  {selectedMonthFolder}
                 </h3>
               </div>
             </div>
@@ -1738,10 +1623,10 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                   setMonthlyReportFolder(selectedMonthFolder);
                   setShowMonthlyReportModal(true);
                 }}
-                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer shadow-sm"
+                className="min-h-[38px] px-4 py-2 bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 dark:hover:bg-slate-600 text-white rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
               >
-                <FileText className="w-4 h-4 text-indigo-400" />
-                <span>{isAr ? 'طباعة / تصدير التقرير المالي الموحد' : 'Export Monthly Summary Report'}</span>
+                <FileText className="w-4 h-4 text-indigo-300" />
+                <span>{isAr ? 'تقرير الشهر' : 'Monthly Report'}</span>
               </button>
               <button
                 type="button"
@@ -1749,52 +1634,52 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                   setBillingPeriod(selectedMonthFolder);
                   setShowCreateModal(true);
                 }}
-                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer shadow-sm"
+                className="min-h-[38px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
               >
                 <Plus className="w-4 h-4" />
-                <span>{isAr ? 'إضافة فاتورة لهذا الشهر' : 'Add Invoice to Folder'}</span>
+                <span>{isAr ? 'إضافة فاتورة' : 'Add Invoice'}</span>
               </button>
             </div>
           </div>
 
           {/* Monthly Executive Summary Header */}
           {monthlyFoldersMap[selectedMonthFolder] && (
-            <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-indigo-950 text-white p-6 rounded-2xl shadow-lg border border-slate-800 grid grid-cols-2 md:grid-cols-5 gap-4">
+            <div className="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl shadow-xs border border-slate-200 dark:border-slate-800 grid grid-cols-2 md:grid-cols-5 gap-4 tabular-nums">
               <div>
-                <span className="block text-[9px] font-bold text-slate-400 uppercase tracking-widest">Folder Total Billed</span>
-                <span className="text-lg font-bold font-mono text-white mt-0.5 block">
-                  د.إ {monthlyFoldersMap[selectedMonthFolder].totalBilled.toLocaleString()}
+                <span className="block text-xs font-medium text-slate-500 dark:text-slate-400">{isAr ? 'إجمالي الشهر' : 'Total Billed'}</span>
+                <span className="text-lg font-bold font-mono text-slate-900 dark:text-slate-100 mt-0.5 block">
+                  AED {monthlyFoldersMap[selectedMonthFolder].totalBilled.toLocaleString()}
                 </span>
               </div>
               <div>
-                <span className="block text-[9px] font-bold text-emerald-400 uppercase tracking-widest">Collected Revenue</span>
-                <span className="text-lg font-bold font-mono text-emerald-400 mt-0.5 block">
-                  د.إ {monthlyFoldersMap[selectedMonthFolder].totalCollected.toLocaleString()}
+                <span className="block text-xs font-medium text-emerald-700 dark:text-emerald-400">{isAr ? 'المحصل' : 'Collected'}</span>
+                <span className="text-lg font-bold font-mono text-emerald-700 dark:text-emerald-400 mt-0.5 block">
+                  AED {monthlyFoldersMap[selectedMonthFolder].totalCollected.toLocaleString()}
                 </span>
               </div>
               <div>
-                <span className="block text-[9px] font-bold text-rose-400 uppercase tracking-widest">Unpaid Balance</span>
-                <span className="text-lg font-bold font-mono text-rose-400 mt-0.5 block">
-                  د.إ {monthlyFoldersMap[selectedMonthFolder].totalOutstanding.toLocaleString()}
+                <span className="block text-xs font-medium text-rose-700 dark:text-rose-400">{isAr ? 'المتبقي' : 'Unpaid Balance'}</span>
+                <span className="text-lg font-bold font-mono text-rose-700 dark:text-rose-400 mt-0.5 block">
+                  AED {monthlyFoldersMap[selectedMonthFolder].totalOutstanding.toLocaleString()}
                 </span>
               </div>
               <div>
-                <span className="block text-[9px] font-bold text-indigo-300 uppercase tracking-widest">Collection Rate</span>
-                <span className="text-lg font-bold font-mono text-indigo-300 mt-0.5 block">
+                <span className="block text-xs font-medium text-indigo-700 dark:text-indigo-400">{isAr ? 'نسبة التحصيل' : 'Collection Rate'}</span>
+                <span className="text-lg font-bold font-mono text-indigo-700 dark:text-indigo-400 mt-0.5 block">
                   {monthlyFoldersMap[selectedMonthFolder].collectionRate}%
                 </span>
               </div>
               <div className="col-span-2 md:col-span-1">
-                <span className="block text-[9px] font-bold text-amber-400 uppercase tracking-widest">Accounts & Status</span>
-                <span className="text-xs font-semibold text-slate-300 mt-1 block">
-                  {monthlyFoldersMap[selectedMonthFolder].paidCount} Paid • {monthlyFoldersMap[selectedMonthFolder].unpaidCount} Pending • {monthlyFoldersMap[selectedMonthFolder].lateCount} Late
+                <span className="block text-xs font-medium text-slate-500 dark:text-slate-400">{isAr ? 'الحالات' : 'Summary'}</span>
+                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 mt-1 block">
+                  {monthlyFoldersMap[selectedMonthFolder].paidCount} {isAr ? 'مدفوعة' : 'Paid'} · {monthlyFoldersMap[selectedMonthFolder].unpaidCount} {isAr ? 'معلقة' : 'Pending'} · {monthlyFoldersMap[selectedMonthFolder].lateCount} {isAr ? 'متأخرة' : 'Late'}
                 </span>
               </div>
             </div>
           )}
 
           {/* Table Toolbar & Search inside folder */}
-          <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 rounded-2xl shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
               <div className="relative flex-1 max-w-md">
                 <span className={`absolute inset-y-0 ${isRtl ? 'right-0 pr-3' : 'left-0 pl-3'} flex items-center text-slate-400`}>
@@ -1802,50 +1687,31 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                 </span>
                 <input
                   type="text"
-                  placeholder={isAr ? 'البحث داخل مجلد هذا الشهر...' : 'Search invoices in this month folder...'}
+                  placeholder={isAr ? 'ابحث باسم العميل...' : 'Search client...'}
                   value={selectedFolderSearch}
                   onChange={(e) => setSelectedFolderSearch(e.target.value)}
-                  className={`w-full ${isRtl ? 'pr-9 pl-4' : 'pl-9 pr-4'} py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/15 focus:border-indigo-600`}
+                  className={`w-full min-h-[38px] ${isRtl ? 'pr-9 pl-4' : 'pl-9 pr-4'} py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600/15`}
                 />
               </div>
 
-              <div className="flex gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 w-fit">
-                <button
-                  type="button"
-                  onClick={() => setSelectedFolderStatus('all')}
-                  className={`px-3 py-1.5 rounded-lg text-[9px] font-bold uppercase tracking-widest cursor-pointer ${
-                    selectedFolderStatus === 'all' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  All
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedFolderStatus('paid')}
-                  className={`px-3 py-1.5 rounded-lg text-[9px] font-bold uppercase tracking-widest cursor-pointer ${
-                    selectedFolderStatus === 'paid' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-500'
-                  }`}
-                >
-                  Paid
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedFolderStatus('unpaid')}
-                  className={`px-3 py-1.5 rounded-lg text-[9px] font-bold uppercase tracking-widest cursor-pointer ${
-                    selectedFolderStatus === 'unpaid' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-500'
-                  }`}
-                >
-                  Unpaid
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedFolderStatus('late')}
-                  className={`px-3 py-1.5 rounded-lg text-[9px] font-bold uppercase tracking-widest cursor-pointer ${
-                    selectedFolderStatus === 'late' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-500'
-                  }`}
-                >
-                  Late
-                </button>
+              <div className="flex gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 w-fit">
+                {[
+                  { id: 'all', label: isAr ? 'الكل' : 'All', active: 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100' },
+                  { id: 'paid', label: isAr ? 'مدفوعة' : 'Paid', active: 'bg-emerald-600 text-white' },
+                  { id: 'unpaid', label: isAr ? 'غير مدفوعة' : 'Unpaid', active: 'bg-indigo-600 text-white' },
+                  { id: 'late', label: isAr ? 'متأخرة' : 'Late', active: 'bg-rose-600 text-white' }
+                ].map(st => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => setSelectedFolderStatus(st.id as any)}
+                    className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer transition ${
+                      selectedFolderStatus === st.id ? `${st.active} shadow-xs` : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {st.label}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -2230,69 +2096,61 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
 
       {/* VIEW MODE: COMPREHENSIVE INVOICE HISTORY & FULL AUDIT TRAIL */}
       {accountingViewMode === 'invoice_history' && (
-        <div className="space-y-6 animate-fade-in">
-          {/* Header Banner */}
-          <div className="bg-gradient-to-r from-slate-900 via-purple-950 to-slate-900 rounded-3xl p-6 text-white shadow-xl border border-purple-900/40 relative overflow-hidden">
-            <div className="absolute top-0 right-0 w-96 h-96 bg-purple-500/10 rounded-full blur-3xl pointer-events-none"></div>
-            
-            <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
-              <div className="space-y-2">
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-purple-500/20 border border-purple-400/30 text-purple-300 text-xs font-black uppercase tracking-wider">
-                  <ShieldCheck className="w-3.5 h-3.5 text-purple-400" />
-                  <span>{isAr ? 'الأرشيف المحاسبي والرقابي الدائم' : 'Immutable Financial Audit Trail'}</span>
-                </div>
-                <h2 className="text-xl md:text-2xl font-black tracking-tight text-white flex items-center gap-2.5">
-                  <History className="w-6 h-6 text-purple-400" />
-                  <span>{isAr ? 'سجل تاريخ الفواتير الشامل والرقابة المحاسبية' : 'Invoice History & Full Audit Trail'}</span>
+        <div className="space-y-5 animate-fade-in">
+          {/* Header & KPI Strip */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-xs space-y-5">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
+                  {isAr ? 'سجل تاريخ الفواتير' : 'Invoice History & Activity Log'}
                 </h2>
-                <p className="text-xs text-purple-200/80 max-w-2xl leading-relaxed">
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                   {isAr
-                    ? 'أرشيف رقمي موحد ومحفوظ سحابياً لجميع فواتير واشتراكات العملاء (المسجلين والفوريين بدون عقد)، مع توثيق زمني دقيق لكل عملية إنشاء، تعديل، تسوية دفع، إحالة للمناديب، وطباعة كشوفات.'
-                    : 'Unified cloud-persisted audit record of all client invoices (contracted & ad-hoc new clients), with complete chronological logging of creations, updates, settlements, collector dispatches, and print events.'}
+                    ? 'عرض جميع الفواتير الصادرة وسجل التعديلات والمدفوعات.'
+                    : 'Browse all issued invoices and view a chronological log of payments, edits, and prints.'}
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={loadGlobalHistory}
                   disabled={isLoadingGlobalHistory}
-                  className="px-4 py-2.5 bg-purple-900/60 hover:bg-purple-800 border border-purple-700/60 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer shadow-sm disabled:opacity-50"
-                  title="Refresh Audit Records"
+                  className="min-h-[38px] px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
-                  <RefreshCw className={`w-4 h-4 text-purple-300 ${isLoadingGlobalHistory ? 'animate-spin' : ''}`} />
-                  <span>{isAr ? 'تحديث السجل' : 'Refresh Audit'}</span>
+                  <RefreshCw className={`w-3.5 h-3.5 ${isLoadingGlobalHistory ? 'animate-spin' : ''}`} />
+                  <span>{isAr ? 'تحديث' : 'Refresh'}</span>
                 </button>
 
                 {/* Sub-tab Switcher */}
-                <div className="bg-slate-800/80 p-1 rounded-xl flex items-center border border-purple-500/30">
+                <div className="bg-slate-100 dark:bg-slate-800 p-1 rounded-xl flex items-center border border-slate-200 dark:border-slate-700 gap-1">
                   <button
                     type="button"
                     onClick={() => setHistorySubTab('invoices')}
-                    className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                    className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer ${
                       historySubTab === 'invoices'
-                        ? 'bg-purple-600 text-white shadow-md'
-                        : 'text-purple-200 hover:text-white'
+                        ? 'bg-white dark:bg-slate-900 text-purple-700 dark:text-purple-300 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                     }`}
                   >
                     <FileText className="w-3.5 h-3.5" />
-                    <span>{isAr ? 'جميع الفواتير والمستندات' : 'All Historical Invoices'}</span>
-                    <span className="px-1.5 py-0.2 rounded-full text-[9px] bg-black/30 font-mono">
+                    <span>{isAr ? 'جميع الفواتير' : 'All Invoices'}</span>
+                    <span className="px-1.5 py-0.5 rounded text-[11px] bg-slate-200/80 dark:bg-slate-800 font-mono tabular-nums">
                       {billingRecords.length}
                     </span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setHistorySubTab('timeline')}
-                    className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                    className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer ${
                       historySubTab === 'timeline'
-                        ? 'bg-purple-600 text-white shadow-md'
-                        : 'text-purple-200 hover:text-white'
+                        ? 'bg-white dark:bg-slate-900 text-purple-700 dark:text-purple-300 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                     }`}
                   >
                     <Clock className="w-3.5 h-3.5" />
-                    <span>{isAr ? 'سجل العمليات الزمني المباشر' : 'Live Audit Stream'}</span>
-                    <span className="px-1.5 py-0.2 rounded-full text-[9px] bg-black/30 font-mono">
+                    <span>{isAr ? 'سجل العمليات' : 'Activity Log'}</span>
+                    <span className="px-1.5 py-0.5 rounded text-[11px] bg-slate-200/80 dark:bg-slate-800 font-mono tabular-nums">
                       {globalInvoiceHistory.length}
                     </span>
                   </button>
@@ -2308,53 +2166,52 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
               const adHocTotal = adHocRecords.reduce((acc, r) => acc + (Number(r.amountDue) || 0), 0);
 
               return (
-                <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-4 gap-3 mt-6 pt-5 border-t border-purple-800/40">
-                  <div className="bg-slate-900/60 backdrop-blur-sm p-3.5 rounded-2xl border border-purple-500/20">
-                    <span className="text-[10px] text-purple-300 font-bold uppercase tracking-wider block">
-                      {isAr ? 'إجمالي الفواتير المسجلة' : 'Total Invoices Recorded'}
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-4 border-t border-slate-100 dark:border-slate-800 tabular-nums">
+                  <div className="bg-slate-50 dark:bg-slate-800/70 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                    <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
+                      {isAr ? 'إجمالي الفواتير' : 'Total Invoices'}
                     </span>
-                    <span className="text-xl font-black text-white font-mono mt-0.5 block">
+                    <span className="text-xl font-bold text-slate-900 dark:text-slate-100 font-mono mt-0.5 block">
                       {billingRecords.length}
                     </span>
-                    <span className="text-[9px] text-purple-300/70 block mt-0.5">
-                      {billingRecords.filter(r => r.status === 'paid').length} {isAr ? 'مدفوعة بالكامل' : 'fully paid'}
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-0.5">
+                      {billingRecords.filter(r => r.status === 'paid').length} {isAr ? 'مدفوعة' : 'paid'}
                     </span>
                   </div>
 
-                  <div className="bg-slate-900/60 backdrop-blur-sm p-3.5 rounded-2xl border border-purple-500/20">
-                    <span className="text-[10px] text-purple-300 font-bold uppercase tracking-wider block">
-                      {isAr ? 'إجمالي المبالغ المفوترة' : 'Total Invoiced (All-Time)'}
+                  <div className="bg-slate-50 dark:bg-slate-800/70 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                    <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
+                      {isAr ? 'إجمالي المفوتر' : 'Total Invoiced'}
                     </span>
-                    <span className="text-xl font-black text-purple-300 font-mono mt-0.5 block">
-                      د.إ {totalBilledAllTime.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    <span className="text-xl font-bold text-purple-700 dark:text-purple-400 font-mono mt-0.5 block">
+                      AED {totalBilledAllTime.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </span>
-                    <span className="text-[9px] text-purple-300/70 block mt-0.5">
-                      {isAr ? 'شامل ضريبة القيمة المضافة' : 'VAT inclusive'}
-                    </span>
-                  </div>
-
-                  <div className="bg-slate-900/60 backdrop-blur-sm p-3.5 rounded-2xl border border-purple-500/20">
-                    <span className="text-[10px] text-emerald-400 font-bold uppercase tracking-wider block">
-                      {isAr ? 'إجمالي التحصيلات الفعلية' : 'Total Collected (All-Time)'}
-                    </span>
-                    <span className="text-xl font-black text-emerald-400 font-mono mt-0.5 block">
-                      د.إ {totalCollectedAllTime.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                    </span>
-                    <span className="text-[9px] text-emerald-400/70 block mt-0.5">
-                      {totalBilledAllTime > 0 ? `${Math.round((totalCollectedAllTime / totalBilledAllTime) * 100)}% ${isAr ? 'نسبة التحصيل' : 'recovery rate'}` : '0%'}
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-0.5">
+                      {isAr ? 'شامل الضريبة' : 'VAT inclusive'}
                     </span>
                   </div>
 
-                  <div className="bg-slate-900/60 backdrop-blur-sm p-3.5 rounded-2xl border border-purple-500/20">
-                    <span className="text-[10px] text-amber-300 font-bold uppercase tracking-wider block flex items-center gap-1">
-                      <Sparkles className="w-3 h-3 text-amber-400" />
-                      <span>{isAr ? 'فواتير عملاء بدون عقد (فورية)' : 'Ad-hoc (No Contract)'}</span>
+                  <div className="bg-slate-50 dark:bg-slate-800/70 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                    <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400 block">
+                      {isAr ? 'إجمالي المحصل' : 'Total Collected'}
                     </span>
-                    <span className="text-xl font-black text-amber-300 font-mono mt-0.5 block">
+                    <span className="text-xl font-bold text-emerald-700 dark:text-emerald-400 font-mono mt-0.5 block">
+                      AED {totalCollectedAllTime.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-0.5">
+                      {totalBilledAllTime > 0 ? `${Math.round((totalCollectedAllTime / totalBilledAllTime) * 100)}% ${isAr ? 'تحصيل' : 'collected'}` : '0%'}
+                    </span>
+                  </div>
+
+                  <div className="bg-slate-50 dark:bg-slate-800/70 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                    <span className="text-xs font-medium text-amber-700 dark:text-amber-400 block">
+                      {isAr ? 'فواتير فورية (بدون عقد)' : 'Ad-hoc (No Contract)'}
+                    </span>
+                    <span className="text-xl font-bold text-amber-700 dark:text-amber-400 font-mono mt-0.5 block">
                       {adHocRecords.length}
                     </span>
-                    <span className="text-[9px] text-amber-300/70 block mt-0.5">
-                      د.إ {adHocTotal.toLocaleString()} {isAr ? 'إجمالي القيمة' : 'total value'}
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-0.5">
+                      AED {adHocTotal.toLocaleString()} {isAr ? 'إجمالي القيمة' : 'total'}
                     </span>
                   </div>
                 </div>
@@ -2366,37 +2223,38 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
           {historySubTab === 'invoices' && (
             <div className="space-y-4">
               {/* Search & Filter Toolbar */}
-              <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[260px]">
+              <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[240px]">
                   {/* Search Input */}
-                  <div className="relative flex-1 min-w-[220px]">
+                  <div className="relative flex-1 min-w-[200px]">
                     <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
-                      placeholder={isAr ? 'بحث برقم الفاتورة، اسم العميل، الموقع، الخدمة أو الهاتف...' : 'Search by Invoice #, client name, location, service, phone...'}
+                      placeholder={isAr ? 'بحث برقم الفاتورة، العميل، الهاتف...' : 'Search invoice #, client, phone...'}
                       value={historySearchTerm}
                       onChange={(e) => setHistorySearchTerm(e.target.value)}
-                      className="w-full pl-9 pr-4 py-2 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                      className="w-full min-h-[38px] pl-9 pr-8 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-purple-500/20 focus:outline-none"
                     />
                     {historySearchTerm && (
                       <button
+                        type="button"
                         onClick={() => setHistorySearchTerm('')}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs cursor-pointer"
                       >
-                        ✕
+                        &times;
                       </button>
                     )}
                   </div>
 
                   {/* Client Type Filter */}
-                  <div className="flex bg-slate-100 p-1 rounded-xl">
+                  <div className="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700">
                     <button
                       type="button"
                       onClick={() => setHistoryClientTypeFilter('all')}
-                      className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
                         historyClientTypeFilter === 'all'
-                          ? 'bg-white text-slate-900 shadow-sm'
-                          : 'text-slate-500 hover:text-slate-900'
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                          : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
                       {isAr ? 'الكل' : 'All'}
@@ -2404,35 +2262,34 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                     <button
                       type="button"
                       onClick={() => setHistoryClientTypeFilter('contracted')}
-                      className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
                         historyClientTypeFilter === 'contracted'
-                          ? 'bg-white text-indigo-700 shadow-sm'
-                          : 'text-slate-500 hover:text-slate-900'
+                          ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs'
+                          : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
-                      {isAr ? 'اشتراكات وعقود' : 'Contracts'}
+                      {isAr ? 'عقود' : 'Contracts'}
                     </button>
                     <button
                       type="button"
                       onClick={() => setHistoryClientTypeFilter('unregistered')}
-                      className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1 ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
                         historyClientTypeFilter === 'unregistered'
-                          ? 'bg-white text-amber-700 shadow-sm'
-                          : 'text-slate-500 hover:text-slate-900'
+                          ? 'bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-300 shadow-xs'
+                          : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
-                      <Sparkles className="w-3 h-3 text-amber-500" />
-                      <span>{isAr ? 'بدون عقد' : 'Ad-hoc'}</span>
+                      {isAr ? 'فوري' : 'Ad-hoc'}
                     </button>
                   </div>
 
                   {/* Status Filter */}
-                  <div className="flex bg-slate-100 p-1 rounded-xl">
+                  <div className="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700">
                     <button
                       type="button"
                       onClick={() => setHistoryStatusFilter('all')}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                        historyStatusFilter === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                        historyStatusFilter === 'all' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
                       {isAr ? 'الكل' : 'All'}
@@ -2440,8 +2297,8 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                     <button
                       type="button"
                       onClick={() => setHistoryStatusFilter('paid')}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                        historyStatusFilter === 'paid' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-500'
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                        historyStatusFilter === 'paid' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
                       {isAr ? 'مدفوعة' : 'Paid'}
@@ -2449,8 +2306,8 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                     <button
                       type="button"
                       onClick={() => setHistoryStatusFilter('unpaid')}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                        historyStatusFilter === 'unpaid' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-500'
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                        historyStatusFilter === 'unpaid' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
                       {isAr ? 'غير مدفوعة' : 'Unpaid'}
@@ -2458,8 +2315,8 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                     <button
                       type="button"
                       onClick={() => setHistoryStatusFilter('late')}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                        historyStatusFilter === 'late' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-500'
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                        historyStatusFilter === 'late' ? 'bg-rose-600 text-white shadow-xs' : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
                       {isAr ? 'متأخرة' : 'Late'}
@@ -2473,9 +2330,9 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                       <select
                         value={historyPeriodFilter}
                         onChange={(e) => setHistoryPeriodFilter(e.target.value)}
-                        className="py-1.5 px-3 border border-slate-200 rounded-xl text-xs bg-white text-slate-700 font-bold focus:outline-none focus:ring-2 focus:ring-purple-500"
+                        className="min-h-[38px] py-1.5 px-3 border border-slate-200 dark:border-slate-700 rounded-xl text-xs bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold focus:outline-none"
                       >
-                        <option value="all">{isAr ? 'جميع الفترات الشهرية' : 'All Billing Periods'}</option>
+                        <option value="all">{isAr ? 'جميع الشهور' : 'All Months'}</option>
                         {uniquePeriods.map(p => (
                           <option key={p} value={p}>{p}</option>
                         ))}
@@ -3028,45 +2885,45 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
 
       {/* VIEW MODE 2: FINANCIAL ANALYTICS & SUMMARY */}
       {accountingViewMode === 'analytics' && selectedMonthFolder === null && (
-        <div className="space-y-6 animate-fade-in">
-          <div className="bg-white border border-slate-200 p-6 rounded-2xl shadow-sm space-y-4">
+        <div className="space-y-5 animate-fade-in">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 rounded-2xl shadow-xs space-y-4">
             <div className="flex items-center gap-2">
-              <BarChart3 className="w-5 h-5 text-emerald-600" />
-              <h3 className="text-sm font-extrabold text-slate-900 uppercase tracking-wider">
-                {isAr ? 'ملخصات الأداء المالي لكل شهر' : 'Monthly Financial Performance Summaries'}
+              <BarChart3 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                {isAr ? 'ملخصات الأداء الشهري' : 'Monthly Financial Summary'}
               </h3>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pt-2">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 tabular-nums">
               {monthFolderKeys.map(key => {
                 const folder = monthlyFoldersMap[key];
                 return (
-                  <div key={key} className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+                  <div key={key} className="bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl p-4 space-y-3">
                     <div className="flex items-center justify-between">
-                      <span className="font-extrabold text-slate-800 text-xs">{key}</span>
-                      <span className="text-[10px] font-mono bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-full font-bold">
-                        {folder.records.length} Bills
+                      <span className="font-bold text-slate-900 dark:text-slate-100 text-sm">{key}</span>
+                      <span className="text-xs font-mono bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 px-2 py-0.5 rounded-md font-semibold">
+                        {folder.records.length} {isAr ? 'فاتورة' : 'bills'}
                       </span>
                     </div>
 
-                    <div className="space-y-1 text-xs">
-                      <div className="flex justify-between text-slate-600">
-                        <span>Total Invoiced:</span>
-                        <span className="font-mono font-bold">د.إ {folder.totalBilled.toLocaleString()}</span>
+                    <div className="space-y-1.5 text-xs">
+                      <div className="flex justify-between text-slate-600 dark:text-slate-300">
+                        <span>{isAr ? 'المفوتر:' : 'Invoiced:'}</span>
+                        <span className="font-mono font-bold text-slate-900 dark:text-slate-100">AED {folder.totalBilled.toLocaleString()}</span>
                       </div>
-                      <div className="flex justify-between text-emerald-600 font-medium">
-                        <span>Total Collected:</span>
-                        <span className="font-mono font-bold">د.إ {folder.totalCollected.toLocaleString()}</span>
+                      <div className="flex justify-between text-emerald-700 dark:text-emerald-400 font-medium">
+                        <span>{isAr ? 'المحصل:' : 'Collected:'}</span>
+                        <span className="font-mono font-bold">AED {folder.totalCollected.toLocaleString()}</span>
                       </div>
-                      <div className="flex justify-between text-rose-600 font-medium">
-                        <span>Outstanding Unpaid:</span>
-                        <span className="font-mono font-bold">د.إ {folder.totalOutstanding.toLocaleString()}</span>
+                      <div className="flex justify-between text-rose-700 dark:text-rose-400 font-medium">
+                        <span>{isAr ? 'المتبقي:' : 'Unpaid:'}</span>
+                        <span className="font-mono font-bold">AED {folder.totalOutstanding.toLocaleString()}</span>
                       </div>
                     </div>
 
-                    <div className="pt-2 border-t border-slate-200 flex items-center justify-between">
-                      <span className="text-[10px] font-bold text-slate-400 uppercase">Collection Rate</span>
-                      <span className="text-xs font-bold font-mono text-emerald-600">{folder.collectionRate}%</span>
+                    <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between">
+                      <span className="text-xs font-medium text-slate-500 dark:text-slate-400">{isAr ? 'نسبة التحصيل' : 'Collection Rate'}</span>
+                      <span className="text-xs font-bold font-mono text-emerald-600 dark:text-emerald-400">{folder.collectionRate}%</span>
                     </div>
                   </div>
                 );
@@ -3098,121 +2955,118 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
 
       {/* VIEW MODE 5: AGED RECEIVABLES & OVERDUE DEBT COLLECTION (30 / 60 / 90+ DAYS) */}
       {accountingViewMode === 'aged_receivables' && (
-        <div className="space-y-6 animate-fade-in">
-          {/* Header Banner */}
-          <div className="bg-gradient-to-r from-slate-950 via-rose-950 to-slate-900 text-white p-6 rounded-2xl shadow-md border border-rose-900/50 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <Clock className="w-6 h-6 text-rose-400" />
-                <h3 className="text-base font-black uppercase tracking-wider">
-                  {isAr ? 'أعمار الديون وتحصيل المتأخرات (30 / 60 / 90+ يوماً)' : 'Aged Receivables & Overdue Debt Collection (30 / 60 / 90+ Days)'}
-                </h3>
-              </div>
-              <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
+        <div className="space-y-5 animate-fade-in">
+          {/* Header */}
+          <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl shadow-xs border border-slate-200 dark:border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
+                {isAr ? 'المتأخرات وأعمار الديون (30 / 60 / 90+ يوماً)' : 'Overdue Bills by Age (30 / 60 / 90+ Days)'}
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 {isAr
-                  ? 'جدولة المستحقات المالية بحسب فترات التأخير مع إمكانية إرسال إشعار مطالبة رسمي عبر الواتساب متضمناً الرقم الضريبي للشركة وتفاصيل السداد البنكي بنقرة واحدة.'
-                  : 'Track unpaid balances classified by days overdue (<30d, 31-60d, 61-90d, 90+d). Launch official bilingual WhatsApp payment demand notices with TRN 104505164800003 in 1 click.'}
+                  ? 'تابع الأرصدة المتأخرة وأرسل تذكير دفع رسمي عبر الواتساب بنقرة واحدة.'
+                  : 'Track unpaid balances by days overdue and send a WhatsApp payment notice in one tap.'}
               </p>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2">
               {canExportReports && (
                 <button
                   type="button"
                   onClick={() => {
                     window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'aged_receivables' } }));
                   }}
-                  className="px-4 py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-black rounded-xl text-xs uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer shadow-sm"
+                  className="min-h-[38px] px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded-xl text-xs transition flex items-center gap-1.5 cursor-pointer shadow-xs"
                 >
                   <Download className="w-4 h-4" />
-                  {isAr ? 'تصدير إكسل و PDF في مركز التقارير' : 'Export Excel/PDF in Center'}
+                  <span>{isAr ? 'تصدير Excel / PDF' : 'Export Report'}</span>
                 </button>
               )}
 
               <button
                 type="button"
                 onClick={() => setAccountingViewMode('ledger')}
-                className="px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white font-bold rounded-xl text-xs uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[38px] px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold rounded-xl text-xs transition flex items-center gap-1.5 cursor-pointer"
               >
                 <ArrowLeft className="w-4 h-4" />
-                {isAr ? 'العودة للدفتر' : 'Back to Ledger'}
+                <span>{isAr ? 'العودة للفواتير' : 'Back to Bills'}</span>
               </button>
             </div>
           </div>
 
           {/* 4 Aging KPI Metric Cards */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm flex items-center justify-between">
-              <div className="space-y-1">
-                <span className="block text-[10px] font-bold text-emerald-600 uppercase tracking-widest">
-                  {isAr ? 'أقل من 30 يوماً (ساري)' : '< 30 Days (Current)'}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 tabular-nums">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl flex items-center justify-between gap-2">
+              <div>
+                <span className="block text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                  {isAr ? 'أقل من 30 يوماً' : '< 30 Days'}
                 </span>
-                <span className="text-xl font-bold font-mono text-emerald-800">
-                  د.إ {agedReceivablesData.totalCurrent.toLocaleString()}
+                <span className="text-lg font-bold font-mono text-slate-900 dark:text-slate-100 block mt-0.5">
+                  AED {agedReceivablesData.totalCurrent.toLocaleString()}
                 </span>
-                <span className="block text-[9px] text-slate-400 font-medium">
-                  {agedReceivablesData.items.filter(i => i.current > 0).length} {isAr ? 'حساب' : 'accounts'}
+                <span className="block text-[11px] text-slate-400 mt-0.5">
+                  {agedReceivablesData.items.filter(i => i.current > 0).length} {isAr ? 'عميل' : 'clients'}
                 </span>
               </div>
-              <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl border border-emerald-100">
+              <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 rounded-xl shrink-0">
                 <CheckCircle2 className="w-5 h-5" />
               </div>
             </div>
 
-            <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm flex items-center justify-between">
-              <div className="space-y-1">
-                <span className="block text-[10px] font-bold text-amber-600 uppercase tracking-widest">
-                  {isAr ? '31 - 60 يوماً (متأخر)' : '31 - 60 Days (Late)'}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl flex items-center justify-between gap-2">
+              <div>
+                <span className="block text-xs font-semibold text-amber-700 dark:text-amber-400">
+                  {isAr ? '31 - 60 يوماً' : '31 - 60 Days'}
                 </span>
-                <span className="text-xl font-bold font-mono text-amber-800">
-                  د.إ {agedReceivablesData.total31to60.toLocaleString()}
+                <span className="text-lg font-bold font-mono text-amber-700 dark:text-amber-400 block mt-0.5">
+                  AED {agedReceivablesData.total31to60.toLocaleString()}
                 </span>
-                <span className="block text-[9px] text-slate-400 font-medium">
-                  {agedReceivablesData.items.filter(i => i.days31to60 > 0).length} {isAr ? 'حساب' : 'accounts'}
+                <span className="block text-[11px] text-slate-400 mt-0.5">
+                  {agedReceivablesData.items.filter(i => i.days31to60 > 0).length} {isAr ? 'عميل' : 'clients'}
                 </span>
               </div>
-              <div className="p-3 bg-amber-50 text-amber-600 rounded-xl border border-amber-100">
+              <div className="p-2.5 bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 rounded-xl shrink-0">
                 <Clock className="w-5 h-5" />
               </div>
             </div>
 
-            <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm flex items-center justify-between">
-              <div className="space-y-1">
-                <span className="block text-[10px] font-bold text-orange-600 uppercase tracking-widest">
-                  {isAr ? '61 - 90 يوماً (خطر)' : '61 - 90 Days (Overdue)'}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl flex items-center justify-between gap-2">
+              <div>
+                <span className="block text-xs font-semibold text-orange-700 dark:text-orange-400">
+                  {isAr ? '61 - 90 يوماً' : '61 - 90 Days'}
                 </span>
-                <span className="text-xl font-bold font-mono text-orange-800">
-                  د.إ {agedReceivablesData.total61to90.toLocaleString()}
+                <span className="text-lg font-bold font-mono text-orange-700 dark:text-orange-400 block mt-0.5">
+                  AED {agedReceivablesData.total61to90.toLocaleString()}
                 </span>
-                <span className="block text-[9px] text-slate-400 font-medium">
-                  {agedReceivablesData.items.filter(i => i.days61to90 > 0).length} {isAr ? 'حساب' : 'accounts'}
+                <span className="block text-[11px] text-slate-400 mt-0.5">
+                  {agedReceivablesData.items.filter(i => i.days61to90 > 0).length} {isAr ? 'عميل' : 'clients'}
                 </span>
               </div>
-              <div className="p-3 bg-orange-50 text-orange-600 rounded-xl border border-orange-100">
+              <div className="p-2.5 bg-orange-50 dark:bg-orange-950/60 text-orange-600 dark:text-orange-400 rounded-xl shrink-0">
                 <AlertTriangle className="w-5 h-5" />
               </div>
             </div>
 
-            <div className="bg-white border border-rose-200 p-5 rounded-2xl shadow-sm flex items-center justify-between bg-rose-50/20">
-              <div className="space-y-1">
-                <span className="block text-[10px] font-bold text-rose-600 uppercase tracking-widest">
-                  {isAr ? 'أكثر من 90 يوماً (حرج جداً)' : '90+ Days (Critical Debt)'}
+            <div className="bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-800/60 p-4 rounded-xl flex items-center justify-between gap-2">
+              <div>
+                <span className="block text-xs font-semibold text-rose-700 dark:text-rose-400">
+                  {isAr ? 'أكثر من 90 يوماً' : '90+ Days'}
                 </span>
-                <span className="text-xl font-black font-mono text-rose-700">
-                  د.إ {agedReceivablesData.total90Plus.toLocaleString()}
+                <span className="text-lg font-bold font-mono text-rose-700 dark:text-rose-400 block mt-0.5">
+                  AED {agedReceivablesData.total90Plus.toLocaleString()}
                 </span>
-                <span className="block text-[9px] text-rose-600 font-bold uppercase">
-                  {agedReceivablesData.items.filter(i => i.days90Plus > 0).length} {isAr ? 'حساب في مرحلة الإشعار القانوني' : 'accounts in critical risk'}
+                <span className="block text-[11px] text-rose-600 dark:text-rose-400 font-semibold mt-0.5">
+                  {agedReceivablesData.items.filter(i => i.days90Plus > 0).length} {isAr ? 'حساب حرج' : 'critical'}
                 </span>
               </div>
-              <div className="p-3 bg-rose-100 text-rose-600 rounded-xl border border-rose-200">
+              <div className="p-2.5 bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 rounded-xl shrink-0">
                 <AlertTriangle className="w-5 h-5" />
               </div>
             </div>
           </div>
 
           {/* Aging Filter Controls & Table Card */}
-          <div className="bg-white border border-slate-200 p-6 rounded-2xl shadow-sm space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 rounded-2xl shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
               {/* Search Bar */}
               <div className="relative flex-1 max-w-sm">
@@ -3221,60 +3075,33 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                 </span>
                 <input
                   type="text"
-                  placeholder={isAr ? 'البحث بالعميل، الهاتف، الموقع...' : 'Search client name, phone, site...'}
+                  placeholder={isAr ? 'بحث بالعميل، الهاتف، الموقع...' : 'Search client, phone, site...'}
                   value={billingAgedSearch}
                   onChange={(e) => setBillingAgedSearch(e.target.value)}
-                  className={`w-full ${isRtl ? 'pr-9 pl-4' : 'pl-9 pr-4'} py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-rose-600/15 focus:border-rose-600`}
+                  className={`w-full min-h-[38px] ${isRtl ? 'pr-9 pl-4' : 'pl-9 pr-4'} py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-rose-600/15`}
                 />
               </div>
 
               {/* Risk Tier Toggle */}
-              <div className="flex gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => setBillingAgedFilter('all')}
-                  className={`px-3 py-1.5 rounded-lg text-[9px] font-bold uppercase tracking-widest cursor-pointer ${
-                    billingAgedFilter === 'all' ? 'bg-white text-slate-800 shadow-sm font-black' : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  {isAr ? 'الكل' : 'All Accounts'} ({agedReceivablesData.items.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBillingAgedFilter('current')}
-                  className={`px-3 py-1.5 rounded-lg text-[9px] font-bold uppercase tracking-widest cursor-pointer ${
-                    billingAgedFilter === 'current' ? 'bg-emerald-600 text-white shadow-sm font-black' : 'text-slate-500 hover:text-emerald-700'
-                  }`}
-                >
-                  &lt;30d
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBillingAgedFilter('31-60')}
-                  className={`px-3 py-1.5 rounded-lg text-[9px] font-bold uppercase tracking-widest cursor-pointer ${
-                    billingAgedFilter === '31-60' ? 'bg-amber-600 text-white shadow-sm font-black' : 'text-slate-500 hover:text-amber-700'
-                  }`}
-                >
-                  31-60d
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBillingAgedFilter('61-90')}
-                  className={`px-3 py-1.5 rounded-lg text-[9px] font-bold uppercase tracking-widest cursor-pointer ${
-                    billingAgedFilter === '61-90' ? 'bg-orange-600 text-white shadow-sm font-black' : 'text-slate-500 hover:text-orange-700'
-                  }`}
-                >
-                  61-90d
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBillingAgedFilter('90+')}
-                  className={`px-3 py-1.5 rounded-lg text-[9px] font-bold uppercase tracking-widest cursor-pointer ${
-                    billingAgedFilter === '90+' ? 'bg-rose-600 text-white shadow-sm font-black' : 'text-slate-500 hover:text-rose-700'
-                  }`}
-                >
-                  90+d Critical
-                </button>
+              <div className="flex gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 flex-wrap">
+                {[
+                  { id: 'all', label: `${isAr ? 'الكل' : 'All'} (${agedReceivablesData.items.length})`, active: 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100' },
+                  { id: 'current', label: '<30d', active: 'bg-emerald-600 text-white' },
+                  { id: '31-60', label: '31-60d', active: 'bg-amber-600 text-white' },
+                  { id: '61-90', label: '61-90d', active: 'bg-orange-600 text-white' },
+                  { id: '90+', label: '90+d', active: 'bg-rose-600 text-white' }
+                ].map(tier => (
+                  <button
+                    key={tier.id}
+                    type="button"
+                    onClick={() => setBillingAgedFilter(tier.id as any)}
+                    className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer transition ${
+                      billingAgedFilter === tier.id ? `${tier.active} shadow-xs` : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {tier.label}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -3493,205 +3320,156 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
 
       {/* VIEW MODE 0: ACTIVE INVOICES LEDGER (DEFAULT) */}
       {accountingViewMode === 'ledger' && selectedMonthFolder === null && (
-        <div className="bg-white border border-slate-200 p-6 rounded-2xl shadow-sm space-y-4 animate-fade-in">
-          
-          {/* Automated Archiving Info Banner */}
-          <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-4 rounded-2xl border border-indigo-900 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 bg-amber-500/20 text-amber-400 rounded-xl border border-amber-500/30 shrink-0">
-                <Sparkles className="w-5 h-5" />
-              </div>
-              <div className="space-y-0.5">
-                <h4 className="text-xs font-black uppercase tracking-wider text-amber-300 flex items-center gap-2">
-                  <span>{isAr ? 'نظام الأرشفة الشهرية التلقائي مفعل' : 'Automated Monthly Archiving Enabled'}</span>
-                  <span className="px-2 py-0.5 rounded-full text-[8px] bg-emerald-500/20 text-emerald-300 font-mono font-bold uppercase">
-                    {isAr ? 'نشط' : 'Active'}
-                  </span>
-                </h4>
-                <p className="text-[11px] text-slate-300 leading-relaxed">
-                  {isAr
-                    ? 'عند انتهاء الشهر، تُأرشف جميع الفواتير المدفوعة لهذا الشهر تلقائياً في مجلد خاص. تظل الفواتير غير المدفوعة فقط متواجدة هنا في الدفتر النشط لتسهيل المتابعة والتحصيل.'
-                    : 'When a month ends, all paid invoices for that month are automatically archived into monthly folders. Only unpaid bills remain in this active ledger for ongoing collection.'}
-                </p>
-              </div>
-            </div>
-
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 rounded-2xl shadow-xs space-y-4 animate-fade-in">
+          {/* Compact Auto-Archive Bar */}
+          <div className="bg-slate-50 dark:bg-slate-800/70 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              <strong className="text-slate-900 dark:text-slate-100">{isAr ? 'أرشفة تلقائية:' : 'Monthly Archiving:'}</strong>{' '}
+              {isAr
+                ? 'نقل الفواتير المدفوعة للأشهر المنتهية إلى المجلدات وإبقاء غير المدفوعة هنا.'
+                : 'Moves paid bills from past months into Month Folders so only active bills stay here.'}
+            </p>
             <button
               type="button"
               onClick={handleAutoArchiveFinishedMonths}
-              className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[10px] uppercase tracking-wider rounded-xl transition flex items-center gap-1.5 shrink-0 shadow-sm cursor-pointer"
+              className="min-h-[36px] px-3.5 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs rounded-xl transition flex items-center gap-1.5 shrink-0 cursor-pointer"
             >
               <FolderArchive className="w-3.5 h-3.5" />
-              <span>{isAr ? 'أرشفة الأشهر المنتهية الآن' : 'Run Auto-Archive'}</span>
+              <span>{isAr ? 'أرشفة الأشهر المنتهية' : 'Archive Past Months'}</span>
             </button>
           </div>
 
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            
-            {/* Left search filters */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 flex-1">
+          {/* Row 1: Search, Status Filter, Sort */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1">
               <div className="relative flex-1 max-w-sm">
                 <span className={`absolute inset-y-0 ${isRtl ? 'right-0 pr-3' : 'left-0 pl-3'} flex items-center text-slate-400`}>
                   <Search className="w-4 h-4" />
                 </span>
                 <input
                   type="text"
-                  placeholder={isAr ? 'البحث بحسب العميل أو الفترة...' : 'Search by client or period...'}
+                  placeholder={isAr ? 'ابحث بالعميل أو الشهر...' : 'Search client or month...'}
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  className={`w-full ${isRtl ? 'pr-9 pl-4' : 'pl-9 pr-4'} py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/15 focus:border-indigo-600`}
+                  className={`w-full min-h-[38px] ${isRtl ? 'pr-9 pl-4' : 'pl-9 pr-4'} py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600/15`}
                 />
               </div>
 
-              <div className="flex gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 w-fit">
-                <button
-                  onClick={() => setStatusFilter('all')}
-                  className={`px-3 py-1.5 rounded-lg text-[9px] font-bold uppercase tracking-widest cursor-pointer ${
-                    statusFilter === 'all' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  {isAr ? 'جميع الفواتير' : 'All Bills'}
-                </button>
-                <button
-                  onClick={() => setStatusFilter('paid')}
-                  className={`px-3 py-1.5 rounded-lg text-[9px] font-bold uppercase tracking-widest cursor-pointer ${
-                    statusFilter === 'paid' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-500 hover:text-emerald-600'
-                  }`}
-                >
-                  {isAr ? 'مدفوعة' : 'Paid'}
-                </button>
-                <button
-                  onClick={() => setStatusFilter('unpaid')}
-                  className={`px-3 py-1.5 rounded-lg text-[9px] font-bold uppercase tracking-widest cursor-pointer ${
-                    statusFilter === 'unpaid' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-500 hover:text-indigo-600'
-                  }`}
-                >
-                  {isAr ? 'غير مدفوعة' : 'Unpaid'}
-                </button>
-                <button
-                  onClick={() => setStatusFilter('late')}
-                  className={`px-3 py-1.5 rounded-lg text-[9px] font-bold uppercase tracking-widest cursor-pointer ${
-                    statusFilter === 'late' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-500 hover:text-rose-600'
-                  }`}
-                >
-                  {isAr ? 'متأخرة' : 'Late / Overdue'}
-                </button>
+              <div className="flex gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 w-fit">
+                {[
+                  { id: 'all', label: isAr ? 'الكل' : 'All', active: 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100' },
+                  { id: 'paid', label: isAr ? 'مدفوعة' : 'Paid', active: 'bg-emerald-600 text-white' },
+                  { id: 'unpaid', label: isAr ? 'غير مدفوعة' : 'Unpaid', active: 'bg-indigo-600 text-white' },
+                  { id: 'late', label: isAr ? 'متأخرة' : 'Overdue', active: 'bg-rose-600 text-white' }
+                ].map(st => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => setStatusFilter(st.id as any)}
+                    className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer transition ${
+                      statusFilter === st.id ? `${st.active} shadow-xs` : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {st.label}
+                  </button>
+                ))}
               </div>
 
-              {/* Due Date Sort Selector Control */}
-              <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
-                <span className="text-[9px] font-bold text-slate-500 uppercase px-1.5 flex items-center gap-1">
-                  <Calendar className="w-3 h-3 text-indigo-500" />
-                  {isAr ? 'ترتيب الفواتير:' : 'Sort Invoices:'}
+              <button
+                type="button"
+                onClick={() => {
+                  if (sortField === 'dueDate') {
+                    setSortOrder(prev => (prev === 'asc' ? 'desc' : 'asc'));
+                  } else {
+                    setSortField('dueDate');
+                    setSortOrder('asc');
+                  }
+                }}
+                className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer border transition w-fit ${
+                  sortField === 'dueDate'
+                    ? 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300'
+                    : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                <Calendar className="w-3.5 h-3.5" />
+                <span>
+                  {sortField === 'dueDate'
+                    ? (sortOrder === 'asc' ? (isAr ? 'الاستحقاق: الأقرب' : 'Due: Earliest') : (isAr ? 'الاستحقاق: الأحدث' : 'Due: Latest'))
+                    : (isAr ? 'ترتيب بالاستحقاق' : 'Sort Due Date')}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (sortField === 'dueDate') {
-                      setSortOrder(prev => (prev === 'asc' ? 'desc' : 'asc'));
-                    } else {
-                      setSortField('dueDate');
-                      setSortOrder('asc');
-                    }
-                  }}
-                  className={`px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition ${
-                    sortField === 'dueDate'
-                      ? 'bg-indigo-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900 bg-white/70'
-                  }`}
-                  title={isAr ? 'ترتيب الفواتير حسب تاريخ الاستحقاق' : 'Sort invoices by due date'}
-                >
-                  <span>
-                    {sortField === 'dueDate'
-                      ? (sortOrder === 'asc' ? (isAr ? 'تاريخ الاستحقاق (الأقرب أولاً)' : 'Due Date (Earliest First)') : (isAr ? 'تاريخ الاستحقاق (الأحدث)' : 'Due Date (Latest First)'))
-                      : (isAr ? 'تاريخ الاستحقاق' : 'Due Date')}
-                  </span>
-                  {sortField === 'dueDate' ? (
-                    sortOrder === 'asc' ? <ArrowUp className="w-3 h-3 text-white" /> : <ArrowDown className="w-3 h-3 text-white" />
-                  ) : (
-                    <ArrowUpDown className="w-3 h-3 text-slate-400" />
-                  )}
-                </button>
-              </div>
+                {sortField === 'dueDate' ? (
+                  sortOrder === 'asc' ? <ArrowUp className="w-3.5 h-3.5" /> : <ArrowDown className="w-3.5 h-3.5" />
+                ) : (
+                  <ArrowUpDown className="w-3.5 h-3.5" />
+                )}
+              </button>
             </div>
 
-            {/* Right structural tools */}
-            <div className="flex flex-wrap items-center gap-2.5">
+            {/* Primary & Quick Actions */}
+            <div className="flex flex-wrap items-center gap-2">
               <button
+                type="button"
                 onClick={() => {
-                  setLogBookInitialClientId(undefined);
-                  setShowMunicipalLogBookModal(true);
+                  setShowCreateModal(true);
+                  if (clients.length > 0) handleClientSelect(clients[0].id || '');
                 }}
-                className="px-4 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-xl text-[10px] font-black uppercase tracking-widest transition flex items-center gap-1.5 cursor-pointer border border-emerald-300 shadow-xs"
-                title={isAr ? 'طباعة سجل صيانة ومتابعة مصائد الدهون المعتمد لدى بلدية مدينة العين' : 'Print official Al Ain Municipality Grease Trap Log Book for client sites'}
+                className="min-h-[38px] px-4 py-2 bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
               >
-                <FileText className="w-3.5 h-3.5 text-emerald-600" />
-                {isAr ? 'سجل بلدية العين (Log Book)' : 'Municipal Log Book'}
-              </button>
-
-              <button
-                onClick={() => {
-                  setCollectorExportSelectedIds([]);
-                  setShowCollectorExportModal(true);
-                }}
-                className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[10px] font-black uppercase tracking-widest transition flex items-center gap-1.5 cursor-pointer shadow-sm"
-                title={isAr ? 'تصدير وطباعة فواتير المستحقات والمتأخرات كإيصالات مسددة لفريق التحصيل' : 'Export and print unpaid/late invoices as marked PAID receipts for collecting team'}
-              >
-                <Truck className="w-3.5 h-3.5" />
-                {isAr ? 'تصدير للتحصيل (PAID)' : 'Export for Collectors'}
-              </button>
-
-              <button
-                onClick={() => {
-                  setStatementInitialStatus(statusFilter);
-                  setAccountingViewMode('client_statement_report');
-                }}
-                className="px-4 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-xl text-[10px] font-black uppercase tracking-widest transition flex items-center gap-1.5 cursor-pointer border border-indigo-200 shadow-xs"
-                title={isAr ? 'عرض كشف حسابات مفصل وطباعته أو حفظه PDF' : 'View detailed client statement report, print or download PDF'}
-              >
-                <Printer className="w-3.5 h-3.5" />
-                {isAr ? 'كشف الحساب والطباعة' : 'Statements & Print'}
-              </button>
-
-              <button
-                onClick={handleScanOverdue}
-                className="px-4 py-2.5 border border-slate-200 hover:bg-slate-50 text-slate-600 rounded-xl text-[10px] font-bold uppercase tracking-widest transition flex items-center gap-1.5 cursor-pointer"
-                title={isAr ? 'فحص جميع الفواتير المستحقة وتحديد المتأخرة منها' : 'Check all outstanding invoices to mark old ones overdue'}
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                {isAr ? 'فحص المتأخرات' : 'Scan Overdue'}
-              </button>
-
-              <button
-                onClick={handleBulkGenerate}
-                className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-[10px] font-bold uppercase tracking-widest transition flex items-center gap-1.5 cursor-pointer border border-slate-200"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
-                {isAr ? 'إنشاء فواتير تلقائية' : 'Auto-generate Invoices'}
+                <Plus className="w-4 h-4" />
+                <span>{isAr ? 'فاتورة جديدة' : 'New Invoice'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setShowUnregisteredInvoiceModal(true)}
-                className="px-4 py-2.5 bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 text-white rounded-xl text-[10px] font-black uppercase tracking-widest transition flex items-center gap-1.5 cursor-pointer shadow-sm active:scale-95"
-                title={isAr ? 'إنشاء فاتورة فورية لعميل جديد غير مسجل أو بدون عقد' : 'Generate on-demand invoice for a new/unregistered client'}
+                className="min-h-[38px] px-3.5 py-2 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer border border-indigo-200 dark:border-indigo-800"
               >
-                <UserPlus className="w-4 h-4 text-violet-200" />
-                <span>{isAr ? 'فاتورة عميل غير مسجل (جديد) ✨' : 'Ad-hoc Invoice (Unregistered) ✨'}</span>
+                <UserPlus className="w-4 h-4" />
+                <span>{isAr ? 'فاتورة فورية (بدون عقد)' : 'Ad-hoc Bill'}</span>
               </button>
 
               <button
-                onClick={() => {
-                  setShowCreateModal(true);
-                  if (clients.length > 0) handleClientSelect(clients[0].id || '');
-                }}
-                className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-[10px] font-bold uppercase tracking-widest transition flex items-center gap-1.5 cursor-pointer"
+                type="button"
+                onClick={handleBulkGenerate}
+                className="min-h-[38px] px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer border border-slate-200 dark:border-slate-700"
               >
-                <Plus className="w-4 h-4" />
-                {isAr ? 'فاتورة عميل جديدة' : 'New client invoice'}
+                <Sparkles className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                <span>{isAr ? 'توليد تلقائي' : 'Auto-Generate'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleScanOverdue}
+                className="min-h-[38px] px-3 py-2 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>{isAr ? 'فحص المتأخرات' : 'Check Overdue'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setCollectorExportSelectedIds([]);
+                  setShowCollectorExportModal(true);
+                }}
+                className="min-h-[38px] px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+              >
+                <Truck className="w-3.5 h-3.5" />
+                <span>{isAr ? 'للمندوب' : 'For Collector'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setStatementInitialStatus(statusFilter);
+                  setAccountingViewMode('client_statement_report');
+                }}
+                className="min-h-[38px] px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer border border-slate-200 dark:border-slate-700"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>{isAr ? 'كشوفات' : 'Statements'}</span>
               </button>
             </div>
-
           </div>
 
           {/* Mobile Active Ledger Cards (<768px) */}
@@ -4849,73 +4627,72 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
             </div>
 
             {/* View Mode Toggle (no-print) */}
-            <div className="bg-slate-100 border-b border-slate-200 px-6 py-3 flex flex-col md:flex-row md:items-center justify-between gap-4 no-print shrink-0">
-              <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">Invoice Layout:</span>
-                </div>
-                <div className="flex bg-slate-200/80 p-1 rounded-xl">
+            <div className="bg-slate-100 border-b border-slate-200 px-5 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 no-print shrink-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-slate-600">
+                  {invoiceLang === 'ar' ? 'التصميم:' : 'Layout:'}
+                </span>
+                <div className="flex flex-wrap bg-slate-200/80 p-1 rounded-xl gap-1">
                   <button
                     type="button"
                     onClick={() => setInvoiceViewMode('client')}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all uppercase tracking-wider cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
                       invoiceViewMode === 'client'
-                        ? 'bg-white text-indigo-600 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-300/50'
+                        ? 'bg-white text-indigo-600 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    Client-Friendly
+                    {invoiceLang === 'ar' ? 'للعميل' : 'Client'}
                   </button>
                   <button
                     type="button"
                     onClick={() => setInvoiceViewMode('accountant')}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all uppercase tracking-wider cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
                       invoiceViewMode === 'accountant'
-                        ? 'bg-white text-indigo-600 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-300/50'
+                        ? 'bg-white text-indigo-600 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    Accountant-Friendly
+                    {invoiceLang === 'ar' ? 'مفصل (للمحاسب)' : 'Accountant'}
                   </button>
                   <button
                     type="button"
                     onClick={() => setInvoiceViewMode('collection_receipt')}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all uppercase tracking-wider cursor-pointer flex items-center gap-1 ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1 ${
                       invoiceViewMode === 'collection_receipt'
-                        ? 'bg-emerald-600 text-white shadow-sm font-black'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-300/50'
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
                     }`}
-                    title="Pre-marked PAID receipt for field collection handover. System record remains unpaid until confirmed."
                   >
-                    <Truck className="w-3 h-3" />
-                    <span>Field Receipt (PAID)</span>
+                    <Truck className="w-3.5 h-3.5" />
+                    <span>{invoiceLang === 'ar' ? 'إيصال تحصيل (PAID)' : 'Field Receipt (PAID)'}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setInvoiceViewMode('template')}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all uppercase tracking-wider cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
                       invoiceViewMode === 'template'
-                        ? 'bg-white text-indigo-600 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-300/50'
+                        ? 'bg-white text-indigo-600 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    Custom Template
+                    {invoiceLang === 'ar' ? 'قالب مخصص' : 'Custom'}
                   </button>
                 </div>
               </div>
 
-              <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">Language:</span>
-                </div>
-                <div className="flex bg-slate-200/80 p-1 rounded-xl">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-slate-600">
+                  {invoiceLang === 'ar' ? 'اللغة:' : 'Language:'}
+                </span>
+                <div className="flex bg-slate-200/80 p-1 rounded-xl gap-1">
                   <button
                     type="button"
                     onClick={() => setInvoiceLang('en')}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all uppercase tracking-wider cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
                       invoiceLang === 'en'
-                        ? 'bg-white text-indigo-600 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-300/50'
+                        ? 'bg-white text-indigo-600 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
                     English
@@ -4923,51 +4700,47 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                   <button
                     type="button"
                     onClick={() => setInvoiceLang('ar')}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all uppercase tracking-wider cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
                       invoiceLang === 'ar'
-                        ? 'bg-white text-indigo-600 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-300/50'
+                        ? 'bg-white text-indigo-600 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    العربية (Arabic)
+                    عربي
                   </button>
                 </div>
               </div>
             </div>
 
             {/* Signature Mode Control Bar (no-print) */}
-            <div className="bg-slate-50 border-b border-slate-200 px-6 py-2.5 flex flex-col md:flex-row md:items-center justify-between gap-3 no-print shrink-0">
+            <div className="bg-slate-50 border-b border-slate-200 px-5 py-2.5 flex flex-col md:flex-row md:items-center justify-between gap-3 no-print shrink-0">
               <div className="flex flex-wrap items-center gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
                   <PenTool className="w-3.5 h-3.5 text-indigo-600" />
-                  <span className="uppercase text-[10px] tracking-wider text-slate-500 font-black">
-                    {invoiceLang === 'ar' ? 'نمط التوقيع على الفاتورة:' : 'Invoice Signature Mode:'}
-                  </span>
+                  <span>{invoiceLang === 'ar' ? 'التوقيع:' : 'Signature:'}</span>
                 </div>
-                <div className="flex bg-slate-200/70 p-0.5 rounded-lg text-xs font-bold">
+                <div className="flex bg-slate-200/70 p-0.5 rounded-lg text-xs font-semibold">
                   <button
                     type="button"
                     onClick={() => setSignatureMode('physical')}
-                    className={`px-3 py-1 rounded-md text-[11px] font-bold transition uppercase tracking-wider cursor-pointer flex items-center gap-1 ${
+                    className={`px-3 py-1.5 rounded-md transition cursor-pointer ${
                       signatureMode === 'physical'
-                        ? 'bg-white text-indigo-700 shadow-xs font-black'
+                        ? 'bg-white text-indigo-700 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
-                    title={invoiceLang === 'ar' ? 'ترك خانة التوقيع فارغة للتوقيع اليدوي والختم الفعلي بالقلم' : 'Keep signature space empty with lines for physical pen signature and official stamp'}
                   >
-                    <span>📄 {invoiceLang === 'ar' ? 'توقيع يدوي (فارغ للختم)' : 'Physical (Blank for Stamp)'}</span>
+                    {invoiceLang === 'ar' ? 'يدوي (للختم)' : 'Physical Stamp'}
                   </button>
                   <button
                     type="button"
                     onClick={() => setSignatureMode('digital')}
-                    className={`px-3 py-1 rounded-md text-[11px] font-bold transition uppercase tracking-wider cursor-pointer flex items-center gap-1 ${
+                    className={`px-3 py-1.5 rounded-md transition cursor-pointer ${
                       signatureMode === 'digital'
-                        ? 'bg-indigo-600 text-white shadow-xs font-black'
+                        ? 'bg-indigo-600 text-white shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
-                    title={invoiceLang === 'ar' ? 'رسم وتضمين التوقيع الإلكتروني على الفاتورة مباشرة' : 'Draw and embed digital e-signature on the invoice'}
                   >
-                    <span>✍️ {invoiceLang === 'ar' ? 'توقيع إلكتروني رقمي' : 'Digital E-Signature'}</span>
+                    {invoiceLang === 'ar' ? 'توقيع إلكتروني' : 'Digital Sign'}
                   </button>
                 </div>
               </div>

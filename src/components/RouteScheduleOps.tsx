@@ -14,6 +14,9 @@ import {
   MessageSquare,
   CalendarOff,
   Download,
+  Clock,
+  XCircle,
+  AlertTriangle,
 } from 'lucide-react';
 import { showAppToast } from '../utils/appToast';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
@@ -22,6 +25,7 @@ import QuickVisitLogModal from './QuickVisitLogModal';
 import { getLocalDateStr } from '../utils/locationUtils';
 import { batchCommitOperations, computeScheduledVisits, parseLocalDate } from '../utils/scheduleEngine';
 import { normalizeServiceDateISO } from '../utils/serviceLogUtils';
+import { formatDateDDMMYYYY } from '../utils/dateFormat';
 
 const CalendarView = lazyWithRetry(() => import('./CalendarView'));
 const TripView = lazyWithRetry(() => import('./TripView'));
@@ -353,8 +357,8 @@ export default function RouteScheduleOps({
 
       showAppToast(
         isAr
-          ? `تمت جدولة الطلب للعميل ${resolvedClientName} بتاريخ ${chosenDate}`
-          : `Dispatched ${resolvedClientName} onto Schedule & GPS Trip for ${chosenDate}`,
+          ? `تمت جدولة الطلب للعميل ${resolvedClientName} بتاريخ ${formatDateDDMMYYYY(chosenDate)}`
+          : `Scheduled ${resolvedClientName} for ${formatDateDDMMYYYY(chosenDate)}`,
         'success'
       );
     } catch (err: any) {
@@ -381,15 +385,15 @@ export default function RouteScheduleOps({
   const filteredRequests = serviceRequests.filter((r) => reqFilter === 'all' || r.status === reqFilter);
 
   return (
-    <div id="route-schedule-operations-window" className="space-y-5 text-slate-800 dark:text-slate-100 animate-fade-in">
-      {/* Unified Clean Field Ops Header & Navigation */}
+    <div id="route-schedule-operations-window" className="space-y-4 text-slate-800 dark:text-slate-100 animate-fade-in">
+      {/* Unified Clean Field Ops Header & 4-Tab Bar */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1">
             <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white tracking-tight">
               {isAr ? 'العمليات الميدانية والجدول' : 'Field Ops & Schedule'}
             </h2>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
               <span>
                 {isAr ? 'اليوم:' : 'Today:'}{' '}
                 <strong className="font-mono tabular-nums text-slate-800 dark:text-slate-200">
@@ -413,7 +417,7 @@ export default function RouteScheduleOps({
                     className="font-semibold text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
                   >
                     <span className="font-mono tabular-nums">{pendingCount}</span>{' '}
-                    {isAr ? 'طلب جديد بانتظار المراجعة' : 'pending requests'}
+                    {isAr ? 'طلب جديد' : 'new request'}
                   </button>
                 </>
               )}
@@ -426,7 +430,7 @@ export default function RouteScheduleOps({
               <button
                 type="button"
                 onClick={() => openQuickVisitModal()}
-                className="min-h-[44px] px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer flex items-center gap-2 shadow-xs active:scale-[0.99] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer flex items-center justify-center gap-2 active:scale-[0.99] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
               >
                 <Plus className="w-4 h-4 shrink-0" />
                 <span>{isAr ? 'تسجيل زيارة جديدة' : 'New Visit Log'}</span>
@@ -439,7 +443,7 @@ export default function RouteScheduleOps({
               className="min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
             >
               <Wrench className="w-3.5 h-3.5 text-amber-500" />
-              <span>{isAr ? 'طلب خدمة' : 'Request Service'}</span>
+              <span>{isAr ? 'طلب خدمة' : 'New Request'}</span>
             </button>
 
             {canExportReports && (
@@ -458,20 +462,20 @@ export default function RouteScheduleOps({
           </div>
         </div>
 
-        {/* Clean Segmented Sub-Tab Switcher */}
-        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-1.5">
+        {/* Clean Segmented Sub-Tab Switcher — Easy Thumb Taps */}
+        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5">
           {allowedSubTabs.schedule && (
             <button
               type="button"
               onClick={() => handleSelectSubTab('schedule')}
-              className={`min-h-[40px] px-3.5 py-2 text-xs font-semibold transition rounded-xl cursor-pointer flex items-center gap-2 whitespace-nowrap ${
+              className={`min-h-[44px] px-3.5 py-2 text-xs font-semibold transition rounded-xl cursor-pointer flex items-center justify-center sm:justify-start gap-2 whitespace-nowrap ${
                 activeSubTab === 'schedule'
                   ? 'bg-slate-900 dark:bg-indigo-600 text-white'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  : 'bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
-              <CalendarIcon className={`w-4 h-4 ${activeSubTab === 'schedule' ? 'text-indigo-300 dark:text-indigo-100' : 'text-slate-400'}`} />
-              <span>{isAr ? 'الجدول وسجل الزيارات' : 'Schedule & Visits'}</span>
+              <CalendarIcon className={`w-4 h-4 shrink-0 ${activeSubTab === 'schedule' ? 'text-indigo-300 dark:text-indigo-100' : 'text-slate-400'}`} />
+              <span>{isAr ? 'الجدول والزيارات' : 'Schedule & Visits'}</span>
             </button>
           )}
 
@@ -479,14 +483,14 @@ export default function RouteScheduleOps({
             <button
               type="button"
               onClick={() => handleSelectSubTab('routes')}
-              className={`min-h-[40px] px-3.5 py-2 text-xs font-semibold transition rounded-xl cursor-pointer flex items-center gap-2 whitespace-nowrap ${
+              className={`min-h-[44px] px-3.5 py-2 text-xs font-semibold transition rounded-xl cursor-pointer flex items-center justify-center sm:justify-start gap-2 whitespace-nowrap ${
                 activeSubTab === 'routes'
                   ? 'bg-slate-900 dark:bg-emerald-600 text-white'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  : 'bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
-              <Route className={`w-4 h-4 ${activeSubTab === 'routes' ? 'text-emerald-300 dark:text-white' : 'text-slate-400'}`} />
-              <span>{isAr ? 'مسارات GPS والرحلة' : 'GPS Routes'}</span>
+              <Route className={`w-4 h-4 shrink-0 ${activeSubTab === 'routes' ? 'text-emerald-300 dark:text-white' : 'text-slate-400'}`} />
+              <span>{isAr ? 'مسارات السائق' : 'GPS Routes'}</span>
             </button>
           )}
 
@@ -494,14 +498,14 @@ export default function RouteScheduleOps({
             <button
               type="button"
               onClick={() => handleSelectSubTab('requests')}
-              className={`min-h-[40px] px-3.5 py-2 text-xs font-semibold transition rounded-xl cursor-pointer flex items-center gap-2 whitespace-nowrap ${
+              className={`min-h-[44px] px-3.5 py-2 text-xs font-semibold transition rounded-xl cursor-pointer flex items-center justify-center sm:justify-start gap-2 whitespace-nowrap ${
                 activeSubTab === 'requests'
                   ? 'bg-slate-900 dark:bg-indigo-600 text-white'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  : 'bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
-              <Wrench className={`w-4 h-4 ${activeSubTab === 'requests' ? 'text-amber-300' : 'text-slate-400'}`} />
-              <span>{isAr ? 'طلبات الخدمة' : 'Service Requests'}</span>
+              <Wrench className={`w-4 h-4 shrink-0 ${activeSubTab === 'requests' ? 'text-amber-300' : 'text-slate-400'}`} />
+              <span>{isAr ? 'الطلبات' : 'Requests'}</span>
               <span
                 className={`font-mono tabular-nums text-[11px] ${
                   activeSubTab === 'requests'
@@ -520,14 +524,14 @@ export default function RouteScheduleOps({
             <button
               type="button"
               onClick={() => handleSelectSubTab('off-days')}
-              className={`min-h-[40px] px-3.5 py-2 text-xs font-semibold transition rounded-xl cursor-pointer flex items-center gap-2 whitespace-nowrap ${
+              className={`min-h-[44px] px-3.5 py-2 text-xs font-semibold transition rounded-xl cursor-pointer flex items-center justify-center sm:justify-start gap-2 whitespace-nowrap ${
                 activeSubTab === 'off-days'
                   ? 'bg-slate-900 dark:bg-indigo-600 text-white'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  : 'bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
-              <CalendarOff className={`w-4 h-4 ${activeSubTab === 'off-days' ? 'text-amber-300' : 'text-slate-400'}`} />
-              <span>{isAr ? 'العطلات والأسطول' : 'Fleet & Off-Days'}</span>
+              <CalendarOff className={`w-4 h-4 shrink-0 ${activeSubTab === 'off-days' ? 'text-amber-300' : 'text-slate-400'}`} />
+              <span>{isAr ? 'المركبات والإجازات' : 'Fleet & Off-Days'}</span>
               <span
                 className={`font-mono tabular-nums text-[11px] ${
                   activeSubTab === 'off-days' ? 'text-slate-300' : 'text-slate-400'
@@ -544,207 +548,233 @@ export default function RouteScheduleOps({
       {activeSubTab === 'requests' && allowedSubTabs.requests && (
         <div className="space-y-4">
           {/* Clean Filter Bar */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3 rounded-xl flex flex-wrap items-center gap-1.5">
-            {[
-              { id: 'all', label: isAr ? 'الكل' : 'All', count: serviceRequests.length },
-              { id: 'pending', label: isAr ? 'قيد الانتظار' : 'Pending', count: pendingCount },
-              { id: 'scheduled', label: isAr ? 'مجدول' : 'Scheduled', count: serviceRequests.filter((r) => r.status === 'scheduled').length },
-              { id: 'completed', label: isAr ? 'مكتمل' : 'Completed', count: serviceRequests.filter((r) => r.status === 'completed').length },
-              { id: 'cancelled', label: isAr ? 'ملغي' : 'Cancelled', count: serviceRequests.filter((r) => r.status === 'cancelled').length },
-            ].map((f) => (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3 rounded-2xl flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { id: 'all', label: isAr ? 'الكل' : 'All', count: serviceRequests.length },
+                { id: 'pending', label: isAr ? 'جديد' : 'Pending', count: pendingCount },
+                { id: 'scheduled', label: isAr ? 'مجدول' : 'Scheduled', count: serviceRequests.filter((r) => r.status === 'scheduled').length },
+                { id: 'completed', label: isAr ? 'مكتمل' : 'Done', count: serviceRequests.filter((r) => r.status === 'completed').length },
+                { id: 'cancelled', label: isAr ? 'ملغي' : 'Cancelled', count: serviceRequests.filter((r) => r.status === 'cancelled').length },
+              ].map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setReqFilter(f.id as any)}
+                  className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+                    reqFilter === f.id
+                      ? 'bg-slate-900 dark:bg-indigo-600 text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span>{f.label}</span>
+                  <span className={`font-mono tabular-nums text-[11px] ${reqFilter === f.id ? 'text-slate-300' : 'text-slate-400'}`}>
+                    {f.count}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {!isReadOnlyAccountant && (
               <button
-                key={f.id}
                 type="button"
-                onClick={() => setReqFilter(f.id as any)}
-                className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
-                  reqFilter === f.id
-                    ? 'bg-slate-900 dark:bg-indigo-600 text-white'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
+                onClick={onOpenServiceRequestModal}
+                className="min-h-[40px] px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
               >
-                <span>{f.label}</span>
-                <span className={`font-mono tabular-nums text-[11px] ${reqFilter === f.id ? 'text-slate-300' : 'text-slate-400'}`}>
-                  {f.count}
-                </span>
+                <Plus className="w-3.5 h-3.5" />
+                <span>{isAr ? 'إضافة طلب' : 'Create Request'}</span>
               </button>
-            ))}
+            )}
           </div>
 
           {/* Requests List */}
           <div className="space-y-3">
             {filteredRequests.length === 0 ? (
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-12 rounded-2xl text-center space-y-2">
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-12 rounded-2xl text-center space-y-3">
                 <Wrench className="w-10 h-10 text-slate-300 dark:text-slate-700 mx-auto" />
-                <p className="text-sm font-semibold text-slate-600 dark:text-slate-400">
-                  {isAr ? 'لا توجد طلبات خدمة ضمن هذا التصنيف.' : `No service requests for "${reqFilter}".`}
-                </p>
+                <div>
+                  <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                    {isAr ? 'لا توجد طلبات خدمة هنا.' : `No ${reqFilter === 'all' ? '' : `${reqFilter} `}requests right now.`}
+                  </p>
+                  <p className="text-xs text-slate-400 mt-1">
+                    {isAr ? 'ستظهر طلبات العملاء الجديدة هنا للموافقة والجدولة بنقرة واحدة.' : 'New client requests will show up here for 1-tap scheduling.'}
+                  </p>
+                </div>
               </div>
             ) : (
               filteredRequests.map((req) => {
                 const isUpdating = updatingReqId === req.id;
-                const statusDotColor =
+                const chosenDispatchDate = scheduleDateInput[req.id || ''] || normalizeServiceDateISO(req.preferredDate) || getLocalDateStr();
+                const StatusIcon =
                   req.status === 'completed'
-                    ? 'bg-emerald-500'
+                    ? CheckCircle2
                     : req.status === 'scheduled' || req.status === 'in-progress'
-                      ? 'bg-indigo-500'
+                      ? CalendarIcon
                       : req.status === 'cancelled'
-                        ? 'bg-slate-400'
-                        : 'bg-amber-500';
+                        ? XCircle
+                        : Clock;
+                const statusColor =
+                  req.status === 'completed'
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : req.status === 'scheduled' || req.status === 'in-progress'
+                      ? 'text-indigo-600 dark:text-indigo-400'
+                      : req.status === 'cancelled'
+                        ? 'text-slate-400'
+                        : 'text-amber-600 dark:text-amber-400';
 
                 return (
                   <div
                     key={req.id}
-                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4 text-left"
+                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3.5 text-left"
                   >
-                    {/* Header */}
-                    <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+                    {/* Header: Client, Location & Clear Status */}
+                    <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="space-y-1 min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h4 className="text-sm font-bold text-slate-900 dark:text-white">{req.clientName}</h4>
+                        <div className="flex flex-wrap items-baseline gap-2">
+                          <h4 className="text-base font-bold text-slate-900 dark:text-white">{req.clientName}</h4>
                           {req.branchName && (
                             <span className="text-xs text-slate-500 dark:text-slate-400">· {req.branchName}</span>
                           )}
                         </div>
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
                           <span className="inline-flex items-center gap-1">
-                            <MapPin className="w-3.5 h-3.5 text-slate-400" />
-                            {req.location || 'Al Ain Site'}
+                            <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            <span>{req.location || 'Al Ain Site'}</span>
                           </span>
                           <span aria-hidden="true">·</span>
-                          <span className="font-mono text-[11px]">{req.id}</span>
+                          <span>{req.serviceType}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                            {formatDateDDMMYYYY(req.preferredDate)}
+                            {req.preferredTimeSlot ? ` (${req.preferredTimeSlot})` : ''}
+                          </span>
                         </div>
                       </div>
 
                       <div className="flex items-center gap-3 text-xs font-semibold shrink-0">
                         {req.priority && req.priority !== 'regular' && (
-                          <span className={req.priority === 'emergency' ? 'text-rose-600 dark:text-rose-400 uppercase' : 'text-amber-600 dark:text-amber-400 uppercase'}>
-                            {req.priority}
+                          <span className={`inline-flex items-center gap-1 ${req.priority === 'emergency' ? 'text-rose-600 dark:text-rose-400' : 'text-amber-600 dark:text-amber-400'}`}>
+                            <AlertTriangle className="w-3.5 h-3.5" />
+                            <span className="capitalize">{req.priority}</span>
                           </span>
                         )}
-                        <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200 capitalize">
-                          <span className={`w-2 h-2 rounded-full ${statusDotColor}`} />
-                          {req.status}
+                        <span className={`inline-flex items-center gap-1.5 capitalize ${statusColor}`}>
+                          <StatusIcon className="w-4 h-4 shrink-0" />
+                          <span>{req.status}</span>
                         </span>
                       </div>
                     </div>
 
-                    {/* Details Strip */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                      <div>
-                        <span className="text-[11px] text-slate-400 block">{isAr ? 'نوع الخدمة' : 'Service'}</span>
-                        <span className="font-semibold text-slate-900 dark:text-white mt-0.5 block">{req.serviceType}</span>
-                      </div>
-                      <div>
-                        <span className="text-[11px] text-slate-400 block">{isAr ? 'التاريخ المفضل' : 'Preferred Date'}</span>
-                        <span className="font-semibold text-slate-800 dark:text-slate-200 font-mono tabular-nums mt-0.5 block">
-                          {req.preferredDate}
-                          {req.preferredTimeSlot ? ` (${req.preferredTimeSlot})` : ''}
+                    {/* Contact + Client Notes */}
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-600 dark:text-slate-300">
+                      <span className="inline-flex items-center gap-1.5">
+                        <User className="w-3.5 h-3.5 text-slate-400" />
+                        <span>{req.contactPerson || 'Site Contact'}</span>
+                      </span>
+                      {req.contactPhone && (
+                        <a
+                          href={`tel:${req.contactPhone}`}
+                          className="text-indigo-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-1 font-mono tabular-nums font-semibold"
+                        >
+                          <Phone className="w-3.5 h-3.5" />
+                          <span>{req.contactPhone}</span>
+                        </a>
+                      )}
+                      {req.notes && (
+                        <span className="text-slate-500 dark:text-slate-400 italic">
+                          "{req.notes}"
                         </span>
-                      </div>
-                      <div>
-                        <span className="text-[11px] text-slate-400 block">{isAr ? 'جهة الاتصال' : 'Contact'}</span>
-                        <span className="font-semibold text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5 mt-0.5">
-                          <User className="w-3.5 h-3.5 text-slate-400" />
-                          <span>{req.contactPerson || 'Site Manager'}</span>
+                      )}
+                    </div>
+
+                    {/* Simple 1-Tap Action Row */}
+                    {!isReadOnlyAccountant && (
+                      <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                        <input
+                          type="text"
+                          placeholder={isAr ? 'ملاحظة اختيارية للفريق...' : 'Optional note for driver...'}
+                          value={adminNotesInput[req.id || ''] || ''}
+                          onChange={(e) => setAdminNotesInput({ ...adminNotesInput, [req.id || '']: e.target.value })}
+                          className="w-full lg:flex-1 min-h-[44px] px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        />
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {(req.status === 'pending' || req.status === 'booked') && (
+                            <>
+                              <input
+                                type="date"
+                                value={chosenDispatchDate}
+                                onChange={(e) => setScheduleDateInput((prev) => ({ ...prev, [req.id || '']: e.target.value }))}
+                                className="min-h-[44px] px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-semibold text-slate-800 dark:text-slate-100"
+                                aria-label={isAr ? 'تاريخ الزيارة' : 'Visit Date'}
+                              />
+                              <button
+                                type="button"
+                                disabled={isUpdating}
+                                onClick={() => handleApproveAndSchedule(req)}
+                                className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                              >
+                                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                <span>
+                                  {isUpdating
+                                    ? isAr ? 'جاري الجدولة...' : 'Scheduling...'
+                                    : isAr
+                                      ? `جدولة لـ ${formatDateDDMMYYYY(chosenDispatchDate)}`
+                                      : `Schedule (${formatDateDDMMYYYY(chosenDispatchDate)})`}
+                                </span>
+                              </button>
+                            </>
+                          )}
+
+                          {req.status === 'scheduled' && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isUpdating}
+                                onClick={() => handleUpdateRequestStatus(req.id || '', 'completed')}
+                                className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                              >
+                                <CheckCircle className="w-4 h-4 shrink-0" />
+                                <span>{isAr ? 'تم التنفيذ' : 'Mark Done'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleViewOnTrip(req.preferredDate)}
+                                className="min-h-[44px] px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                              >
+                                <Route className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                <span>{isAr ? 'فتح في المسار' : 'Open Route'}</span>
+                              </button>
+                            </>
+                          )}
+
                           {req.contactPhone && (
                             <a
-                              href={`tel:${req.contactPhone}`}
-                              className="text-indigo-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-0.5 font-mono"
+                              href={`https://wa.me/${req.contactPhone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
+                                `Hello ${req.clientName}, regarding your service request for ${req.serviceType} on ${formatDateDDMMYYYY(req.preferredDate)}: Status is ${req.status}. Thank you!`
+                              )}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="min-h-[44px] px-3.5 py-2 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 text-emerald-800 dark:text-emerald-300 rounded-xl text-xs font-semibold transition cursor-pointer border border-emerald-200 dark:border-emerald-800 flex items-center gap-1.5 whitespace-nowrap"
                             >
-                              <Phone className="w-3 h-3" />
-                              <span>{req.contactPhone}</span>
+                              <MessageSquare className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                              <span>WhatsApp</span>
                             </a>
                           )}
-                        </span>
-                      </div>
-                    </div>
 
-                    {req.notes && (
-                      <p className="text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 px-3.5 py-2.5 rounded-xl">
-                        "{req.notes}"
-                      </p>
+                          {req.status !== 'cancelled' && req.status !== 'completed' && (
+                            <button
+                              type="button"
+                              disabled={isUpdating}
+                              onClick={() => handleUpdateRequestStatus(req.id || '', 'cancelled')}
+                              className="min-h-[44px] px-3.5 py-2 bg-slate-50 dark:bg-slate-800 hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-950/50 text-slate-600 dark:text-slate-300 rounded-xl text-xs font-semibold transition cursor-pointer border border-slate-200 dark:border-slate-700 whitespace-nowrap"
+                            >
+                              {isAr ? 'إلغاء' : 'Cancel'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     )}
-
-                    {/* Action Bar */}
-                    <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
-                      <input
-                        type="text"
-                        placeholder={isAr ? 'إضافة ملاحظة تشغيلية...' : 'Add operations note...'}
-                        value={adminNotesInput[req.id || ''] || ''}
-                        onChange={(e) => setAdminNotesInput({ ...adminNotesInput, [req.id || '']: e.target.value })}
-                        className="flex-1 min-w-[200px] min-h-[40px] px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                      />
-
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        {(req.status === 'pending' || req.status === 'booked') && (
-                          <>
-                            <input
-                              type="date"
-                              value={scheduleDateInput[req.id || ''] || normalizeServiceDateISO(req.preferredDate) || getLocalDateStr()}
-                              onChange={(e) => setScheduleDateInput((prev) => ({ ...prev, [req.id || '']: e.target.value }))}
-                              className="min-h-[40px] px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-semibold text-slate-800 dark:text-slate-100"
-                              title={isAr ? 'تاريخ الجدولة' : 'Dispatch Date'}
-                            />
-                            <button
-                              type="button"
-                              disabled={isUpdating}
-                              onClick={() => handleApproveAndSchedule(req)}
-                              className="min-h-[40px] px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
-                            >
-                              <CheckCircle2 className="w-4 h-4" />
-                              <span>{isUpdating ? (isAr ? 'جاري الجدولة...' : 'Scheduling...') : isAr ? 'اعتماد وجدولة' : 'Approve & Schedule'}</span>
-                            </button>
-                          </>
-                        )}
-
-                        {req.status === 'scheduled' && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => handleViewOnTrip(req.preferredDate)}
-                              className="min-h-[40px] px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
-                            >
-                              <Route className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                              <span>{isAr ? 'عرض في الرحلة' : 'View on Trip'}</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isUpdating}
-                              onClick={() => handleUpdateRequestStatus(req.id || '', 'completed')}
-                              className="min-h-[40px] px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
-                            >
-                              <CheckCircle className="w-4 h-4" />
-                              <span>{isAr ? 'تم التنفيذ' : 'Mark Completed'}</span>
-                            </button>
-                          </>
-                        )}
-
-                        {req.status !== 'cancelled' && (
-                          <button
-                            type="button"
-                            disabled={isUpdating}
-                            onClick={() => handleUpdateRequestStatus(req.id || '', 'cancelled')}
-                            className="min-h-[40px] px-3 py-2 bg-slate-50 dark:bg-slate-800 hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-950/50 text-slate-600 dark:text-slate-300 rounded-xl text-xs font-semibold transition cursor-pointer border border-slate-200 dark:border-slate-700"
-                          >
-                            {isAr ? 'إلغاء' : 'Cancel'}
-                          </button>
-                        )}
-
-                        {req.contactPhone && (
-                          <a
-                            href={`https://wa.me/${req.contactPhone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
-                              `Hello ${req.clientName}, regarding your service request (${req.id}) for ${req.serviceType} on ${req.preferredDate}: Status is currently [${req.status.toUpperCase()}]. Thank you!`
-                            )}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="min-h-[40px] px-3 py-2 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 text-emerald-800 dark:text-emerald-300 rounded-xl text-xs font-semibold transition cursor-pointer border border-emerald-200 dark:border-emerald-800 flex items-center gap-1.5"
-                          >
-                            <MessageSquare className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                            <span>WhatsApp</span>
-                          </a>
-                        )}
-                      </div>
-                    </div>
                   </div>
                 );
               })
