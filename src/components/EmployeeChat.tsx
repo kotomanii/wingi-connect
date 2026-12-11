@@ -41,6 +41,7 @@ import { compressImage } from '../utils/imageUtils';
 import { isPushSupported, getNotificationPermission, subscribeDeviceToPush, dispatchPushForMessage } from '../utils/pushNotifications';
 import BroadcastModal from './BroadcastModal';
 import ClientProfileModal from './ClientProfileModal';
+import { canViewFinancials } from '../utils/roleUtils';
 
 interface EmployeeChatProps {
   currentUser: UserProfile;
@@ -133,6 +134,7 @@ export default function EmployeeChat({
 }: EmployeeChatProps) {
   const { language } = useLanguage();
   const isAr = language === 'ar';
+  const canSeeFinancials = canViewFinancials(currentUser?.role);
 
   // 3 Primary Workspaces: 💬 Chats vs 📢 Official Announcements vs 📋 Full Clients & Contracts
   const [mainViewMode, setMainViewMode] = useState<'chats' | 'announcements' | 'contracts'>('chats');
@@ -1009,9 +1011,10 @@ export default function EmployeeChat({
                               }`}>
                                 {isContractActive ? (isAr ? 'عقد ساري' : 'Active') : (isAr ? 'منتهي' : 'Expired')}
                               </span>
-                              {c.pricePerClean ? (
+                              {(canSeeFinancials && c.pricePerClean) || c.frequency ? (
                                 <span className={`text-[9.5px] font-mono ${isSelected ? 'text-indigo-200' : 'text-slate-500 dark:text-slate-400'}`}>
-                                  {c.pricePerClean} AED • {getFrequencyLabel(c.frequency)}
+                                  {canSeeFinancials && c.pricePerClean ? `${c.pricePerClean} AED • ` : ''}
+                                  {getFrequencyLabel(c.frequency)}
                                 </span>
                               ) : null}
                             </div>
@@ -1169,12 +1172,19 @@ export default function EmployeeChat({
                       </div>
                       <div className="flex items-center gap-2 text-[10.5px] text-slate-500 font-medium truncate">
                         <span className="font-mono">ID: {selectedClient.id}</span>
-                        {selectedClient.pricePerClean ? (
+                        {canSeeFinancials && selectedClient.pricePerClean ? (
                           <>
                             <span>•</span>
                             <span className="font-bold text-slate-700 dark:text-slate-300 font-mono">
                               {selectedClient.pricePerClean} AED (+5% VAT = {Math.round(selectedClient.pricePerClean * 1.05)} AED)
                             </span>
+                            <span>•</span>
+                            <span className="font-semibold text-indigo-600 dark:text-indigo-400">
+                              {getFrequencyLabel(selectedClient.frequency)}
+                            </span>
+                          </>
+                        ) : selectedClient.frequency ? (
+                          <>
                             <span>•</span>
                             <span className="font-semibold text-indigo-600 dark:text-indigo-400">
                               {getFrequencyLabel(selectedClient.frequency)}
@@ -1677,7 +1687,7 @@ export default function EmployeeChat({
           </div>
 
           {/* Metric KPI Cards */}
-          <div className="p-4 sm:px-6 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 shrink-0 bg-slate-100/40 dark:bg-slate-900/40 border-b border-slate-200 dark:border-slate-800">
+          <div className={`p-4 sm:px-6 grid grid-cols-2 sm:grid-cols-3 ${canSeeFinancials ? 'lg:grid-cols-6' : 'lg:grid-cols-3'} gap-3 shrink-0 bg-slate-100/40 dark:bg-slate-900/40 border-b border-slate-200 dark:border-slate-800`}>
             <div className="p-3 bg-white dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
               <span className="text-[10px] font-black uppercase text-slate-400 block">{isAr ? 'إجمالي العملاء' : 'Total Clients'}</span>
               <span className="text-lg font-black text-slate-900 dark:text-white font-mono">{contractsMetrics.total}</span>
@@ -1695,20 +1705,24 @@ export default function EmployeeChat({
               <span className="text-lg font-black text-rose-700 dark:text-rose-400 font-mono">{contractsMetrics.expiredCount}</span>
             </div>
 
-            <div className="p-3 bg-white dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
-              <span className="text-[10px] font-black uppercase text-slate-400 block">{isAr ? 'قيمة العقود الشهرية' : 'Monthly Base'}</span>
-              <span className="text-base font-black text-slate-900 dark:text-white font-mono">{contractsMetrics.totalMonthlyValue.toLocaleString()} <span className="text-[9px]">AED</span></span>
-            </div>
+            {canSeeFinancials && (
+              <>
+                <div className="p-3 bg-white dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+                  <span className="text-[10px] font-black uppercase text-slate-400 block">{isAr ? 'قيمة العقود الشهرية' : 'Monthly Base'}</span>
+                  <span className="text-base font-black text-slate-900 dark:text-white font-mono">{contractsMetrics.totalMonthlyValue.toLocaleString()} <span className="text-[9px]">AED</span></span>
+                </div>
 
-            <div className="p-3 bg-white dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
-              <span className="text-[10px] font-black uppercase text-slate-400 block">{isAr ? 'ضريبة القيمة المضافة 5%' : 'VAT 5%'}</span>
-              <span className="text-base font-black text-slate-700 dark:text-slate-300 font-mono">{contractsMetrics.totalVat.toLocaleString()} <span className="text-[9px]">AED</span></span>
-            </div>
+                <div className="p-3 bg-white dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+                  <span className="text-[10px] font-black uppercase text-slate-400 block">{isAr ? 'ضريبة القيمة المضافة 5%' : 'VAT 5%'}</span>
+                  <span className="text-base font-black text-slate-700 dark:text-slate-300 font-mono">{contractsMetrics.totalVat.toLocaleString()} <span className="text-[9px]">AED</span></span>
+                </div>
 
-            <div className="p-3 bg-white dark:bg-slate-950 rounded-xl border border-indigo-200 dark:border-indigo-900 shadow-2xs">
-              <span className="text-[10px] font-black uppercase text-indigo-600 block">{isAr ? 'الإجمالي مع الضريبة' : 'Gross Total'}</span>
-              <span className="text-base font-black text-indigo-600 dark:text-indigo-400 font-mono">{contractsMetrics.grossTotal.toLocaleString()} <span className="text-[9px]">AED</span></span>
-            </div>
+                <div className="p-3 bg-white dark:bg-slate-950 rounded-xl border border-indigo-200 dark:border-indigo-900 shadow-2xs">
+                  <span className="text-[10px] font-black uppercase text-indigo-600 block">{isAr ? 'الإجمالي مع الضريبة' : 'Gross Total'}</span>
+                  <span className="text-base font-black text-indigo-600 dark:text-indigo-400 font-mono">{contractsMetrics.grossTotal.toLocaleString()} <span className="text-[9px]">AED</span></span>
+                </div>
+              </>
+            )}
           </div>
 
           {/* Filters Bar */}
@@ -1774,7 +1788,9 @@ export default function EmployeeChat({
                 className="py-1.5 px-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200"
               >
                 <option value="name">{isAr ? 'ترتيب: بالاسم' : 'Sort: Name'}</option>
-                <option value="price">{isAr ? 'ترتيب: بالسعر الأعلى' : 'Sort: Highest Price'}</option>
+                {canSeeFinancials && (
+                  <option value="price">{isAr ? 'ترتيب: بالسعر الأعلى' : 'Sort: Highest Price'}</option>
+                )}
                 <option value="date">{isAr ? 'ترتيب: بتاريخ الانتهاء' : 'Sort: Expiry Date'}</option>
               </select>
             </div>
@@ -1788,9 +1804,13 @@ export default function EmployeeChat({
                   <tr className="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 font-mono">
                     <th className="py-3 px-4">{isAr ? 'المنشأة والرمز' : 'Client Name & ID'}</th>
                     <th className="py-3 px-4">{isAr ? 'حالة العقد' : 'Contract Status'}</th>
-                    <th className="py-3 px-4 text-right">{isAr ? 'السعر (AED)' : 'Price (AED)'}</th>
-                    <th className="py-3 px-4 text-right">{isAr ? 'الضريبة 5% (VAT)' : 'Tax (5% VAT)'}</th>
-                    <th className="py-3 px-4 text-right">{isAr ? 'الإجمالي مع الضريبة' : 'Total Price'}</th>
+                    {canSeeFinancials && (
+                      <>
+                        <th className="py-3 px-4 text-right">{isAr ? 'السعر (AED)' : 'Price (AED)'}</th>
+                        <th className="py-3 px-4 text-right">{isAr ? 'الضريبة 5% (VAT)' : 'Tax (5% VAT)'}</th>
+                        <th className="py-3 px-4 text-right">{isAr ? 'الإجمالي مع الضريبة' : 'Total Price'}</th>
+                      </>
+                    )}
                     <th className="py-3 px-4">{isAr ? 'دورية التنظيف' : 'Frequency'}</th>
                     <th className="py-3 px-4">{isAr ? 'تاريخ بداية العقد' : 'Start Date'}</th>
                     <th className="py-3 px-4">{isAr ? 'تاريخ نهاية العقد' : 'End Date'}</th>
@@ -1844,24 +1864,26 @@ export default function EmployeeChat({
                           </span>
                         </td>
 
-                        {/* Price */}
-                        <td className="py-3.5 px-4 text-right whitespace-nowrap font-extrabold text-slate-900 dark:text-white font-mono tabular-nums">
-                          {price.toLocaleString()} <span className="text-[10px] text-slate-400 font-normal">AED</span>
-                        </td>
+                        {/* Price, Tax & Total */}
+                        {canSeeFinancials && (
+                          <>
+                            <td className="py-3.5 px-4 text-right whitespace-nowrap font-extrabold text-slate-900 dark:text-white font-mono tabular-nums">
+                              {price.toLocaleString()} <span className="text-[10px] text-slate-400 font-normal">AED</span>
+                            </td>
 
-                        {/* Tax (5% VAT) */}
-                        <td className="py-3.5 px-4 text-right whitespace-nowrap font-mono text-slate-600 dark:text-slate-400">
-                          <span className="bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700">
-                            {tax.toFixed(2)} AED
-                          </span>
-                        </td>
+                            <td className="py-3.5 px-4 text-right whitespace-nowrap font-mono text-slate-600 dark:text-slate-400">
+                              <span className="bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700">
+                                {tax.toFixed(2)} AED
+                              </span>
+                            </td>
 
-                        {/* Total Price Incl. Tax */}
-                        <td className="py-3.5 px-4 text-right whitespace-nowrap font-mono font-black text-indigo-600 dark:text-indigo-400">
-                          <span className="bg-indigo-50 dark:bg-indigo-950/80 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800">
-                            {total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED
-                          </span>
-                        </td>
+                            <td className="py-3.5 px-4 text-right whitespace-nowrap font-mono font-black text-indigo-600 dark:text-indigo-400">
+                              <span className="bg-indigo-50 dark:bg-indigo-950/80 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800">
+                                {total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED
+                              </span>
+                            </td>
+                          </>
+                        )}
 
                         {/* Frequency */}
                         <td className="py-3.5 px-4 whitespace-nowrap">

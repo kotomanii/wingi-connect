@@ -100,10 +100,12 @@ import {
   LogOut,
   QrCode,
   Share2,
-  Bell
+  Bell,
+  Globe
 } from 'lucide-react';
 import WingiLogo from './WingiLogo';
 import OfficialComplianceCertificateSheet from './OfficialComplianceCertificateSheet';
+import OfficialInvoiceSheet from './OfficialInvoiceSheet';
 import FloatingScrollButton from './FloatingScrollButton';
 import ClientNotificationBell from './ClientNotificationBell';
 import { downloadElementAsPdf, sendWhatsAppWithPdf } from '../utils/pdfGenerator';
@@ -405,6 +407,11 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
   const [reqSuccessMsg, setReqSuccessMsg] = useState<string | null>(null);
   const [reqErrorMsg, setReqErrorMsg] = useState<string | null>(null);
   const [submittedReqRef, setSubmittedReqRef] = useState<string | null>(null);
+
+  // Full Official Invoice Viewer State
+  const [viewingInvoice, setViewingInvoice] = useState<BillingRecord | null>(null);
+  const [invoicePreviewLang, setInvoicePreviewLang] = useState<'en' | 'ar'>(language);
+  const [isDownloadingInvoicePdf, setIsDownloadingInvoicePdf] = useState<boolean>(false);
 
   // Feedback State
   const [clientFeedbacks, setClientFeedbacks] = useState<ClientFeedback[]>([]);
@@ -997,7 +1004,27 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
   // Certificate & Inspector QR modal states (with non-mutating branch overrides for Franchise HQ mode)
   const [selectedCertificateLog, setSelectedCertificateLog] = useState<ServiceLog | null>(null);
   const [certificateClientOverride, setCertificateClientOverride] = useState<Client | null>(null);
+  const [certViewerLang, setCertViewerLang] = useState<'en' | 'ar'>(language === 'ar' ? 'ar' : 'en');
+  const [isDownloadingCertPdf, setIsDownloadingCertPdf] = useState<boolean>(false);
   const [qrClientOverride, setQrClientOverride] = useState<Client | null>(null);
+
+  // Sync certificate viewer language to the client's preferred language whenever a certificate is opened
+  useEffect(() => {
+    if (!selectedCertificateLog) return;
+    const targetPref = certificateClientOverride?.preferredLanguage || activeClient?.preferredLanguage;
+    if (targetPref === 'ar' || targetPref === 'en') {
+      setCertViewerLang(targetPref);
+    } else {
+      setCertViewerLang(language === 'ar' ? 'ar' : 'en');
+    }
+  }, [
+    selectedCertificateLog?.id,
+    certificateClientOverride?.id,
+    certificateClientOverride?.preferredLanguage,
+    activeClient?.id,
+    activeClient?.preferredLanguage,
+    language,
+  ]);
   const [docShareConfig, setDocShareConfig] = useState<{
     isOpen: boolean;
     title: string;
@@ -5495,6 +5522,19 @@ const contractChunkCache = new Map<string, string>();
                       </div>
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
                         {renderTabRefreshButton(language === 'ar' ? 'تحديث' : 'Refresh')}
+                        {clientBills.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setInvoicePreviewLang(language);
+                              setViewingInvoice(clientBills[0]);
+                            }}
+                            className="min-h-[44px] px-4 py-2.5 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-bold rounded-xl transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                          >
+                            <FileText className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                            <span>{language === 'ar' ? 'عرض أحدث فاتورة' : 'Latest Invoice'}</span>
+                          </button>
+                        )}
                         {unpaidBills.length > 0 && (
                           <button
                             type="button"
@@ -5502,7 +5542,7 @@ const contractChunkCache = new Map<string, string>();
                               setSelectedInvoice(unpaidBills[0]);
                               setPaymentSuccess(false);
                             }}
-                            className="min-h-[44px] px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold rounded-xl transition cursor-pointer shadow-sm"
+                            className="min-h-[44px] px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold rounded-xl transition cursor-pointer shadow-sm whitespace-nowrap"
                           >
                             {language === 'ar' ? 'ادفع الآن' : 'Pay Now'}
                           </button>
@@ -5609,7 +5649,7 @@ const contractChunkCache = new Map<string, string>();
                                 </p>
                               </div>
 
-                              <div className="flex items-center justify-between sm:justify-end gap-4">
+                              <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2.5 sm:gap-3">
                                 <div className="text-start sm:text-end">
                                   <span className="block text-lg font-extrabold text-slate-900 dark:text-white tabular-nums">
                                     {bill.amountDue.toLocaleString()} AED
@@ -5619,22 +5659,36 @@ const contractChunkCache = new Map<string, string>();
                                   </span>
                                 </div>
 
-                                {!isPaid ? (
+                                <div className="flex items-center gap-2 shrink-0">
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      setSelectedInvoice(bill);
-                                      setPaymentSuccess(false);
+                                      setInvoicePreviewLang(language);
+                                      setViewingInvoice(bill);
                                     }}
-                                    className="min-h-[44px] px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold rounded-xl transition cursor-pointer shrink-0 shadow-sm"
+                                    className="min-h-[44px] px-3.5 py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 text-xs sm:text-sm font-bold rounded-xl transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
                                   >
-                                    {language === 'ar' ? 'ادفع الآن' : 'Pay Now'}
+                                    <FileText className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                                    <span>{language === 'ar' ? 'عرض الفاتورة' : 'View Invoice'}</span>
                                   </button>
-                                ) : (
-                                  <span className="px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300 shrink-0">
-                                    {language === 'ar' ? 'مسددة' : 'Settled'}
-                                  </span>
-                                )}
+
+                                  {!isPaid ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedInvoice(bill);
+                                        setPaymentSuccess(false);
+                                      }}
+                                      className="min-h-[44px] px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold rounded-xl transition cursor-pointer shrink-0 shadow-sm whitespace-nowrap"
+                                    >
+                                      {language === 'ar' ? 'ادفع الآن' : 'Pay Now'}
+                                    </button>
+                                  ) : (
+                                    <span className="px-3 py-2 text-xs font-bold text-emerald-700 dark:text-emerald-300 shrink-0 whitespace-nowrap">
+                                      {language === 'ar' ? 'مسددة ✓' : 'Settled ✓'}
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                             </div>
                           );
@@ -6247,9 +6301,13 @@ const contractChunkCache = new Map<string, string>();
                                 }`}>
                                   {req.status === 'pending'
                                     ? (language === 'ar' ? 'قيد المراجعة' : 'Waiting')
-                                    : req.status === 'completed'
-                                      ? (language === 'ar' ? 'مكتمل ✓' : 'Done ✓')
-                                      : req.status}
+                                    : req.status === 'scheduled'
+                                      ? (language === 'ar' ? 'مجدول' : 'Scheduled')
+                                      : req.status === 'completed'
+                                        ? (language === 'ar' ? 'مكتمل ✓' : 'Done ✓')
+                                        : req.status === 'cancelled'
+                                          ? (language === 'ar' ? 'ملغي' : 'Cancelled')
+                                          : req.status}
                                 </span>
                               </div>
 
@@ -6265,6 +6323,32 @@ const contractChunkCache = new Map<string, string>();
                                   </span>
                                 )}
                               </div>
+
+                              {req.quotedPrice && Number(req.quotedPrice) > 0 && (
+                                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 space-y-1">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-xs font-bold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                                      <DollarSign className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                                      <span>
+                                        {language === 'ar' ? 'إشعار رسوم الخدمة (غير مجانية)' : 'Service Fee Quote (Not Free)'}
+                                      </span>
+                                    </span>
+                                    <span className="text-sm font-extrabold font-mono tabular-nums text-amber-950 dark:text-amber-100">
+                                      {Number(req.quotedPrice).toLocaleString()} AED
+                                    </span>
+                                  </div>
+                                  <p className="text-xs text-amber-800 dark:text-amber-300 leading-relaxed">
+                                    {language === 'ar'
+                                      ? `يرجى العلم أن هذه الخدمة المطلوبة غير مجانية وتبلغ رسومها ${Number(req.quotedPrice).toLocaleString()} درهم إماراتي.`
+                                      : `Please note that this requested service is not free and its service fee is AED ${Number(req.quotedPrice).toLocaleString()}.`}
+                                  </p>
+                                  {req.pricingNote && (
+                                    <p className="text-[11px] text-amber-700 dark:text-amber-300/90">
+                                      {req.pricingNote}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
 
                               {req.notes && (
                                 <p className="text-xs text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800">
@@ -6993,7 +7077,7 @@ const contractChunkCache = new Map<string, string>();
 
             {!paymentSuccess ? (
               <form onSubmit={handlePayInvoice} className="space-y-4">
-                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
                       {language === 'ar' ? 'الإجمالي شامل الضريبة' : 'Total to Pay (incl. VAT)'}
@@ -7002,10 +7086,23 @@ const contractChunkCache = new Map<string, string>();
                       {selectedInvoice.amountDue.toLocaleString()} AED
                     </span>
                   </div>
-                  <div className="flex justify-between items-center text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 pt-1.5 border-t border-slate-200 dark:border-slate-800 tabular-nums">
+                  <div className="flex justify-between items-center text-[11px] text-slate-500 dark:text-slate-400 pt-1.5 border-t border-slate-200 dark:border-slate-800 tabular-nums">
                     <span>Base: {(Math.round((selectedInvoice.amountDue / 1.05) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED</span>
                     <span>+ 5% VAT: {(Math.round((selectedInvoice.amountDue - (selectedInvoice.amountDue / 1.05)) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED</span>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const inv = selectedInvoice;
+                      setSelectedInvoice(null);
+                      setInvoicePreviewLang(language);
+                      setViewingInvoice(inv);
+                    }}
+                    className="w-full min-h-[40px] mt-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-indigo-600 dark:text-indigo-400 flex items-center justify-center gap-1.5 cursor-pointer transition"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>{language === 'ar' ? 'عرض الفاتورة الضريبية الكاملة' : 'View Full Tax Invoice'}</span>
+                  </button>
                 </div>
 
                 {/* Cardholder Input */}
@@ -7147,252 +7244,340 @@ const contractChunkCache = new Map<string, string>();
         </div>
       )}
 
+      {/* CLIENT PORTAL FULL OFFICIAL INVOICE VIEWER MODAL */}
+      {viewingInvoice && activeClient && (() => {
+        const matchedInvClient =
+          effectiveClients.find((c) => c.id === viewingInvoice.clientId) ||
+          effectiveClients.find(
+            (c) =>
+              Boolean(c.name && viewingInvoice.clientName) &&
+              c.name.trim().toLowerCase() === (viewingInvoice.clientName || '').trim().toLowerCase()
+          ) ||
+          activeClient;
+
+        return (
+          <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/85 backdrop-blur-md p-2 sm:p-4 overflow-y-auto animate-fade-in print:p-0 print:bg-white print:backdrop-blur-none">
+            <style>{`
+              @media print {
+                body * {
+                  visibility: hidden;
+                }
+                #client-portal-invoice-print-area,
+                #client-portal-invoice-print-area * {
+                  visibility: visible;
+                }
+                #client-portal-invoice-print-area {
+                  position: absolute;
+                  left: 0;
+                  top: 0;
+                  width: 100% !important;
+                  max-width: 100% !important;
+                  margin: 0 !important;
+                  padding: 1rem !important;
+                  border: none !important;
+                  box-shadow: none !important;
+                  background: #ffffff !important;
+                }
+                .no-print {
+                  display: none !important;
+                }
+              }
+            `}</style>
+
+            <div className="flex flex-col max-h-[95vh] w-full max-w-4xl bg-white border border-slate-200 rounded-3xl shadow-2xl overflow-hidden print:shadow-none print:border-none print:max-h-none print:bg-white">
+              {/* Top Bar (no-print) */}
+              <div className="px-4 sm:px-6 py-3.5 bg-slate-950 text-white flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-800 no-print shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <FileText className="w-5 h-5 text-indigo-400 shrink-0" />
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-bold text-white truncate">
+                      {invoicePreviewLang === 'ar' ? 'الفاتورة الضريبية الرسمية' : 'Official Tax Invoice'}
+                    </h3>
+                    <p className="text-[11px] text-slate-400 truncate">
+                      {viewingInvoice.billingPeriod}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {/* Language Toggle */}
+                  <div className="flex bg-slate-800 p-1 rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => setInvoicePreviewLang('en')}
+                      className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                        invoicePreviewLang === 'en'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      EN
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setInvoicePreviewLang('ar')}
+                      className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                        invoicePreviewLang === 'ar'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      العربية
+                    </button>
+                  </div>
+
+                  {/* Download PDF */}
+                  <button
+                    type="button"
+                    disabled={isDownloadingInvoicePdf}
+                    onClick={async () => {
+                      try {
+                        setIsDownloadingInvoicePdf(true);
+                        const safeClient = (matchedInvClient?.name || 'Client').replace(/[^a-zA-Z0-9_-]/g, '_');
+                        const safePeriod = (viewingInvoice.billingPeriod || 'Invoice').replace(/[^a-zA-Z0-9_-]/g, '_');
+                        await downloadElementAsPdf('client-portal-invoice-print-area', `Wingi_Invoice_${safeClient}_${safePeriod}.pdf`);
+                      } finally {
+                        setIsDownloadingInvoicePdf(false);
+                      }
+                    }}
+                    className="min-h-[40px] px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl transition cursor-pointer flex items-center gap-1.5 disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <Download className="w-4 h-4 shrink-0" />
+                    <span>
+                      {isDownloadingInvoicePdf
+                        ? (language === 'ar' ? 'جاري التحميل...' : 'Saving...')
+                        : (language === 'ar' ? 'تحميل PDF' : 'Download PDF')}
+                    </span>
+                  </button>
+
+                  {/* Print */}
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="min-h-[40px] px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Printer className="w-4 h-4 shrink-0" />
+                    <span>{language === 'ar' ? 'طباعة' : 'Print'}</span>
+                  </button>
+
+                  {/* Pay Now if Unpaid */}
+                  {viewingInvoice.status !== 'paid' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const inv = viewingInvoice;
+                        setViewingInvoice(null);
+                        setSelectedInvoice(inv);
+                        setPaymentSuccess(false);
+                      }}
+                      className="min-h-[40px] px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold rounded-xl transition cursor-pointer whitespace-nowrap"
+                    >
+                      {language === 'ar' ? 'ادفع الآن' : 'Pay Now'}
+                    </button>
+                  )}
+
+                  {/* Close */}
+                  <button
+                    type="button"
+                    onClick={() => setViewingInvoice(null)}
+                    className="min-h-[40px] p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer transition"
+                    aria-label="Close"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Scrollable Official Tax Invoice Area */}
+              <div
+                id="client-portal-invoice-print-area"
+                className="flex-1 overflow-y-auto p-4 sm:p-8 bg-white text-slate-900 print:overflow-visible print:p-0"
+                dir={invoicePreviewLang === 'ar' ? 'rtl' : 'ltr'}
+              >
+                <OfficialInvoiceSheet
+                  record={viewingInvoice}
+                  clients={effectiveClients}
+                  matchedClient={matchedInvClient}
+                  viewMode="client"
+                  lang={invoicePreviewLang}
+                />
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* PRINTABLE DISPOSAL COMPLIANCE CERTIFICATE MODAL */}
       {selectedCertificateLog && activeClient && (() => {
         const certTargetClient = certificateClientOverride || activeClient;
+        const isCertRtl = certViewerLang === 'ar';
         return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4 overflow-y-auto animate-fade-in print:p-0 print:bg-white print:backdrop-blur-none">
-          <div className="flex flex-col max-h-[95vh] w-full max-w-4xl bg-white border border-slate-100 rounded-3xl shadow-2xl overflow-hidden print:shadow-none print:border-none print:max-h-none print:bg-white print:text-black">
+        <div
+          dir={isCertRtl ? 'rtl' : 'ltr'}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-3 sm:p-4 overflow-y-auto animate-fade-in print:p-0 print:bg-white print:backdrop-blur-none"
+        >
+          <div className="flex flex-col max-h-[95vh] w-full max-w-4xl bg-white border border-slate-200 rounded-3xl shadow-2xl overflow-hidden print:shadow-none print:border-none print:max-h-none print:bg-white print:text-black">
             
-            {/* Control Bar (no-print) */}
-            <div className="px-6 py-4 bg-slate-950 text-white flex items-center justify-between border-b border-slate-900 no-print shrink-0 font-sans">
-              <div className="flex items-center gap-2">
-                <Award className="w-4.5 h-4.5 text-indigo-400" />
-                <span className="text-[10px] font-black uppercase tracking-widest font-mono">DISPOSAL CERTIFICATE</span>
+            {/* Top Bar: Title + EN|AR Switcher + Close Icon Only */}
+            <div className="px-4 sm:px-6 py-3.5 bg-slate-950 text-white flex items-center justify-between gap-3 border-b border-slate-800 no-print shrink-0 font-sans">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Award className="w-5 h-5 text-indigo-400 shrink-0" />
+                <span className="text-xs sm:text-sm font-bold tracking-wide text-white truncate">
+                  {isCertRtl ? 'شهادة الامتثال والتصريف' : 'Disposal Certificate'}
+                </span>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {/* Direct 1-Tap PDF Download (iOS & Android Compatible) */}
+
+              <div className="flex items-center gap-2.5 shrink-0">
+                {/* EN | AR Language Switcher */}
+                <div
+                  className="flex items-center gap-1 bg-slate-900 border border-slate-800 p-1 rounded-xl"
+                  role="group"
+                  aria-label={isCertRtl ? 'تغيير لغة المستند' : 'Document Language'}
+                >
+                  <Globe className="w-4 h-4 text-indigo-300 mx-1.5 shrink-0" />
+                  <button
+                    type="button"
+                    onClick={() => setCertViewerLang('en')}
+                    className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer whitespace-nowrap ${
+                      certViewerLang === 'en'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    EN
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCertViewerLang('ar')}
+                    className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer whitespace-nowrap ${
+                      certViewerLang === 'ar'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    AR
+                  </button>
+                </div>
+
+                {/* Close Icon Only */}
                 <button
                   type="button"
-                  onClick={async () => {
-                    const svcDate = getEffectiveServiceLogDate(selectedCertificateLog) || selectedCertificateLog.originalDate || 'clean';
-                    const filename = `Municipal_Certificate_${certTargetClient.name.replace(/[^a-zA-Z0-9]/g, '_')}_${svcDate}.pdf`;
-                    await downloadElementAsPdf('certificate-print-area', filename);
-                  }}
-                  className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-black uppercase tracking-wider rounded-lg transition cursor-pointer select-none flex items-center gap-1.5 shadow-sm"
-                  title="Direct Download PDF formatted for iOS and Android devices"
-                >
-                  <Download className="w-3.5 h-3.5 text-white" />
-                  <span>{language === 'ar' ? 'تحميل PDF (آيفون وأندرويد)' : 'Download PDF (iOS/Android)'}</span>
-                </button>
-
-                {/* Instant QR Verification Modal Trigger */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (certificateClientOverride) setQrClientOverride(certificateClientOverride);
-                    setShowInstantQrModal(true);
-                  }}
-                  className="px-3.5 py-1.5 bg-emerald-800 hover:bg-emerald-700 text-emerald-200 text-[10px] font-black uppercase tracking-wider rounded-lg transition cursor-pointer select-none flex items-center gap-1.5 shadow-sm border border-emerald-600"
-                  title="Open Municipal QR Verification Code"
-                >
-                  <QrCode className="w-3.5 h-3.5 text-emerald-300" />
-                  <span>QR Code</span>
-                </button>
-
-                {/* View Document in Browser / Mobile View */}
-                <button
-                  onClick={() => {
-                    const printElem = document.getElementById('certificate-print-area');
-                    if (!printElem) return;
-                    const docWin = window.open('', '_blank');
-                    if (docWin) {
-                      docWin.document.write(`
-                        <!DOCTYPE html>
-                        <html dir="${language === 'ar' ? 'rtl' : 'ltr'}">
-                          <head>
-                            <base href="${window.location.origin}/" />
-                            <title>Certificate - ${certTargetClient.name}</title>
-                            <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                            <script src="https://cdn.tailwindcss.com"></script>
-                            <style>
-                              @media print { .no-print { display: none !important; } }
-                              body { background-color: #f8fafc; color: #0f172a; padding: 20px; font-family: system-ui, -apple-system, sans-serif; }
-                              .cert-container { background-color: #ffffff !important; color: #0f172a !important; }
-                              .cert-container * { color-adjust: exact !important; -webkit-print-color-adjust: exact !important; }
-                              .text-slate-400, .text-slate-500 { color: #334155 !important; font-weight: 700 !important; }
-                              .text-slate-600, .text-slate-700 { color: #1e293b !important; font-weight: 700 !important; }
-                              .text-slate-800, .text-slate-900 { color: #0f172a !important; font-weight: 800 !important; }
-                              .bg-slate-50 { background-color: #f8fafc !important; border-color: #cbd5e1 !important; }
-                            </style>
-                          </head>
-                          <body class="bg-slate-100 text-slate-900 min-h-screen p-4 md:p-8">
-                            <div class="max-w-4xl mx-auto bg-white text-slate-900 p-6 md:p-10 rounded-2xl shadow-xl border border-slate-200 mb-6 cert-container">
-                              <div class="flex flex-wrap items-center justify-between gap-3 mb-6 pb-4 border-b border-slate-200 no-print">
-                                <div class="flex items-center gap-2">
-                                  <button onclick="if(window.history.length > 1){window.history.back();}else{window.close();}" class="px-3.5 py-2 bg-slate-700 hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
-                                    <span>←</span>
-                                    <span>${language === 'ar' ? 'رجوع' : 'Back'}</span>
-                                  </button>
-                                  <button onclick="window.close()" class="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
-                                    <span>✕</span>
-                                    <span>${language === 'ar' ? 'إغلاق المستند' : 'Close Document'}</span>
-                                  </button>
-                                </div>
-                                <h1 class="text-xs sm:text-sm font-extrabold text-slate-900 hidden md:block">🛡️ Official Municipal Certificate Document</h1>
-                                <div class="flex items-center gap-2">
-                                  <!-- Share Button & Dropdown -->
-                                  <div class="relative inline-block text-left no-print">
-                                    <button type="button" onclick="document.getElementById('share-dropdown').classList.toggle('hidden')" class="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
-                                      <span>📤</span>
-                                      <span>${language === 'ar' ? 'مشاركة' : 'Share'}</span>
-                                    </button>
-                                    <div id="share-dropdown" class="hidden absolute ${language === 'ar' ? 'left-0' : 'right-0'} mt-2 w-72 bg-slate-900 border border-slate-700 text-white rounded-2xl shadow-2xl p-2.5 z-50 text-xs">
-                                      <div class="px-3 py-1.5 border-b border-slate-800 font-extrabold text-slate-300 flex items-center justify-between text-xs">
-                                        <span>${language === 'ar' ? 'حفظ ومشاركة ملف المستند (PDF):' : 'Save & Share Document (PDF):'}</span>
-                                        <button onclick="document.getElementById('share-dropdown').classList.add('hidden')" class="text-slate-400 hover:text-white cursor-pointer">&times;</button>
-                                      </div>
-                                      <button onclick="window.print();" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-emerald-600/20 text-slate-200 hover:text-emerald-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
-                                        <span class="text-base">💾</span>
-                                        <div>
-                                          <div class="font-bold text-xs">${language === 'ar' ? 'حفظ كملف PDF في جهازك' : 'Save as PDF File to Device'}</div>
-                                          <div class="text-[10px] text-slate-400">${language === 'ar' ? 'حفظ ملف المستند في المجلد أو الموقع المحدد' : 'Download and save PDF to your chosen folder'}</div>
-                                        </div>
-                                      </button>
-                                      <button onclick="window.print(); setTimeout(() => window.open('https://drive.google.com/drive/u/0/my-drive', '_blank'), 1000);" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-amber-600/20 text-slate-200 hover:text-amber-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
-                                        <span class="text-base">📁</span>
-                                        <div>
-                                          <div class="font-bold text-xs">Google Drive</div>
-                                          <div class="text-[10px] text-slate-400">${language === 'ar' ? 'حفظ كـ PDF ورفع في مجلد جوجل درايف' : 'Save as PDF & upload to Google Drive'}</div>
-                                        </div>
-                                      </button>
-                                      <button onclick="window.print(); setTimeout(() => window.open('https://api.whatsapp.com', '_blank'), 1000);" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-emerald-600/20 text-slate-200 hover:text-emerald-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
-                                        <span class="text-base">💬</span>
-                                        <div>
-                                          <div class="font-bold text-xs">WhatsApp</div>
-                                          <div class="text-[10px] text-slate-400">${language === 'ar' ? 'حفظ كـ PDF وإرفاقه في محادثة واتساب' : 'Save as PDF to attach in WhatsApp'}</div>
-                                        </div>
-                                      </button>
-                                    </div>
-                                  </div>
-                                  <button onclick="window.print()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
-                                    <span>🖨️</span>
-                                    <span>${language === 'ar' ? 'طباعة / حفظ PDF' : 'Print / Save as PDF'}</span>
-                                  </button>
-                                </div>
-                              </div>
-                              ${printElem.innerHTML}
-                            </div>
-
-                            <!-- Floating Sticky Close Button -->
-                            <div class="no-print fixed bottom-6 right-6 z-50">
-                              <button onclick="window.close()" class="px-5 py-3 bg-slate-900/90 hover:bg-slate-950 text-white font-black text-xs rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-2 backdrop-blur-md cursor-pointer transition active:scale-95">
-                                <span>✕</span>
-                                <span>${language === 'ar' ? 'إغلاق المستند' : 'Close Document'}</span>
-                              </button>
-                            </div>
-
-                            <script>
-                              window.addEventListener('keydown', function(e) {
-                                if (e.key === 'Escape') {
-                                  window.close();
-                                }
-                              });
-                            </script>
-                          </body>
-                        </html>
-                      `);
-                      docWin.document.close();
-                    }
-                  }}
-                  className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-bold uppercase tracking-wider rounded-lg transition cursor-pointer select-none flex items-center gap-1.5 shadow-sm"
-                >
-                  <FileText className="w-3.5 h-3.5 text-white" />
-                  <span>View Document</span>
-                </button>
-
-                {/* Share Document Button */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!selectedCertificateLog) return;
-                    const certRef = `WT-DISP-${selectedCertificateLog.id?.substring(0, 6).toUpperCase()}`;
-                    const certUrl = `${window.location.origin}/certificate/${selectedCertificateLog.id}`;
-                    setDocShareConfig({
-                      isOpen: true,
-                      title: language === 'ar' ? 'شهادة إنجاز خدمة وتصريف مصائد الدهون' : 'Municipal Grease Trap Cleaning Certificate',
-                      documentType: 'certificate',
-                      clientName: certTargetClient.name,
-                      refCode: certRef,
-                      shareUrl: certUrl
-                    });
-                  }}
-                  className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold uppercase tracking-wider rounded-lg transition cursor-pointer select-none flex items-center gap-1.5 shadow-sm"
-                  title="Share Document (Google Drive, WhatsApp, etc.)"
-                >
-                  <Share2 className="w-3.5 h-3.5 text-white" />
-                  <span>{language === 'ar' ? 'مشاركة المستند' : 'Share Document'}</span>
-                </button>
-
-                <button
                   onClick={() => {
                     setSelectedCertificateLog(null);
                     setCertificateClientOverride(null);
                   }}
-                  className="px-3 py-1.5 bg-rose-900/60 hover:bg-rose-800 border border-rose-700/60 text-rose-200 hover:text-white rounded-lg cursor-pointer transition flex items-center gap-1.5 text-xs font-bold"
-                  title="Close Certificate Document"
+                  className="min-h-[40px] min-w-[40px] p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white cursor-pointer transition flex items-center justify-center shrink-0"
+                  aria-label={isCertRtl ? 'إغلاق المستند' : 'Close Document'}
+                  title={isCertRtl ? 'إغلاق' : 'Close'}
                 >
-                  <XCircle className="w-4 h-4" />
-                  <span>{language === 'ar' ? 'إغلاق المستند' : 'Close Document'}</span>
+                  <X className="w-5 h-5" />
                 </button>
               </div>
             </div>
 
-            {/* Warning on sandboxed environment */}
-            <div className="bg-slate-950/80 border-b border-slate-900 px-6 py-3 text-left space-y-1 text-slate-400 text-[10px] leading-relaxed no-print shrink-0 font-sans">
-              <span className="text-amber-500 font-extrabold mr-1">⚠️ Sandbox Alert:</span> 
-              In the AI Studio sandbox iframe, direct PDF saving is constrained. If print controls fail, click the **"Open App in New Tab"** button in the preview window to print beautifully.
-            </div>
-
             {/* Certificate Print-Ready Container */}
-            <div id="certificate-print-area" className="flex-1 overflow-y-auto p-6 space-y-4 print:p-0 print:space-y-3 print:overflow-visible text-slate-900 bg-white text-left font-sans">
+            <div
+              id="certificate-print-area"
+              dir={isCertRtl ? 'rtl' : 'ltr'}
+              className={`flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 print:p-0 print:space-y-3 print:overflow-visible text-slate-900 bg-white font-sans ${isCertRtl ? 'text-right' : 'text-left'}`}
+            >
               <OfficialComplianceCertificateSheet
                 log={selectedCertificateLog}
                 client={certTargetClient}
                 clients={effectiveClients}
-                lang={language === 'ar' ? 'ar' : 'en'}
+                lang={certViewerLang}
                 onPhotoClick={(imgSrc, title) => openPhotoGallery(selectedCertificateLog, imgSrc, title, certTargetClient)}
               />
             </div>
 
-            {/* Modal Bottom Close Bar (no-print) */}
-            <div className="p-4 bg-slate-900 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3 no-print shrink-0">
-              <span className="text-xs text-slate-400">
-                {language === 'ar' ? 'انتهيت من مراجعة المستند؟' : 'Finished viewing this certificate?'}
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!selectedCertificateLog) return;
-                    const certRef = `WT-DISP-${selectedCertificateLog.id?.substring(0, 6).toUpperCase()}`;
-                    const certUrl = `${window.location.origin}/certificate/${selectedCertificateLog.id}`;
-                    setDocShareConfig({
-                      isOpen: true,
-                      title: language === 'ar' ? 'شهادة إنجاز خدمة وتصريف مصائد الدهون' : 'Municipal Grease Trap Cleaning Certificate',
-                      documentType: 'certificate',
-                      clientName: certTargetClient.name,
-                      refCode: certRef,
-                      shareUrl: certUrl
-                    });
-                  }}
-                  className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-md active:scale-95"
-                >
-                  <Share2 className="w-4 h-4" />
-                  <span>{language === 'ar' ? 'مشاركة المستند' : 'Share Document'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedCertificateLog(null);
-                    setCertificateClientOverride(null);
-                  }}
-                  className="px-5 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-lg active:scale-95"
-                >
-                  <XCircle className="w-4 h-4" />
-                  <span>{language === 'ar' ? '✕ إغلاق المستند والرجوع' : '✕ Close Document & Return'}</span>
-                </button>
-              </div>
+            {/* Bottom Bar: View Document & Download Only */}
+            <div className="px-4 sm:px-6 py-3.5 bg-slate-900 border-t border-slate-800 flex flex-wrap items-center justify-end gap-2.5 no-print shrink-0">
+              {/* View Document */}
+              <button
+                type="button"
+                onClick={() => {
+                  const printElem = document.getElementById('certificate-print-area');
+                  if (!printElem) return;
+                  const docWin = window.open('', '_blank');
+                  if (docWin) {
+                    docWin.document.write(`
+                      <!DOCTYPE html>
+                      <html dir="${isCertRtl ? 'rtl' : 'ltr'}" lang="${certViewerLang}">
+                        <head>
+                          <base href="${window.location.origin}/" />
+                          <title>${isCertRtl ? 'شهادة' : 'Certificate'} - ${certTargetClient.name}</title>
+                          <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                          <script src="https://cdn.tailwindcss.com"></script>
+                          <style>
+                            @media print { .no-print { display: none !important; } }
+                            body { background-color: #f8fafc; color: #0f172a; padding: 20px; font-family: system-ui, -apple-system, sans-serif; }
+                            .cert-container { background-color: #ffffff !important; color: #0f172a !important; }
+                            .cert-container * { color-adjust: exact !important; -webkit-print-color-adjust: exact !important; }
+                            .text-slate-400, .text-slate-500 { color: #334155 !important; font-weight: 700 !important; }
+                            .text-slate-600, .text-slate-700 { color: #1e293b !important; font-weight: 700 !important; }
+                            .text-slate-800, .text-slate-900 { color: #0f172a !important; font-weight: 800 !important; }
+                            .bg-slate-50 { background-color: #f8fafc !important; border-color: #cbd5e1 !important; }
+                          </style>
+                        </head>
+                        <body class="bg-slate-100 text-slate-900 min-h-screen p-4 md:p-8">
+                          <div class="max-w-4xl mx-auto bg-white text-slate-900 p-6 md:p-10 rounded-2xl shadow-xl border border-slate-200 mb-6 cert-container">
+                            <div class="flex flex-wrap items-center justify-between gap-3 mb-6 pb-4 border-b border-slate-200 no-print">
+                              <h1 class="text-xs sm:text-sm font-extrabold text-slate-900">${isCertRtl ? 'شهادة امتثال أعمال التنظيف والتعقيم الرسمية' : 'Official Municipal Certificate Document'}</h1>
+                              <div class="flex items-center gap-2">
+                                <button onclick="window.print()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
+                                  <span>${isCertRtl ? 'طباعة / حفظ PDF' : 'Print / Save as PDF'}</span>
+                                </button>
+                                <button onclick="window.close()" class="w-9 h-9 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-sm rounded-xl cursor-pointer flex items-center justify-center transition" aria-label="${isCertRtl ? 'إغلاق' : 'Close'}">✕</button>
+                              </div>
+                            </div>
+                            ${printElem.innerHTML}
+                          </div>
+                          <script>
+                            window.addEventListener('keydown', function(e) {
+                              if (e.key === 'Escape') {
+                                window.close();
+                              }
+                            });
+                          </script>
+                        </body>
+                      </html>
+                    `);
+                    docWin.document.close();
+                  }
+                }}
+                className="min-h-[44px] px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-2 shadow-sm whitespace-nowrap shrink-0"
+              >
+                <FileText className="w-4 h-4 shrink-0" />
+                <span>{isCertRtl ? 'عرض المستند' : 'View Document'}</span>
+              </button>
+
+              {/* Download PDF */}
+              <button
+                type="button"
+                disabled={isDownloadingCertPdf}
+                onClick={async () => {
+                  try {
+                    setIsDownloadingCertPdf(true);
+                    const svcDate = getEffectiveServiceLogDate(selectedCertificateLog) || selectedCertificateLog.originalDate || 'clean';
+                    const filename = `Municipal_Certificate_${certTargetClient.name.replace(/[^a-zA-Z0-9]/g, '_')}_${svcDate}.pdf`;
+                    await downloadElementAsPdf('certificate-print-area', filename);
+                  } finally {
+                    setIsDownloadingCertPdf(false);
+                  }
+                }}
+                className="min-h-[44px] px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-2 shadow-sm disabled:opacity-60 whitespace-nowrap shrink-0"
+              >
+                {isDownloadingCertPdf ? (
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                ) : (
+                  <Download className="w-4 h-4 shrink-0" />
+                )}
+                <span>
+                  {isDownloadingCertPdf
+                    ? (isCertRtl ? 'جاري التحميل...' : 'Downloading...')
+                    : (isCertRtl ? 'تحميل' : 'Download')}
+                </span>
+              </button>
             </div>
           </div>
         </div>

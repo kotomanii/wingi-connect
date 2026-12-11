@@ -2009,9 +2009,14 @@ export default function App() {
         }
       }
 
+      delete cleanedData.id;
       Object.keys(cleanedData).forEach(key => {
         if (cleanedData[key] === undefined) {
-          cleanedData[key] = null;
+          if (selectedClient && selectedClient.id) {
+            cleanedData[key] = null;
+          } else {
+            delete cleanedData[key];
+          }
         }
       });
 

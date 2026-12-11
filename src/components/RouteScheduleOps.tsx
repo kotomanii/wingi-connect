@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, Suspense } from 'react';
-import { db, collection, doc, onSnapshot } from '../firebase';
+import { db, collection, doc, onSnapshot, strictAddDocToCloud } from '../firebase';
 import { Client, OffDay, ServiceLog, ServiceLogStatus, ServiceRequest, ServiceRequestStatus, UserProfile } from '../types';
 import {
   Route,
@@ -17,8 +17,15 @@ import {
   Clock,
   XCircle,
   AlertTriangle,
+  DollarSign,
+  Copy,
+  Check,
+  Send,
+  ClipboardCheck,
+  X,
 } from 'lucide-react';
 import { showAppToast } from '../utils/appToast';
+import { canViewFinancials } from '../utils/roleUtils';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import WingiLoader from './WingiLoader';
 import QuickVisitLogModal from './QuickVisitLogModal';
@@ -79,6 +86,8 @@ export default function RouteScheduleOps({
   const isAr = language === 'ar';
   const normalizedRole = (currentUser?.role || '').toLowerCase().trim();
   const isReadOnlyAccountant = normalizedRole === 'accountant';
+  const canSeeMoney = canViewFinancials(currentUser?.role);
+  const canPriceRequests = canSeeMoney && !isReadOnlyAccountant;
   const canViewFleetOffDays =
     allowedSubTabs.offDays && ['manager', 'accountant', 'owner', 'hr'].includes(normalizedRole);
 
@@ -86,6 +95,10 @@ export default function RouteScheduleOps({
   const [quickModalOpen, setQuickModalOpen] = useState<boolean>(false);
   const [quickModalDate, setQuickModalDate] = useState<string | undefined>(undefined);
   const [quickModalStatus, setQuickModalStatus] = useState<ServiceLogStatus>('done');
+  const [quickModalClientId, setQuickModalClientId] = useState<string | undefined>(undefined);
+  const [quickModalServiceRequestId, setQuickModalServiceRequestId] = useState<string | undefined>(undefined);
+  const [quickModalLinkedLogId, setQuickModalLinkedLogId] = useState<string | undefined>(undefined);
+  const [quickModalComments, setQuickModalComments] = useState<string | undefined>(undefined);
 
   useEffect(() => {
     setActiveSubTab(defaultSubTab);
@@ -120,9 +133,20 @@ export default function RouteScheduleOps({
     onSubTabChange?.(sub);
   };
 
-  const openQuickVisitModal = (opts?: { date?: string; status?: ServiceLogStatus }) => {
+  const openQuickVisitModal = (opts?: {
+    date?: string;
+    status?: ServiceLogStatus;
+    clientId?: string;
+    serviceRequestId?: string;
+    linkedLogId?: string;
+    comments?: string;
+  }) => {
     setQuickModalDate(opts?.date || getLocalDateStr());
     setQuickModalStatus(opts?.status || 'done');
+    setQuickModalClientId(opts?.clientId);
+    setQuickModalServiceRequestId(opts?.serviceRequestId);
+    setQuickModalLinkedLogId(opts?.linkedLogId);
+    setQuickModalComments(opts?.comments);
     setQuickModalOpen(true);
   };
 
@@ -132,6 +156,17 @@ export default function RouteScheduleOps({
   const [updatingReqId, setUpdatingReqId] = useState<string | null>(null);
   const [adminNotesInput, setAdminNotesInput] = useState<{ [id: string]: string }>({});
   const [scheduleDateInput, setScheduleDateInput] = useState<Record<string, string>>({});
+  const [priceInput, setPriceInput] = useState<Record<string, string>>({});
+  const [pricingNoteInput, setPricingNoteInput] = useState<Record<string, string>>({});
+  const [preparedFeeNotice, setPreparedFeeNotice] = useState<{
+    req: ServiceRequest;
+    clientName: string;
+    phone: string;
+    amount: number;
+    note: string;
+    chosenDate: string;
+  } | null>(null);
+  const [copiedFeeMsg, setCopiedFeeMsg] = useState<'en' | 'ar' | 'both' | null>(null);
 
   useEffect(() => {
     try {
@@ -173,16 +208,216 @@ export default function RouteScheduleOps({
     return { totalToday: visits.length, doneToday: done, activeSites };
   }, [clients, serviceLogs, offDays]);
 
+  const resolveRequestClient = (req: ServiceRequest) => {
+    const rawCid = (req.clientId || '').trim();
+    const matchedClient =
+      (rawCid && clients.find((c) => c.id === rawCid)) ||
+      clients.find((c) => c.name.toLowerCase().trim() === (req.clientName || '').toLowerCase().trim());
+    return {
+      matchedClient,
+      resolvedClientId: (matchedClient?.id || rawCid || `sr_client_${req.id || Date.now()}`).slice(0, 145),
+      resolvedClientName: ((matchedClient?.name || req.clientName || '').trim() || 'Service Request Client').slice(0, 290),
+      resolvedPhone: (req.contactPhone || matchedClient?.phone || '').trim(),
+    };
+  };
+
+  const buildPreparedFeeMessage = (opts: {
+    clientName: string;
+    serviceType: string;
+    dateStr: string;
+    amount: number;
+    note?: string;
+    mode: 'en' | 'ar' | 'both';
+  }) => {
+    const formattedDate = formatDateDDMMYYYY(opts.dateStr, opts.dateStr || 'TBA');
+    const feeFormatted = opts.amount.toLocaleString();
+    const enMsg = `Dear ${opts.clientName},\n\nRegarding your requested service (${opts.serviceType}) for ${formattedDate}:\nPlease note that this service is NOT free and its service fee is AED ${feeFormatted}.${opts.note ? `\nNote: ${opts.note}` : ''}\n\nThank you — Wingi Commercial Services`;
+    const arMsg = `عزيزي العميل ${opts.clientName}،\n\nبخصوص طلب الخدمة (${opts.serviceType}) بتاريخ ${formattedDate}:\nيرجى العلم أن هذه الخدمة غير مجانية وتبلغ رسومها ${feeFormatted} درهم إماراتي.${opts.note ? `\nملاحظة: ${opts.note}` : ''}\n\nشكراً لتعاونكم — مؤسسة وينجي للخدمات التجارية`;
+    if (opts.mode === 'en') return enMsg;
+    if (opts.mode === 'ar') return arMsg;
+    return `${enMsg}\n\n────────────\n\n${arMsg}`;
+  };
+
+  const dispatchPortalFeeNotice = async (opts: {
+    clientId: string;
+    clientName: string;
+    serviceType: string;
+    dateStr: string;
+    amount: number;
+    note?: string;
+    nowIso: string;
+  }) => {
+    try {
+      const content = buildPreparedFeeMessage({
+        clientName: opts.clientName,
+        serviceType: opts.serviceType,
+        dateStr: opts.dateStr,
+        amount: opts.amount,
+        note: opts.note,
+        mode: 'both',
+      });
+      await strictAddDocToCloud(collection(db, 'chat_messages'), {
+        channelId: opts.clientId.slice(0, 190),
+        senderId: (currentUser?.id || currentUser?.email || 'operations_team').slice(0, 190),
+        senderName: (currentUser?.name || 'Operations Manager').slice(0, 190),
+        senderRole: normalizedRole || 'manager',
+        recipientId: opts.clientId.slice(0, 190),
+        recipientName: opts.clientName.slice(0, 190),
+        content: content.slice(0, 19500),
+        timestamp: opts.nowIso.slice(0, 64),
+        tag: 'info',
+        isRead: false,
+      });
+    } catch (msgErr) {
+      console.warn('Could not write portal fee notice chat message:', msgErr);
+    }
+  };
+
+  const getLinkedDoneLog = (req?: ServiceRequest | null) => {
+    if (!req?.id) return undefined;
+    return serviceLogs.find(
+      (l) =>
+        ((req.linkedServiceLogId && l.id === req.linkedServiceLogId) || l.serviceRequestId === req.id) &&
+        l.status === 'done'
+    );
+  };
+
+  const handlePriceAndNotifyClient = async (req: ServiceRequest) => {
+    if (!canPriceRequests) {
+      showAppToast(isAr ? 'صلاحية تسعير الطلبات غير متاحة لدورك.' : 'Only Operations Manager or authorized staff can price requests.', 'warning');
+      return;
+    }
+    const reqId = req.id || '';
+    if (!reqId) return;
+
+    const rawPriceStr = priceInput[reqId] ?? (req.quotedPrice ? String(req.quotedPrice) : '');
+    const parsedPrice = Number(rawPriceStr);
+    if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+      showAppToast(
+        isAr ? 'يرجى إدخال سعر صحيح أكبر من 0 درهم أولاً.' : 'Please enter a valid service fee greater than 0 AED first.',
+        'warning'
+      );
+      return;
+    }
+
+    const noteVal = (pricingNoteInput[reqId] ?? req.pricingNote ?? '').trim().slice(0, 1900);
+    const chosenDate = normalizeServiceDateISO(scheduleDateInput[reqId] || req.preferredDate) || getLocalDateStr();
+    const nowIso = new Date().toISOString();
+    const { resolvedClientId, resolvedClientName, resolvedPhone } = resolveRequestClient(req);
+    const resolvedServiceType = ((req.serviceType || '').trim() || 'Grease Trap Cleaning & Pumping').slice(0, 190);
+
+    try {
+      setUpdatingReqId(reqId);
+      await batchCommitOperations([
+        {
+          type: 'set',
+          merge: true,
+          ref: doc(db, 'service_requests', reqId),
+          data: {
+            clientId: resolvedClientId,
+            clientName: resolvedClientName,
+            serviceType: resolvedServiceType,
+            status: req.status || 'pending',
+            quotedPrice: Math.round(parsedPrice * 100) / 100,
+            isPaidService: true,
+            pricedAt: nowIso,
+            pricedBy: (currentUser?.name || currentUser?.email || 'Operations').slice(0, 190),
+            priceNotificationSentAt: nowIso,
+            ...(noteVal ? { pricingNote: noteVal } : {}),
+            updatedAt: nowIso,
+          },
+        },
+      ]);
+
+      await dispatchPortalFeeNotice({
+        clientId: resolvedClientId,
+        clientName: resolvedClientName,
+        serviceType: resolvedServiceType,
+        dateStr: chosenDate,
+        amount: Math.round(parsedPrice * 100) / 100,
+        note: noteVal,
+        nowIso,
+      });
+
+      setServiceRequests((prev) =>
+        prev.map((r) =>
+          r.id === reqId
+            ? {
+                ...r,
+                quotedPrice: Math.round(parsedPrice * 100) / 100,
+                isPaidService: true,
+                pricedAt: nowIso,
+                pricedBy: currentUser?.name || currentUser?.email || 'Operations',
+                priceNotificationSentAt: nowIso,
+                ...(noteVal ? { pricingNote: noteVal } : {}),
+                updatedAt: nowIso,
+              }
+            : r
+        )
+      );
+
+      setCopiedFeeMsg(null);
+      setPreparedFeeNotice({
+        req,
+        clientName: resolvedClientName,
+        phone: resolvedPhone,
+        amount: Math.round(parsedPrice * 100) / 100,
+        note: noteVal,
+        chosenDate,
+      });
+
+      showAppToast(
+        isAr
+          ? `تم حفظ السعر (${parsedPrice} د.إ) وإرسال إشعار الرسوم للعميل وتجهيز الرسالة.`
+          : `Fee saved (AED ${parsedPrice}) & client notified. Prepared message ready below.`,
+        'success'
+      );
+    } catch (err: any) {
+      console.error('Error pricing service request:', err);
+      showAppToast(err?.message || 'Failed to save service price.', 'error');
+    } finally {
+      setUpdatingReqId(null);
+    }
+  };
+
   const handleUpdateRequestStatus = async (reqId: string, newStatus: ServiceRequestStatus) => {
     if (!reqId) return;
+    const targetReq = serviceRequests.find((r) => r.id === reqId);
+
+    // Completion Gate: require a saved 'done' visit log before marking request completed
+    if (newStatus === 'completed') {
+      const linkedDoneLog = getLinkedDoneLog(targetReq);
+      if (!linkedDoneLog) {
+        const { resolvedClientId } = targetReq ? resolveRequestClient(targetReq) : { resolvedClientId: '' };
+        const fallbackDate = normalizeServiceDateISO(targetReq?.preferredDate) || getLocalDateStr();
+        showAppToast(
+          isAr
+            ? 'يجب تسجيل الزيارة وحفظها كمكتملة أولاً قبل إتمام الطلب.'
+            : 'Please log and save the completed visit before marking this service request done.',
+          'warning'
+        );
+        openQuickVisitModal({
+          date: fallbackDate,
+          status: 'done',
+          clientId: resolvedClientId || undefined,
+          serviceRequestId: reqId,
+          linkedLogId: targetReq?.linkedServiceLogId,
+          comments: targetReq?.serviceType
+            ? `[Service Request ${reqId}] ${targetReq.serviceType}${targetReq.notes ? ` — ${targetReq.notes}` : ''}`
+            : '',
+        });
+        return;
+      }
+    }
+
     try {
       setUpdatingReqId(reqId);
       const nowIso = new Date().toISOString();
       const note = (adminNotesInput[reqId] || '').trim();
-      const targetReq = serviceRequests.find((r) => r.id === reqId);
       const safeClientId = (targetReq?.clientId || '').trim() || `sr_client_${reqId}`;
       const safeClientName = (targetReq?.clientName || '').trim() || 'Service Request Client';
       const safeServiceType = (targetReq?.serviceType || '').trim() || 'Grease Trap Cleaning & Pumping';
+      const linkedDoneLog = newStatus === 'completed' ? getLinkedDoneLog(targetReq) : undefined;
 
       const ops: Array<{ type: 'set' | 'update'; ref: any; data: any; merge?: boolean }> = [
         {
@@ -195,7 +430,12 @@ export default function RouteScheduleOps({
             serviceType: safeServiceType,
             status: newStatus,
             updatedAt: nowIso,
-            ...(newStatus === 'completed' ? { completedAt: nowIso } : {}),
+            ...(newStatus === 'completed'
+              ? {
+                  completedAt: nowIso,
+                  ...(linkedDoneLog?.id ? { linkedServiceLogId: linkedDoneLog.id } : {}),
+                }
+              : {}),
             ...(note ? { adminNotes: note } : {}),
           },
         },
@@ -204,27 +444,16 @@ export default function RouteScheduleOps({
       const linkedLog = serviceLogs.find(
         (l) => (targetReq?.linkedServiceLogId && l.id === targetReq.linkedServiceLogId) || l.serviceRequestId === reqId
       );
-      if (linkedLog?.id) {
-        if (newStatus === 'cancelled' && linkedLog.status !== 'cancelled') {
-          ops.push({
-            type: 'update',
-            ref: doc(db, 'service_logs', linkedLog.id),
-            data: {
-              status: 'cancelled',
-              comments: `[Service Request Cancelled] ${note || linkedLog.comments || ''}`.trim().slice(0, 9500),
-              updatedAt: nowIso,
-            },
-          });
-        } else if (newStatus === 'completed' && linkedLog.status !== 'done') {
-          ops.push({
-            type: 'update',
-            ref: doc(db, 'service_logs', linkedLog.id),
-            data: {
-              status: 'done',
-              updatedAt: nowIso,
-            },
-          });
-        }
+      if (linkedLog?.id && newStatus === 'cancelled' && linkedLog.status !== 'cancelled') {
+        ops.push({
+          type: 'update',
+          ref: doc(db, 'service_logs', linkedLog.id),
+          data: {
+            status: 'cancelled',
+            comments: `[Service Request Cancelled] ${note || linkedLog.comments || ''}`.trim().slice(0, 9500),
+            updatedAt: nowIso,
+          },
+        });
       }
 
       await batchCommitOperations(ops);
@@ -259,6 +488,13 @@ export default function RouteScheduleOps({
       showAppToast('Missing service request ID.', 'error');
       return;
     }
+    if (!canPriceRequests) {
+      showAppToast(
+        isAr ? 'يجب تسعير الطلب من مدير العمليات أو الموظف المختص قبل قبوله وجدولته.' : 'Operations Manager or authorized staff must price this service before accepting.',
+        'warning'
+      );
+      return;
+    }
 
     const existingDispatch =
       Boolean(req.linkedServiceLogId) ||
@@ -274,18 +510,26 @@ export default function RouteScheduleOps({
       return;
     }
 
+    const rawPriceStr = priceInput[reqId] ?? (req.quotedPrice ? String(req.quotedPrice) : '');
+    const parsedPrice = Number(rawPriceStr);
+    if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+      showAppToast(
+        isAr
+          ? 'يجب تسعير الخدمة (أكبر من 0 د.إ) قبل قبول الطلب وجدولته.'
+          : 'Please enter the service price (greater than 0 AED) before accepting & scheduling this request.',
+        'warning'
+      );
+      return;
+    }
+
     const rawDate = scheduleDateInput[reqId] || req.preferredDate || getLocalDateStr();
     const chosenDate = normalizeServiceDateISO(rawDate) || getLocalDateStr();
     const note = (adminNotesInput[reqId] || '').trim();
+    const pricingNote = (pricingNoteInput[reqId] ?? req.pricingNote ?? '').trim().slice(0, 1900);
     const nowIso = new Date().toISOString();
+    const finalPrice = Math.round(parsedPrice * 100) / 100;
 
-    const rawCid = (req.clientId || '').trim();
-    const matchedClient =
-      (rawCid && clients.find((c) => c.id === rawCid)) ||
-      clients.find((c) => c.name.toLowerCase().trim() === (req.clientName || '').toLowerCase().trim());
-
-    const resolvedClientId = (matchedClient?.id || rawCid || `sr_client_${reqId}`).slice(0, 145);
-    const resolvedClientName = ((matchedClient?.name || req.clientName || '').trim() || 'Service Request Client').slice(0, 290);
+    const { matchedClient, resolvedClientId, resolvedClientName, resolvedPhone } = resolveRequestClient(req);
     const resolvedServiceType = ((req.serviceType || '').trim() || 'Grease Trap Cleaning & Pumping').slice(0, 190);
     const resolvedLocation = (req.location || matchedClient?.location || 'Al Ain, UAE').trim().slice(0, 380);
     const logComments = (
@@ -325,11 +569,27 @@ export default function RouteScheduleOps({
             status: 'scheduled',
             preferredDate: chosenDate,
             linkedServiceLogId: newLogRef.id,
+            quotedPrice: finalPrice,
+            isPaidService: true,
+            pricedAt: req.pricedAt || nowIso,
+            pricedBy: req.pricedBy || (currentUser?.name || currentUser?.email || 'Operations').slice(0, 190),
+            priceNotificationSentAt: nowIso,
+            ...(pricingNote ? { pricingNote } : {}),
             updatedAt: nowIso,
             ...(note ? { adminNotes: note.slice(0, 9500) } : {}),
           },
         },
       ]);
+
+      await dispatchPortalFeeNotice({
+        clientId: resolvedClientId,
+        clientName: resolvedClientName,
+        serviceType: resolvedServiceType,
+        dateStr: chosenDate,
+        amount: finalPrice,
+        note: pricingNote,
+        nowIso,
+      });
 
       setServiceRequests((prev) =>
         prev.map((r) =>
@@ -342,12 +602,28 @@ export default function RouteScheduleOps({
                 status: 'scheduled',
                 preferredDate: chosenDate,
                 linkedServiceLogId: newLogRef.id,
+                quotedPrice: finalPrice,
+                isPaidService: true,
+                pricedAt: r.pricedAt || nowIso,
+                pricedBy: r.pricedBy || currentUser?.name || currentUser?.email || 'Operations',
+                priceNotificationSentAt: nowIso,
+                ...(pricingNote ? { pricingNote } : {}),
                 updatedAt: nowIso,
                 ...(note ? { adminNotes: note } : {}),
               }
             : r
         )
       );
+
+      setCopiedFeeMsg(null);
+      setPreparedFeeNotice({
+        req,
+        clientName: resolvedClientName,
+        phone: resolvedPhone,
+        amount: finalPrice,
+        note: pricingNote,
+        chosenDate,
+      });
 
       try {
         sessionStorage.setItem('wingi_trip_target_date', chosenDate);
@@ -357,8 +633,8 @@ export default function RouteScheduleOps({
 
       showAppToast(
         isAr
-          ? `تمت جدولة الطلب للعميل ${resolvedClientName} بتاريخ ${formatDateDDMMYYYY(chosenDate)}`
-          : `Scheduled ${resolvedClientName} for ${formatDateDDMMYYYY(chosenDate)}`,
+          ? `تم تسعير وجدولة الطلب (${finalPrice} د.إ) للعميل ${resolvedClientName} وإرسال إشعار الرسوم.`
+          : `Priced (AED ${finalPrice}), notified client & scheduled ${resolvedClientName} for ${formatDateDDMMYYYY(chosenDate)}.`,
         'success'
       );
     } catch (err: any) {
@@ -687,94 +963,224 @@ export default function RouteScheduleOps({
                       )}
                     </div>
 
-                    {/* Simple 1-Tap Action Row */}
-                    {!isReadOnlyAccountant && (
-                      <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-                        <input
-                          type="text"
-                          placeholder={isAr ? 'ملاحظة اختيارية للفريق...' : 'Optional note for driver...'}
-                          value={adminNotesInput[req.id || ''] || ''}
-                          onChange={(e) => setAdminNotesInput({ ...adminNotesInput, [req.id || '']: e.target.value })}
-                          className="w-full lg:flex-1 min-h-[44px] px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                        />
-
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          {(req.status === 'pending' || req.status === 'booked') && (
-                            <>
-                              <input
-                                type="date"
-                                value={chosenDispatchDate}
-                                onChange={(e) => setScheduleDateInput((prev) => ({ ...prev, [req.id || '']: e.target.value }))}
-                                className="min-h-[44px] px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-semibold text-slate-800 dark:text-slate-100"
-                                aria-label={isAr ? 'تاريخ الزيارة' : 'Visit Date'}
-                              />
-                              <button
-                                type="button"
-                                disabled={isUpdating}
-                                onClick={() => handleApproveAndSchedule(req)}
-                                className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
-                              >
-                                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                                <span>
-                                  {isUpdating
-                                    ? isAr ? 'جاري الجدولة...' : 'Scheduling...'
-                                    : isAr
-                                      ? `جدولة لـ ${formatDateDDMMYYYY(chosenDispatchDate)}`
-                                      : `Schedule (${formatDateDDMMYYYY(chosenDispatchDate)})`}
-                                </span>
-                              </button>
-                            </>
-                          )}
-
-                          {req.status === 'scheduled' && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={isUpdating}
-                                onClick={() => handleUpdateRequestStatus(req.id || '', 'completed')}
-                                className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
-                              >
-                                <CheckCircle className="w-4 h-4 shrink-0" />
-                                <span>{isAr ? 'تم التنفيذ' : 'Mark Done'}</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleViewOnTrip(req.preferredDate)}
-                                className="min-h-[44px] px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
-                              >
-                                <Route className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                                <span>{isAr ? 'فتح في المسار' : 'Open Route'}</span>
-                              </button>
-                            </>
-                          )}
-
-                          {req.contactPhone && (
-                            <a
-                              href={`https://wa.me/${req.contactPhone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
-                                `Hello ${req.clientName}, regarding your service request for ${req.serviceType} on ${formatDateDDMMYYYY(req.preferredDate)}: Status is ${req.status}. Thank you!`
-                              )}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="min-h-[44px] px-3.5 py-2 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 text-emerald-800 dark:text-emerald-300 rounded-xl text-xs font-semibold transition cursor-pointer border border-emerald-200 dark:border-emerald-800 flex items-center gap-1.5 whitespace-nowrap"
-                            >
-                              <MessageSquare className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                              <span>WhatsApp</span>
-                            </a>
-                          )}
-
-                          {req.status !== 'cancelled' && req.status !== 'completed' && (
+                      {/* Pricing & Action Section (Prices strictly hidden when !canSeeMoney e.g. Technician) */}
+                      {canSeeMoney && (req.quotedPrice && Number(req.quotedPrice) > 0) && (
+                        <div className="p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="space-y-0.5">
+                            <span className="font-bold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                              <DollarSign className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                              <span>
+                                {isAr ? 'رسوم الخدمة المعتمدة (غير مجانية):' : 'Quoted Service Fee (Not Free):'}{' '}
+                                <span className="font-mono tabular-nums font-extrabold">{Number(req.quotedPrice).toLocaleString()} AED</span>
+                              </span>
+                            </span>
+                            {req.pricingNote && (
+                              <p className="text-[11px] text-amber-800 dark:text-amber-300">{req.pricingNote}</p>
+                            )}
+                          </div>
+                          {canPriceRequests && (
                             <button
                               type="button"
-                              disabled={isUpdating}
-                              onClick={() => handleUpdateRequestStatus(req.id || '', 'cancelled')}
-                              className="min-h-[44px] px-3.5 py-2 bg-slate-50 dark:bg-slate-800 hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-950/50 text-slate-600 dark:text-slate-300 rounded-xl text-xs font-semibold transition cursor-pointer border border-slate-200 dark:border-slate-700 whitespace-nowrap"
+                              onClick={() => {
+                                const resolved = resolveRequestClient(req);
+                                setCopiedFeeMsg(null);
+                                setPreparedFeeNotice({
+                                  req,
+                                  clientName: resolved.resolvedClientName,
+                                  phone: resolved.resolvedPhone,
+                                  amount: Number(req.quotedPrice) || 0,
+                                  note: req.pricingNote || '',
+                                  chosenDate: chosenDispatchDate,
+                                });
+                              }}
+                              className="min-h-[36px] px-3 py-1.5 bg-white dark:bg-slate-900 hover:bg-amber-100 dark:hover:bg-slate-800 border border-amber-300 dark:border-amber-700 rounded-lg text-xs font-semibold text-amber-900 dark:text-amber-200 cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
                             >
-                              {isAr ? 'إلغاء' : 'Cancel'}
+                              <MessageSquare className="w-3.5 h-3.5" />
+                              <span>{isAr ? 'الرسالة الجاهزة للعميل' : 'Prepared Fee Message'}</span>
                             </button>
                           )}
                         </div>
-                      </div>
-                    )}
+                      )}
+
+                    {/* Simple 1-Tap Action Row */}
+                    {!isReadOnlyAccountant && (() => {
+                      const reqId = req.id || '';
+                      const linkedDoneLog = getLinkedDoneLog(req);
+                      const { resolvedClientId } = resolveRequestClient(req);
+                      const enteredPrice = priceInput[reqId] ?? (req.quotedPrice ? String(req.quotedPrice) : '');
+                      const enteredPricingNote = pricingNoteInput[reqId] ?? (req.pricingNote || '');
+
+                      return (
+                        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                          {/* Mandatory Pricing Bar for Pending / Booked Requests (Managers & Authorized Staff Only — Hidden from Technicians) */}
+                          {canPriceRequests && (req.status === 'pending' || req.status === 'booked') && (
+                            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-slate-50 dark:bg-slate-800/60 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                              <div className="sm:col-span-3">
+                                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                                  {isAr ? 'سعر الخدمة (د.إ) *' : 'Service Price (AED) *'}
+                                </label>
+                                <input
+                                  type="number"
+                                  min="1"
+                                  step="any"
+                                  placeholder="e.g. 350"
+                                  value={enteredPrice}
+                                  onChange={(e) => setPriceInput((prev) => ({ ...prev, [reqId]: e.target.value }))}
+                                  className="w-full min-h-[44px] px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold tabular-nums text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                                />
+                              </div>
+                              <div className="sm:col-span-5">
+                                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                                  {isAr ? 'تفاصيل التسعير للعميل (اختياري)' : 'Fee Note for Client (Optional)'}
+                                </label>
+                                <input
+                                  type="text"
+                                  placeholder={isAr ? 'مثال: تنظيف خارج العقد + ضخ' : 'e.g. Out-of-contract pumping callout'}
+                                  value={enteredPricingNote}
+                                  onChange={(e) => setPricingNoteInput((prev) => ({ ...prev, [reqId]: e.target.value }))}
+                                  className="w-full min-h-[44px] px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                                />
+                              </div>
+                              <div className="sm:col-span-4 flex items-end pt-0 sm:pt-5">
+                                <button
+                                  type="button"
+                                  disabled={isUpdating}
+                                  onClick={() => handlePriceAndNotifyClient(req)}
+                                  className="w-full min-h-[44px] px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                                >
+                                  <Send className="w-3.5 h-3.5 shrink-0" />
+                                  <span>{isAr ? 'تسعير وإشعار العميل' : 'Price & Notify Client'}</span>
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                            <input
+                              type="text"
+                              placeholder={isAr ? 'ملاحظة اختيارية للفريق...' : 'Optional note for driver...'}
+                              value={adminNotesInput[reqId] || ''}
+                              onChange={(e) => setAdminNotesInput({ ...adminNotesInput, [reqId]: e.target.value })}
+                              className="w-full lg:flex-1 min-h-[44px] px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                            />
+
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              {(req.status === 'pending' || req.status === 'booked') && (
+                                canPriceRequests ? (
+                                  <>
+                                    <input
+                                      type="date"
+                                      value={chosenDispatchDate}
+                                      onChange={(e) => setScheduleDateInput((prev) => ({ ...prev, [reqId]: e.target.value }))}
+                                      className="min-h-[44px] px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-semibold text-slate-800 dark:text-slate-100"
+                                      aria-label={isAr ? 'تاريخ الزيارة' : 'Visit Date'}
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={isUpdating}
+                                      onClick={() => handleApproveAndSchedule(req)}
+                                      className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                                    >
+                                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                      <span>
+                                        {isUpdating
+                                          ? isAr ? 'جاري الجدولة...' : 'Scheduling...'
+                                          : isAr
+                                            ? `اعتماد وجدولة (${formatDateDDMMYYYY(chosenDispatchDate)})`
+                                            : `Price & Schedule (${formatDateDDMMYYYY(chosenDispatchDate)})`}
+                                      </span>
+                                    </button>
+                                  </>
+                                ) : (
+                                  <span className="text-xs font-semibold text-amber-700 dark:text-amber-400 px-2">
+                                    {isAr ? 'بانتظار التسعير والموافقة من الإدارة' : 'Awaiting pricing & approval'}
+                                  </span>
+                                )
+                              )}
+
+                              {req.status === 'scheduled' && (
+                                <>
+                                  {linkedDoneLog ? (
+                                    <button
+                                      type="button"
+                                      disabled={isUpdating}
+                                      onClick={() => handleUpdateRequestStatus(reqId, 'completed')}
+                                      className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                                    >
+                                      <CheckCircle className="w-4 h-4 shrink-0" />
+                                      <span>{isAr ? 'تأكيد الإتمام' : 'Mark Completed'}</span>
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={isUpdating}
+                                      onClick={() =>
+                                        openQuickVisitModal({
+                                          date: chosenDispatchDate,
+                                          status: 'done',
+                                          clientId: resolvedClientId,
+                                          serviceRequestId: reqId,
+                                          linkedLogId: req.linkedServiceLogId,
+                                          comments: req.serviceType
+                                            ? `[Service Request ${reqId}] ${req.serviceType}${req.notes ? ` — ${req.notes}` : ''}`
+                                            : '',
+                                        })
+                                      }
+                                      className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
+                                    >
+                                      <ClipboardCheck className="w-4 h-4 shrink-0" />
+                                      <span>{isAr ? 'تسجيل الزيارة لإتمام الطلب' : 'Log Visit to Complete'}</span>
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleViewOnTrip(req.preferredDate)}
+                                    className="min-h-[44px] px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                                  >
+                                    <Route className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                    <span>{isAr ? 'فتح في المسار' : 'Open Route'}</span>
+                                  </button>
+                                </>
+                              )}
+
+                              {req.contactPhone && (
+                                <a
+                                  href={`https://wa.me/${req.contactPhone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
+                                    canSeeMoney && req.quotedPrice && Number(req.quotedPrice) > 0
+                                      ? buildPreparedFeeMessage({
+                                          clientName: req.clientName,
+                                          serviceType: req.serviceType,
+                                          dateStr: req.preferredDate,
+                                          amount: Number(req.quotedPrice),
+                                          note: req.pricingNote,
+                                          mode: isAr ? 'ar' : 'en',
+                                        })
+                                      : `Hello ${req.clientName}, regarding your service request for ${req.serviceType} on ${formatDateDDMMYYYY(req.preferredDate)}: Status is ${req.status}. Thank you!`
+                                  )}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="min-h-[44px] px-3.5 py-2 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 text-emerald-800 dark:text-emerald-300 rounded-xl text-xs font-semibold transition cursor-pointer border border-emerald-200 dark:border-emerald-800 flex items-center gap-1.5 whitespace-nowrap"
+                                >
+                                  <MessageSquare className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                  <span>WhatsApp</span>
+                                </a>
+                              )}
+
+                              {req.status !== 'cancelled' && req.status !== 'completed' && canPriceRequests && (
+                                <button
+                                  type="button"
+                                  disabled={isUpdating}
+                                  onClick={() => handleUpdateRequestStatus(reqId, 'cancelled')}
+                                  className="min-h-[44px] px-3.5 py-2 bg-slate-50 dark:bg-slate-800 hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-950/50 text-slate-600 dark:text-slate-300 rounded-xl text-xs font-semibold transition cursor-pointer border border-slate-200 dark:border-slate-700 whitespace-nowrap"
+                                >
+                                  {isAr ? 'إلغاء' : 'Cancel'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })
@@ -842,10 +1248,138 @@ export default function RouteScheduleOps({
         </Suspense>
       )}
 
+      {/* Prepared Paid-Service Fee Notice Modal (Shown only for pricing-authorized staff) */}
+      {canPriceRequests && preparedFeeNotice && (() => {
+        const enText = buildPreparedFeeMessage({
+          clientName: preparedFeeNotice.clientName,
+          serviceType: preparedFeeNotice.req.serviceType,
+          dateStr: preparedFeeNotice.chosenDate,
+          amount: preparedFeeNotice.amount,
+          note: preparedFeeNotice.note,
+          mode: 'en',
+        });
+        const arText = buildPreparedFeeMessage({
+          clientName: preparedFeeNotice.clientName,
+          serviceType: preparedFeeNotice.req.serviceType,
+          dateStr: preparedFeeNotice.chosenDate,
+          amount: preparedFeeNotice.amount,
+          note: preparedFeeNotice.note,
+          mode: 'ar',
+        });
+        const bothText = `${enText}\n\n────────────\n\n${arText}`;
+        const cleanPhone = (preparedFeeNotice.phone || '').replace(/[^0-9]/g, '');
+
+        const handleCopyMsg = async (mode: 'en' | 'ar' | 'both', text: string) => {
+          try {
+            await navigator.clipboard.writeText(text);
+            setCopiedFeeMsg(mode);
+            showAppToast(isAr ? 'تم نسخ الرسالة الجاهزة' : 'Prepared message copied!', 'success');
+          } catch {
+            showAppToast('Could not copy automatically.', 'warning');
+          }
+        };
+
+        return (
+          <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-fade-in">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl max-w-lg w-full p-5 space-y-4 text-start">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                    {isAr ? 'تم إشعار العميل + رسالة واتساب جاهزة' : 'Client Notified & Prepared Fee Message'}
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    {preparedFeeNotice.clientName} ·{' '}
+                    <span className="font-mono font-bold text-amber-700 dark:text-amber-300 tabular-nums">
+                      {preparedFeeNotice.amount.toLocaleString()} AED
+                    </span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreparedFeeNotice(null)}
+                  className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2.5 text-xs">
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-600 dark:text-slate-300">English Message</span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyMsg('en', enText)}
+                      className="text-indigo-600 dark:text-indigo-400 font-semibold inline-flex items-center gap-1 cursor-pointer hover:underline"
+                    >
+                      {copiedFeeMsg === 'en' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedFeeMsg === 'en' ? 'Copied' : 'Copy EN'}</span>
+                    </button>
+                  </div>
+                  <p className="whitespace-pre-line text-slate-700 dark:text-slate-300 leading-relaxed">{enText}</p>
+                </div>
+
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5" dir="rtl">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-600 dark:text-slate-300">الرسالة بالعربية</span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyMsg('ar', arText)}
+                      className="text-indigo-600 dark:text-indigo-400 font-semibold inline-flex items-center gap-1 cursor-pointer hover:underline"
+                    >
+                      {copiedFeeMsg === 'ar' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedFeeMsg === 'ar' ? 'تم النسخ' : 'نسخ العربية'}</span>
+                    </button>
+                  </div>
+                  <p className="whitespace-pre-line text-slate-700 dark:text-slate-300 leading-relaxed">{arText}</p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => handleCopyMsg('both', bothText)}
+                  className="min-h-[44px] px-4 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1.5"
+                >
+                  {copiedFeeMsg === 'both' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                  <span>{isAr ? 'نسخ اللغتين' : 'Copy Both'}</span>
+                </button>
+
+                {cleanPhone && (
+                  <a
+                    href={`https://wa.me/${cleanPhone}?text=${encodeURIComponent(bothText)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[44px] px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <MessageSquare className="w-4 h-4 shrink-0" />
+                    <span>{isAr ? 'إرسال عبر واتساب' : 'Send via WhatsApp'}</span>
+                  </a>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setPreparedFeeNotice(null)}
+                  className="min-h-[44px] px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  {isAr ? 'إغلاق' : 'Done'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Minimal-Step Quick Visit Log Modal */}
       <QuickVisitLogModal
         isOpen={quickModalOpen}
-        onClose={() => setQuickModalOpen(false)}
+        onClose={() => {
+          setQuickModalOpen(false);
+          setQuickModalClientId(undefined);
+          setQuickModalServiceRequestId(undefined);
+          setQuickModalLinkedLogId(undefined);
+          setQuickModalComments(undefined);
+        }}
         clients={clients}
         serviceLogs={serviceLogs}
         offDays={offDays}
@@ -854,13 +1388,31 @@ export default function RouteScheduleOps({
         language={language}
         defaultDate={quickModalDate}
         defaultStatus={quickModalStatus}
+        defaultClientId={quickModalClientId}
+        defaultServiceRequestId={quickModalServiceRequestId}
+        defaultLinkedLogId={quickModalLinkedLogId}
+        defaultComments={quickModalComments}
         onOpenAdvanced={(target) => {
+          const reqId = quickModalServiceRequestId;
           handleSelectSubTab('schedule');
           setTimeout(() => {
-            window.dispatchEvent(new CustomEvent('wingi-open-advanced-visit-modal', { detail: target }));
+            window.dispatchEvent(
+              new CustomEvent('wingi-open-advanced-visit-modal', {
+                detail: reqId ? { ...target, serviceRequestId: reqId } : target,
+              })
+            );
           }, 80);
         }}
-        onSaveSuccess={() => {
+        onSaveSuccess={(info) => {
+          if (info?.serviceRequestId && info.status === 'done') {
+            setServiceRequests((prev) =>
+              prev.map((r) =>
+                r.id === info.serviceRequestId
+                  ? { ...r, status: 'completed', completedAt: new Date().toISOString() }
+                  : r
+              )
+            );
+          }
           window.dispatchEvent(new Event('wingi_queue_updated'));
         }}
       />

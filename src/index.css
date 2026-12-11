@@ -156,7 +156,8 @@
   #print-certificate-view,
   #job-card-print-area,
   #trip-jobcard-print-area,
-  #invoice-print-area {
+  #invoice-print-area,
+  #client-portal-invoice-print-area {
     width: 100% !important;
     max-width: 100% !important;
     margin: 0 !important;

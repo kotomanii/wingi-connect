@@ -40,6 +40,7 @@ import {
   Truck
 } from 'lucide-react';
 import SearchableClientSelect from './SearchableClientSelect';
+import { canViewFinancials } from '../utils/roleUtils';
 
 export const WHATSAPP_TEMPLATES: {
   value: WhatsAppTemplateType;
@@ -84,6 +85,12 @@ export default function WhatsAppCenter({
   preselectedTemplate = null,
   onClearPreselections
 }: WhatsAppCenterProps) {
+  const canSeeMoney = canViewFinancials(currentUser?.role);
+  const availableTemplates = canSeeMoney
+    ? WHATSAPP_TEMPLATES
+    : WHATSAPP_TEMPLATES.filter(
+        (t) => !['price_change', 'upcoming_payment', 'outstanding_bill', 'overdue_bill_alert'].includes(t.value)
+      );
   const [logs, setLogs] = useState<WhatsAppLog[]>([]);
   const [isLoadingLogs, setIsLoadingLogs] = useState(true);
 
@@ -891,14 +898,14 @@ Please ensure our team has safe and unobstructed access to the grease trap unit.
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  4. Update Template Type ({WHATSAPP_TEMPLATES.length} Types)
+                  4. Update Template Type ({availableTemplates.length} Types)
                 </label>
                 <span className="text-[9px] font-mono font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full">
                   Wingi Verified Signature Included
                 </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-[360px] overflow-y-auto pr-1">
-                {WHATSAPP_TEMPLATES.map((tpl) => {
+                {availableTemplates.map((tpl) => {
                   const IconComp = tpl.icon;
                   const isSelected = templateType === tpl.value;
                   const label = messageLanguage === 'ar' ? tpl.labelAr : tpl.labelEn;

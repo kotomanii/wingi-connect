@@ -670,7 +670,13 @@
         "notes": { "type": "string" },
         "adminNotes": { "type": "string" },
         "linkedServiceLogId": { "type": "string" },
-        "completedAt": { "type": "string", "format": "date-time" }
+        "completedAt": { "type": "string", "format": "date-time" },
+        "quotedPrice": { "type": "number" },
+        "isPaidService": { "type": "boolean" },
+        "pricedAt": { "type": "string", "format": "date-time" },
+        "pricedBy": { "type": "string" },
+        "pricingNote": { "type": "string" },
+        "priceNotificationSentAt": { "type": "string", "format": "date-time" }
       }
     },
     "client_report": {

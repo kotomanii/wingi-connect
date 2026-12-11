@@ -4,6 +4,7 @@ import { ServiceRequest, ClientReport, BillingRecord, UserProfile, PendingSignup
 import { Bell, Wrench, Calendar, MapPin, ChevronRight, Plus, AlertOctagon, Radio, CreditCard, ShieldAlert, MessageSquare, UserPlus } from 'lucide-react';
 import { isOwnerOrIT, maskEmailForViewer } from '../utils/userPrivacy';
 import { formatDateDDMMYYYY } from '../utils/dateFormat';
+import { canViewFinancials } from '../utils/roleUtils';
 
 interface ServiceNotificationBellProps {
   onOpenRequestsTab: () => void;
@@ -43,6 +44,7 @@ export default function ServiceNotificationBell({
   const [isOpen, setIsOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState<'all' | 'clearance' | 'request' | 'incident' | 'broadcast' | 'billing' | 'message'>('all');
   const canReviewClearances = isOwnerOrIT(currentUser);
+  const canSeeMoney = canViewFinancials(currentUser?.role);
   
   const [requests, setRequests] = useState<ServiceRequest[]>([]);
   const [reports, setReports] = useState<ClientReport[]>([]);
@@ -97,9 +99,9 @@ export default function ServiceNotificationBell({
       setBroadcasts(list);
     }, (err) => console.warn('broadcasts notification error:', err));
 
-    // 4. Billing Records (skip duplicate subscription when App passes billingRecords)
+    // 4. Billing Records (skip duplicate subscription when App passes billingRecords or when user cannot view financials)
     let unsubBill = () => {};
-    if (billingRecords === undefined) {
+    if (billingRecords === undefined && canSeeMoney) {
       unsubBill = onSnapshot(query(collection(db, 'billing_records'), limit(500)), (snapshot) => {
         const list: BillingRecord[] = [];
         snapshot.forEach((docSnap) => {
@@ -107,6 +109,8 @@ export default function ServiceNotificationBell({
         });
         setLocalBillingAlerts(list);
       }, (err) => console.warn('billing_records notification error:', err));
+    } else if (!canSeeMoney) {
+      setLocalBillingAlerts([]);
     }
 
     // 5. Chat Messages (bounded latest 150 messages instead of full history)
@@ -142,7 +146,14 @@ export default function ServiceNotificationBell({
       unsubMsg();
       unsubSignups();
     };
-  }, [canReviewClearances, billingRecords !== undefined]);
+  }, [canReviewClearances, canSeeMoney, billingRecords !== undefined]);
+
+  // Reset billing filter if user cannot view financials
+  useEffect(() => {
+    if (!canSeeMoney && activeCategory === 'billing') {
+      setActiveCategory('all');
+    }
+  }, [canSeeMoney, activeCategory]);
 
   // Filter items
   const pendingClearances = canReviewClearances
@@ -150,7 +161,9 @@ export default function ServiceNotificationBell({
     : [];
   const pendingRequests = requests.filter(r => r.status === 'pending');
   const openReports = reports.filter(r => r.status === 'open');
-  const overdueBills = billingAlerts.filter(b => (b.status as string) === 'overdue' || (b.status === 'unpaid' && b.amountDue > 5000));
+  const overdueBills = canSeeMoney
+    ? billingAlerts.filter(b => (b.status as string) === 'overdue' || (b.status === 'unpaid' && b.amountDue > 5000))
+    : [];
 
   // Compute unread messages
   const lastReadChat = typeof window !== 'undefined' ? (localStorage.getItem('wingi_last_read_messages') || '') : '';
@@ -353,7 +366,9 @@ export default function ServiceNotificationBell({
                 { id: 'message', labelEn: 'Messages', labelAr: 'الرسائل', count: unreadMessages.length },
                 { id: 'request', labelEn: 'Requests', labelAr: 'الطلبات', count: pendingRequests.length },
                 { id: 'incident', labelEn: 'Incidents', labelAr: 'البلاغات', count: openReports.length },
-                { id: 'billing', labelEn: 'Billing', labelAr: 'الفوترة', count: overdueBills.length },
+                ...(canSeeMoney
+                  ? [{ id: 'billing', labelEn: 'Billing', labelAr: 'الفوترة', count: overdueBills.length }]
+                  : []),
                 { id: 'broadcast', labelEn: 'Broadcasts', labelAr: 'الإعلانات', count: broadcasts.length }
               ].map(cat => (
                 <button

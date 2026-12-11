@@ -3438,17 +3438,19 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                   >
                     Client-Friendly
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setJobCardViewMode('accountant')}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all uppercase tracking-wider cursor-pointer ${
-                      jobCardViewMode === 'accountant'
-                        ? 'bg-white text-indigo-600 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-300/50'
-                    }`}
-                  >
-                    Accountant-Friendly
-                  </button>
+                  {canViewFinancials(userRole) && (
+                    <button
+                      type="button"
+                      onClick={() => setJobCardViewMode('accountant')}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold transition-all uppercase tracking-wider cursor-pointer ${
+                        jobCardViewMode === 'accountant'
+                          ? 'bg-white text-indigo-600 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-300/50'
+                      }`}
+                    >
+                      Accountant-Friendly
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -3485,7 +3487,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
             {/* Printable Document Area (Unified OfficialComplianceCertificateSheet) */}
             <div id="job-card-print-area" className="flex-1 overflow-y-auto p-6 sm:p-8 space-y-5 print:overflow-visible bg-white" dir={jobCardLang === 'ar' ? 'rtl' : 'ltr'}>
-              {jobCardViewMode === 'accountant' && (
+              {jobCardViewMode === 'accountant' && canViewFinancials(userRole) && (
                 <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs font-mono">
                   <span className="font-bold text-slate-600 uppercase tracking-wider font-sans">
                     {jobCardLang === 'ar' ? 'بيان المحاسبة / الاشتراك:' : 'Accountant Ledger Summary:'}

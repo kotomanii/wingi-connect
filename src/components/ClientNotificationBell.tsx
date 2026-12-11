@@ -125,6 +125,20 @@ export default function ClientNotificationBell({
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as any;
         const id = `req_${docSnap.id}_${data.status}`;
+        if (data.quotedPrice && Number(data.quotedPrice) > 0 && data.status !== 'completed' && data.status !== 'cancelled') {
+          const formattedFee = Number(data.quotedPrice).toLocaleString();
+          list.push({
+            id: `req_price_${docSnap.id}_${data.quotedPrice}`,
+            type: 'billing',
+            title: 'Service Fee Quote — Paid Service (Not Free)',
+            titleAr: 'إشعار رسوم الخدمة — خدمة غير مجانية',
+            message: `Please note: Your requested service (${data.serviceType || 'Maintenance'}) is not free. Service fee: AED ${formattedFee}.${data.pricingNote ? ` ${data.pricingNote}` : ''}`,
+            messageAr: `يرجى العلم أن الخدمة المطلوبة (${data.serviceType || 'الصيانة'}) غير مجانية وتبلغ رسومها ${formattedFee} د.إ.${data.pricingNote ? ` ${data.pricingNote}` : ''}`,
+            timestamp: data.priceNotificationSentAt || data.pricedAt || data.updatedAt || 'Just now',
+            targetTab: 'request',
+            severity: 'urgent',
+          });
+        }
         if (data.status === 'in-progress' || data.status === 'en-route') {
           list.push({
             id,
@@ -136,6 +150,20 @@ export default function ClientNotificationBell({
             timestamp: data.updatedAt || data.createdAt || 'Just now',
             targetTab: 'request',
             severity: 'urgent',
+          });
+        } else if (data.status === 'scheduled') {
+          const feeSuffixEn = data.quotedPrice && Number(data.quotedPrice) > 0 ? ` (Service fee: AED ${Number(data.quotedPrice).toLocaleString()})` : '';
+          const feeSuffixAr = data.quotedPrice && Number(data.quotedPrice) > 0 ? ` (الرسوم: ${Number(data.quotedPrice).toLocaleString()} د.إ)` : '';
+          list.push({
+            id,
+            type: 'dispatch',
+            title: 'Service Request Scheduled',
+            titleAr: 'تمت جدولة طلب الخدمة',
+            message: `Your request (${data.serviceType || 'Maintenance'}) is scheduled for ${formatDateDDMMYYYY(data.preferredDate, data.preferredDate || 'upcoming date')}${feeSuffixEn}.`,
+            messageAr: `تمت جدولة طلبك (${data.serviceType || 'الصيانة'}) بتاريخ ${formatDateDDMMYYYY(data.preferredDate, data.preferredDate || 'الموعد المحدد')}${feeSuffixAr}.`,
+            timestamp: data.updatedAt || data.createdAt || 'Recently',
+            targetTab: 'request',
+            severity: 'success',
           });
         } else if (data.status === 'rescheduled') {
           list.push({

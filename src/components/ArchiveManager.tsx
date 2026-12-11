@@ -189,6 +189,12 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
   const [archiveTab, setArchiveTab] = useState<'logs' | 'bills'>('logs');
   const [complianceOnly, setComplianceOnly] = useState(false);
 
+  useEffect(() => {
+    if (!canViewFinancials(userRole) && archiveTab === 'bills') {
+      setArchiveTab('logs');
+    }
+  }, [userRole, archiveTab]);
+
   // Firestore archive sync diagnostic state
   const [syncSnapshot, setSyncSnapshot] = useState(() => getFirestoreSyncSnapshot());
   useEffect(() => {

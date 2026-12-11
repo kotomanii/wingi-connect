@@ -110,13 +110,15 @@ export default function DashboardStats({ clients, userRole }: DashboardStatsProp
             Onboarding Revenue
           </p>
           <div className="flex items-center gap-2">
-            <button
-              onClick={() => setShowRevenueValue(!showRevenueValue)}
-              className="px-2 py-0.5 bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-bold uppercase tracking-wider rounded transition flex items-center gap-1 cursor-pointer"
-            >
-              {showRevenueValue ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-              <span>{showRevenueValue ? 'Hide' : 'Show'}</span>
-            </button>
+            {showMoney && (
+              <button
+                onClick={() => setShowRevenueValue(!showRevenueValue)}
+                className="px-2 py-0.5 bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-bold uppercase tracking-wider rounded transition flex items-center gap-1 cursor-pointer"
+              >
+                {showRevenueValue ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                <span>{showRevenueValue ? 'Hide' : 'Show'}</span>
+              </button>
+            )}
             <span className="text-[10px] bg-blue-500/20 text-blue-300 px-2 py-0.5 rounded font-mono font-medium">MRR EST</span>
           </div>
         </div>

@@ -76,8 +76,12 @@ interface QuickVisitLogModalProps {
   language: 'en' | 'ar';
   defaultDate?: string;
   defaultStatus?: ServiceLogStatus;
+  defaultClientId?: string;
+  defaultServiceRequestId?: string;
+  defaultLinkedLogId?: string;
+  defaultComments?: string;
   onOpenAdvanced?: (target: ServiceLogModalTarget) => void;
-  onSaveSuccess?: (info: { clientId: string; dateStr: string; status: ServiceLogStatus }) => void;
+  onSaveSuccess?: (info: { clientId: string; dateStr: string; status: ServiceLogStatus; savedLogId?: string; serviceRequestId?: string }) => void;
 }
 
 function stripUndefinedDeep<T>(value: T): T {
@@ -136,6 +140,11 @@ export default function QuickVisitLogModal({
   language,
   defaultDate,
   defaultStatus = 'done',
+  defaultClientId,
+  defaultServiceRequestId,
+  defaultLinkedLogId,
+  defaultComments,
+  onOpenAdvanced,
   onSaveSuccess,
 }: QuickVisitLogModalProps) {
   const isAr = language === 'ar';
@@ -215,13 +224,13 @@ export default function QuickVisitLogModal({
   useEffect(() => {
     if (!isOpen) return;
     const now = getCurrentHHMM();
-    setSelectedClientId('');
+    setSelectedClientId(defaultClientId || '');
     setClientSearch('');
     setVisitDate(normalizeServiceDateISO(defaultDate) || getLocalDateStr());
     setVisitStatus(defaultStatus || 'done');
     setTimeIn(subtractMinutesHHMM(now, 30));
     setTimeOut(now);
-    setNotes('');
+    setNotes(defaultComments || '');
     setBeforeMedia([]);
     setAfterMedia([]);
     setBeforeMediaMeta([]);
@@ -246,7 +255,7 @@ export default function QuickVisitLogModal({
     setDamageMediaMeta([]);
     setJustSavedClient('');
     saveAnotherRef.current = false;
-  }, [isOpen, defaultDate, defaultStatus]);
+  }, [isOpen, defaultDate, defaultStatus, defaultClientId, defaultComments]);
 
   // Adjust default schedule times when switching to Plan Visit
   useEffect(() => {
@@ -799,15 +808,28 @@ export default function QuickVisitLogModal({
               !c.id!.startsWith('temp_') &&
               /^[a-zA-Z0-9_\-.:@]{1,200}$/.test(c.id!)
           );
+        const byExplicitLink = validDocs.find(
+          (c) =>
+            (defaultLinkedLogId && c.id === defaultLinkedLogId) ||
+            (defaultServiceRequestId && c.serviceRequestId === defaultServiceRequestId && c.status !== 'done')
+        );
         const sameDay = validDocs.filter((c) => {
           const eff = normalizeServiceDateISO(getEffectiveServiceLogDate(c));
           const orig = normalizeServiceDateISO(c.originalDate);
           return eff === canonicalDate || orig === canonicalDate;
         });
-        const uncompleted = sameDay.find((c) => isUncompletedScheduledServiceLog(c));
+        const uncompleted = byExplicitLink || sameDay.find((c) => isUncompletedScheduledServiceLog(c));
         if (uncompleted?.id) {
           docIdToSave = uncompleted.id;
           existingSourceDoc = uncompleted;
+        } else if (
+          defaultLinkedLogId &&
+          !defaultLinkedLogId.startsWith('synth_log_') &&
+          !defaultLinkedLogId.startsWith('offline_temp_log_') &&
+          !defaultLinkedLogId.startsWith('temp_') &&
+          /^[a-zA-Z0-9_\-.:@]{1,200}$/.test(defaultLinkedLogId)
+        ) {
+          docIdToSave = defaultLinkedLogId;
         }
       } catch (lookupErr) {
         console.warn('QuickVisitLogModal slot lookup warning:', lookupErr);
@@ -919,8 +941,13 @@ export default function QuickVisitLogModal({
         logPayload.damageMediaMeta = [];
       }
 
-      if (existingSourceDoc?.serviceRequestId) {
-        logPayload.serviceRequestId = String(existingSourceDoc.serviceRequestId).trim().slice(0, 150);
+      const linkedReqIdToSync = (
+        existingSourceDoc?.serviceRequestId ||
+        defaultServiceRequestId ||
+        ''
+      ).trim().slice(0, 150);
+      if (linkedReqIdToSync) {
+        logPayload.serviceRequestId = linkedReqIdToSync;
       }
       if (existingSourceDoc?.assignedVehicleId) {
         logPayload.assignedVehicleId = String(existingSourceDoc.assignedVehicleId).trim().slice(0, 150);
@@ -1018,13 +1045,20 @@ export default function QuickVisitLogModal({
           }
         }
 
-        if (existingSourceDoc?.serviceRequestId && (visitStatus === 'done' || visitStatus === 'cancelled')) {
+        const linkedReqIdToSync = (
+          existingSourceDoc?.serviceRequestId ||
+          defaultServiceRequestId ||
+          ''
+        ).trim().slice(0, 150);
+
+        if (linkedReqIdToSync && (visitStatus === 'done' || visitStatus === 'cancelled')) {
           try {
-            await strictUpdateDocToCloud(doc(db, 'service_requests', existingSourceDoc.serviceRequestId), {
+            const syncNow = new Date().toISOString();
+            await strictUpdateDocToCloud(doc(db, 'service_requests', linkedReqIdToSync), {
               status: visitStatus === 'done' ? 'completed' : 'cancelled',
               linkedServiceLogId: savedId,
-              ...(visitStatus === 'done' ? { completedAt: new Date().toISOString() } : {}),
-              updatedAt: new Date().toISOString(),
+              ...(visitStatus === 'done' ? { completedAt: syncNow } : {}),
+              updatedAt: syncNow,
             });
           } catch {
             // non-blocking
@@ -1044,7 +1078,12 @@ export default function QuickVisitLogModal({
         );
       }
 
-      onSaveSuccess?.({ clientId: targetClientId, dateStr: canonicalDate, status: visitStatus });
+      onSaveSuccess?.({
+        clientId: targetClientId,
+        dateStr: canonicalDate,
+        status: visitStatus,
+        serviceRequestId: existingSourceDoc?.serviceRequestId || defaultServiceRequestId,
+      });
 
       if (saveAnother) {
         setJustSavedClient(getClientLabel(selectedClient));

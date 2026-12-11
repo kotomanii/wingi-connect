@@ -232,6 +232,12 @@ export interface ServiceRequest {
   trapCapacity?: string;
   linkedServiceLogId?: string;
   completedAt?: string;
+  quotedPrice?: number;
+  isPaidService?: boolean;
+  pricedAt?: string;
+  pricedBy?: string;
+  pricingNote?: string;
+  priceNotificationSentAt?: string;
 }
 
 export type BillingStatus = 'paid' | 'unpaid' | 'late';

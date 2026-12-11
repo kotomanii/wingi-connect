@@ -489,7 +489,7 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
               <option value="name-desc">Name (Z-A)</option>
               <option value="start-newest">Start Date (Newest)</option>
               <option value="end-soonest">Contract Expiry (Soonest)</option>
-              <option value="price-desc">Value (Highest)</option>
+              {canViewFinancials(userRole) && <option value="price-desc">Value (Highest)</option>}
             </select>
           </div>
         </div>
@@ -824,13 +824,15 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                   </div>
 
                   {/* Dynamic Pending Balance Bar (Prepaid Deductions & Postpaid Accruals) */}
-                  <ClientBalanceBar
-                    client={client}
-                    serviceLogs={serviceLogs}
-                    billingRecords={billingRecords}
-                    showActions={canViewFinancials(userRole)}
-                    onOpenUpfrontModal={(c) => setUpfrontModalClient(c)}
-                  />
+                  {canViewFinancials(userRole) && (
+                    <ClientBalanceBar
+                      client={client}
+                      serviceLogs={serviceLogs}
+                      billingRecords={billingRecords}
+                      showActions={canViewFinancials(userRole)}
+                      onOpenUpfrontModal={(c) => setUpfrontModalClient(c)}
+                    />
+                  )}
 
                   {/* Contact & Location Items */}
                   <div className="space-y-2.5 text-xs text-slate-600 font-medium">
@@ -1106,14 +1108,16 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                       <span className="capitalize text-slate-400">{client.paymentTiming || 'prepaid'}</span>
                     </div>
                     {/* Grid view compact balance bar */}
-                    <div className="pt-1 border-t border-slate-100/80">
-                      <ClientBalanceBar
-                        client={client}
-                        serviceLogs={serviceLogs}
-                        billingRecords={billingRecords}
-                        variant="compact"
-                      />
-                    </div>
+                    {canViewFinancials(userRole) && (
+                      <div className="pt-1 border-t border-slate-100/80">
+                        <ClientBalanceBar
+                          client={client}
+                          serviceLogs={serviceLogs}
+                          billingRecords={billingRecords}
+                          variant="compact"
+                        />
+                      </div>
+                    )}
                   </div>
 
                   {/* Location & Contact */}
@@ -1264,22 +1268,26 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                   )}
 
                   <div className="grid grid-cols-2 gap-2 bg-slate-50 rounded-xl p-2.5 border border-slate-100 text-[11px] tabular-nums">
-                    <div>
-                      <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 block">
-                        {isAr ? 'السعر / التكرار' : 'Clean / Freq'}
-                      </span>
-                      <span className="font-bold text-slate-800">
-                        {price.toLocaleString()} AED × {freqTimes}/mo
-                      </span>
-                    </div>
-                    <div className={isAr ? 'text-left' : 'text-right'}>
-                      <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 block">
-                        {isAr ? 'الإجمالي شامل الضريبة' : 'Total (incl. 5% VAT)'}
-                      </span>
-                      <span className="font-black text-emerald-700">
-                        {totalPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED
-                      </span>
-                    </div>
+                    {canViewFinancials(userRole) && (
+                      <>
+                        <div>
+                          <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 block">
+                            {isAr ? 'السعر / التكرار' : 'Clean / Freq'}
+                          </span>
+                          <span className="font-bold text-slate-800">
+                            {price.toLocaleString()} AED × {freqTimes}/mo
+                          </span>
+                        </div>
+                        <div className={isAr ? 'text-left' : 'text-right'}>
+                          <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 block">
+                            {isAr ? 'الإجمالي شامل الضريبة' : 'Total (incl. 5% VAT)'}
+                          </span>
+                          <span className="font-black text-emerald-700">
+                            {totalPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED
+                          </span>
+                        </div>
+                      </>
+                    )}
                     <div>
                       <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 block">
                         {isAr ? 'البداية' : 'Start'}
@@ -1296,14 +1304,16 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                     </div>
                   </div>
 
-                  <div>
-                    <ClientBalanceBar
-                      client={client}
-                      serviceLogs={serviceLogs}
-                      billingRecords={billingRecords}
-                      variant="compact"
-                    />
-                  </div>
+                  {canViewFinancials(userRole) && (
+                    <div>
+                      <ClientBalanceBar
+                        client={client}
+                        serviceLogs={serviceLogs}
+                        billingRecords={billingRecords}
+                        variant="compact"
+                      />
+                    </div>
+                  )}
 
                   <div className="flex items-center justify-end gap-2 pt-1">
                     <button
@@ -1354,14 +1364,22 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                 <tr className="bg-slate-50/80 border-b border-slate-200 text-[10px] font-black uppercase tracking-wider text-slate-500 font-mono">
                   <th className="py-3 px-4">Client & ID</th>
                   <th className="py-3 px-4">Contract Status</th>
-                  <th className="py-3 px-4 text-right">{isAr ? 'سعر التنظيف' : 'Price/Clean'}</th>
+                  {canViewFinancials(userRole) && (
+                    <th className="py-3 px-4 text-right">{isAr ? 'سعر التنظيف' : 'Price/Clean'}</th>
+                  )}
                   <th className="py-3 px-4">{isAr ? 'التكرار' : 'Frequency'}</th>
-                  <th className="py-3 px-4 text-right">{isAr ? 'المجموع الشهري' : 'Monthly Base'}</th>
-                  <th className="py-3 px-4 text-right">{isAr ? 'ضريبة (5%)' : 'Tax (5% VAT)'}</th>
-                  <th className="py-3 px-4 text-right">{isAr ? 'السعر الإجمالي' : 'Total Price'}</th>
+                  {canViewFinancials(userRole) && (
+                    <>
+                      <th className="py-3 px-4 text-right">{isAr ? 'المجموع الشهري' : 'Monthly Base'}</th>
+                      <th className="py-3 px-4 text-right">{isAr ? 'ضريبة (5%)' : 'Tax (5% VAT)'}</th>
+                      <th className="py-3 px-4 text-right">{isAr ? 'السعر الإجمالي' : 'Total Price'}</th>
+                    </>
+                  )}
                   <th className="py-3 px-4">Start Date</th>
                   <th className="py-3 px-4">End Date</th>
-                  <th className="py-3 px-4 min-w-[170px]">{isAr ? 'شريط الرصيد' : 'Balance'}</th>
+                  {canViewFinancials(userRole) && (
+                    <th className="py-3 px-4 min-w-[170px]">{isAr ? 'شريط الرصيد' : 'Balance'}</th>
+                  )}
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
@@ -1437,11 +1455,13 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                       </td>
 
                       {/* Price Per Clean (AED) */}
-                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                        <span className="font-extrabold text-slate-900 text-xs">
-                          {price.toLocaleString()} <span className="text-[10px] font-normal text-slate-400">AED</span>
-                        </span>
-                      </td>
+                      {canViewFinancials(userRole) && (
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          <span className="font-extrabold text-slate-900 text-xs">
+                            {price.toLocaleString()} <span className="text-[10px] font-normal text-slate-400">AED</span>
+                          </span>
+                        </td>
+                      )}
 
                       {/* Frequency in times/month */}
                       <td className="py-3.5 px-4 whitespace-nowrap">
@@ -1450,26 +1470,28 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                         </span>
                       </td>
 
-                      {/* Monthly Subtotal Excl. VAT (Price * Frequency) */}
-                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                        <span className="font-bold text-slate-800 text-xs">
-                          {monthlyBase.toLocaleString()} <span className="text-[9px] text-slate-400">AED</span>
-                        </span>
-                      </td>
+                      {/* Monthly Subtotal, VAT, Total */}
+                      {canViewFinancials(userRole) && (
+                        <>
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                            <span className="font-bold text-slate-800 text-xs">
+                              {monthlyBase.toLocaleString()} <span className="text-[9px] text-slate-400">AED</span>
+                            </span>
+                          </td>
 
-                      {/* Tax (5% VAT) */}
-                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                        <span className="font-mono text-xs text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
-                          {tax.toFixed(2)} <span className="text-[9px] text-slate-400">AED</span>
-                        </span>
-                      </td>
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                            <span className="font-mono text-xs text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
+                              {tax.toFixed(2)} <span className="text-[9px] text-slate-400">AED</span>
+                            </span>
+                          </td>
 
-                      {/* Total Price Incl. Tax (Price * Frequency + 5% VAT) */}
-                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                        <span className="font-black text-emerald-700 text-xs bg-emerald-50 px-2.5 py-1 rounded-md border border-emerald-200 shadow-2xs">
-                          {totalPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED
-                        </span>
-                      </td>
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                            <span className="font-black text-emerald-700 text-xs bg-emerald-50 px-2.5 py-1 rounded-md border border-emerald-200 shadow-2xs">
+                              {totalPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED
+                            </span>
+                          </td>
+                        </>
+                      )}
 
                       {/* Contract Start Date */}
                       <td className="py-3.5 px-4 whitespace-nowrap">
@@ -1488,14 +1510,16 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                       </td>
 
                       {/* Balance Bar */}
-                      <td className="py-3.5 px-4 min-w-[170px]">
-                        <ClientBalanceBar
-                          client={client}
-                          serviceLogs={serviceLogs}
-                          billingRecords={billingRecords}
-                          variant="compact"
-                        />
-                      </td>
+                      {canViewFinancials(userRole) && (
+                        <td className="py-3.5 px-4 min-w-[170px]">
+                          <ClientBalanceBar
+                            client={client}
+                            serviceLogs={serviceLogs}
+                            billingRecords={billingRecords}
+                            variant="compact"
+                          />
+                        </td>
+                      )}
 
                       {/* Actions */}
                       <td className="py-3.5 px-4 text-right whitespace-nowrap">

@@ -70,6 +70,7 @@ export interface ServiceLogModalTarget {
   log?: ServiceLog;
   isNewLogForm?: boolean;
   defaultTimeIn?: string;
+  serviceRequestId?: string;
 }
 
 interface ServiceLogModalProps {
@@ -1074,7 +1075,7 @@ export default function ServiceLogModal({
       }
 
       // Two-way sync linked service_request if present
-      const linkedServiceReqId = existingSourceDoc?.serviceRequestId;
+      const linkedServiceReqId = existingSourceDoc?.serviceRequestId || target?.serviceRequestId;
       if (linkedServiceReqId && (logStatus === 'done' || logStatus === 'cancelled')) {
         try {
           const nowIso = new Date().toISOString();

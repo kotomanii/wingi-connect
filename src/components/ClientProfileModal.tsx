@@ -28,6 +28,7 @@ import {
 } from '../utils/serviceLogUtils';
 import { getLocalDateStr } from '../utils/locationUtils';
 import { formatDateDDMMYYYY } from '../utils/dateFormat';
+import { canViewFinancials } from '../utils/roleUtils';
 
 interface ClientProfileModalProps {
   client: Client;
@@ -58,8 +59,15 @@ export default function ClientProfileModal({
   // Authorization check: Only IT, Owner, and Manager (plus admin) have management clearance
   const userRole = (currentUser.role || '').toLowerCase();
   const isAuthorizedRole = ['owner', 'manager', 'it', 'admin'].includes(userRole);
+  const canSeeFinancials = canViewFinancials(currentUser?.role);
 
   const [activeTab, setActiveTab] = useState<'overview' | 'extra_services' | 'billing' | 'services' | 'edit_profile'>('overview');
+
+  useEffect(() => {
+    if (!canSeeFinancials && (activeTab === 'extra_services' || activeTab === 'billing')) {
+      setActiveTab('overview');
+    }
+  }, [canSeeFinancials, activeTab]);
   const [isFullScreen, setIsFullScreen] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -1324,37 +1332,41 @@ export default function ClientProfileModal({
             <span>{isAr ? 'الملف التعريفي والعقد' : 'Profile & Contract'}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('extra_services')}
-            className={`px-4 py-2.5 font-bold text-xs sm:text-sm rounded-t-xl transition-all cursor-pointer flex items-center gap-2 border-b-2 whitespace-nowrap ${
-              activeTab === 'extra_services'
-                ? 'border-amber-500 text-amber-600 dark:text-amber-400 bg-white dark:bg-slate-900'
-                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-            }`}
-          >
-            <Sparkles className="w-4 h-4 text-amber-500" />
-            <span>{isAr ? 'الخدمات الإضافية وفواتيرها' : 'Extra Services & Invoices'}</span>
-            <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 font-mono font-black">
-              {extraServices.length}
-            </span>
-          </button>
+          {canSeeFinancials && (
+            <>
+              <button
+                type="button"
+                onClick={() => setActiveTab('extra_services')}
+                className={`px-4 py-2.5 font-bold text-xs sm:text-sm rounded-t-xl transition-all cursor-pointer flex items-center gap-2 border-b-2 whitespace-nowrap ${
+                  activeTab === 'extra_services'
+                    ? 'border-amber-500 text-amber-600 dark:text-amber-400 bg-white dark:bg-slate-900'
+                    : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                <Sparkles className="w-4 h-4 text-amber-500" />
+                <span>{isAr ? 'الخدمات الإضافية وفواتيرها' : 'Extra Services & Invoices'}</span>
+                <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 font-mono font-black">
+                  {extraServices.length}
+                </span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('billing')}
-            className={`px-4 py-2.5 font-bold text-xs sm:text-sm rounded-t-xl transition-all cursor-pointer flex items-center gap-2 border-b-2 whitespace-nowrap ${
-              activeTab === 'billing'
-                ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 bg-white dark:bg-slate-900'
-                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-            }`}
-          >
-            <CreditCard className="w-4 h-4" />
-            <span>{isAr ? 'الفواتير والمحاسبة' : 'Invoices & Billing'}</span>
-            <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 font-mono font-black">
-              {clientBilling.length}
-            </span>
-          </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('billing')}
+                className={`px-4 py-2.5 font-bold text-xs sm:text-sm rounded-t-xl transition-all cursor-pointer flex items-center gap-2 border-b-2 whitespace-nowrap ${
+                  activeTab === 'billing'
+                    ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 bg-white dark:bg-slate-900'
+                    : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                <CreditCard className="w-4 h-4" />
+                <span>{isAr ? 'الفواتير والمحاسبة' : 'Invoices & Billing'}</span>
+                <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 font-mono font-black">
+                  {clientBilling.length}
+                </span>
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -1395,45 +1407,51 @@ export default function ClientProfileModal({
           {activeTab === 'overview' && (
             <div className="space-y-6">
               {/* Client Pending Balance Bar (Prepaid Deductions & Postpaid Accruals) */}
-              <ClientBalanceBar
-                client={client}
-                serviceLogs={clientLogs}
-                billingRecords={billingRecords}
-                variant="expanded"
-                showActions={isAuthorizedRole}
-                onOpenUpfrontModal={() => setShowUpfrontModal(true)}
-                onGenerateInvoice={handleGeneratePostpaidConsolidatedBill}
-                onSettlePayment={handleMarkCurrentMonthPaid}
-              />
+              {canSeeFinancials && (
+                <ClientBalanceBar
+                  client={client}
+                  serviceLogs={clientLogs}
+                  billingRecords={billingRecords}
+                  variant="expanded"
+                  showActions={isAuthorizedRole}
+                  onOpenUpfrontModal={() => setShowUpfrontModal(true)}
+                  onGenerateInvoice={handleGeneratePostpaidConsolidatedBill}
+                  onSettlePayment={handleMarkCurrentMonthPaid}
+                />
+              )}
 
               {/* Financial & Service Quick Stats */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block font-mono">
-                    {isAr ? 'إجمالي الفواتير' : 'Total Invoiced'}
-                  </span>
-                  <span className="text-lg font-black text-slate-900 dark:text-white mt-1 block">
-                    {financialSummary.totalInvoiced.toLocaleString()} <span className="text-xs font-normal text-slate-500">AED</span>
-                  </span>
-                </div>
+              <div className={`grid gap-3 ${canSeeFinancials ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-1 sm:grid-cols-2'}`}>
+                {canSeeFinancials && (
+                  <>
+                    <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block font-mono">
+                        {isAr ? 'إجمالي الفواتير' : 'Total Invoiced'}
+                      </span>
+                      <span className="text-lg font-black text-slate-900 dark:text-white mt-1 block">
+                        {financialSummary.totalInvoiced.toLocaleString()} <span className="text-xs font-normal text-slate-500">AED</span>
+                      </span>
+                    </div>
 
-                <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-emerald-500 block font-mono">
-                    {isAr ? 'المحصل / المدفوع' : 'Total Paid'}
-                  </span>
-                  <span className="text-lg font-black text-emerald-600 dark:text-emerald-400 mt-1 block">
-                    {financialSummary.totalPaid.toLocaleString()} <span className="text-xs font-normal text-emerald-500">AED</span>
-                  </span>
-                </div>
+                    <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-emerald-500 block font-mono">
+                        {isAr ? 'المحصل / المدفوع' : 'Total Paid'}
+                      </span>
+                      <span className="text-lg font-black text-emerald-600 dark:text-emerald-400 mt-1 block">
+                        {financialSummary.totalPaid.toLocaleString()} <span className="text-xs font-normal text-emerald-500">AED</span>
+                      </span>
+                    </div>
 
-                <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-rose-500 block font-mono">
-                    {isAr ? 'المتبقي / غير مسدد' : 'Outstanding Balance'}
-                  </span>
-                  <span className="text-lg font-black text-rose-600 dark:text-rose-400 mt-1 block">
-                    {financialSummary.outstanding.toLocaleString()} <span className="text-xs font-normal text-rose-500">AED</span>
-                  </span>
-                </div>
+                    <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-rose-500 block font-mono">
+                        {isAr ? 'المتبقي / غير مسدد' : 'Outstanding Balance'}
+                      </span>
+                      <span className="text-lg font-black text-rose-600 dark:text-rose-400 mt-1 block">
+                        {financialSummary.outstanding.toLocaleString()} <span className="text-xs font-normal text-rose-500">AED</span>
+                      </span>
+                    </div>
+                  </>
+                )}
 
                 <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
                   <span className="text-[10px] font-black uppercase tracking-wider text-indigo-500 block font-mono">
@@ -1477,18 +1495,20 @@ export default function ClientProfileModal({
                     </span>
                   </div>
 
-                  <div>
-                    <span className="text-slate-400 font-bold block">{isAr ? 'معالجة الضريبة' : 'Tax Treatment'}</span>
-                    <span className="mt-0.5 inline-block">
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase font-mono ${
-                        client.monthlyAmountTaxType === 'tax_included'
-                          ? 'bg-amber-100 text-amber-800 border border-amber-300'
-                          : 'bg-blue-100 text-blue-800 border border-blue-300'
-                      }`}>
-                        {client.monthlyAmountTaxType === 'tax_included' ? (isAr ? 'شامل الضريبة 5%' : 'TAX INCLUDED 5%') : (isAr ? 'غير شامل الضريبة' : 'TAX EXCLUDED')}
+                  {canSeeFinancials && (
+                    <div>
+                      <span className="text-slate-400 font-bold block">{isAr ? 'معالجة الضريبة' : 'Tax Treatment'}</span>
+                      <span className="mt-0.5 inline-block">
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase font-mono ${
+                          client.monthlyAmountTaxType === 'tax_included'
+                            ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                            : 'bg-blue-100 text-blue-800 border border-blue-300'
+                        }`}>
+                          {client.monthlyAmountTaxType === 'tax_included' ? (isAr ? 'شامل الضريبة 5%' : 'TAX INCLUDED 5%') : (isAr ? 'غير شامل الضريبة' : 'TAX EXCLUDED')}
+                        </span>
                       </span>
-                    </span>
-                  </div>
+                    </div>
+                  )}
 
                   <div>
                     <span className="text-slate-400 font-bold block">{isAr ? 'سعة المصيدة' : 'Trap Capacity'}</span>
@@ -1511,33 +1531,37 @@ export default function ClientProfileModal({
                     )}
                   </div>
 
-                  <div>
-                    <span className="text-slate-400 font-bold block">{isAr ? 'سعر التنظيف الواحد' : 'Price Per Clean'}</span>
-                    <span className="font-bold text-emerald-600 dark:text-emerald-400 mt-0.5 block font-mono">
-                      {client.pricePerClean} AED <span className="text-[10px] text-slate-400 font-normal">({isAr ? 'بدون ضريبة' : 'Excl. Tax'})</span>
-                    </span>
-                  </div>
+                  {canSeeFinancials && (
+                    <>
+                      <div>
+                        <span className="text-slate-400 font-bold block">{isAr ? 'سعر التنظيف الواحد' : 'Price Per Clean'}</span>
+                        <span className="font-bold text-emerald-600 dark:text-emerald-400 mt-0.5 block font-mono">
+                          {client.pricePerClean} AED <span className="text-[10px] text-slate-400 font-normal">({isAr ? 'بدون ضريبة' : 'Excl. Tax'})</span>
+                        </span>
+                      </div>
 
-                  <div className="bg-indigo-50/70 dark:bg-indigo-950/40 p-2.5 rounded-xl border border-indigo-100 dark:border-indigo-900/50">
-                    <span className="text-indigo-900 dark:text-indigo-300 font-bold block text-[11px]">{isAr ? 'المبلغ الشهري الأساسي (بدون ضريبة)' : 'Full Monthly Base (Tax Excl.)'}</span>
-                    <span className="font-black text-indigo-700 dark:text-indigo-300 text-sm mt-0.5 block font-mono">
-                      {(client.monthlyAmountExclTax ? Number(client.monthlyAmountExclTax) : ((client.pricePerClean || 0) * (parseInt(String(client.frequency), 10) || 1))).toLocaleString()} AED
-                    </span>
-                  </div>
+                      <div className="bg-indigo-50/70 dark:bg-indigo-950/40 p-2.5 rounded-xl border border-indigo-100 dark:border-indigo-900/50">
+                        <span className="text-indigo-900 dark:text-indigo-300 font-bold block text-[11px]">{isAr ? 'المبلغ الشهري الأساسي (بدون ضريبة)' : 'Full Monthly Base (Tax Excl.)'}</span>
+                        <span className="font-black text-indigo-700 dark:text-indigo-300 text-sm mt-0.5 block font-mono">
+                          {(client.monthlyAmountExclTax ? Number(client.monthlyAmountExclTax) : ((client.pricePerClean || 0) * (parseInt(String(client.frequency), 10) || 1))).toLocaleString()} AED
+                        </span>
+                      </div>
 
-                  <div className="bg-amber-50/70 dark:bg-amber-950/40 p-2.5 rounded-xl border border-amber-100 dark:border-amber-900/50">
-                    <span className="text-amber-900 dark:text-amber-300 font-bold block text-[11px]">{isAr ? 'ضريبة القيمة المضافة الإماراتية 5%' : 'UAE 5% VAT'}</span>
-                    <span className="font-black text-amber-700 dark:text-amber-400 text-sm mt-0.5 block font-mono">
-                      +{Math.round((client.monthlyAmountExclTax ? Number(client.monthlyAmountExclTax) : ((client.pricePerClean || 0) * (parseInt(String(client.frequency), 10) || 1))) * 0.05 * 100) / 100} AED
-                    </span>
-                  </div>
+                      <div className="bg-amber-50/70 dark:bg-amber-950/40 p-2.5 rounded-xl border border-amber-100 dark:border-amber-900/50">
+                        <span className="text-amber-900 dark:text-amber-300 font-bold block text-[11px]">{isAr ? 'ضريبة القيمة المضافة الإماراتية 5%' : 'UAE 5% VAT'}</span>
+                        <span className="font-black text-amber-700 dark:text-amber-400 text-sm mt-0.5 block font-mono">
+                          +{Math.round((client.monthlyAmountExclTax ? Number(client.monthlyAmountExclTax) : ((client.pricePerClean || 0) * (parseInt(String(client.frequency), 10) || 1))) * 0.05 * 100) / 100} AED
+                        </span>
+                      </div>
 
-                  <div className="bg-emerald-50/70 dark:bg-emerald-950/40 p-2.5 rounded-xl border border-emerald-100 dark:border-emerald-900/50">
-                    <span className="text-emerald-900 dark:text-emerald-300 font-black block text-[11px]">{isAr ? 'إجمالي السعر الشهري (شامل الضريبة)' : 'Total Monthly Price (Incl. VAT)'}</span>
-                    <span className="font-black text-emerald-600 dark:text-emerald-400 text-sm mt-0.5 block font-mono">
-                      {(client.monthlyAmountInclTax ?? (Math.round((client.monthlyAmountExclTax ? Number(client.monthlyAmountExclTax) : ((client.pricePerClean || 0) * (parseInt(String(client.frequency), 10) || 1))) * 1.05 * 100) / 100)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED
-                    </span>
-                  </div>
+                      <div className="bg-emerald-50/70 dark:bg-emerald-950/40 p-2.5 rounded-xl border border-emerald-100 dark:border-emerald-900/50">
+                        <span className="text-emerald-900 dark:text-emerald-300 font-black block text-[11px]">{isAr ? 'إجمالي السعر الشهري (شامل الضريبة)' : 'Total Monthly Price (Incl. VAT)'}</span>
+                        <span className="font-black text-emerald-600 dark:text-emerald-400 text-sm mt-0.5 block font-mono">
+                          {(client.monthlyAmountInclTax ?? (Math.round((client.monthlyAmountExclTax ? Number(client.monthlyAmountExclTax) : ((client.pricePerClean || 0) * (parseInt(String(client.frequency), 10) || 1))) * 1.05 * 100) / 100)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED
+                        </span>
+                      </div>
+                    </>
+                  )}
 
                   <div>
                     <span className="text-slate-400 font-bold block">{isAr ? 'توقيت الدفع' : 'Payment Timing'}</span>
@@ -1588,14 +1612,16 @@ export default function ClientProfileModal({
                 </div>
 
                 {/* Price & Frequency Calculation Formula Banner */}
-                <div className="p-3 bg-slate-100 dark:bg-slate-800/80 rounded-xl border border-slate-200 dark:border-slate-700 text-[11px] font-mono flex items-center justify-between flex-wrap gap-2 text-slate-600 dark:text-slate-300">
-                  <span>
-                    Formula: (Price Per Clean {client.pricePerClean} AED × {parseInt(String(client.frequency), 10) || 1} times/month) + 5% UAE VAT = <strong className="text-emerald-600 dark:text-emerald-400">{(Math.round((client.monthlyAmountExclTax ? Number(client.monthlyAmountExclTax) : ((client.pricePerClean || 0) * (parseInt(String(client.frequency), 10) || 1))) * 1.05 * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED / Month</strong>
-                  </span>
-                  <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
-                    {WINGI_COMPANY_INFO.nameEn}
-                  </span>
-                </div>
+                {canSeeFinancials && (
+                  <div className="p-3 bg-slate-100 dark:bg-slate-800/80 rounded-xl border border-slate-200 dark:border-slate-700 text-[11px] font-mono flex items-center justify-between flex-wrap gap-2 text-slate-600 dark:text-slate-300">
+                    <span>
+                      Formula: (Price Per Clean {client.pricePerClean} AED × {parseInt(String(client.frequency), 10) || 1} times/month) + 5% UAE VAT = <strong className="text-emerald-600 dark:text-emerald-400">{(Math.round((client.monthlyAmountExclTax ? Number(client.monthlyAmountExclTax) : ((client.pricePerClean || 0) * (parseInt(String(client.frequency), 10) || 1))) * 1.05 * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED / Month</strong>
+                    </span>
+                    <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
+                      {WINGI_COMPANY_INFO.nameEn}
+                    </span>
+                  </div>
+                )}
 
                 {client.notes && (
                   <div className="pt-3 border-t border-slate-100 dark:border-slate-800 text-xs">
@@ -1617,54 +1643,56 @@ export default function ClientProfileModal({
               </div>
 
               {/* OUT-OF-CONTRACT EXTRA SERVICES CALLOUT CARD */}
-              <div className="p-5 bg-gradient-to-r from-amber-500/10 via-slate-900 to-indigo-950 text-white rounded-2xl border border-amber-500/30 shadow-md">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <Sparkles className="w-5 h-5 text-amber-400" />
-                      <h4 className="text-sm font-black uppercase tracking-wider text-amber-300">
-                        {isAr ? 'نظام الخدمات الإضافية والفوترة المستقلة (خارج العقد)' : 'Extra Out-of-Contract Services & Invoicing'}
-                      </h4>
-                      <span className="bg-amber-400 text-slate-950 text-[10px] font-black px-2 py-0.5 rounded-full font-mono">
-                        {extraServices.length} {isAr ? 'خدمات مسجلة' : 'Recorded'}
-                      </span>
+              {canSeeFinancials && (
+                <div className="p-5 bg-gradient-to-r from-amber-500/10 via-slate-900 to-indigo-950 text-white rounded-2xl border border-amber-500/30 shadow-md">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <Sparkles className="w-5 h-5 text-amber-400" />
+                        <h4 className="text-sm font-black uppercase tracking-wider text-amber-300">
+                          {isAr ? 'نظام الخدمات الإضافية والفوترة المستقلة (خارج العقد)' : 'Extra Out-of-Contract Services & Invoicing'}
+                        </h4>
+                        <span className="bg-amber-400 text-slate-950 text-[10px] font-black px-2 py-0.5 rounded-full font-mono">
+                          {extraServices.length} {isAr ? 'خدمات مسجلة' : 'Recorded'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
+                        {isAr
+                          ? 'إذا رغب العميل في طلب تنظيف إضافي، شفط طارئ، تسليك خطوط، أو صيانة خارج التكرار والمبلغ المتفق عليه في العقد، يمكنك تسجيل بيانات الخدمة (التاريخ، الوقت، السعر، واسم الخدمة) وإصدار فاتورة ضريبية رسمية مستقلة فوراً.'
+                          : 'If the client requests extra services outside the agreed frequency and contract amount, record service details (Date, Time, Price, Service Name) and issue a dedicated UAE VAT Tax Invoice instantly.'}
+                      </p>
                     </div>
-                    <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
-                      {isAr
-                        ? 'إذا رغب العميل في طلب تنظيف إضافي، شفط طارئ، تسليك خطوط، أو صيانة خارج التكرار والمبلغ المتفق عليه في العقد، يمكنك تسجيل بيانات الخدمة (التاريخ، الوقت، السعر، واسم الخدمة) وإصدار فاتورة ضريبية رسمية مستقلة فوراً.'
-                        : 'If the client requests extra services outside the agreed frequency and contract amount, record service details (Date, Time, Price, Service Name) and issue a dedicated UAE VAT Tax Invoice instantly.'}
-                    </p>
-                  </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    {isAuthorizedRole && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      {isAuthorizedRole && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTab('extra_services');
+                            setShowAddExtraModal(true);
+                          }}
+                          className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs rounded-xl transition flex items-center gap-1.5 cursor-pointer shadow-lg"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>{isAr ? '+ إضافة خدمة وفاتورة' : '+ Add Extra Service'}</span>
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => {
-                          setActiveTab('extra_services');
-                          setShowAddExtraModal(true);
-                        }}
-                        className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs rounded-xl transition flex items-center gap-1.5 cursor-pointer shadow-lg"
+                        onClick={() => setActiveTab('extra_services')}
+                        className="px-3.5 py-2 bg-white/10 hover:bg-white/20 text-white text-xs font-bold rounded-xl transition cursor-pointer"
                       >
-                        <Plus className="w-4 h-4" />
-                        <span>{isAr ? '+ إضافة خدمة وفاتورة' : '+ Add Extra Service'}</span>
+                        {isAr ? 'عرض الكل' : 'View All'} ({extraServices.length})
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('extra_services')}
-                      className="px-3.5 py-2 bg-white/10 hover:bg-white/20 text-white text-xs font-bold rounded-xl transition cursor-pointer"
-                    >
-                      {isAr ? 'عرض الكل' : 'View All'} ({extraServices.length})
-                    </button>
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
             </div>
           )}
 
           {/* TAB 1.5: EXTRA SERVICES & AD-HOC TAX INVOICING */}
-          {activeTab === 'extra_services' && (
+          {activeTab === 'extra_services' && canSeeFinancials && (
             <div className="space-y-6">
               {/* Header & Quick Add */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
@@ -1906,7 +1934,7 @@ export default function ClientProfileModal({
           )}
 
           {/* TAB 2: INVOICES & BILLING 360° */}
-          {activeTab === 'billing' && (
+          {activeTab === 'billing' && canSeeFinancials && (
             <div className="space-y-6">
               {/* Dynamic Client Pending Balance Bar */}
               <ClientBalanceBar

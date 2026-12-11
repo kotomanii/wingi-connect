@@ -57,6 +57,7 @@ import {
 import ServiceLogModal, { ServiceLogModalTarget } from './ServiceLogModal';
 import { getEffectiveServiceLogDate, normalizeServiceDateISO } from '../utils/serviceLogUtils';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
+import { canViewFinancials } from '../utils/roleUtils';
 
 interface TripViewProps {
   clients: Client[];
@@ -2004,19 +2005,21 @@ export default function TripView({
                   >
                     {isAr ? 'نسخة العميل' : 'Client Copy'}
                   </button>
-                  <button
-                    onClick={() => setCertViewMode('accountant')}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold uppercase cursor-pointer ${certViewMode === 'accountant' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-600'}`}
-                  >
-                    {isAr ? 'نسخة المحاسب' : 'Accountant Copy'}
-                  </button>
+                  {canViewFinancials(currentUser?.role) && (
+                    <button
+                      onClick={() => setCertViewMode('accountant')}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold uppercase cursor-pointer ${certViewMode === 'accountant' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-600'}`}
+                    >
+                      {isAr ? 'نسخة المحاسب' : 'Accountant Copy'}
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
 
             {/* Printable Certificate Layout (Unified OfficialComplianceCertificateSheet) */}
             <div id="trip-jobcard-print-area" className="flex-1 overflow-y-auto p-6 sm:p-8 space-y-5 print:overflow-visible bg-white" dir={certLang === 'ar' ? 'rtl' : 'ltr'}>
-              {certViewMode === 'accountant' && (
+              {certViewMode === 'accountant' && canViewFinancials(currentUser?.role) && (
                 <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs font-mono">
                   <span className="font-bold text-slate-600 uppercase tracking-wider font-sans">
                     {certLang === 'ar' ? 'بيان المحاسبة / الاشتراك:' : 'Accountant Ledger Summary:'}
