@@ -299,8 +299,33 @@ export interface BillingRecord {
   totalAmountExclVat?: number; // Net amount excluding VAT
   showCompanyTrn?: boolean; // If tax excluded, must be false (don't show our company TRN)
 
+  // Consolidated Franchise Parent-Company Invoicing
+  isFranchiseInvoice?: boolean;
+  franchiseId?: string;
+  franchiseName?: string; // Parent company / franchise group name
+  franchiseBranches?: FranchiseInvoiceBranchItem[]; // Itemized branch breakdown for the Tax Invoice
+
   // Chronological Audit & History Log for this invoice
   history?: InvoiceHistoryEntry[];
+}
+
+export interface FranchiseInvoiceBranchItem {
+  clientId: string;
+  branchName: string;
+  clientName: string;
+  nameAr?: string;
+  location?: string;
+  phone?: string;
+  vatNumber?: string; // Branch/unit Tax Registration Number (if applicable)
+  serviceType: string;
+  frequency: string;
+  billingPeriod?: string;
+  visitsCount?: number;
+  unitPrice?: number;
+  netAmountExclVat: number;
+  vatAmount: number;
+  totalAmountInclVat: number;
+  serviceDescription?: string;
 }
 
 export type InvoiceHistoryAction = 

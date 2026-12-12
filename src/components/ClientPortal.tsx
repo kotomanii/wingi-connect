@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { db, handleFirestoreError, OperationType, collection, doc, getDoc, updateDoc, onSnapshot, query, where, setDoc, getDocs, limit, orderBy } from '../firebase';
-import { Client, CleaningFrequency, ServiceLog, BillingRecord, ServiceRequest, ServiceRequestPriority, ClientFeedback, ClientReport, OffDay } from '../types';
+import { Client, CleaningFrequency, ServiceLog, BillingRecord, BillingStatus, FranchiseInvoiceBranchItem, ServiceRequest, ServiceRequestPriority, ClientFeedback, ClientReport, OffDay } from '../types';
 import PhotoInspectionGallery, { InspectionPhotoItem } from './PhotoInspectionGallery';
 import ClientPortalSkeleton from './ClientPortalSkeleton';
 import ServiceMenuExporter from './ServiceMenuExporter';
@@ -581,11 +581,14 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
       }
     }).catch(() => {});
 
-    const activeFId = (activeClient.franchiseId || '').trim().toLowerCase();
-    const activeFName = (activeClient.franchiseName || '').trim().toLowerCase();
+    const activeFIdRaw = (activeClient.franchiseId || '').trim();
+    const activeFNameRaw = (activeClient.franchiseName || '').trim();
+    const activeFId = activeFIdRaw.toLowerCase();
+    const activeFName = activeFNameRaw.toLowerCase();
     const targetIds = Array.from(
       new Set([
         cid,
+        ...(activeClient.isFranchise && activeFIdRaw ? [activeFIdRaw] : []),
         ...isolatedBranches.map((b) => b.id).filter(Boolean),
         ...(clients || [])
           .filter((c) => {
@@ -603,7 +606,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
       chunks.push(targetIds.slice(i, i + 10));
     }
 
-    const chunkMaps = new Map<number, BillingRecord[]>();
+    const chunkMaps = new Map<string, BillingRecord[]>();
     const unsubs: (() => void)[] = [];
 
     const flushChunks = () => {
@@ -612,7 +615,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
       chunkMaps.forEach((arr) => arr.forEach((b) => { if (b.id) merged.set(b.id, b); }));
       const list = Array.from(merged.values());
       setIsolatedBillingRecords(list);
-      saveFastBillingRecords(cid, list.filter((b) => b.clientId === cid));
+      saveFastBillingRecords(cid, list);
     };
 
     chunks.forEach((idChunk, idx) => {
@@ -621,7 +624,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
         const unsub = onSnapshot(q, (snap) => {
           const rows: BillingRecord[] = [];
           snap.forEach((d) => rows.push({ id: d.id, ...(d.data() as Omit<BillingRecord, 'id'>) }));
-          chunkMaps.set(idx, rows);
+          chunkMaps.set(`cid_${idx}`, rows);
           flushChunks();
         }, (err) => {
           console.warn('Scoped billing_records listener warning:', err);
@@ -631,6 +634,40 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
         console.warn('Scoped billing query setup error:', e);
       }
     });
+
+    if (activeClient.isFranchise && activeFIdRaw) {
+      try {
+        const qFid = query(collection(db, 'billing_records'), where('franchiseId', '==', activeFIdRaw), limit(200));
+        const unsubFid = onSnapshot(qFid, (snap) => {
+          const rows: BillingRecord[] = [];
+          snap.forEach((d) => rows.push({ id: d.id, ...(d.data() as Omit<BillingRecord, 'id'>) }));
+          chunkMaps.set('fid', rows);
+          flushChunks();
+        }, (err) => {
+          console.warn('Franchise ID billing_records listener warning:', err);
+        });
+        unsubs.push(unsubFid);
+      } catch (e) {
+        console.warn('Franchise ID billing query setup error:', e);
+      }
+    }
+
+    if (activeClient.isFranchise && activeFNameRaw) {
+      try {
+        const qFname = query(collection(db, 'billing_records'), where('franchiseName', '==', activeFNameRaw), limit(200));
+        const unsubFname = onSnapshot(qFname, (snap) => {
+          const rows: BillingRecord[] = [];
+          snap.forEach((d) => rows.push({ id: d.id, ...(d.data() as Omit<BillingRecord, 'id'>) }));
+          chunkMaps.set('fname', rows);
+          flushChunks();
+        }, (err) => {
+          console.warn('Franchise Name billing_records listener warning:', err);
+        });
+        unsubs.push(unsubFname);
+      } catch (e) {
+        console.warn('Franchise Name billing query setup error:', e);
+      }
+    }
 
     return () => {
       isCancelled = true;
@@ -2935,13 +2972,32 @@ const contractChunkCache = new Map<string, string>();
       try {
         const recordRef = doc(db, 'billing_records', selectedInvoice.id!);
         const todayStr = new Date().toISOString().split('T')[0];
-        
-        await updateDoc(recordRef, {
-          status: 'paid',
-          paidDate: todayStr,
-          amountPaid: selectedInvoice.amountDue,
-          notes: `Paid via Secure Client Portal on ${todayStr}. Authorization token: WN-PAY-${Math.floor(100000 + Math.random() * 900000)}`
-        });
+        const scopeMeta = branchBillScopeMap.get(selectedInvoice.id!);
+
+        if (scopeMeta && scopeMeta.isConsolidatedBranchSlice && activeClient?.id) {
+          const branchShareOwed = Math.max(0, scopeMeta.branchDue - scopeMeta.branchPaid);
+          const nextMasterPaid = Math.min(
+            scopeMeta.masterDue,
+            Math.round((scopeMeta.masterPaid + branchShareOwed) * 100) / 100
+          );
+          const isFullySettled = nextMasterPaid >= scopeMeta.masterDue - 0.01;
+          const nextPaidBranchIds = Array.from(new Set([...scopeMeta.existingPaidBranchIds, activeClient.id]));
+          const branchLabel = activeClient.branchName || activeClient.name;
+
+          await updateDoc(recordRef, {
+            amountPaid: nextMasterPaid,
+            paidBranchIds: nextPaidBranchIds,
+            ...(isFullySettled ? { status: 'paid', paidDate: todayStr } : {}),
+            notes: `Branch payment (${branchLabel}: AED ${branchShareOwed.toFixed(2)}) via Secure Client Portal on ${todayStr}. Auth: WN-PAY-${Math.floor(100000 + Math.random() * 900000)}`
+          });
+        } else {
+          await updateDoc(recordRef, {
+            status: 'paid',
+            paidDate: todayStr,
+            amountPaid: selectedInvoice.amountDue,
+            notes: `Paid via Secure Client Portal on ${todayStr}. Authorization token: WN-PAY-${Math.floor(100000 + Math.random() * 900000)}`
+          });
+        }
 
         setPaymentSuccess(true);
         setIsPaying(false);
@@ -3079,14 +3135,162 @@ const contractChunkCache = new Map<string, string>();
     };
   }, [clientLogs, logStartDate, logEndDate]);
   
-  // Filter billing records for active client (or all franchise branches if unified billing or checked)
-  const clientBills = React.useMemo(() => {
-    return effectiveBillingRecords.filter(bill => 
-      ((showAllBranchesBills || activeClient?.billingResponsible === 'franchise_level') && activeClient?.isFranchise)
-        ? franchiseBranchIds.includes(bill.clientId || '')
-        : bill.clientId === activeClient?.id
+  // Helper: locate this branch's specific line item inside a consolidated parent-company invoice
+  const findBranchItemInFranchiseBill = React.useCallback((bill: BillingRecord, client: Client | null): FranchiseInvoiceBranchItem | null => {
+    if (!client || !Array.isArray(bill.franchiseBranches) || bill.franchiseBranches.length === 0) return null;
+    const cidNorm = (client.id || '').trim().toLowerCase();
+    if (cidNorm) {
+      const byId = bill.franchiseBranches.find((fb) => (fb.clientId || '').trim().toLowerCase() === cidNorm);
+      if (byId) return byId;
+    }
+    const cBranchNorm = (client.branchName || '').trim().toLowerCase();
+    const cNameNorm = (client.name || '').trim().toLowerCase();
+    return (
+      bill.franchiseBranches.find((fb) => {
+        const fbBranch = (fb.branchName || '').trim().toLowerCase();
+        const fbClient = (fb.clientName || '').trim().toLowerCase();
+        if (cBranchNorm && fbBranch && fbBranch === cBranchNorm) return true;
+        if (cNameNorm && fbClient && fbClient === cNameNorm) return true;
+        return false;
+      }) || null
     );
-  }, [effectiveBillingRecords, showAllBranchesBills, activeClient?.billingResponsible, activeClient?.isFranchise, activeClient?.id, franchiseBranchIds]);
+  }, []);
+
+  // Filter billing records for active client; in single-branch portal mode, project consolidated parent invoices down to ONLY what that specific branch owes
+  const { clientBills, branchBillScopeMap } = React.useMemo(() => {
+    const activeFId = (activeClient?.franchiseId || '').trim().toLowerCase();
+    const activeFName = (activeClient?.franchiseName || '').trim().toLowerCase();
+    const scopedBills: BillingRecord[] = [];
+    const scopeMetaMap = new Map<string, {
+      masterDue: number;
+      masterPaid: number;
+      branchDue: number;
+      branchPaid: number;
+      existingPaidBranchIds: string[];
+      branchItem: FranchiseInvoiceBranchItem;
+      isConsolidatedBranchSlice: boolean;
+    }>();
+
+    effectiveBillingRecords.forEach(bill => {
+      const branchItemMatch = findBranchItemInFranchiseBill(bill, activeClient);
+      const matchesConsolidatedFranchise = Boolean(
+        activeClient?.isFranchise &&
+        bill.isFranchiseInvoice &&
+        (
+          (activeFId && (bill.franchiseId || '').trim().toLowerCase() === activeFId) ||
+          (activeFName && (bill.franchiseName || '').trim().toLowerCase() === activeFName) ||
+          (activeFId && (bill.clientId || '').trim().toLowerCase() === activeFId) ||
+          Boolean(branchItemMatch)
+        )
+      );
+
+      // Franchise HQ overview or explicit "All Branches" toggle shows all franchise bills in full
+      if (isFranchiseOverviewMode || showAllBranchesBills) {
+        if (
+          bill.clientId === activeClient?.id ||
+          matchesConsolidatedFranchise ||
+          (activeClient?.isFranchise && franchiseBranchIds.includes(bill.clientId || ''))
+        ) {
+          scopedBills.push(bill);
+        }
+        return;
+      }
+
+      // Single-branch portal: isolate consolidated parent-company invoices to ONLY this specific branch's share
+      if (bill.isFranchiseInvoice && (matchesConsolidatedFranchise || bill.clientId === activeClient?.id)) {
+        if (Array.isArray(bill.franchiseBranches) && bill.franchiseBranches.length > 0) {
+          if (!branchItemMatch) return; // This branch is not part of this consolidated invoice
+
+          const masterDue = Math.round((Number(bill.amountDue) || 0) * 100) / 100;
+          const masterPaid = Math.round((Number(bill.amountPaid) || 0) * 100) / 100;
+          const branchDue = Math.round((Number(branchItemMatch.totalAmountInclVat) || 0) * 100) / 100;
+          const paidBranchIds: string[] = Array.isArray((bill as any).paidBranchIds) ? (bill as any).paidBranchIds : [];
+
+          let branchPaid = 0;
+          if (
+            bill.status === 'paid' ||
+            (masterDue > 0 && masterPaid >= masterDue - 0.01) ||
+            (activeClient?.id && paidBranchIds.includes(activeClient.id))
+          ) {
+            branchPaid = branchDue;
+          } else if (masterPaid > 0 && masterDue > 0) {
+            const allocatedToPaidBranches = bill.franchiseBranches
+              .filter(fb => paidBranchIds.includes(fb.clientId))
+              .reduce((s, fb) => s + (Number(fb.totalAmountInclVat) || 0), 0);
+            const unattributedPaid = Math.max(0, masterPaid - allocatedToPaidBranches);
+            const unpaidBranchesTotal = bill.franchiseBranches
+              .filter(fb => !paidBranchIds.includes(fb.clientId))
+              .reduce((s, fb) => s + (Number(fb.totalAmountInclVat) || 0), 0);
+            if (unpaidBranchesTotal > 0 && unattributedPaid > 0.01) {
+              branchPaid = Math.min(branchDue, Math.round((unattributedPaid * (branchDue / unpaidBranchesTotal)) * 100) / 100);
+            }
+          }
+
+          const branchStatus: BillingStatus =
+            branchDue > 0 && branchPaid >= branchDue - 0.01
+              ? 'paid'
+              : bill.status === 'late'
+                ? 'late'
+                : 'unpaid';
+
+          const isVatActive = bill.paysVat !== false;
+          const branchNet = branchItemMatch.netAmountExclVat !== undefined
+            ? Math.round((Number(branchItemMatch.netAmountExclVat) || 0) * 100) / 100
+            : (isVatActive ? Math.round((branchDue / 1.05) * 100) / 100 : branchDue);
+          const branchVat = branchItemMatch.vatAmount !== undefined
+            ? Math.round((Number(branchItemMatch.vatAmount) || 0) * 100) / 100
+            : (isVatActive ? Math.round((branchDue - branchNet) * 100) / 100 : 0);
+
+          const projectedBill: BillingRecord = {
+            ...bill,
+            amountDue: branchDue,
+            amountPaid: branchPaid,
+            vatAmount: branchVat,
+            totalAmountExclVat: branchNet,
+            status: branchStatus,
+            paidDate: branchStatus === 'paid' ? (bill.paidDate || new Date().toISOString().split('T')[0]) : undefined,
+            serviceName: branchItemMatch.serviceDescription || bill.serviceName,
+            clientLocation: branchItemMatch.location || activeClient?.location || bill.clientLocation,
+            clientPhone: branchItemMatch.phone || activeClient?.phone || bill.clientPhone,
+            franchiseBranches: [branchItemMatch],
+          };
+
+          if (bill.id) {
+            scopeMetaMap.set(bill.id, {
+              masterDue,
+              masterPaid,
+              branchDue,
+              branchPaid,
+              existingPaidBranchIds: paidBranchIds,
+              branchItem: branchItemMatch,
+              isConsolidatedBranchSlice: true,
+            });
+          }
+          scopedBills.push(projectedBill);
+          return;
+        }
+
+        // Legacy consolidated record without itemized branches: only show if directly assigned to this client ID
+        if (bill.clientId === activeClient?.id) {
+          scopedBills.push(bill);
+        }
+        return;
+      }
+
+      if (bill.clientId === activeClient?.id) {
+        scopedBills.push(bill);
+      }
+    });
+
+    return { clientBills: scopedBills, branchBillScopeMap: scopeMetaMap };
+  }, [
+    effectiveBillingRecords,
+    isFranchiseOverviewMode,
+    showAllBranchesBills,
+    activeClient,
+    franchiseBranchIds,
+    findBranchItemInFranchiseBill,
+  ]);
 
   const outstandingInvoicesCount = React.useMemo(() => {
     return clientBills.filter(b => b.status !== 'paid').length;
@@ -3095,7 +3299,7 @@ const contractChunkCache = new Map<string, string>();
   const outstandingBalance = React.useMemo(() => {
     return clientBills
       .filter(b => b.status !== 'paid')
-      .reduce((sum, b) => sum + (b.amountDue - b.amountPaid), 0);
+      .reduce((sum, b) => sum + Math.max(0, (Number(b.amountDue) || 0) - (Number(b.amountPaid) || 0)), 0);
   }, [clientBills]);
 
   const branchNameForBill = (clientId: string) => {
@@ -4027,6 +4231,10 @@ const contractChunkCache = new Map<string, string>();
               setSelectedInvoice(bill);
               setPaymentSuccess(false);
             }}
+            onViewInvoice={(bill) => {
+              setInvoicePreviewLang(language);
+              setViewingInvoice(bill);
+            }}
             onRequestServiceForBranch={(branch) => {
               handleSelectBranch(branch);
               setIsFranchiseOverviewMode(false);
@@ -4053,11 +4261,17 @@ const contractChunkCache = new Map<string, string>();
                     <Building2 className="w-5 h-5" />
                   </button>
                   <div className="min-w-0">
+                    {activeClient.isFranchise && activeClient.franchiseName && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 mb-0.5">
+                        <span>{language === 'ar' ? 'الشركة الأم:' : 'Parent Company:'}</span>
+                        <span className="text-slate-900 dark:text-white font-extrabold">{activeClient.franchiseName}</span>
+                      </div>
+                    )}
                     <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white leading-tight truncate">
                       {language === 'ar' && activeClient.nameAr
                         ? activeClient.nameAr
                         : activeClient.isFranchise && activeClient.branchName
-                          ? `${activeClient.name} (${activeClient.branchName})`
+                          ? `${language === 'ar' ? 'الفرع:' : 'Branch:'} ${activeClient.branchName}`
                           : activeClient.name}
                     </h2>
                     <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -5487,7 +5701,7 @@ const contractChunkCache = new Map<string, string>();
 
               {activeTab === 'billing' && (() => {
                 const unpaidBills = clientBills.filter(b => b.status !== 'paid');
-                const unpaidTotal = unpaidBills.reduce((sum, b) => sum + (Number(b.amountDue) || 0), 0);
+                const unpaidTotal = unpaidBills.reduce((sum, b) => sum + Math.max(0, (Number(b.amountDue) || 0) - (Number(b.amountPaid) || 0)), 0);
 
                 return (
                   <div className="space-y-5 animate-fade-in">
@@ -5550,16 +5764,16 @@ const contractChunkCache = new Map<string, string>();
                       </div>
                     </div>
 
-                    {/* Franchise Billing Options */}
+                    {/* Franchise Billing Info (Branch-Scoped) */}
                     {activeClient.isFranchise && activeClient.billingResponsible === 'franchise_level' && (
                       <div className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
                         <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                          {language === 'ar' ? 'فواتير جميع الفروع مجمعة هنا' : 'All Franchise Bills Combined'}
+                          {language === 'ar' ? 'مستحقات هذا الفرع (ضمن فاتورة الشركة الأم)' : 'This Branch Balance (Under Parent Company Billing)'}
                         </h4>
                         <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                           {language === 'ar'
-                            ? 'تظهر فواتير كل الفروع هنا في حساب واحد.'
-                            : 'Bills for all of your branches are shown together below.'}
+                            ? 'يتم عرض المبالغ المستحقة على هذا الفرع فقط، دون عرض إجمالي فواتير الفروع الأخرى.'
+                            : 'Only the amount owed by this specific branch is shown below.'}
                         </p>
                       </div>
                     )}
@@ -5619,11 +5833,20 @@ const contractChunkCache = new Map<string, string>();
                                   <h4 className="text-base font-extrabold text-slate-900 dark:text-white">
                                     {bill.billingPeriod}
                                   </h4>
-                                  {activeClient.isFranchise && (
-                                    <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-400">
-                                      · {branchNameForBill(bill.clientId || '')}
+                                  {bill.isFranchiseInvoice ? (
+                                    <span className="text-xs font-bold text-indigo-700 dark:text-indigo-300">
+                                      · {language === 'ar' ? 'الشركة الأم:' : 'Parent Company:'}{' '}
+                                      {bill.franchiseName || bill.clientName}{' '}
+                                      {showAllBranchesBills
+                                        ? `(${bill.franchiseBranches?.length || franchiseBranches.length} ${language === 'ar' ? 'فروع' : 'Branches'})`
+                                        : `— ${language === 'ar' ? 'حصة الفرع:' : 'Branch Share:'} ${activeClient.branchName || activeClient.name}`}
                                     </span>
-                                  )}
+                                  ) : activeClient.isFranchise ? (
+                                    <span className="text-xs font-semibold text-indigo-700 dark:text-indigo-400">
+                                      · {activeClient.franchiseName ? `${activeClient.franchiseName} — ` : ''}
+                                      {branchNameForBill(bill.clientId || '')}
+                                    </span>
+                                  ) : null}
                                   <span className={`text-xs font-bold ${
                                     isPaid
                                       ? 'text-emerald-700 dark:text-emerald-400'
@@ -5652,7 +5875,9 @@ const contractChunkCache = new Map<string, string>();
                               <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2.5 sm:gap-3">
                                 <div className="text-start sm:text-end">
                                   <span className="block text-lg font-extrabold text-slate-900 dark:text-white tabular-nums">
-                                    {bill.amountDue.toLocaleString()} AED
+                                    {Math.max(0, (Number(bill.amountDue) || 0) - (Number(bill.amountPaid) || 0)) > 0 && (Number(bill.amountPaid) || 0) > 0 && !isPaid
+                                      ? `${Math.max(0, (Number(bill.amountDue) || 0) - (Number(bill.amountPaid) || 0)).toLocaleString()} AED`
+                                      : `${bill.amountDue.toLocaleString()} AED`}
                                   </span>
                                   <span className="block text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
                                     {language === 'ar' ? 'شامل الضريبة 5%' : `incl. VAT (${vatBase.toFixed(0)} + ${vatAmt.toFixed(0)})`}
@@ -7075,7 +7300,12 @@ const contractChunkCache = new Map<string, string>();
               </button>
             </div>
 
-            {!paymentSuccess ? (
+            {!paymentSuccess ? (() => {
+              const payableAmount =
+                Math.max(0, (Number(selectedInvoice.amountDue) || 0) - (Number(selectedInvoice.amountPaid) || 0)) ||
+                Number(selectedInvoice.amountDue) ||
+                0;
+              return (
               <form onSubmit={handlePayInvoice} className="space-y-4">
                 <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
                   <div className="flex items-center justify-between">
@@ -7083,12 +7313,12 @@ const contractChunkCache = new Map<string, string>();
                       {language === 'ar' ? 'الإجمالي شامل الضريبة' : 'Total to Pay (incl. VAT)'}
                     </span>
                     <span className="text-xl font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                      {selectedInvoice.amountDue.toLocaleString()} AED
+                      {payableAmount.toLocaleString()} AED
                     </span>
                   </div>
                   <div className="flex justify-between items-center text-[11px] text-slate-500 dark:text-slate-400 pt-1.5 border-t border-slate-200 dark:border-slate-800 tabular-nums">
-                    <span>Base: {(Math.round((selectedInvoice.amountDue / 1.05) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED</span>
-                    <span>+ 5% VAT: {(Math.round((selectedInvoice.amountDue - (selectedInvoice.amountDue / 1.05)) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED</span>
+                    <span>Base: {(Math.round((payableAmount / 1.05) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED</span>
+                    <span>+ 5% VAT: {(Math.round((payableAmount - (payableAmount / 1.05)) * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} AED</span>
                   </div>
                   <button
                     type="button"
@@ -7199,11 +7429,17 @@ const contractChunkCache = new Map<string, string>();
                       <span>{language === 'ar' ? 'جاري الدفع...' : 'Paying...'}</span>
                     </>
                   ) : (
-                    <span>{language === 'ar' ? `ادفع ${selectedInvoice.amountDue.toLocaleString()} درهم الآن` : `Pay ${selectedInvoice.amountDue.toLocaleString()} AED`}</span>
+                    <span>{language === 'ar' ? `ادفع ${payableAmount.toLocaleString()} درهم الآن` : `Pay ${payableAmount.toLocaleString()} AED`}</span>
                   )}
                 </button>
               </form>
-            ) : (
+              );
+            })() : (() => {
+              const paidDisplayAmount =
+                Math.max(0, (Number(selectedInvoice.amountDue) || 0) - (Number(selectedInvoice.amountPaid) || 0)) ||
+                Number(selectedInvoice.amountDue) ||
+                0;
+              return (
               <div className="py-6 flex flex-col items-center text-center space-y-4 animate-fade-in">
                 <div className="w-16 h-16 bg-emerald-50 dark:bg-emerald-950 border border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 rounded-full flex items-center justify-center">
                   <CheckCircle2 className="w-8 h-8" />
@@ -7220,7 +7456,7 @@ const contractChunkCache = new Map<string, string>();
                 <div className="p-4 rounded-2xl w-full text-xs space-y-1.5 text-start border bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 tabular-nums">
                   <div className="flex justify-between">
                     <span className="text-slate-500 dark:text-slate-400">{language === 'ar' ? 'المبلغ المدفوع:' : 'Paid:'}</span>
-                    <span className="text-slate-900 dark:text-white font-bold">{selectedInvoice.amountDue.toLocaleString()} AED</span>
+                    <span className="text-slate-900 dark:text-white font-bold">{paidDisplayAmount.toLocaleString()} AED</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-slate-500 dark:text-slate-400">{language === 'ar' ? 'التاريخ:' : 'Date:'}</span>
@@ -7239,21 +7475,23 @@ const contractChunkCache = new Map<string, string>();
                   {language === 'ar' ? 'إغلاق' : 'Done'}
                 </button>
               </div>
-            )}
+              );
+            })()}
           </div>
         </div>
       )}
 
       {/* CLIENT PORTAL FULL OFFICIAL INVOICE VIEWER MODAL */}
       {viewingInvoice && activeClient && (() => {
-        const matchedInvClient =
-          effectiveClients.find((c) => c.id === viewingInvoice.clientId) ||
-          effectiveClients.find(
-            (c) =>
-              Boolean(c.name && viewingInvoice.clientName) &&
-              c.name.trim().toLowerCase() === (viewingInvoice.clientName || '').trim().toLowerCase()
-          ) ||
-          activeClient;
+        const matchedInvClient = viewingInvoice.isFranchiseInvoice
+          ? null
+          : effectiveClients.find((c) => c.id === viewingInvoice.clientId) ||
+            effectiveClients.find(
+              (c) =>
+                Boolean(c.name && viewingInvoice.clientName) &&
+                c.name.trim().toLowerCase() === (viewingInvoice.clientName || '').trim().toLowerCase()
+            ) ||
+            activeClient;
 
         return (
           <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/85 backdrop-blur-md p-2 sm:p-4 overflow-y-auto animate-fade-in print:p-0 print:bg-white print:backdrop-blur-none">
@@ -7333,7 +7571,11 @@ const contractChunkCache = new Map<string, string>();
                     onClick={async () => {
                       try {
                         setIsDownloadingInvoicePdf(true);
-                        const safeClient = (matchedInvClient?.name || 'Client').replace(/[^a-zA-Z0-9_-]/g, '_');
+                        const safeClient = (
+                          viewingInvoice.isFranchiseInvoice
+                            ? (viewingInvoice.franchiseName || viewingInvoice.clientName || 'Franchise')
+                            : (matchedInvClient?.name || 'Client')
+                        ).replace(/[^a-zA-Z0-9_-]/g, '_');
                         const safePeriod = (viewingInvoice.billingPeriod || 'Invoice').replace(/[^a-zA-Z0-9_-]/g, '_');
                         await downloadElementAsPdf('client-portal-invoice-print-area', `Wingi_Invoice_${safeClient}_${safePeriod}.pdf`);
                       } finally {

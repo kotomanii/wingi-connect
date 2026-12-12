@@ -918,13 +918,17 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                     </div>
                   </div>
 
-                  {/* Franchise Info Badge */}
+                  {/* Franchise Parent Company Info */}
                   {client.isFranchise && (
-                    <div className="flex items-center gap-1.5 text-xs bg-cyan-50/70 border border-cyan-100 rounded-xl px-3 py-2 w-full">
-                      <span className="text-[9.5px] font-black text-cyan-600 uppercase tracking-wider font-mono">Franchise:</span>
-                      <span className="font-bold text-cyan-800">{client.franchiseName}</span>
-                      <span className="text-cyan-300">•</span>
-                      <span className="text-[9.5px] font-black text-cyan-600 uppercase tracking-wider font-mono">Branch:</span>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs bg-cyan-50/70 border border-cyan-100 rounded-xl px-3 py-2 w-full">
+                      <span className="text-[10px] font-bold text-cyan-700 uppercase tracking-wider">
+                        {isAr ? 'الشركة الأم:' : 'Parent Company:'}
+                      </span>
+                      <span className="font-extrabold text-cyan-950">{client.franchiseName || client.name}</span>
+                      <span className="text-cyan-400">·</span>
+                      <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                        {isAr ? 'الفرع:' : 'Branch:'}
+                      </span>
                       <span className="font-bold text-slate-700">{client.branchName || 'Main'}</span>
                     </div>
                   )}
@@ -1236,9 +1240,11 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                           </span>
                         )}
                         {client.isFranchise && (
-                          <span className="bg-cyan-50 text-cyan-800 font-bold px-1.5 py-0.5 rounded border border-cyan-200 inline-flex items-center gap-1">
+                          <span className="text-cyan-800 dark:text-cyan-300 font-bold inline-flex items-center gap-1">
                             <Building className="w-3 h-3 shrink-0" />
-                            <span>{client.franchiseName} ({client.branchName || 'Main'})</span>
+                            <span>
+                              {isAr ? 'الشركة الأم:' : 'Parent Company:'} {client.franchiseName || client.name} · {isAr ? 'الفرع:' : 'Branch:'} {client.branchName || 'Main'}
+                            </span>
                           </span>
                         )}
                       </div>
@@ -1418,9 +1424,15 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                               </span>
                             )}
                             {client.isFranchise && (
-                              <span className="bg-cyan-50 text-cyan-800 font-bold px-1.5 py-0.5 rounded border border-cyan-200 flex items-center gap-1">
-                                <Building className="w-3 h-3" />
-                                {client.franchiseName} ({client.branchName || 'Main'})
+                              <span className="bg-cyan-50 text-cyan-900 font-bold px-2 py-0.5 rounded border border-cyan-200 inline-flex items-center gap-1.5 flex-wrap">
+                                <Building className="w-3 h-3 shrink-0 text-cyan-700" />
+                                <span>
+                                  {isAr ? 'الشركة الأم:' : 'Parent Company:'} {client.franchiseName || client.name}
+                                </span>
+                                <span className="text-cyan-400">·</span>
+                                <span className="font-semibold text-cyan-800">
+                                  {isAr ? 'الفرع:' : 'Branch:'} {client.branchName || (isAr ? 'الرئيسي' : 'Main')}
+                                </span>
                               </span>
                             )}
                           </div>

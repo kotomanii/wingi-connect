@@ -17,6 +17,7 @@ import {
   mergePreserveMediaLogs,
 } from './portalFastStorage';
 import { logPasscodeAction, verifyUserAccountPassword } from './passcodeAuditLogger';
+import { fetchAllServiceLogsPaginated } from './serviceLogsSync';
 
 export const RECOVERY_COLLECTIONS = [
   'clients',
@@ -93,6 +94,19 @@ export async function exportFullSystemSnapshot(options: {
     step++;
     options.onProgress?.(`Reading ${colName}...`, step, totalSteps);
     try {
+      if (colName === 'service_logs') {
+        const { logs } = await fetchAllServiceLogsPaginated({ initialPageSize: 25 });
+        const docs = logs.map((raw) => {
+          const { id, ...rest } = raw;
+          return {
+            id: id || '',
+            data: options.includeMedia ? rest : stripLargeBase64Media(rest),
+          };
+        });
+        collections[colName] = docs;
+        counts[colName] = docs.length;
+        continue;
+      }
       const snap = await getDocs(collection(db, colName));
       const docs: Array<{ id: string; data: Record<string, any> }> = [];
       snap.forEach((docSnap: any) => {
@@ -619,8 +633,13 @@ export function sanitizeRecordForFirestore(
       clean.amountPaid = Number.isFinite(numPaid) && numPaid >= 0 ? Math.min(numPaid, 10000000) : 0;
     }
     coerceOptNum(clean, 'vatAmount');
+    coerceOptNum(clean, 'unitPrice');
+    coerceOptNum(clean, 'totalAmountExclVat');
     coerceOptBool(clean, 'paysVat');
     coerceOptBool(clean, 'isArchived');
+    coerceOptBool(clean, 'isFranchiseInvoice');
+    coerceOptBool(clean, 'isTaxIncluded');
+    coerceOptBool(clean, 'showCompanyTrn');
     clean.dueDate =
       typeof clean.dueDate === 'string' && clean.dueDate.trim().length >= 4
         ? clean.dueDate.trim().slice(0, 40)
@@ -628,6 +647,15 @@ export function sanitizeRecordForFirestore(
     clipOptStr(clean, 'paidDate', 40);
     clipOptStr(clean, 'paymentType', 32);
     clipOptStr(clean, 'billingPeriod', 100);
+    clipOptStr(clean, 'franchiseId', 150);
+    clipOptStr(clean, 'franchiseName', 300);
+    clipOptStr(clean, 'clientTrn', 80);
+    clipOptStr(clean, 'clientLocation', 400);
+    clipOptStr(clean, 'clientPhone', 80);
+    clipOptStr(clean, 'serviceName', 300);
+    clipOptStr(clean, 'serviceDescription', 2000);
+    clipOptStr(clean, 'serviceDate', 40);
+    clipOptStr(clean, 'invoiceDate', 40);
     clipOptStr(clean, 'notes', 10000);
     clipOptStr(clean, 'createdAt', 64);
     clipOptStr(clean, 'archivedAt', 64);
@@ -642,6 +670,7 @@ export function sanitizeRecordForFirestore(
     clipOptStr(clean, 'issuerSignerName', 200);
     clipOptStr(clean, 'issuerSignedAt', 64);
     clipOptStr(clean, 'signatureType', 32);
+    if (Array.isArray(clean.franchiseBranches)) clean.franchiseBranches = clean.franchiseBranches.slice(0, 100);
     if (Array.isArray(clean.history)) clean.history = clean.history.slice(0, 200);
     if (!['paid', 'unpaid', 'late'].includes(clean.status)) {
       clean.status = 'unpaid';

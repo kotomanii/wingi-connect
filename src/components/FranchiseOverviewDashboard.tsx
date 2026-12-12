@@ -50,6 +50,7 @@ interface FranchiseOverviewDashboardProps {
   onOpenCertificate: (log: ServiceLog, branch: Client) => void;
   onShowBranchQr?: (branch: Client, latestLog: ServiceLog | null) => void;
   onPayInvoice?: (bill: BillingRecord) => void;
+  onViewInvoice?: (bill: BillingRecord) => void;
   onRequestServiceForBranch?: (branch: Client) => void;
   onExitFranchise?: () => void;
 }
@@ -100,6 +101,7 @@ export const FranchiseOverviewDashboard: React.FC<FranchiseOverviewDashboardProp
   onOpenCertificate,
   onShowBranchQr,
   onPayInvoice,
+  onViewInvoice,
   onRequestServiceForBranch,
   onExitFranchise,
 }) => {
@@ -212,20 +214,31 @@ export const FranchiseOverviewDashboard: React.FC<FranchiseOverviewDashboardProp
     }).sort((a, b) => a.currentDateStr.localeCompare(b.currentDateStr));
   }, [branches, serviceLogs, offDays]);
 
-  // Consolidated billing across all branches
+  // Consolidated billing across all branches & parent-company franchise invoices
   const franchiseBills = useMemo(() => {
     const seen = new Set<string>();
     const rows: BillingRecord[] = [];
+    const fIdLower = (franchiseId || '').trim().toLowerCase();
+    const fNameLower = (franchiseName || '').trim().toLowerCase();
+
     for (const bill of billingRecords) {
       if (bill.id && seen.has(bill.id)) continue;
-      const matches = branches.some((b) => doesRecordMatchBranch(bill.clientId, bill.clientName, b));
-      if (matches) {
+      const matchesBranch = branches.some((b) => doesRecordMatchBranch(bill.clientId, bill.clientName, b));
+      const matchesParent = Boolean(
+        bill.isFranchiseInvoice &&
+        (
+          (fIdLower && ((bill.franchiseId || '').trim().toLowerCase() === fIdLower || (bill.clientId || '').trim().toLowerCase() === fIdLower)) ||
+          (fNameLower && ((bill.franchiseName || '').trim().toLowerCase() === fNameLower || (bill.clientName || '').trim().toLowerCase() === fNameLower)) ||
+          (Array.isArray(bill.franchiseBranches) && bill.franchiseBranches.some((fb) => branches.some((b) => b.id === fb.clientId)))
+        )
+      );
+      if (matchesBranch || matchesParent) {
         if (bill.id) seen.add(bill.id);
         rows.push(bill);
       }
     }
     return rows.sort((a, b) => (b.dueDate || b.createdAt || '').localeCompare(a.dueDate || a.createdAt || ''));
-  }, [billingRecords, branches]);
+  }, [billingRecords, branches, franchiseId, franchiseName]);
 
   // Requests & Reports across all branches
   const franchiseRequests = useMemo(() => {
@@ -280,9 +293,43 @@ export const FranchiseOverviewDashboard: React.FC<FranchiseOverviewDashboardProp
       );
       const nextVisitDate = nextUpcoming?.currentDateStr || null;
 
-      const bBills = franchiseBills.filter((bill) => doesRecordMatchBranch(bill.clientId, bill.clientName, b));
-      const unpaidBills = bBills.filter((bill) => bill.status !== 'paid' && (bill.amountDue || 0) > (bill.amountPaid || 0));
-      const unpaidAmount = unpaidBills.reduce((s, bill) => s + Math.max(0, (bill.amountDue || 0) - (bill.amountPaid || 0)), 0);
+      const bDirectBills = franchiseBills.filter((bill) => !bill.isFranchiseInvoice && doesRecordMatchBranch(bill.clientId, bill.clientName, b));
+      const unpaidDirectBills = bDirectBills.filter((bill) => bill.status !== 'paid' && (bill.amountDue || 0) > (bill.amountPaid || 0));
+      let unpaidAmount = unpaidDirectBills.reduce((s, bill) => s + Math.max(0, (bill.amountDue || 0) - (bill.amountPaid || 0)), 0);
+      let unpaidCount = unpaidDirectBills.length;
+
+      franchiseBills.forEach((bill) => {
+        if (!bill.isFranchiseInvoice || !Array.isArray(bill.franchiseBranches) || bill.status === 'paid') return;
+        const matchItem = bill.franchiseBranches.find((fb) =>
+          doesRecordMatchBranch(fb.clientId, fb.clientName || fb.branchName, b)
+        );
+        if (!matchItem) return;
+        const paidBranchIds: string[] = Array.isArray((bill as any).paidBranchIds) ? (bill as any).paidBranchIds : [];
+        if (bid && paidBranchIds.includes(bid)) return;
+        const brDue = Math.max(0, Number(matchItem.totalAmountInclVat) || 0);
+        const masterDue = Number(bill.amountDue) || 0;
+        const masterPaid = Number(bill.amountPaid) || 0;
+        if (masterDue > 0 && masterPaid >= masterDue - 0.01) return;
+
+        let brPaid = 0;
+        if (masterPaid > 0 && masterDue > 0) {
+          const allocated = bill.franchiseBranches
+            .filter((fb) => paidBranchIds.includes(fb.clientId))
+            .reduce((s, fb) => s + (Number(fb.totalAmountInclVat) || 0), 0);
+          const unattributed = Math.max(0, masterPaid - allocated);
+          const unpaidPool = bill.franchiseBranches
+            .filter((fb) => !paidBranchIds.includes(fb.clientId))
+            .reduce((s, fb) => s + (Number(fb.totalAmountInclVat) || 0), 0);
+          if (unpaidPool > 0 && unattributed > 0.01) {
+            brPaid = Math.min(brDue, unattributed * (brDue / unpaidPool));
+          }
+        }
+        const brRemaining = Math.max(0, Math.round((brDue - brPaid) * 100) / 100);
+        if (brRemaining > 0.01) {
+          unpaidAmount += brRemaining;
+          unpaidCount += 1;
+        }
+      });
 
       const issueLogsCount = bLogs.filter((l) => Boolean(l.hasIssue)).length;
 
@@ -323,7 +370,7 @@ export const FranchiseOverviewDashboard: React.FC<FranchiseOverviewDashboardProp
         latestLog,
         nextVisitDate,
         unpaidAmount,
-        unpaidCount: unpaidBills.length,
+        unpaidCount,
         issueLogsCount,
         isOnTrack,
         complianceLabel,
@@ -402,7 +449,14 @@ export const FranchiseOverviewDashboard: React.FC<FranchiseOverviewDashboardProp
     return franchiseBills.filter((bill) => {
       if (billBranchFilter !== 'all') {
         const target = branches.find((b) => b.id === billBranchFilter);
-        if (target && !doesRecordMatchBranch(bill.clientId, bill.clientName, target)) return false;
+        if (target) {
+          const directMatch = !bill.isFranchiseInvoice && doesRecordMatchBranch(bill.clientId, bill.clientName, target);
+          const consolidatedMatch =
+            Boolean(bill.isFranchiseInvoice) &&
+            Array.isArray(bill.franchiseBranches) &&
+            bill.franchiseBranches.some((fb) => doesRecordMatchBranch(fb.clientId, fb.clientName || fb.branchName, target));
+          if (!directMatch && !consolidatedMatch) return false;
+        }
       }
       const isPaid = bill.status === 'paid' || bill.amountPaid >= bill.amountDue;
       if (billStatusFilter === 'paid' && !isPaid) return false;
@@ -470,14 +524,18 @@ export const FranchiseOverviewDashboard: React.FC<FranchiseOverviewDashboardProp
     const rowsHtml = targetBills
       .map((bill) => {
         const branch = resolveBranchForRecord(bill.clientId, bill.clientName);
-        const branchLabel = branch ? (isAr && branch.nameAr ? branch.nameAr : branch.branchName || branch.name) : bill.clientName || bill.clientId;
+        const branchLabel = bill.isFranchiseInvoice
+          ? `${isAr ? 'الشركة الأم:' : 'Parent Company:'} ${bill.franchiseName || franchiseName} (${bill.franchiseBranches?.length || branches.length} ${isAr ? 'فروع' : 'Branches'})`
+          : branch
+          ? `${isAr && branch.nameAr ? branch.nameAr : branch.branchName || branch.name} (${bill.clientId})`
+          : `${bill.clientName || bill.clientId} (${bill.clientId})`;
         const baseAmt = Math.round(((bill.amountDue || 0) / 1.05) * 100) / 100;
         const vatAmt = Math.round(((bill.amountDue || 0) - baseAmt) * 100) / 100;
         const isPaid = bill.status === 'paid' || bill.amountPaid >= bill.amountDue;
         return `
           <tr>
             <td style="padding:10px;border-bottom:1px solid #e2e8f0;font-family:monospace;font-weight:700;">WN-INV-${(bill.id || '').substring(0, 6).toUpperCase()}</td>
-            <td style="padding:10px;border-bottom:1px solid #e2e8f0;font-weight:600;">${branchLabel} (${bill.clientId})</td>
+            <td style="padding:10px;border-bottom:1px solid #e2e8f0;font-weight:600;">${branchLabel}</td>
             <td style="padding:10px;border-bottom:1px solid #e2e8f0;">${bill.billingPeriod || '-'}</td>
             <td style="padding:10px;border-bottom:1px solid #e2e8f0;font-family:monospace;">${bill.dueDate || '-'}</td>
             <td style="padding:10px;border-bottom:1px solid #e2e8f0;font-family:monospace;text-align:right;">${baseAmt.toFixed(2)} AED</td>
@@ -571,12 +629,12 @@ export const FranchiseOverviewDashboard: React.FC<FranchiseOverviewDashboardProp
           <div className="min-w-0 space-y-0.5">
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-indigo-300">
               <Building2 className="w-3.5 h-3.5 shrink-0" />
-              <span>{isAr ? 'لوحة مالك الامتياز' : 'Franchise HQ'}</span>
+              <span>{isAr ? 'الشركة الأم / مقر الفرنشايز' : 'Parent Company HQ'}</span>
               <span className="text-slate-600" aria-hidden="true">·</span>
               <span className="font-mono text-slate-300 tabular-nums">{franchiseId}</span>
               <span className="text-slate-600" aria-hidden="true">·</span>
               <span className="text-slate-300 tabular-nums">
-                {isAr ? `${branches.length} فروع` : `${branches.length} branches`}
+                {isAr ? `${branches.length} فروع متصلة` : `${branches.length} Connected Branches`}
               </span>
             </div>
             <h1 className="text-lg sm:text-xl font-extrabold text-white tracking-tight truncate">
@@ -1412,7 +1470,7 @@ export const FranchiseOverviewDashboard: React.FC<FranchiseOverviewDashboardProp
                   <thead>
                     <tr className="bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold uppercase text-[10.5px]">
                       <th className="p-3">{isAr ? 'رقم الفاتورة' : 'Invoice #'}</th>
-                      <th className="p-3">{isAr ? 'الفرع' : 'Branch'}</th>
+                      <th className="p-3">{isAr ? 'الشركة الأم / الفرع' : 'Parent Company / Branch'}</th>
                       <th className="p-3">{isAr ? 'الفترة والاستحقاق' : 'Period & Due Date'}</th>
                       <th className="p-3">{isAr ? 'المبلغ (شامل الضريبة)' : 'Amount & VAT'}</th>
                       <th className="p-3">{isAr ? 'الحالة' : 'Status'}</th>
@@ -1432,7 +1490,22 @@ export const FranchiseOverviewDashboard: React.FC<FranchiseOverviewDashboardProp
                             WN-INV-{(bill.id || '').substring(0, 6).toUpperCase()}
                           </td>
                           <td className="p-3 font-bold text-slate-800 dark:text-slate-200">
-                            {branch ? (isAr && branch.nameAr ? branch.nameAr : branch.branchName || branch.name) : bill.clientName || bill.clientId}
+                            {bill.isFranchiseInvoice ? (
+                              <div>
+                                <div className="text-indigo-700 dark:text-indigo-300 font-extrabold">
+                                  {isAr ? 'الشركة الأم:' : 'Parent Company:'} {bill.franchiseName || franchiseName}
+                                </div>
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold">
+                                  {isAr
+                                    ? `فاتورة ضريبية موحدة · ${bill.franchiseBranches?.length || branches.length} فروع متصلة`
+                                    : `Consolidated Tax Invoice · ${bill.franchiseBranches?.length || branches.length} Connected Branches`}
+                                </div>
+                              </div>
+                            ) : (
+                              <div>
+                                {branch ? (isAr && branch.nameAr ? branch.nameAr : branch.branchName || branch.name) : bill.clientName || bill.clientId}
+                              </div>
+                            )}
                           </td>
                           <td className="p-3 font-mono text-slate-600 dark:text-slate-400 tabular-nums">
                             <div className="font-sans font-semibold text-slate-800 dark:text-slate-200">{bill.billingPeriod || '--'}</div>
@@ -1457,11 +1530,21 @@ export const FranchiseOverviewDashboard: React.FC<FranchiseOverviewDashboardProp
                           </td>
                           <td className="p-3 text-end">
                             <div className="inline-flex items-center gap-1.5">
+                              {onViewInvoice && (
+                                <button
+                                  type="button"
+                                  onClick={() => onViewInvoice(bill)}
+                                  className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold transition cursor-pointer inline-flex items-center gap-1 whitespace-nowrap"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                  <span>{isAr ? 'عرض الفاتورة' : 'Tax Invoice'}</span>
+                                </button>
+                              )}
                               {!isPaid && onPayInvoice && (
                                 <button
                                   type="button"
                                   onClick={() => onPayInvoice(bill)}
-                                  className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold transition cursor-pointer"
+                                  className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold transition cursor-pointer whitespace-nowrap"
                                 >
                                   {isAr ? 'سداد الآن' : 'Pay Now'}
                                 </button>
@@ -1470,7 +1553,7 @@ export const FranchiseOverviewDashboard: React.FC<FranchiseOverviewDashboardProp
                                 type="button"
                                 onClick={() => handlePrintConsolidatedStatement(bill)}
                                 className="p-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-lg transition cursor-pointer"
-                                title={isAr ? 'طباعة الفاتورة' : 'Print Invoice'}
+                                title={isAr ? 'طباعة الكشف' : 'Print Statement'}
                               >
                                 <Printer className="w-3.5 h-3.5" />
                               </button>

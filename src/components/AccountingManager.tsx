@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { db, collection, addDoc, updateDoc, doc, deleteDoc, isValidSignatureDataUrl } from '../firebase';
-import { Client, BillingRecord, BillingStatus, InvoiceHistoryEntry } from '../types';
-import { DollarSign, Search, Calendar, Plus, Trash2, CheckCircle2, AlertTriangle, Clock, CreditCard, Sparkles, Receipt, RefreshCw, FileText, Download, X, Check, MessageSquare, MessageCircle, Upload, Folder, FolderArchive, Edit3, ArrowLeft, BarChart3, Filter, CheckSquare, Layers, PieChart, ExternalLink, ArrowRight, CornerUpLeft, ShieldCheck, ChevronRight, Printer, Truck, Users, PenTool, Eraser, Save, ChevronDown, ArrowUp, ArrowDown, ArrowUpDown, Share2, UserPlus, History } from 'lucide-react';
+import { Client, BillingRecord, BillingStatus, InvoiceHistoryEntry, FranchiseInvoiceBranchItem, ServiceLog, UserProfile } from '../types';
+import { DollarSign, Search, Calendar, Plus, Trash2, CheckCircle2, AlertTriangle, Clock, CreditCard, Sparkles, Receipt, RefreshCw, FileText, Download, X, Check, MessageSquare, MessageCircle, Upload, Folder, FolderArchive, Edit3, ArrowLeft, BarChart3, Filter, CheckSquare, Layers, PieChart, ExternalLink, ArrowRight, CornerUpLeft, ShieldCheck, ChevronRight, Printer, Truck, Users, PenTool, Eraser, Save, ChevronDown, ArrowUp, ArrowDown, ArrowUpDown, Share2, UserPlus, History, Building2 } from 'lucide-react';
 import WingiLogo from './WingiLogo';
 import OfficialInvoiceSheet from './OfficialInvoiceSheet';
 import SearchableClientSelect from './SearchableClientSelect';
@@ -11,6 +11,7 @@ import SignaturePad from './SignaturePad';
 import { MunicipalLogBookModal } from './MunicipalLogBookModal';
 import DocumentShareModal from './DocumentShareModal';
 import UnregisteredInvoiceModal from './UnregisteredInvoiceModal';
+import FranchiseConsolidatedInvoiceModal from './FranchiseConsolidatedInvoiceModal';
 import InvoiceHistoryModal from './InvoiceHistoryModal';
 import { 
   logInvoiceCreated, 
@@ -34,7 +35,7 @@ import {
 } from '../utils/paymentScheduleUtils';
 import RecordUpfrontPaymentModal from './RecordUpfrontPaymentModal';
 import { calculateClientBalance, shouldSkipMonthlyInvoiceForClient, calculateAgedReceivables, generateWhatsAppDebtDemandNotice } from '../utils/clientBalanceUtils';
-import { ServiceLog, UserProfile } from '../types';
+import { formatFrequencyLabel } from '../utils/scheduleEngine';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 
 interface AccountingManagerProps {
@@ -113,6 +114,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
   const [showNewFolderInput, setShowNewFolderInput] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showFranchiseInvoiceModal, setShowFranchiseInvoiceModal] = useState(false);
   const [showUnregisteredInvoiceModal, setShowUnregisteredInvoiceModal] = useState(false);
   const [selectedClientId, setSelectedClientId] = useState('');
   const [billingPeriod, setBillingPeriod] = useState(() => {
@@ -129,6 +131,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
   const [invoiceNotes, setInvoiceNotes] = useState('');
   const [paymentType, setPaymentType] = useState<'prepaid' | 'postpaid'>('postpaid');
   const [invoicePaysVat, setInvoicePaysVat] = useState<boolean>(true);
+  const [billUnderParentCompany, setBillUnderParentCompany] = useState<boolean>(true);
   const [isSubmittingInvoice, setIsSubmittingInvoice] = useState(false);
 
   // Create state for Record Payment Modal
@@ -746,6 +749,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
 
       const isClientTaxable = Boolean(client.vatNumber && client.vatNumber.trim() && client.paysVat !== false);
       setInvoicePaysVat(isClientTaxable);
+      setBillUnderParentCompany(Boolean(client.isFranchise && client.franchiseName && client.billingResponsible === 'franchise_level'));
     }
   };
 
@@ -769,44 +773,89 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
       const initialStatus: BillingStatus = dueDate < todayStr ? 'late' : 'unpaid';
 
       const totalDueNum = Number(amountDue);
-      const origDueNum = Math.round((totalDueNum / 1.05) * 100) / 100;
-      const vatDueNum = Math.round((totalDueNum - origDueNum) * 100) / 100;
+      const origDueNum = invoicePaysVat ? Math.round((totalDueNum / 1.05) * 100) / 100 : totalDueNum;
+      const vatDueNum = invoicePaysVat ? Math.round((totalDueNum - origDueNum) * 100) / 100 : 0;
+      const useParentBilling = Boolean(client.isFranchise && client.franchiseName?.trim() && billUnderParentCompany);
+      const parentName = (client.franchiseName || '').trim();
+      const parentId = (client.franchiseId || `FRN-${parentName.replace(/[^a-zA-Z0-9]/g, '').substring(0, 6).toUpperCase() || 'GRP'}`).trim();
 
-      const docRef = await addDoc(recordsCol, {
-        clientId: selectedClientId,
-        clientName: client.name,
-        amountDue: totalDueNum,
-        amountPaid: 0,
-        dueDate,
-        status: initialStatus,
-        paymentType,
-        billingPeriod,
-        paysVat: true,
-        vatAmount: vatDueNum,
-        notes: invoiceNotes.trim(),
-        createdAt: new Date().toISOString()
-      });
+      const branchLineItem: FranchiseInvoiceBranchItem | undefined = useParentBilling
+        ? {
+            clientId: client.id || selectedClientId,
+            branchName: client.branchName || client.name,
+            clientName: client.name,
+            nameAr: client.nameAr || '',
+            location: client.location || '',
+            phone: client.phone || '',
+            vatNumber: client.vatNumber || '',
+            serviceType: client.serviceType || 'GTC',
+            frequency: formatFrequencyLabel(client.frequency, isAr ? 'ar' : 'en'),
+            billingPeriod,
+            netAmountExclVat: origDueNum,
+            vatAmount: vatDueNum,
+            totalAmountInclVat: totalDueNum,
+            serviceDescription: `${client.serviceType || 'GTC'} (${formatFrequencyLabel(client.frequency, isAr ? 'ar' : 'en')})`,
+          }
+        : undefined;
+
+      const recordPayload = useParentBilling && branchLineItem
+        ? {
+            clientId: parentId,
+            clientName: parentName,
+            amountDue: totalDueNum,
+            amountPaid: 0,
+            dueDate,
+            invoiceDate: todayStr,
+            status: initialStatus,
+            paymentType,
+            billingPeriod,
+            paysVat: invoicePaysVat,
+            isTaxIncluded: invoicePaysVat,
+            showCompanyTrn: invoicePaysVat,
+            vatAmount: vatDueNum,
+            netAmountExclTax: origDueNum,
+            totalAmountExclVat: origDueNum,
+            clientTrn: (client.vatNumber || '').trim(),
+            clientPhone: (client.phone || '').trim(),
+            serviceName: isAr ? 'فاتورة ضريبية' : 'Tax Invoice',
+            serviceDescription: `${branchLineItem.branchName}: ${branchLineItem.serviceType}`,
+            isFranchiseInvoice: true,
+            franchiseId: parentId,
+            franchiseName: parentName,
+            franchiseBranches: [branchLineItem],
+            ...(invoiceNotes.trim() ? { notes: invoiceNotes.trim() } : {}),
+            createdAt: new Date().toISOString()
+          }
+        : {
+            clientId: selectedClientId,
+            clientName: client.name,
+            amountDue: totalDueNum,
+            amountPaid: 0,
+            dueDate,
+            invoiceDate: todayStr,
+            status: initialStatus,
+            paymentType,
+            billingPeriod,
+            paysVat: invoicePaysVat,
+            isTaxIncluded: invoicePaysVat,
+            showCompanyTrn: invoicePaysVat,
+            vatAmount: vatDueNum,
+            totalAmountExclVat: origDueNum,
+            notes: invoiceNotes.trim(),
+            createdAt: new Date().toISOString()
+          };
+
+      const docRef = await addDoc(recordsCol, recordPayload);
 
       // Save initial creation event to persistent invoice history
       const createdRecord: BillingRecord = {
         id: docRef.id,
-        clientId: selectedClientId,
-        clientName: client.name,
-        amountDue: totalDueNum,
-        amountPaid: 0,
-        dueDate,
-        status: initialStatus,
-        paymentType,
-        billingPeriod,
-        paysVat: true,
-        vatAmount: vatDueNum,
-        notes: invoiceNotes.trim(),
-        createdAt: new Date().toISOString()
+        ...recordPayload
       };
       logInvoiceCreated(
         createdRecord,
         'Admin / Accounting',
-        `Created invoice for ${client.name} (Due: ${dueDate}, Amount: ${totalDueNum} AED)`
+        `Created invoice for ${recordPayload.clientName} (Due: ${dueDate}, Amount: ${totalDueNum} AED)`
       ).catch(err => console.warn('History log create error:', err));
 
       setShowCreateModal(false);
@@ -870,24 +919,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
         ? String(parsedDate.getMonth() + 1).padStart(2, '0') 
         : String(new Date().getMonth() + 1).padStart(2, '0');
 
-      for (const client of filteredClients) {
-        // 1. PREPAID MULTI-MONTH CHECK:
-        // If client paid upfront (e.g. 3 months in advance), DO NOT generate monthly invoices during the covered months!
-        const skipCheck = shouldSkipMonthlyInvoiceForClient(client, parsedDate);
-        if (skipCheck.shouldSkip) {
-          skippedPrepaidCount++;
-          continue; // Skip generating monthly invoice for paid months
-        }
-
-        // Check if invoice already exists for this client for this period
-        const existingForClient = billingRecords.find(
-          r => r.clientId === client.id && r.billingPeriod?.trim().toLowerCase() === targetPeriod.trim().toLowerCase()
-        );
-
-        const isPostpaid = client.paymentTiming === 'postpaid';
-        const pType: 'prepaid' | 'postpaid' = isPostpaid ? 'postpaid' : 'prepaid';
-
-        // 2. Client Due Date calculation depending on chosen bracket or client rule
+      const getBranchDueDate = (client: Client) => {
         let safeDueDay = 10;
         if (client.paymentDueDayEnd && client.paymentDueDayEnd > 0) {
           safeDueDay = Math.min(client.paymentDueDayEnd, 28);
@@ -907,26 +939,163 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
           const { end: dueDay } = getClientPaymentPeriodNumbers(client);
           safeDueDay = Math.min(Math.max(1, dueDay >= 99 ? 15 : dueDay), 28);
         }
+        return `${targetYear}-${targetMonthStr}-${String(safeDueDay).padStart(2, '0')}`;
+      };
 
-        const effectiveDueDate = `${targetYear}-${targetMonthStr}-${String(safeDueDay).padStart(2, '0')}`;
-
-        // 3. For Postpaid: Gather all completed services done for the client
+      const computeClientAmount = (client: Client) => {
+        const isPostpaid = client.paymentTiming === 'postpaid';
         const clientDoneLogs = (serviceLogs || []).filter(
           s => (s.clientId === client.id || (client.name && s.clientName && s.clientName.toLowerCase().includes(client.name.toLowerCase()))) && s.status === 'done'
         );
-
         const frequencyMultiplier = parseInt(client.frequency, 10) || 1;
-        let calculatedMonthlyAmount = (client.pricePerClean || 0) * frequencyMultiplier;
-        let invoiceNotes = `Official Consolidated Settlement Voucher & Proof of Payment (Auto-Generated - Period: ${targetPeriod}).`;
-
+        let calculatedMonthlyAmount =
+          Number(client.monthlyAmountInclTax) > 0
+            ? Number(client.monthlyAmountInclTax)
+            : (client.pricePerClean || 0) * frequencyMultiplier;
+        let notes = `Period: ${targetPeriod}.`;
         if (isPostpaid && clientDoneLogs.length > 0) {
           calculatedMonthlyAmount = clientDoneLogs.length * (client.pricePerClean || 150);
           const datesList = clientDoneLogs.slice(-4).map(l => l.originalDate).join(', ');
-          invoiceNotes = `Consolidated Monthly Invoice (${clientDoneLogs.length} completed services). Executed visits: ${datesList}. Rate: ${client.pricePerClean || 150} AED.`;
+          notes = `Monthly Invoice (${clientDoneLogs.length} completed services). Executed visits: ${datesList}. Rate: ${client.pricePerClean || 150} AED.`;
+        }
+        return { isPostpaid, calculatedMonthlyAmount, notes, clientDoneLogs };
+      };
+
+      // Partition into Parent-Company unified billing groups vs individual clients
+      const unifiedFranchiseMap = new Map<string, { franchiseId: string; franchiseName: string; branches: Client[] }>();
+      const individualClients: Client[] = [];
+
+      for (const client of filteredClients) {
+        if (client.isFranchise && client.billingResponsible === 'franchise_level' && (client.franchiseName || client.franchiseId)) {
+          const fId = (client.franchiseId || '').trim();
+          const fName = (client.franchiseName || client.name || '').trim();
+          const gKey = fId ? `id:${fId.toLowerCase()}` : `name:${fName.toLowerCase()}`;
+          const existingGroup = unifiedFranchiseMap.get(gKey);
+          if (existingGroup) {
+            existingGroup.branches.push(client);
+            if (client.franchiseName?.trim()) existingGroup.franchiseName = client.franchiseName.trim();
+          } else {
+            unifiedFranchiseMap.set(gKey, {
+              franchiseId: fId || `FRN-${fName.replace(/[^a-zA-Z0-9]/g, '').substring(0, 6).toUpperCase() || 'GRP'}`,
+              franchiseName: fName,
+              branches: [client],
+            });
+          }
+        } else {
+          individualClients.push(client);
+        }
+      }
+
+      // A. Consolidated Parent Company Invoices (franchise_level)
+      for (const group of unifiedFranchiseMap.values()) {
+        const activeBranchesToBill: Client[] = [];
+        for (const br of group.branches) {
+          const skipCheck = shouldSkipMonthlyInvoiceForClient(br, parsedDate);
+          if (skipCheck.shouldSkip) {
+            skippedPrepaidCount++;
+          } else {
+            activeBranchesToBill.push(br);
+          }
+        }
+        if (activeBranchesToBill.length === 0) continue;
+
+        const fIdLower = group.franchiseId.toLowerCase();
+        const fNameLower = group.franchiseName.toLowerCase();
+        const alreadyConsolidated = billingRecords.find(
+          r =>
+            r.isFranchiseInvoice &&
+            r.billingPeriod?.trim().toLowerCase() === targetPeriod.trim().toLowerCase() &&
+            ((r.franchiseId || '').trim().toLowerCase() === fIdLower ||
+              (r.franchiseName || '').trim().toLowerCase() === fNameLower ||
+              (r.clientId || '').trim().toLowerCase() === fIdLower)
+        );
+        if (alreadyConsolidated) {
+          skippedExistingCount++;
+          continue;
         }
 
+        const primary = activeBranchesToBill[0];
+        const paysVatGroup = activeBranchesToBill.some(b => b.paysVat !== false);
+        const firstTrn = activeBranchesToBill.find(b => Boolean(b.vatNumber?.trim()))?.vatNumber?.trim() || '';
+        const groupDueDate = getBranchDueDate(primary);
+        const pType: 'prepaid' | 'postpaid' = primary.paymentTiming === 'postpaid' ? 'postpaid' : 'prepaid';
+
+        const itemizedBranches: FranchiseInvoiceBranchItem[] = activeBranchesToBill.map((br) => {
+          const { calculatedMonthlyAmount } = computeClientAmount(br);
+          const brNet = paysVatGroup ? Math.round((calculatedMonthlyAmount / 1.05) * 100) / 100 : calculatedMonthlyAmount;
+          const brVat = paysVatGroup ? Math.round((calculatedMonthlyAmount - brNet) * 100) / 100 : 0;
+          const freqText = formatFrequencyLabel(br.frequency, isAr ? 'ar' : 'en');
+          return {
+            clientId: br.id || '',
+            branchName: br.branchName || br.name,
+            clientName: br.name,
+            nameAr: br.nameAr || '',
+            location: br.location || '',
+            phone: br.phone || '',
+            vatNumber: (br.vatNumber || firstTrn || '').trim(),
+            serviceType: br.serviceType || 'GTC',
+            frequency: freqText,
+            billingPeriod: targetPeriod,
+            unitPrice: Number(br.pricePerClean) || 0,
+            netAmountExclVat: brNet,
+            vatAmount: brVat,
+            totalAmountInclVat: calculatedMonthlyAmount,
+            serviceDescription: `${br.serviceType || 'GTC'} (${freqText})`,
+          };
+        });
+
+        const totalGross = itemizedBranches.reduce((s, b) => s + (Number(b.totalAmountInclVat) || 0), 0);
+        const totalNet = paysVatGroup ? Math.round((totalGross / 1.05) * 100) / 100 : totalGross;
+        const totalVat = paysVatGroup ? Math.round((totalGross - totalNet) * 100) / 100 : 0;
+
+        await addDoc(recordsCol, {
+          clientId: group.franchiseId,
+          clientName: group.franchiseName,
+          amountDue: totalGross,
+          amountPaid: 0,
+          dueDate: groupDueDate,
+          invoiceDate: new Date().toISOString().split('T')[0],
+          status: 'unpaid' as BillingStatus,
+          paymentType: pType,
+          billingPeriod: targetPeriod,
+          paysVat: paysVatGroup,
+          isTaxIncluded: paysVatGroup,
+          showCompanyTrn: paysVatGroup,
+          vatAmount: totalVat,
+          netAmountExclTax: totalNet,
+          totalAmountExclVat: totalNet,
+          clientTrn: firstTrn,
+          clientPhone: primary.phone || '',
+          serviceName: isAr ? 'فاتورة ضريبية' : 'Tax Invoice',
+          serviceDescription: itemizedBranches.map(b => `${b.branchName}: ${b.serviceType}`).join(' | '),
+          isFranchiseInvoice: true,
+          franchiseId: group.franchiseId,
+          franchiseName: group.franchiseName,
+          franchiseBranches: itemizedBranches,
+          createdAt: new Date().toISOString(),
+        });
+        createdCount++;
+      }
+
+      // B. Individual branch / non-franchise clients
+      for (const client of individualClients) {
+        // 1. PREPAID MULTI-MONTH CHECK:
+        const skipCheck = shouldSkipMonthlyInvoiceForClient(client, parsedDate);
+        if (skipCheck.shouldSkip) {
+          skippedPrepaidCount++;
+          continue;
+        }
+
+        // Check if invoice already exists for this client for this period
+        const existingForClient = billingRecords.find(
+          r => !r.isFranchiseInvoice && r.clientId === client.id && r.billingPeriod?.trim().toLowerCase() === targetPeriod.trim().toLowerCase()
+        );
+
+        const { isPostpaid, calculatedMonthlyAmount, notes: invoiceNotes } = computeClientAmount(client);
+        const pType: 'prepaid' | 'postpaid' = isPostpaid ? 'postpaid' : 'prepaid';
+        const effectiveDueDate = getBranchDueDate(client);
+
         if (existingForClient) {
-          // Check if there is a new job done
           const hasNewJob = (client as any).lastCleanDate && new Date((client as any).lastCleanDate).getTime() > new Date(existingForClient.createdAt || 0).getTime();
           if (hasNewJob && existingForClient.id) {
             const newTotalAmt = existingForClient.amountDue + calculatedMonthlyAmount;
@@ -940,12 +1109,10 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
             });
             updatedCount++;
           } else {
-            // Skip duplication
             skippedExistingCount++;
             continue;
           }
         } else {
-          // 5-step UAE VAT breakdown: (totalPrice / 1.05) & vat = totalPrice - orig
           const origAmt = Math.round((calculatedMonthlyAmount / 1.05) * 100) / 100;
           const vatAmt = Math.round((calculatedMonthlyAmount - origAmt) * 100) / 100;
           await addDoc(recordsCol, {
@@ -1788,7 +1955,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                         const todayStr = new Date().toISOString().split('T')[0];
                         const isLate = record.status === 'unpaid' && record.dueDate < todayStr;
                         const currentStatus = isLate ? 'late' : record.status;
-                        const matchedClient = clients.find(c => c.id === record.clientId);
+                        const matchedClient = record.isFranchiseInvoice ? undefined : clients.find(c => c.id === record.clientId);
                         const isSelected = selectedRecordIds.includes(record.id || '');
 
                         return (
@@ -1809,7 +1976,9 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                                 />
                                 <div className="min-w-0">
                                   <div className="font-bold text-slate-800 uppercase tracking-wide text-xs truncate">
-                                    {isAr && matchedClient?.nameAr ? matchedClient.nameAr : record.clientName}
+                                    {record.isFranchiseInvoice
+                                      ? (record.franchiseName || record.clientName)
+                                      : (isAr && matchedClient?.nameAr ? matchedClient.nameAr : record.clientName)}
                                   </div>
                                   {matchedClient?.location && (
                                     <span className="text-[10px] text-slate-500 block truncate">📍 {matchedClient.location}</span>
@@ -1965,7 +2134,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                             const todayStr = new Date().toISOString().split('T')[0];
                             const isLate = record.status === 'unpaid' && record.dueDate < todayStr;
                             const currentStatus = isLate ? 'late' : record.status;
-                            const matchedClient = clients.find(c => c.id === record.clientId);
+                            const matchedClient = record.isFranchiseInvoice ? undefined : clients.find(c => c.id === record.clientId);
                             const isSelected = selectedRecordIds.includes(record.id || '');
 
                             return (
@@ -1987,7 +2156,9 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                                 <td className="px-5 py-4">
                                   <div className="flex items-center gap-1.5 flex-wrap">
                                     <span className="font-bold text-slate-800 uppercase tracking-wide">
-                                      {isAr && matchedClient?.nameAr ? matchedClient.nameAr : record.clientName}
+                                      {record.isFranchiseInvoice
+                                        ? (record.franchiseName || record.clientName)
+                                        : (isAr && matchedClient?.nameAr ? matchedClient.nameAr : record.clientName)}
                                     </span>
                                   </div>
                                   {matchedClient?.location && (
@@ -3421,6 +3592,15 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
 
               <button
                 type="button"
+                onClick={() => setShowFranchiseInvoiceModal(true)}
+                className="min-h-[38px] px-3.5 py-2 bg-cyan-700 hover:bg-cyan-800 text-white rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap"
+              >
+                <Building2 className="w-4 h-4 shrink-0" />
+                <span>{isAr ? 'فاتورة فرنشايز موحدة' : 'Franchise Invoice'}</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setShowUnregisteredInvoiceModal(true)}
                 className="min-h-[38px] px-3.5 py-2 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer border border-indigo-200 dark:border-indigo-800"
               >
@@ -3489,16 +3669,27 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                 const todayStr = new Date().toISOString().split('T')[0];
                 const isLate = record.status === 'unpaid' && record.dueDate < todayStr;
                 const currentStatus = isLate ? 'late' : record.status;
-                const matchedClient = clients.find(c => c.id === record.clientId);
+                const matchedClient = record.isFranchiseInvoice ? undefined : clients.find(c => c.id === record.clientId);
 
                 return (
                   <div key={`mob-led-${record.id}`} className="p-4 space-y-2.5 bg-white">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-bold text-slate-800 uppercase tracking-wide text-xs">
-                            {isAr && matchedClient?.nameAr ? matchedClient.nameAr : record.clientName}
+                          <span className="font-bold text-slate-900 uppercase tracking-wide text-xs">
+                            {record.isFranchiseInvoice
+                              ? (record.franchiseName || record.clientName)
+                              : (isAr && matchedClient?.nameAr ? matchedClient.nameAr : record.clientName)}
                           </span>
+                          {record.isFranchiseInvoice ? (
+                            <span className="text-[10px] font-bold text-cyan-800">
+                              · {isAr ? `الشركة الأم (${record.franchiseBranches?.length || 0} فروع)` : `Parent Company (${record.franchiseBranches?.length || 0} Branches)`}
+                            </span>
+                          ) : matchedClient?.isFranchise && matchedClient?.franchiseName ? (
+                            <span className="text-[10px] font-bold text-cyan-800">
+                              · {isAr ? 'الشركة الأم:' : 'Parent:'} {matchedClient.franchiseName} ({matchedClient.branchName || (isAr ? 'فرع' : 'Branch')})
+                            </span>
+                          ) : null}
                           {record.isUnregisteredClient && (
                             <span className="inline-flex items-center gap-1 text-[8px] font-black uppercase text-violet-800 bg-violet-100 border border-violet-200 px-1.5 py-0.5 rounded whitespace-nowrap">
                               <span>✨</span>
@@ -3507,7 +3698,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                           )}
                         </div>
                         {record.serviceName && (
-                          <span className="text-[10px] font-bold text-violet-900 block mt-0.5 truncate">🔧 {record.serviceName}</span>
+                          <span className="text-[10px] font-bold text-violet-900 block mt-0.5 truncate">{record.serviceName}</span>
                         )}
                         <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[9px] font-mono text-slate-500">
                           <span className="font-bold">#{formatInvoiceRef(record)}</span>
@@ -3568,7 +3759,8 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                         <button
                           type="button"
                           onClick={() => {
-                            const client = clients.find(c => c.id === record.clientId);
+                            const client = clients.find(c => c.id === record.clientId)
+                              || (record.isFranchiseInvoice ? clients.find(c => (record.franchiseId && c.franchiseId === record.franchiseId) || (record.franchiseName && c.franchiseName === record.franchiseName)) : undefined);
                             if (client) onSendWhatsApp(client, 'payment_reminder');
                           }}
                           className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg border border-emerald-100 transition cursor-pointer"
@@ -3696,14 +3888,16 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                     const todayStr = new Date().toISOString().split('T')[0];
                     const isLate = record.status === 'unpaid' && record.dueDate < todayStr;
                     const currentStatus = isLate ? 'late' : record.status;
-                    const matchedClient = clients.find(c => c.id === record.clientId);
+                    const matchedClient = record.isFranchiseInvoice ? undefined : clients.find(c => c.id === record.clientId);
 
                     return (
                       <tr key={record.id} className="hover:bg-slate-50/50 transition">
                         <td className="px-5 py-4">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="font-bold text-slate-800 uppercase tracking-wide">
-                              {isAr && matchedClient?.nameAr ? matchedClient.nameAr : record.clientName}
+                              {record.isFranchiseInvoice
+                                ? (record.franchiseName || record.clientName)
+                                : (isAr && matchedClient?.nameAr ? matchedClient.nameAr : record.clientName)}
                             </span>
                             {record.isUnregisteredClient && (
                               <span className="inline-flex items-center gap-1 text-[8px] font-black uppercase text-violet-800 bg-violet-100 border border-violet-200 px-1.5 py-0.5 rounded">
@@ -3722,16 +3916,30 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                               🔧 {record.serviceName}
                             </span>
                           )}
-                          {matchedClient?.isFranchise ? (
-                            <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                              <span className="inline-flex items-center gap-1 text-[9px] font-black text-cyan-800 bg-cyan-50 px-2 py-0.5 rounded-md border border-cyan-200 uppercase tracking-wider">
-                                🏢 {isAr ? 'الفرع:' : 'Branch:'} {matchedClient.branchName || (isAr ? 'الفرع الرئيسي' : 'Main Branch')}
-                              </span>
-                              {matchedClient.franchiseName && (
-                                <span className="text-[9px] font-semibold text-slate-500">
-                                  ({matchedClient.franchiseName})
-                                </span>
+                          {record.isFranchiseInvoice ? (
+                            <div className="mt-1 space-y-0.5">
+                              <div className="text-[10.5px] font-bold text-cyan-800">
+                                {isAr ? 'الشركة الأم (فاتورة مجمّعة):' : 'Parent Company (Consolidated):'}{' '}
+                                {record.franchiseName || record.clientName}
+                                {' · '}
+                                {record.franchiseBranches?.length || 0} {isAr ? 'فروع مرتبطة' : 'Connected Branches'}
+                              </div>
+                              {record.clientTrn && (
+                                <div className="text-[9.5px] font-mono text-slate-600">
+                                  TRN: {record.clientTrn}
+                                </div>
                               )}
+                            </div>
+                          ) : matchedClient?.isFranchise ? (
+                            <div className="mt-1 space-y-0.5 text-[10px]">
+                              {matchedClient.franchiseName && (
+                                <div className="font-bold text-cyan-800">
+                                  {isAr ? 'الشركة الأم:' : 'Parent Company:'} {matchedClient.franchiseName}
+                                </div>
+                              )}
+                              <div className="font-semibold text-slate-600">
+                                {isAr ? 'الفرع:' : 'Branch:'} {matchedClient.branchName || (isAr ? 'الفرع الرئيسي' : 'Main Branch')}
+                              </div>
                             </div>
                           ) : (
                             (record.clientLocation || matchedClient?.location) && (
@@ -3914,11 +4122,19 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
               </button>
             </div>
 
-            {/* Quick Switch to Unregistered / Ad-hoc Generator */}
-            <div className="bg-gradient-to-r from-violet-50 to-indigo-50 border-b border-violet-100 px-6 py-2.5 flex items-center justify-between text-xs">
-              <span className="text-violet-900 font-semibold text-[11px]">
-                {isAr ? 'عميل جديد غير مسجل أو بدون عقد؟' : 'Client not registered or has no contract?'}
-              </span>
+            {/* Quick Switches: Whole Franchise or Ad-hoc */}
+            <div className="bg-slate-50 border-b border-slate-200 px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCreateModal(false);
+                  setShowFranchiseInvoiceModal(true);
+                }}
+                className="text-cyan-700 font-bold hover:text-cyan-900 underline text-[11px] cursor-pointer flex items-center gap-1 transition"
+              >
+                <Building2 className="w-3.5 h-3.5" />
+                <span>{isAr ? 'فاتورة موحدة للفرنشايز بالكامل' : 'Whole-Franchise Invoice'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -3928,7 +4144,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                 className="text-violet-700 font-bold hover:text-violet-950 underline text-[11px] cursor-pointer flex items-center gap-1 transition"
               >
                 <UserPlus className="w-3.5 h-3.5" />
-                <span>{isAr ? 'فاتورة عميل غير مسجل ✨' : 'Ad-hoc Invoice ✨'}</span>
+                <span>{isAr ? 'فاتورة عميل غير مسجل' : 'Ad-hoc Invoice'}</span>
               </button>
             </div>
 
@@ -3945,6 +4161,48 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                   required
                 />
               </div>
+
+              {(() => {
+                const pickedClient = clients.find(c => c.id === selectedClientId);
+                if (!pickedClient?.isFranchise || !pickedClient?.franchiseName) return null;
+                return (
+                  <div className="p-3 bg-cyan-50 border border-cyan-200 rounded-xl space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <span className="font-extrabold text-cyan-950 block">
+                          {isAr ? `الشركة الأم: ${pickedClient.franchiseName}` : `Parent Company: ${pickedClient.franchiseName}`}
+                        </span>
+                        <span className="text-[10.5px] text-cyan-800">
+                          {isAr ? `الفرع المختار: ${pickedClient.branchName || pickedClient.name}` : `Selected branch: ${pickedClient.branchName || pickedClient.name}`}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowCreateModal(false);
+                          setShowFranchiseInvoiceModal(true);
+                        }}
+                        className="px-2.5 py-1.5 bg-cyan-700 hover:bg-cyan-800 text-white rounded-lg text-[10px] font-bold cursor-pointer shrink-0 whitespace-nowrap"
+                      >
+                        {isAr ? 'فاتورة الفرنشايز بالكامل' : 'Whole Franchise Invoice'}
+                      </button>
+                    </div>
+                    <label className="flex items-center gap-2 cursor-pointer select-none pt-1 border-t border-cyan-200/70">
+                      <input
+                        type="checkbox"
+                        checked={billUnderParentCompany}
+                        onChange={(e) => setBillUnderParentCompany(e.target.checked)}
+                        className="rounded border-cyan-400 text-cyan-700 focus:ring-cyan-600"
+                      />
+                      <span className="text-[11px] font-bold text-slate-800">
+                        {isAr
+                          ? `إصدار الفاتورة باسم الشركة الأم (${pickedClient.franchiseName})`
+                          : `Issue invoice under Parent Company Name (${pickedClient.franchiseName})`}
+                      </span>
+                    </label>
+                  </div>
+                );
+              })()}
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
@@ -4570,7 +4828,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
             }
           `}</style>
 
-          <div className="flex flex-col max-h-[95vh] w-full max-w-2xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden print:shadow-none print:border-none print:max-h-none">
+          <div className="flex flex-col max-h-[95vh] w-full max-w-4xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden print:shadow-none print:border-none print:max-h-none">
             {/* Modal top bar */}
             <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between no-print shrink-0">
               <div className="flex items-center gap-2">
@@ -5315,20 +5573,131 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
         let readyToBillCount = 0;
         let estimatedTotal = 0;
 
+        const unifiedFranchiseMap = new Map<string, { franchiseId: string; franchiseName: string; branches: Client[] }>();
+        const individualClients: Client[] = [];
+
         matchedClients.forEach(c => {
+          if (c.isFranchise && c.billingResponsible === 'franchise_level' && (c.franchiseName || c.franchiseId)) {
+            const fId = (c.franchiseId || '').trim();
+            const fName = (c.franchiseName || c.name || '').trim();
+            const gKey = fId ? `id:${fId.toLowerCase()}` : `name:${fName.toLowerCase()}`;
+            const existing = unifiedFranchiseMap.get(gKey);
+            if (existing) {
+              existing.branches.push(c);
+              if (c.franchiseName?.trim()) existing.franchiseName = c.franchiseName.trim();
+            } else {
+              unifiedFranchiseMap.set(gKey, {
+                franchiseId: fId || `FRN-${fName.replace(/[^a-zA-Z0-9]/g, '').substring(0, 6).toUpperCase() || 'GRP'}`,
+                franchiseName: fName,
+                branches: [c],
+              });
+            }
+          } else {
+            individualClients.push(c);
+          }
+        });
+
+        type AutoGenPreviewRow = {
+          key: string;
+          title: string;
+          subtitle: string;
+          amount: number;
+          status: 'prepaid' | 'invoiced' | 'ready';
+          isConsolidated?: boolean;
+        };
+        const previewRows: AutoGenPreviewRow[] = [];
+
+        unifiedFranchiseMap.forEach((group, gKey) => {
+          const activeBranchesToBill: Client[] = [];
+          group.branches.forEach(br => {
+            if (shouldSkipMonthlyInvoiceForClient(br, parsedTargetDate).shouldSkip) {
+              coveredCount++;
+            } else {
+              activeBranchesToBill.push(br);
+            }
+          });
+
+          const fIdLower = group.franchiseId.toLowerCase();
+          const fNameLower = group.franchiseName.toLowerCase();
+          const alreadyConsolidated = billingRecords.some(
+            r =>
+              r.isFranchiseInvoice &&
+              r.billingPeriod?.trim().toLowerCase() === autoGenPeriod.trim().toLowerCase() &&
+              ((r.franchiseId || '').trim().toLowerCase() === fIdLower ||
+                (r.franchiseName || '').trim().toLowerCase() === fNameLower ||
+                (r.clientId || '').trim().toLowerCase() === fIdLower)
+          );
+
+          const groupTotal = (activeBranchesToBill.length > 0 ? activeBranchesToBill : group.branches).reduce((sum, br) => {
+            const freq = parseInt(br.frequency, 10) || 1;
+            const brTotal = Number(br.monthlyAmountInclTax) > 0 ? Number(br.monthlyAmountInclTax) : (br.pricePerClean || 0) * freq;
+            return sum + brTotal;
+          }, 0);
+
+          if (activeBranchesToBill.length === 0) {
+            previewRows.push({
+              key: `frn_${gKey}`,
+              title: `${isAr ? 'الشركة الأم:' : 'Parent Company:'} ${group.franchiseName}`,
+              subtitle: isAr
+                ? `فاتورة مجمعة (${group.branches.length} فروع)`
+                : `Consolidated (${group.branches.length} branches)`,
+              amount: groupTotal,
+              status: 'prepaid',
+              isConsolidated: true,
+            });
+            return;
+          }
+
+          if (alreadyConsolidated) {
+            alreadyInvoicedCount++;
+            previewRows.push({
+              key: `frn_${gKey}`,
+              title: `${isAr ? 'الشركة الأم:' : 'Parent Company:'} ${group.franchiseName}`,
+              subtitle: isAr
+                ? `فاتورة مجمعة (${activeBranchesToBill.length} فروع)`
+                : `Consolidated (${activeBranchesToBill.length} branches)`,
+              amount: groupTotal,
+              status: 'invoiced',
+              isConsolidated: true,
+            });
+            return;
+          }
+
+          readyToBillCount++;
+          estimatedTotal += groupTotal;
+          previewRows.push({
+            key: `frn_${gKey}`,
+            title: `${isAr ? 'الشركة الأم:' : 'Parent Company:'} ${group.franchiseName}`,
+            subtitle: isAr
+              ? `فاتورة مجمعة (${activeBranchesToBill.length} فروع)`
+              : `Consolidated (${activeBranchesToBill.length} branches)`,
+            amount: groupTotal,
+            status: 'ready',
+            isConsolidated: true,
+          });
+        });
+
+        individualClients.forEach(c => {
           const skipCheck = shouldSkipMonthlyInvoiceForClient(c, parsedTargetDate);
+          const freq = parseInt(c.frequency, 10) || 1;
+          const price = Number(c.monthlyAmountInclTax) > 0 ? Number(c.monthlyAmountInclTax) : (c.pricePerClean || 0) * freq;
+          const periodLabel = c.paymentDuePeriod ? `Period: ${c.paymentDuePeriod}` : (c.paymentDueDayEnd ? `Day ${c.paymentDueDayEnd}` : 'Standard 10th');
+          const displayTitle = c.isFranchise && c.branchName ? `${c.name} (${c.branchName})` : c.name;
+
           if (skipCheck.shouldSkip) {
             coveredCount++;
+            previewRows.push({ key: c.id, title: displayTitle, subtitle: periodLabel, amount: price, status: 'prepaid' });
             return;
           }
           const alreadyExists = billingRecords.some(r => r.clientId === c.id && r.billingPeriod?.trim().toLowerCase() === autoGenPeriod.trim().toLowerCase());
           if (alreadyExists) {
             alreadyInvoicedCount++;
+            previewRows.push({ key: c.id, title: displayTitle, subtitle: periodLabel, amount: price, status: 'invoiced' });
             return;
           }
           readyToBillCount++;
-          const freq = parseInt(c.frequency, 10) || 1;
-          estimatedTotal += (c.pricePerClean || 0) * freq;
+          estimatedTotal += price;
+          previewRows.push({ key: c.id, title: displayTitle, subtitle: periodLabel, amount: price, status: 'ready' });
         });
 
         const currMonthName = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
@@ -5533,54 +5902,49 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                 {/* 4. Client Preview Scrollable List */}
                 <div className="space-y-1.5">
                   <span className="block text-[10px] font-black text-slate-500 uppercase tracking-wider">
-                    {isAr ? 'قائمة العملاء المشمولين في هذا النطاق:' : 'Preview of Included Clients in Selected Bracket:'}
+                    {isAr ? 'قائمة الفواتير المشمولة في هذا النطاق:' : 'Preview of Invoices to Generate in Selected Bracket:'}
                   </span>
                   <div className="max-h-44 overflow-y-auto space-y-1 bg-slate-50 p-2 rounded-xl border border-slate-200">
-                    {matchedClients.length === 0 ? (
+                    {previewRows.length === 0 ? (
                       <p className="text-center text-slate-400 py-3 text-xs italic">
                         {isAr ? 'لا يوجد عملاء يطابقون هذه الفترة' : 'No clients match this interval'}
                       </p>
                     ) : (
-                      matchedClients.map(c => {
-                        const isPrepaidCovered = shouldSkipMonthlyInvoiceForClient(c, parsedTargetDate).shouldSkip;
-                        const isAlreadyBilled = billingRecords.some(r => r.clientId === c.id && r.billingPeriod?.trim().toLowerCase() === autoGenPeriod.trim().toLowerCase());
-                        const freq = parseInt(c.frequency, 10) || 1;
-                        const price = (c.pricePerClean || 0) * freq;
-
-                        return (
-                          <div
-                            key={c.id}
-                            className="flex items-center justify-between p-2 bg-white rounded-lg border border-slate-200 text-xs"
-                          >
-                            <div>
-                              <span className="font-bold text-slate-900 block truncate max-w-[240px]">
-                                {c.name}
-                              </span>
-                              <span className="text-[9px] font-mono text-slate-400">
-                                {c.paymentDuePeriod ? `Period: ${c.paymentDuePeriod}` : (c.paymentDueDayEnd ? `Day ${c.paymentDueDayEnd}` : 'Standard 10th')}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono font-bold text-slate-800 text-[11px]">
-                                {price} AED
-                              </span>
-                              {isPrepaidCovered ? (
-                                <span className="px-2 py-0.5 rounded-full text-[8.5px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                                  {isAr ? 'دفعة مقدمة' : 'Prepaid Skip'}
-                                </span>
-                              ) : isAlreadyBilled ? (
-                                <span className="px-2 py-0.5 rounded-full text-[8.5px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                  {isAr ? 'مفوتر مسبقاً' : 'Invoiced ✓'}
-                                </span>
-                              ) : (
-                                <span className="px-2 py-0.5 rounded-full text-[8.5px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
-                                  {isAr ? 'جاهز للفوترة' : 'Ready'}
-                                </span>
-                              )}
-                            </div>
+                      previewRows.map(row => (
+                        <div
+                          key={row.key}
+                          className={`flex items-center justify-between p-2 rounded-lg border text-xs ${
+                            row.isConsolidated ? 'bg-indigo-50/40 border-indigo-200' : 'bg-white border-slate-200'
+                          }`}
+                        >
+                          <div>
+                            <span className="font-bold text-slate-900 block truncate max-w-[260px]">
+                              {row.title}
+                            </span>
+                            <span className="text-[9px] font-mono text-slate-500">
+                              {row.subtitle}
+                            </span>
                           </div>
-                        );
-                      })
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono font-bold text-slate-800 text-[11px]">
+                              {row.amount.toLocaleString()} AED
+                            </span>
+                            {row.status === 'prepaid' ? (
+                              <span className="px-2 py-0.5 rounded-full text-[8.5px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                                {isAr ? 'دفعة مقدمة' : 'Prepaid Skip'}
+                              </span>
+                            ) : row.status === 'invoiced' ? (
+                              <span className="px-2 py-0.5 rounded-full text-[8.5px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                {isAr ? 'مفوتر مسبقاً' : 'Invoiced ✓'}
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-full text-[8.5px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
+                                {isAr ? 'جاهز للفوترة' : 'Ready'}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      ))
                     )}
                   </div>
                 </div>
@@ -5699,6 +6063,21 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
             setInvoiceViewMode('client');
             setShowInvoicePrintModal(true);
           }}
+        />
+      )}
+
+      {/* CONSOLIDATED FRANCHISE TAX INVOICE MODAL */}
+      {showFranchiseInvoiceModal && (
+        <FranchiseConsolidatedInvoiceModal
+          clients={clients}
+          serviceLogs={serviceLogs}
+          actorName={currentUser?.name || 'Admin / Accounting'}
+          onClose={() => setShowFranchiseInvoiceModal(false)}
+          onSuccess={(msg, createdRecord) => {
+            triggerAlert(msg, 'success');
+            handleOpenInvoice(createdRecord);
+          }}
+          onError={(msg) => triggerAlert(msg, 'error')}
         />
       )}
 

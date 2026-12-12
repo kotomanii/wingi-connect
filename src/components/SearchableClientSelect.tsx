@@ -50,7 +50,7 @@ export default function SearchableClientSelect({
 
   const selectedClientName = selectedClient
     ? (selectedClient.isFranchise && selectedClient.franchiseName
-        ? `${selectedClient.franchiseName} (${selectedClient.branchName || (isAr ? 'الفرع الرئيسي' : 'Main Branch')})`
+        ? `${selectedClient.franchiseName} — ${isAr ? 'الفرع:' : 'Branch:'} ${selectedClient.branchName || (isAr ? 'الرئيسي' : 'Main')}`
         : (selectedClient.branchName ? `${clientPrimaryName} (${selectedClient.branchName})` : clientPrimaryName)) + (selectedClient.nameAr && !isAr ? ` / ${selectedClient.nameAr}` : '')
     : '';
 
@@ -92,6 +92,7 @@ export default function SearchableClientSelect({
     const filteredClients = clients.filter(c => 
       c.name.toLowerCase().includes(normalizedSearch) ||
       (c.nameAr || '').toLowerCase().includes(normalizedSearch) ||
+      (c.franchiseName || '').toLowerCase().includes(normalizedSearch) ||
       (c.id || '').toLowerCase().includes(normalizedSearch) ||
       (c.branchName || '').toLowerCase().includes(normalizedSearch) ||
       (c.location || '').toLowerCase().includes(normalizedSearch)
@@ -227,7 +228,7 @@ export default function SearchableClientSelect({
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="font-extrabold block text-slate-800">
                           {client.isFranchise && client.franchiseName 
-                            ? `${client.franchiseName} (${client.branchName || (isAr ? 'الفرع الرئيسي' : 'Main Branch')})` 
+                            ? `${isAr ? 'الشركة الأم:' : 'Parent Company:'} ${client.franchiseName}` 
                             : (client.branchName ? `${isAr && client.nameAr ? client.nameAr : client.name} (${client.branchName})` : (isAr && client.nameAr ? client.nameAr : client.name))}
                         </span>
                         {client.nameAr && !isAr && (
@@ -246,7 +247,7 @@ export default function SearchableClientSelect({
                       </span>
                     </div>
                     <div className="flex items-center justify-between w-full text-[10px] text-slate-400 font-medium">
-                      <span>{client.isFranchise && client.franchiseName ? `${isAr ? 'الفرع:' : 'Branch:'} ${client.branchName || (isAr ? 'الرئيسي' : 'Main')}` : (client.location || 'Al Ain Commercial')}</span>
+                      <span>{client.isFranchise && client.franchiseName ? `${isAr ? 'الفرع:' : 'Branch:'} ${client.branchName || client.name}` : (client.location || 'Al Ain Commercial')}</span>
                       {displayPrice && (
                         <span className="text-emerald-600 font-bold">د.إ {client.pricePerClean}/{isAr ? 'زيارة' : 'visit'}</span>
                       )}

@@ -98,6 +98,21 @@ export function classifyFirestoreError(err: any): {
     };
   }
 
+  const isPerQueryMemoryLimit =
+    msgLower.includes('128.00 mib') ||
+    msgLower.includes('134,217,728') ||
+    msgLower.includes('attempted to use') ||
+    (msgLower.includes('in-memory') && msgLower.includes('limit'));
+
+  if (isPerQueryMemoryLimit) {
+    return {
+      category: 'precondition',
+      code: code || 'query-memory-limit',
+      message: rawMessage,
+      isNetworkIssue: false,
+    };
+  }
+
   if (
     !isLocalStorageQuota &&
     (code === 'resource-exhausted' || msgLower.includes('resource_exhausted') || msgLower.includes('quota exceeded') || msgLower.includes('limit exceeded'))

@@ -158,7 +158,12 @@ service cloud.firestore {
         && (!('collectorNotes' in data) || data.collectorNotes == null || (data.collectorNotes is string && data.collectorNotes.size() <= 5000))
         && (!('clientSignature' in data) || data.clientSignature == null || (data.clientSignature is string && data.clientSignature.size() <= 400000))
         && (!('issuerSignature' in data) || data.issuerSignature == null || (data.issuerSignature is string && data.issuerSignature.size() <= 400000))
-        && (!('history' in data) || data.history == null || (data.history is list && data.history.size() <= 200));
+        && (!('history' in data) || data.history == null || (data.history is list && data.history.size() <= 200))
+        && isOptBool(data, 'isFranchiseInvoice')
+        && isOptStr(data, 'franchiseId', 150)
+        && isOptStr(data, 'franchiseName', 300)
+        && isOptStr(data, 'clientTrn', 80)
+        && isOptList(data, 'franchiseBranches', 100);
     }
 
     function isValidInvoiceHistory(data) {

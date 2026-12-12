@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, Suspense } from 'react';
 import { lazyWithRetry } from './utils/lazyWithRetry';
-import { db, auth, onAuthStateChanged, firebaseSignOut, testFirestoreConnection, reconnectFirestoreNetwork, collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, getDocFromServer, getDocsFromServer, ACTIVE_FIREBASE_PROJECT_ID, setDoc, strictSetDocToCloud, strictUpdateDocToCloud, isFirestoreOfflineOrUnavailableError, getDocs, query, orderBy, limit, handleFirestoreError, OperationType } from './firebase';
+import { db, auth, onAuthStateChanged, firebaseSignOut, testFirestoreConnection, reconnectFirestoreNetwork, collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, getDocFromServer, getDocsFromServer, ACTIVE_FIREBASE_PROJECT_ID, setDoc, strictSetDocToCloud, strictUpdateDocToCloud, isFirestoreOfflineOrUnavailableError, getDocs, query, orderBy, limit, handleFirestoreError, OperationType, cacheServiceLogsFallback } from './firebase';
+import { subscribeServiceLogsSafe, fetchAllServiceLogsPaginated } from './utils/serviceLogsSync';
 import { Client, OffDay, ServiceLog, BillingRecord } from './types';
 import {
   isAppOnlineNow,
@@ -1188,19 +1189,10 @@ export default function App() {
       }
     );
 
-    const logsCollection = collection(db, 'service_logs');
-    unsubscribeLogs = onSnapshot(
-      logsCollection,
-      async (snapshot) => {
+    unsubscribeLogs = subscribeServiceLogsSafe({
+      onLogsUpdated: async (logData) => {
         await fastHydrationPromise;
         if (isCancelled) return;
-        const logData: ServiceLog[] = [];
-        snapshot.forEach((docSnap) => {
-          logData.push({
-            id: docSnap.id,
-            ...(docSnap.data() as Omit<ServiceLog, 'id'>),
-          });
-        });
         // Full high-resolution photos stay cached natively in IndexedDB;
         // avoid blocking the main thread with synchronous multi-MB localStorage JSON stringification.
         if (logData.length > 0) {
@@ -1208,18 +1200,21 @@ export default function App() {
           const preservedLogs = await mergePreserveMediaLogs(logData);
           if (isCancelled) return;
           setServiceLogs(preservedLogs);
-          scheduleIdleWrite(() => saveAllFastServiceLogs(preservedLogs));
+          scheduleIdleWrite(() => {
+            void saveAllFastServiceLogs(preservedLogs);
+            cacheServiceLogsFallback(preservedLogs);
+          });
         } else if (!hasCachedFastLogs || sawNonEmptyCloudLogs) {
           setServiceLogs(logData);
         }
       },
-      (error) => {
+      onError: (error) => {
         console.error('Firestore subscription error (service_logs):', error);
         try {
           handleFirestoreError(error, OperationType.LIST, 'service_logs');
         } catch (e) {}
-      }
-    );
+      },
+    });
 
     const billingCollection = collection(db, 'billing_records');
     unsubscribeBilling = onSnapshot(
@@ -2320,7 +2315,7 @@ export default function App() {
       // Fetch core collections independently so a slow cellular stall on one does not discard the others
       const [clientsRes, logsRes, offDaysRes, billingRes] = await Promise.allSettled([
         withSyncTimeout(getDocsFromServer(collection(db, 'clients')), 'clients'),
-        withSyncTimeout(getDocsFromServer(collection(db, 'service_logs')), 'service_logs'),
+        withSyncTimeout(fetchAllServiceLogsPaginated({ fromServer: true }), 'service_logs', 45000),
         withSyncTimeout(getDocsFromServer(collection(db, 'off_days')), 'off_days'),
         withSyncTimeout(getDocsFromServer(collection(db, 'billing_records')), 'billing_records'),
       ]);
@@ -2336,12 +2331,8 @@ export default function App() {
         });
       }
 
-      const rawLogData: ServiceLog[] = [];
-      if (logsRes.status === 'fulfilled') {
-        logsRes.value.forEach((docSnap) => {
-          rawLogData.push({ id: docSnap.id, ...(docSnap.data() as Omit<ServiceLog, 'id'>) });
-        });
-      }
+      const rawLogData: ServiceLog[] =
+        logsRes.status === 'fulfilled' ? logsRes.value.logs : [];
       const logData = rawLogData.length > 0 ? await mergePreserveMediaLogs(rawLogData) : [];
 
       const offDayData: OffDay[] = [];

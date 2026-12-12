@@ -1,9 +1,9 @@
 import React from 'react';
-import { AlertTriangle, Check, Clock, Truck } from 'lucide-react';
 import WingiLogo from './WingiLogo';
-import { BillingRecord, Client } from '../types';
+import { BillingRecord, Client, FranchiseInvoiceBranchItem } from '../types';
 import { formatInvoiceRef } from '../utils/invoiceUtils';
 import { isValidSignatureDataUrl } from '../firebase';
+import { formatFrequencyLabel } from '../utils/scheduleEngine';
 
 export interface OfficialInvoiceSheetProps {
   record: BillingRecord;
@@ -20,6 +20,12 @@ export interface OfficialInvoiceSheetProps {
   isExport?: boolean;
 }
 
+const fmtCurrency = (val: number) =>
+  Number(val || 0).toLocaleString(undefined, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+
 export default function OfficialInvoiceSheet({
   record,
   clients = [],
@@ -34,15 +40,19 @@ export default function OfficialInvoiceSheet({
   logoDataUrl,
   isExport = false,
 }: OfficialInvoiceSheetProps) {
-  const matchedClient =
-    explicitClient ||
-    clients.find((c) => c.id === record.clientId) ||
-    clients.find(
-      (c) =>
-        Boolean(c.name && record.clientName) &&
-        c.name.trim().toLowerCase() === (record.clientName || '').trim().toLowerCase()
-    ) ||
-    null;
+  const isAr = lang === 'ar';
+  const currencyUnit = isAr ? 'د.إ' : 'AED';
+
+  const matchedClient = record.isFranchiseInvoice
+    ? null
+    : explicitClient ||
+      clients.find((c) => c.id === record.clientId) ||
+      clients.find(
+        (c) =>
+          Boolean(c.name && record.clientName) &&
+          c.name.trim().toLowerCase() === (record.clientName || '').trim().toLowerCase()
+      ) ||
+      null;
 
   const rawIssuerSig = issuerSignature !== undefined ? issuerSignature : record.issuerSignature;
   const rawClientSig = clientSignature !== undefined ? clientSignature : record.clientSignature;
@@ -57,23 +67,37 @@ export default function OfficialInvoiceSheet({
     issuerSignerName ||
     record.issuerSignerName ||
     record.dispatchedToCollector ||
-    (lang === 'ar' ? 'مندوب العمليات والتحصيل المعتمد' : 'Authorized Treasury / Operations Officer');
+    (isAr ? 'المفوض بالتوقيع' : 'Authorized Signatory');
+
+  // Resolve Parent Company Name explicitly (never displayed as a branch)
+  const resolvedFranchiseId = (record.franchiseId || matchedClient?.franchiseId || '').trim();
+  const resolvedParentCompanyName = (
+    record.franchiseName ||
+    matchedClient?.franchiseName ||
+    (record.isFranchiseInvoice ? record.clientName : '') ||
+    ''
+  ).trim();
+
+  const isFranchiseContext = Boolean(
+    record.isFranchiseInvoice ||
+      (record.franchiseBranches && record.franchiseBranches.length > 0) ||
+      matchedClient?.isFranchise ||
+      resolvedParentCompanyName
+  );
 
   const resolvedClientSigner =
     clientSignerName ||
     record.clientSignerName ||
-    matchedClient?.nameAr ||
-    matchedClient?.name ||
-    record.clientName ||
-    'Client';
+    (record.isFranchiseInvoice && resolvedParentCompanyName
+      ? resolvedParentCompanyName
+      : matchedClient?.nameAr || matchedClient?.name || record.clientName || 'Client');
+
+  const resolvedClientTrn = (record.clientTrn || matchedClient?.vatNumber || '').trim();
 
   const shouldShowCompanyTrn =
     record.showCompanyTrn !== false && (record.isTaxIncluded !== false || record.paysVat === true);
-  const isVatClient =
-    shouldShowCompanyTrn &&
-    (record.paysVat !== undefined
-      ? record.paysVat
-      : Boolean(matchedClient?.vatNumber && matchedClient.vatNumber.trim() && matchedClient?.paysVat !== false));
+  const isTaxIncl =
+    record.showCompanyTrn !== false && (record.isTaxIncluded !== false || record.paysVat === true);
 
   let trnNumber = '100483928100003';
   try {
@@ -82,21 +106,150 @@ export default function OfficialInvoiceSheet({
     }
   } catch (_) {}
 
-  const isTaxIncl =
-    record.showCompanyTrn !== false && (record.isTaxIncluded !== false || record.paysVat === true);
   const totalAmount = Number(record.amountDue) || 0;
-  const netAmount = isTaxIncl ? Math.round((totalAmount / 1.05) * 100) / 100 : totalAmount;
-  const vatAmount = isTaxIncl ? Math.round((totalAmount - netAmount) * 100) / 100 : 0;
+  const netAmount =
+    typeof record.totalAmountExclVat === 'number' && record.totalAmountExclVat > 0
+      ? Math.round(record.totalAmountExclVat * 100) / 100
+      : isTaxIncl
+      ? Math.round((totalAmount / 1.05) * 100) / 100
+      : totalAmount;
+  const vatAmount =
+    typeof record.vatAmount === 'number' && record.vatAmount >= 0 && isTaxIncl
+      ? Math.round(record.vatAmount * 100) / 100
+      : isTaxIncl
+      ? Math.round((totalAmount - netAmount) * 100) / 100
+      : 0;
   const paidAmount =
     viewMode === 'collection_receipt' ? totalAmount : Number(record.amountPaid) || 0;
   const balanceRemaining =
     viewMode === 'collection_receipt' ? 0 : Math.max(0, totalAmount - paidAmount);
 
+  // Connected franchise branches from client register
+  const networkBranches = React.useMemo(() => {
+    if (!isFranchiseContext) return [];
+    const fIdLower = resolvedFranchiseId.toLowerCase();
+    const fNameLower = resolvedParentCompanyName.toLowerCase();
+    return clients.filter((c) => {
+      if (fIdLower && (c.franchiseId || '').trim().toLowerCase() === fIdLower) return true;
+      if (fNameLower && (c.franchiseName || '').trim().toLowerCase() === fNameLower) return true;
+      return false;
+    });
+  }, [clients, isFranchiseContext, resolvedFranchiseId, resolvedParentCompanyName]);
+
+  // Itemized connected branches breakdown (stored explicitly on consolidated invoices,
+  // or derived when the client/record is billed at franchise level)
+  const itemizedBranches: FranchiseInvoiceBranchItem[] = React.useMemo(() => {
+    if (Array.isArray(record.franchiseBranches) && record.franchiseBranches.length > 0) {
+      return record.franchiseBranches;
+    }
+    if (
+      (record.isFranchiseInvoice || matchedClient?.billingResponsible === 'franchise_level') &&
+      networkBranches.length > 0
+    ) {
+      return networkBranches.map((b) => {
+        const freqNum = Math.max(1, parseInt(String(b.frequency || '1'), 10) || 1);
+        let unitNet = 0;
+        if (typeof b.monthlyAmountExclTax === 'number' && b.monthlyAmountExclTax > 0) {
+          unitNet = Math.round(b.monthlyAmountExclTax * 100) / 100;
+        } else if (typeof b.monthlyAmountInclTax === 'number' && b.monthlyAmountInclTax > 0) {
+          unitNet = isTaxIncl
+            ? Math.round((b.monthlyAmountInclTax / 1.05) * 100) / 100
+            : Math.round(b.monthlyAmountInclTax * 100) / 100;
+        } else {
+          const fallbackMonthly = Number(b.monthlyAmountTyped) || Number(b.pricePerClean || 0) * freqNum;
+          unitNet =
+            b.monthlyAmountTaxType === 'tax_included' && isTaxIncl
+              ? Math.round((fallbackMonthly / 1.05) * 100) / 100
+              : Math.round(fallbackMonthly * 100) / 100;
+        }
+        const unitVat = isTaxIncl ? Math.round(unitNet * 0.05 * 100) / 100 : 0;
+        const unitTotal = Math.round((unitNet + unitVat) * 100) / 100;
+        return {
+          clientId: b.id || '',
+          branchName: b.branchName || b.name || 'Branch',
+          clientName: b.name || '',
+          nameAr: b.nameAr,
+          location: b.location,
+          phone: b.phone,
+          vatNumber: b.vatNumber || resolvedClientTrn || '',
+          serviceType: b.serviceType || record.serviceName || 'GTC',
+          frequency: b.frequency || '1',
+          billingPeriod: record.billingPeriod,
+          netAmountExclVat: unitNet,
+          vatAmount: unitVat,
+          totalAmountInclVat: unitTotal,
+          serviceDescription: `${b.serviceType || 'Grease Trap Cleaning'} — ${formatFrequencyLabel(b.frequency, lang)}`,
+        };
+      });
+    }
+    return [];
+  }, [
+    record.franchiseBranches,
+    record.isFranchiseInvoice,
+    record.billingPeriod,
+    record.serviceName,
+    matchedClient?.billingResponsible,
+    networkBranches,
+    isTaxIncl,
+    resolvedClientTrn,
+    lang,
+  ]);
+
+  const uniqueServiceTypes = React.useMemo(() => {
+    if (itemizedBranches.length > 0) {
+      return Array.from(new Set(itemizedBranches.map((b) => b.serviceType).filter(Boolean))).join(', ');
+    }
+    return (
+      record.serviceName ||
+      matchedClient?.serviceType ||
+      (isAr ? 'تنظيف مصائد الدهون' : 'Grease Trap Cleaning')
+    );
+  }, [itemizedBranches, record.serviceName, matchedClient?.serviceType, isAr]);
+
+  const uniqueFrequencies = React.useMemo(() => {
+    if (itemizedBranches.length > 0) {
+      return Array.from(
+        new Set(itemizedBranches.map((b) => formatFrequencyLabel(b.frequency, lang)).filter(Boolean))
+      ).join(' · ');
+    }
+    if (matchedClient?.frequency) {
+      return formatFrequencyLabel(matchedClient.frequency, lang);
+    }
+    return isAr ? 'حسب العقد' : 'Per Contract';
+  }, [itemizedBranches, matchedClient?.frequency, lang, isAr]);
+
+  const issueDateStr =
+    record.invoiceDate ||
+    (record.createdAt ? record.createdAt.substring(0, 10) : new Date().toISOString().substring(0, 10));
+
+  const documentTitle = isAr ? 'فاتورة ضريبية' : 'Tax Invoice';
+
+  const statusText =
+    viewMode === 'collection_receipt' || record.status === 'paid'
+      ? isAr
+        ? 'مسددة'
+        : 'PAID'
+      : record.status === 'late'
+      ? isAr
+        ? 'متأخرة'
+        : 'OVERDUE'
+      : isAr
+      ? 'مستحقة'
+      : 'UNPAID';
+
+  // Suppress legacy auto-generated boilerplate notes on the invoice sheet
+  const cleanNotes = React.useMemo(() => {
+    const raw = (record.notes || '').trim();
+    if (!raw) return '';
+    if (/^Consolidated Tax Invoice for Parent Company\b/i.test(raw)) return '';
+    return raw;
+  }, [record.notes]);
+
   return (
-    <div className="space-y-6 text-slate-800 bg-white" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
-      {/* Document Header */}
-      <div className="border-b-2 border-slate-900 pb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
+    <div className="space-y-5 text-slate-900 bg-white" dir={isAr ? 'rtl' : 'ltr'}>
+      {/* Clean UAE Tax Invoice Header */}
+      <div className="border-b-2 border-slate-900 pb-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+        <div className="flex items-start gap-3">
           <WingiLogo
             size="sm"
             showTagline={false}
@@ -104,634 +257,408 @@ export default function OfficialInvoiceSheet({
             srcOverride={logoDataUrl}
             className="shrink-0"
           />
-          <div className="space-y-0.5">
-            <h1 className="text-base sm:text-lg font-black text-slate-900 tracking-tight leading-tight uppercase">
-              {lang === 'ar'
+          <div className="space-y-0.5 text-xs">
+            <h1 className="text-sm sm:text-base font-black text-slate-950 uppercase tracking-tight">
+              {isAr
                 ? 'وينجي لتنظيف مصائد الدهون وإزالة النفايات ذ.م.م - ش.ش.و'
                 : 'WINGI For Grease Traps Cleaning & Wastes Removal L.L.C -S.P.C'}
             </h1>
-            <p className="text-[9px] font-bold uppercase tracking-widest text-indigo-600 leading-normal">
-              {lang === 'ar'
-                ? 'الحلول الذكية للبيئة وإدارة النفايات والمصارف'
-                : 'Smart Environmental & Waste Solutions'}
+            <p className="text-[11px] text-slate-600">
+              {isAr ? 'العين، أبوظبي، الإمارات العربية المتحدة' : 'Al Ain, Abu Dhabi, UAE'} · +971 54 305 6752 · info@wingico.com
             </p>
-            <p className="text-[8px] text-slate-400 font-bold uppercase tracking-widest leading-none mt-0.5">
-              {lang === 'ar'
-                ? 'حساب الفوترة وتفريغ مصائد الدهون التشغيلي'
-                : 'Operational Dispatch Billing & Ledger Account'}
-            </p>
-
-            {isVatClient && shouldShowCompanyTrn ? (
-              <div className="mt-1 pb-1">
-                <p className="text-[9px] font-mono font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 inline-block">
-                  {lang === 'ar'
-                    ? `الرقم الضريبي الموحد للهيئة (TRN): ${trnNumber}`
-                    : `UAE FTA Tax Registration No (TRN): ${trnNumber}`}
-                </p>
-                {(record.clientTrn || matchedClient?.vatNumber) && (
-                  <p className="text-[8.5px] font-mono text-slate-500 mt-0.5">
-                    {lang === 'ar' ? 'الرقم الضريبي للعميل' : 'Customer TRN'}:{' '}
-                    {record.clientTrn || matchedClient?.vatNumber}
-                  </p>
-                )}
-              </div>
-            ) : (
-              <div className="mt-1 pb-1">
-                <span className="text-[8.5px] font-bold uppercase tracking-wider text-slate-500 bg-slate-100 px-2 py-0.5 rounded border border-slate-200 inline-block">
-                  {lang === 'ar'
-                    ? 'فاتورة تجارية (غير خاضعة لضريبة القيمة المضافة)'
-                    : 'Commercial Non-VAT Invoice'}
-                </span>
-              </div>
+            {shouldShowCompanyTrn && (
+              <p className="text-[11px] font-mono font-bold text-slate-800 pt-0.5">
+                {isAr ? `الرقم الضريبي (TRN): ${trnNumber}` : `TRN: ${trnNumber}`}
+              </p>
             )}
-
-            {/* Official Contact Row */}
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[9px] font-mono text-slate-500 mt-1">
-              <span className="font-semibold text-indigo-700">✉ info@wingico.com</span>
-              <span className="text-slate-300">•</span>
-              <span className="font-semibold text-emerald-700">🌐 wingico.com</span>
-              <span className="text-slate-300">•</span>
-              <span>📞 +971 54 305 6752</span>
-            </div>
           </div>
         </div>
 
-        <div className={lang === 'ar' ? 'text-right sm:text-left' : 'text-left sm:text-right'}>
-          <span
-            className={`inline-flex items-center gap-1.5 px-3 py-1 text-[9px] font-extrabold uppercase tracking-widest rounded-full select-none border whitespace-nowrap ${
-              viewMode === 'collection_receipt' || record.status === 'paid'
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                : record.status === 'late'
-                ? 'bg-rose-50 border-rose-200 text-rose-800'
-                : 'bg-indigo-50 border-indigo-200 text-indigo-800'
-            }`}
-          >
-            {(viewMode === 'collection_receipt' || record.status === 'paid') && (
-              <Check className="w-3.5 h-3.5 stroke-[3px]" />
-            )}
-            {viewMode !== 'collection_receipt' && record.status === 'late' && (
-              <AlertTriangle className="w-3.5 h-3.5" />
-            )}
-            {viewMode !== 'collection_receipt' && record.status === 'unpaid' && (
-              <Clock className="w-3.5 h-3.5" />
-            )}
-            <span>
-              {viewMode === 'collection_receipt'
-                ? lang === 'ar'
-                  ? '✓ تم السداد والتحصيل الميداني'
-                  : '✓ PAID & COLLECTED (RECEIPT)'
-                : record.status === 'paid'
-                ? lang === 'ar'
-                  ? 'تم السداد بالكامل'
-                  : 'Ledger Paid'
-                : record.status === 'late'
-                ? lang === 'ar'
-                  ? 'متأخرة السداد'
-                  : 'Overdue'
-                : lang === 'ar'
-                ? 'مستحقة السداد'
-                : 'Outstanding'}
+        <div className={`${isAr ? 'text-right sm:text-left' : 'text-left sm:text-right'} shrink-0`}>
+          <h2 className="text-xl sm:text-2xl font-black uppercase tracking-tight text-slate-950">
+            {documentTitle}
+          </h2>
+          <div className="flex sm:justify-end items-center gap-2 mt-1">
+            <span className="font-mono text-xs font-bold text-slate-700">
+              #{formatInvoiceRef(record)}
             </span>
-          </span>
-          <p className="text-[10px] font-mono font-bold text-slate-500 mt-1.5">
-            {viewMode === 'accountant'
-              ? `${lang === 'ar' ? 'الرقم التعريفي للمستند' : 'Doc Ref'}: #${formatInvoiceRef(record)}`
-              : viewMode === 'collection_receipt'
-              ? `${lang === 'ar' ? 'رقم إيصال التحصيل المعتمد' : 'Receipt Ref'}: #${formatInvoiceRef(record)}`
-              : `${lang === 'ar' ? 'مرجع الفاتورة الرسمية' : 'Official Invoice Ref'}: #${formatInvoiceRef(record)}`}
-          </p>
-        </div>
-      </div>
-
-      {/* Collector notice banner if in collection mode */}
-      {viewMode === 'collection_receipt' && (
-        <div className="bg-emerald-500/10 border border-emerald-300/40 rounded-xl p-3.5 flex items-start gap-3 no-print">
-          <Truck className="w-4 h-4 text-emerald-700 mt-0.5 shrink-0" />
-          <div className="text-[11px] text-emerald-900 leading-relaxed font-medium">
-            <span className="font-black uppercase tracking-wider block text-emerald-800 text-[10px]">
-              {lang === 'ar'
-                ? 'إشعار وضع تسليم التحصيل الميداني:'
-                : 'Field Collection Handover Voucher Mode:'}
-            </span>
-            {lang === 'ar'
-              ? 'تتم طباعة هذه الفاتورة كـ "مسددة بالكامل" لتسليمها للعميل فور استلام المبلغ نقداً أو شيكاً. حالة السجل في النظام تبقى (غير مسددة) حتى يتم الاعتماد المالي في مكتب التحصيل.'
-              : 'This document is formatted as PAID for immediate customer hand-off upon cash/cheque collection. The system record remains unpaid until officially settled.'}
-          </div>
-        </div>
-      )}
-
-      {/* Status Ribbon banner - Official Collection Document & Settlement Voucher */}
-      <div className="bg-slate-100 border-2 border-slate-900 p-5 rounded-xl flex items-center gap-4 print:border-black print:bg-white">
-        <div
-          className={`w-12 h-12 rounded-xl text-white flex items-center justify-center font-black text-lg shadow-md shrink-0 select-none ${
-            viewMode === 'collection_receipt' || record.status === 'paid'
-              ? 'bg-emerald-700'
-              : record.status === 'late'
-              ? 'bg-rose-700'
-              : 'bg-slate-900'
-          }`}
-        >
-          {viewMode === 'collection_receipt' || record.status === 'paid' ? '✓' : '$'}
-        </div>
-        <div className="space-y-0.5">
-          <h3 className="text-sm sm:text-base font-black text-slate-950 uppercase tracking-wider print:text-black">
-            {lang === 'ar'
-              ? 'مستند تحصيل رسمي • سند تسوية وإثبات سداد معتمد'
-              : 'OFFICIAL COLLECTION DOCUMENT • SETTLEMENT VOUCHER & PROOF OF PAYMENT'}
-          </h3>
-          <p className="text-[11px] font-bold text-slate-700 leading-normal print:text-black">
-            {viewMode === 'collection_receipt'
-              ? lang === 'ar'
-                ? 'إيصال رسمي معتمد لسداد وتخليص قيمة خدمات سحب مصائد الدهون والصرف الصحي الميداني.'
-                : 'Certified official settlement voucher and proof of payment for commercial wastewater and grease trap maintenance services.'
-              : record.status === 'paid'
-              ? lang === 'ar'
-                ? 'إيصال سداد مالي معتمد • تم استلام وتوثيق القيمة بالكامل.'
-                : 'Official Payment Receipt & Statement of Settled Account.'
-              : lang === 'ar'
-              ? 'فاتورة مطالبة رسمية • سند استحقاق مالي لخدمات سحب مصائد الدهون.'
-              : 'Official Billing Invoice & Settlement Statement. Please remit payment on or before due date.'}
-          </p>
-        </div>
-      </div>
-
-      {/* Information Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 border-b border-slate-200 pb-6">
-        {/* Client Information */}
-        <div className="space-y-2">
-          <h4 className="text-[9px] font-bold uppercase tracking-widest text-indigo-600 border-b border-indigo-100 pb-1">
-            {lang === 'ar'
-              ? viewMode === 'accountant'
-                ? 'تفاصيل ومعلومات الجهة المدينة (العميل)'
-                : 'الجهة المفوترة (العميل)'
-              : viewMode === 'accountant'
-              ? 'Client & Debtor Information'
-              : 'Billed To (Client)'}
-          </h4>
-          <div className="space-y-1 text-xs">
-            <div className="flex items-center gap-2 flex-wrap">
-              <p className="font-extrabold text-slate-800 uppercase tracking-wide">
-                {record.clientName}
-              </p>
-              {record.isUnregisteredClient && (
-                <span className="text-[9px] font-black uppercase text-violet-800 bg-violet-100 px-2 py-0.5 rounded border border-violet-300">
-                  {lang === 'ar' ? 'عميل جديد (غير مسجل)' : 'New / Unregistered Client'}
-                </span>
-              )}
-              {matchedClient?.nameAr && (
-                <span className="text-[11px] font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                  {matchedClient.nameAr}
-                </span>
-              )}
-            </div>
-
-            {matchedClient?.isFranchise && (
-              <div className="bg-cyan-50/80 border border-cyan-200 p-2.5 rounded-xl text-[10.5px] space-y-0.5 mt-1">
-                <p className="font-black text-cyan-950 uppercase">
-                  🏢 {lang === 'ar' ? 'اسم الفرع المفوتر' : 'Branch Name'}:{' '}
-                  {matchedClient.branchName || 'Main Branch'}
-                </p>
-                {matchedClient.franchiseName && (
-                  <p className="text-cyan-900 font-bold">
-                    {lang === 'ar' ? 'المجموعة التجارية' : 'Franchise Group'}:{' '}
-                    {matchedClient.franchiseName}
-                  </p>
-                )}
-                <p className="text-[9.5px] text-cyan-800 font-semibold">
-                  {lang === 'ar' ? 'مستوى الفوترة' : 'Billing Level'}:{' '}
-                  {matchedClient.billingResponsible === 'franchise_level'
-                    ? lang === 'ar'
-                      ? 'فوترة مركزية على مستوى الفرنشايز'
-                      : 'Consolidated Franchise Billing'
-                    : lang === 'ar'
-                    ? 'فوترة خاصة بالفرع'
-                    : 'Branch Level Independent Billing'}
-                </p>
-              </div>
-            )}
-
-            {viewMode === 'accountant' && (
-              <p className="text-[10px] font-mono font-semibold text-slate-400">
-                {lang === 'ar' ? 'الرقم التعريفي للعميل' : 'Client ID'}: {record.clientId}
-              </p>
-            )}
-            <p className="text-slate-500 font-medium mt-1">
-              {record.clientLocation ||
-                matchedClient?.location ||
-                (lang === 'ar'
-                  ? 'العنوان الرسمي المعتمد في السجلات والملف المحاسبي.'
-                  : 'Official Address registered on billing ledger profiles.')}
-            </p>
-            {(record.clientPhone || matchedClient?.phone) && (
-              <p className="text-slate-500 font-mono text-[10.5px]">
-                📞 {record.clientPhone || matchedClient?.phone}
-              </p>
-            )}
-          </div>
-        </div>
-
-        {/* Billing Details */}
-        <div className="space-y-2">
-          <h4 className="text-[9px] font-bold uppercase tracking-widest text-indigo-600 border-b border-indigo-100 pb-1">
-            {lang === 'ar'
-              ? viewMode === 'accountant'
-                ? 'معلومات دفتر الأستاذ والتسويات'
-                : 'تفاصيل ومعلومات الفاتورة'
-              : viewMode === 'accountant'
-              ? 'Ledger Meta Information'
-              : 'Invoice Details'}
-          </h4>
-          <div className="grid grid-cols-2 gap-x-2 gap-y-1.5 text-[11px] text-slate-600">
-            <div>
-              <span className="block text-[8px] font-bold uppercase text-slate-400">
-                {lang === 'ar' ? 'دورة وفترة الفاتورة' : 'Billing Period'}
-              </span>
-              <span className="font-bold text-slate-800 uppercase">{record.billingPeriod}</span>
-            </div>
-            <div>
-              <span className="block text-[8px] font-bold uppercase text-slate-400">
-                {lang === 'ar' ? 'تاريخ الفاتورة' : 'Invoice Date'}
-              </span>
-              <span className="font-mono font-bold text-slate-800">
-                {record.invoiceDate ||
-                  (record.createdAt
-                    ? record.createdAt.substring(0, 10)
-                    : new Date().toISOString().substring(0, 10))}
-              </span>
-            </div>
-            {record.serviceDate && (
-              <div>
-                <span className="block text-[8px] font-bold uppercase text-violet-600">
-                  {lang === 'ar' ? 'تاريخ الخدمة الميدانية' : 'Service Date'}
-                </span>
-                <span className="font-mono font-bold text-violet-900">{record.serviceDate}</span>
-              </div>
-            )}
-            <div>
-              <span className="block text-[8px] font-bold uppercase text-slate-400">
-                {lang === 'ar' ? 'تاريخ استحقاق السداد' : 'Payment Due Date'}
-              </span>
-              <span className="font-mono font-semibold text-slate-800">{record.dueDate}</span>
-            </div>
-            <div>
-              <span className="block text-[8px] font-bold uppercase text-slate-400">
-                {lang === 'ar' ? 'تاريخ معالجة السداد' : 'Payment Processed'}
-              </span>
-              <span className="font-mono font-semibold text-slate-800">
-                {record.paidDate || '—'}
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Ledger Summary Tables */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between border-b border-indigo-100 pb-1">
-          <h4 className="text-[9px] font-bold uppercase tracking-widest text-indigo-600">
-            {lang === 'ar'
-              ? viewMode === 'accountant'
-                ? 'تفصيل خطوط المطالبة والمطابقة المحاسبية والضريبية'
-                : 'ملخص تفاصيل الفوترة والخدمة المنجزة'
-              : viewMode === 'accountant'
-              ? 'Accounting & Tax Line Item Breakdown'
-              : 'Service & Billing Summary'}
-          </h4>
-          <span
-            className={`text-[9px] font-bold font-mono px-2 py-0.5 rounded border ${
-              isTaxIncl
-                ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
-                : 'text-slate-600 bg-slate-100 border-slate-300'
-            }`}
-          >
-            {isTaxIncl
-              ? lang === 'ar'
-                ? 'جميع المبالغ والأسعار شاملة ضريبة 5%'
-                : 'All Amounts & Prices Include 5% VAT'
-              : lang === 'ar'
-              ? 'السعر غير خاضع للضريبة / معفي'
-              : 'Tax Excluded / Non-VAT Service'}
-          </span>
-        </div>
-
-        <table className="w-full text-left text-xs border border-slate-200 rounded-lg overflow-hidden">
-          <thead>
-            <tr className="bg-slate-50 border-b border-slate-200 text-[9px] font-bold uppercase tracking-wider text-slate-400">
-              <th className="px-3.5 py-2.5 text-start">
-                {lang === 'ar' ? 'البند والوصف' : 'Description'}
-              </th>
-              <th className="px-3 py-2.5 text-right">
-                {lang === 'ar' ? 'المبلغ الأصلي' : 'Original Amount'}
-              </th>
-              <th className="px-3 py-2.5 text-right text-indigo-600">
-                {lang === 'ar' ? 'الضريبة (5%)' : 'Tax (5% VAT)'}
-              </th>
-              <th className="px-3 py-2.5 text-right font-black text-slate-800">
-                {lang === 'ar' ? 'المبلغ الإجمالي' : 'Total Amount'}
-              </th>
-              <th className="px-3 py-2.5 text-right text-emerald-600">
-                {lang === 'ar' ? 'المبلغ المسدد' : 'Amount Paid'}
-              </th>
-              <th className="px-3 py-2.5 text-right text-rose-600">
-                {lang === 'ar' ? 'الرصيد المتبقي' : 'Balance Outstanding'}
-              </th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            <tr className="font-medium text-slate-800">
-              <td className="px-3.5 py-3 text-start">
-                <span className="font-bold block uppercase tracking-wide">
-                  {record.serviceName ||
-                    (lang === 'ar'
-                      ? viewMode === 'accountant'
-                        ? 'عقد خدمات سحب النفايات وتنظيف مصائد الدهون الدوري'
-                        : 'خدمات سحب وتنظيف مصائد الدهون والشبكات والتعقيم'
-                      : viewMode === 'accountant'
-                      ? 'Grease Trap & Drainage Cleaning Contract Subscription'
-                      : 'Grease Trap Maintenance & Cleaning Service')}
-                </span>
-                {record.serviceDescription && (
-                  <p className="text-[10px] text-slate-600 font-normal mt-0.5 leading-relaxed">
-                    {record.serviceDescription}
-                  </p>
-                )}
-                <span className="text-[9px] text-slate-400 block mt-0.5 font-mono">
-                  {record.serviceDate
-                    ? `${lang === 'ar' ? 'تاريخ الخدمة: ' : 'Service Date: '}${record.serviceDate} • `
-                    : ''}
-                  {lang === 'ar'
-                    ? 'دورة الفوترة والعمليات المجدولة: '
-                    : 'Recurring operations billing cycle: '}{' '}
-                  {record.billingPeriod}
-                </span>
-              </td>
-              <td className="px-3 py-3 text-right font-mono font-bold text-slate-700">
-                د.إ {netAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </td>
-              <td className="px-3 py-3 text-right font-mono font-bold text-indigo-600">
-                د.إ {vatAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </td>
-              <td className="px-3.5 py-3 text-right font-mono font-black text-slate-900">
-                د.إ {totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </td>
-              <td className="px-3.5 py-3 text-right font-mono font-bold text-emerald-600">
-                د.إ {paidAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </td>
-              <td className="px-3.5 py-3 text-right font-mono font-bold text-rose-600">
-                د.إ {balanceRemaining.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-
-        {/* Tax & Total Calculation Summary Box */}
-        <div className="flex justify-end pt-1">
-          <div className="w-full sm:w-80 bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2 text-xs">
-            <div className="flex justify-between items-center text-slate-600 font-medium">
-              <span>{lang === 'ar' ? 'المبلغ الأصلي (قبل الضريبة):' : 'Original Amount (Excl. Tax):'}</span>
-              <span className="font-mono font-bold text-slate-800">
-                د.إ {netAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </span>
-            </div>
-            <div className="flex justify-between items-center text-indigo-700 font-medium">
-              <span>{lang === 'ar' ? 'ضريبة القيمة المضافة (5% VAT):' : 'Federal Tax Authority (5% VAT):'}</span>
-              <span className="font-mono font-bold">
-                + د.إ {vatAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </span>
-            </div>
-            <div className="border-t-2 border-slate-300 pt-2 flex justify-between items-center text-sm font-black text-slate-900">
-              <span>{lang === 'ar' ? 'المبلغ الإجمالي (شامل الضريبة):' : 'Total Amount (Tax Included):'}</span>
-              <span className="font-mono text-base font-black text-indigo-600">
-                د.إ {totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </span>
-            </div>
-            {paidAmount > 0 && (
-              <div className="flex justify-between items-center text-emerald-700 text-xs font-semibold pt-1 border-t border-slate-200">
-                <span>{lang === 'ar' ? 'المبلغ المسدد:' : 'Amount Paid:'}</span>
-                <span className="font-mono font-bold">
-                  د.إ {paidAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </span>
-              </div>
-            )}
-            <div className="flex justify-between items-center text-slate-700 text-xs font-semibold">
-              <span>{lang === 'ar' ? 'الرصيد المتبقي:' : 'Balance Due:'}</span>
-              <span className={`font-mono font-black ${balanceRemaining > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
-                د.إ {balanceRemaining.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Special Notes Remarks */}
-      {record.notes && (
-        <div className="space-y-1.5 bg-slate-50/50 border border-slate-200 p-4 rounded-xl">
-          <h4 className="text-[9px] font-bold uppercase tracking-widest text-indigo-600">
-            {lang === 'ar'
-              ? 'ملاحظات وتوجيهات الإدارة المالية والحسابات'
-              : 'Accounts Notes & Invoice Remarks'}
-          </h4>
-          <p className="text-[11px] text-slate-600 leading-relaxed font-medium">{record.notes}</p>
-        </div>
-      )}
-
-      {/* Signatures & Stamps Section */}
-      <div className="grid grid-cols-2 gap-6 pt-6">
-        {/* Issuer / Collector Box */}
-        <div className="border border-slate-200 rounded-xl p-4.5 bg-slate-50/50 flex flex-col justify-between min-h-[170px]">
-          <div>
-            <div className="flex items-center justify-between border-b border-slate-200 pb-1">
-              <h5 className="text-[9px] font-bold uppercase tracking-widest text-slate-500">
-                {lang === 'ar'
-                  ? viewMode === 'collection_receipt'
-                    ? 'اعتماد ومصادقة مندوب التحصيل الميداني'
-                    : viewMode === 'accountant'
-                    ? 'الختم الرسمي والاعتماد للخزانة'
-                    : 'حالة سداد الرصيد والاعتماد'
-                  : viewMode === 'collection_receipt'
-                  ? 'AUTHORIZED FIELD COLLECTOR SEAL'
-                  : viewMode === 'accountant'
-                  ? 'AUTHORIZED TREASURY SEAL'
-                  : 'OFFICIAL PAYMENT STATUS'}
-              </h5>
-              {effectiveSigMode === 'digital' && validIssuerSig && (
-                <span className="text-[7.5px] font-mono text-emerald-600 font-bold bg-emerald-50 px-1 py-0.2 rounded border border-emerald-200 uppercase">
-                  ✓ {lang === 'ar' ? 'توقيع إلكتروني' : 'Digital Signature'}
-                </span>
-              )}
-            </div>
-            <p
-              className={`text-[9px] font-black uppercase mt-2 tracking-wide border px-2 py-0.5 rounded-md text-center ${
+            <span
+              className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${
                 viewMode === 'collection_receipt' || record.status === 'paid'
-                  ? 'text-emerald-700 bg-emerald-50 border-emerald-100'
-                  : 'text-amber-700 bg-amber-50 border-amber-100'
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                  : record.status === 'late'
+                  ? 'border-rose-300 bg-rose-50 text-rose-800'
+                  : 'border-amber-300 bg-amber-50 text-amber-900'
               }`}
             >
-              {viewMode === 'collection_receipt'
-                ? lang === 'ar'
-                  ? '✓ تم الاستلام والتحصيل الميداني نقداً / شيك'
-                  : '✓ PAID IN FULL (COLLECTION RECEIPT)'
-                : record.status === 'paid'
-                ? lang === 'ar'
-                  ? '✓ تم السداد والاعتماد بنجاح'
-                  : '✓ PAID & CONFIRMED'
-                : lang === 'ar'
-                ? '⚠ رصيد معلق مستحق السداد'
-                : '⚠ OUTSTANDING BALANCE'}
-            </p>
-          </div>
-
-          {/* Center Signature Area */}
-          <div className="my-1.5 min-h-[50px] flex flex-col items-center justify-center">
-            {effectiveSigMode === 'digital' && validIssuerSig ? (
-              <div className="text-center w-full">
-                <img
-                  src={validIssuerSig}
-                  alt="Issuer Signature"
-                  className="h-11 max-w-[200px] object-contain mx-auto mix-blend-multiply"
-                />
-                <div className="text-[8px] font-mono text-indigo-800 font-bold mt-0.5 truncate">
-                  ✓ {resolvedIssuerSigner}
-                </div>
-              </div>
-            ) : (
-              <div className="w-full text-center py-1">
-                <div className="border-b border-slate-300 w-3/4 mx-auto mb-1"></div>
-                <span className="text-[7.5px] font-mono text-slate-400 block">
-                  {lang === 'ar'
-                    ? '[ مكان التوقيع والختم الفعلي بالقلم ]'
-                    : '[ Physical Signature & Stamp Area ]'}
-                </span>
-              </div>
-            )}
-          </div>
-
-          <div className="border-t border-slate-100 pt-1 flex justify-between items-end">
-            <div>
-              <span className="block text-[8px] font-bold uppercase text-slate-400">
-                {lang === 'ar'
-                  ? viewMode === 'collection_receipt'
-                    ? 'مندوب التحصيل المعتمد لشركة وينجي'
-                    : viewMode === 'accountant'
-                    ? 'مركز وينجي الموحد لدفاتر الحسابات'
-                    : 'إدارة عمليات وينجي'
-                  : viewMode === 'collection_receipt'
-                  ? 'Wingi Field Representative / Collector'
-                  : viewMode === 'accountant'
-                  ? 'Wingi Ledger Hub'
-                  : 'Wingi Operations'}
-              </span>
-              <span className="text-[8.5px] font-mono text-slate-500 truncate max-w-[140px] block">
-                {lang === 'ar'
-                  ? viewMode === 'collection_receipt'
-                    ? `المندوب: ${record.dispatchedToCollector || resolvedIssuerSigner}`
-                    : viewMode === 'accountant'
-                    ? 'سجل محاسبي رقمي معتمد وتلقائي'
-                    : 'فاتورة معتمدة وسجل رسمي'
-                  : viewMode === 'collection_receipt'
-                  ? `Collector: ${record.dispatchedToCollector || resolvedIssuerSigner}`
-                  : viewMode === 'accountant'
-                  ? 'AUTOMATIC ELECTRONIC RECORD'
-                  : 'OFFICIAL INVOICE RECORD'}
-              </span>
-            </div>
-            <div className="text-right text-[8px] font-mono text-slate-400 shrink-0">
-              {effectiveSigMode === 'digital' && validIssuerSig ? (
-                <span className="text-emerald-700 font-semibold">
-                  {lang === 'ar' ? 'موقع ومعتمد رقمياً' : 'Digitally Certified'}
-                </span>
-              ) : (
-                <span>{lang === 'ar' ? 'التاريخ: ____/____/2026' : 'Date: ____/____/2026'}</span>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Client / Payer Receiver Acknowledgement Box */}
-        <div className="border border-slate-200 rounded-xl p-4.5 bg-slate-50/50 flex flex-col justify-between min-h-[170px] text-center">
-          <div>
-            <div className="flex items-center justify-between border-b border-slate-200 pb-1">
-              <h5 className="text-[9px] font-bold uppercase tracking-widest text-slate-500">
-                {lang === 'ar' ? 'إقرار واستلام العميل المفوض' : 'CLIENT / PAYER ACKNOWLEDGEMENT'}
-              </h5>
-              {effectiveSigMode === 'digital' && validClientSig && (
-                <span className="text-[7.5px] font-mono text-emerald-600 font-bold bg-emerald-50 px-1 py-0.2 rounded border border-emerald-200 uppercase">
-                  ✓ {lang === 'ar' ? 'توقيع إلكتروني' : 'Digital Signature'}
-                </span>
-              )}
-            </div>
-            <p className="text-[8px] text-slate-400 mt-1 italic">
-              {lang === 'ar'
-                ? 'إقرار باستلام الفاتورة وخدمات الصرف المنجزة'
-                : 'Invoice receipt & SLA service confirmation'}
-            </p>
-          </div>
-
-          <div className="my-1.5 min-h-[50px] flex flex-col items-center justify-center">
-            {effectiveSigMode === 'digital' && validClientSig ? (
-              <div className="text-center w-full">
-                <img
-                  src={validClientSig}
-                  alt="Client Signature"
-                  className="h-11 max-w-[200px] object-contain mx-auto mix-blend-multiply"
-                />
-                <div className="text-[8px] font-mono text-slate-800 font-bold mt-0.5 truncate">
-                  ✓ {resolvedClientSigner}
-                </div>
-              </div>
-            ) : (
-              <div className="w-full text-center py-1">
-                <div className="border-b border-slate-300 w-3/4 mx-auto mb-1"></div>
-                <span className="text-[7.5px] font-mono text-slate-400 block">
-                  {lang === 'ar'
-                    ? '[ توقيع وختم العميل الفعلي باليد ]'
-                    : '[ Physical Signature & Rubber Stamp Here ]'}
-                </span>
-              </div>
-            )}
-          </div>
-
-          <div className="border-t border-slate-100 pt-1 flex justify-between items-end">
-            <div className="text-start">
-              <span className="block text-[8px] font-bold uppercase text-slate-400">
-                {lang === 'ar' ? 'التوقيع والختم المفوض للعميل' : 'Authorized Signature & Stamp'}
-              </span>
-              <span className="text-[8.5px] font-mono text-slate-500 font-semibold truncate max-w-[130px] block">
-                {resolvedClientSigner}
-              </span>
-            </div>
-            <div className="text-right text-[8px] font-mono text-slate-400 shrink-0">
-              {effectiveSigMode === 'digital' && validClientSig ? (
-                <span className="text-emerald-700 font-semibold">
-                  {lang === 'ar' ? 'معتمد وموقع' : 'Signed'}
-                </span>
-              ) : (
-                <span>{lang === 'ar' ? 'التاريخ: ____/____/2026' : 'Date: ____/____/2026'}</span>
-              )}
-            </div>
+              {statusText}
+            </span>
           </div>
         </div>
       </div>
 
-      {/* Legal Footer Note */}
-      <div className="border-t border-slate-200 pt-5 text-center space-y-1">
-        <p className="text-[8px] font-bold uppercase tracking-widest text-slate-400 leading-normal">
-          {lang === 'ar'
-            ? 'وينجي لتنظيف مصائد الدهون وإزالة النفايات ذ.م.م - ش.ش.و • حلول ذكية ومتكاملة لإدارة النفايات والبيئة والمصارف'
-            : 'WINGI For Grease Traps Cleaning & Wastes Removal L.L.C -S.P.C • Waste Management & Smart Drainage Systems'}
-        </p>
-        <div className="flex flex-wrap items-center justify-center gap-3 text-[8.5px] font-mono font-bold text-slate-500">
-          <span className="text-indigo-600">✉ info@wingico.com</span>
-          <span>•</span>
-          <span className="text-emerald-700">🌐 wingico.com</span>
-          <span>•</span>
-          <span>📞 +971 54 305 6752</span>
+      {/* Billed To & UAE Tax Invoice Details */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+        {/* Customer / Parent Company Box */}
+        <div className="border border-slate-200 rounded-lg p-3.5 space-y-1.5">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+            {isAr ? 'فاتورة إلى' : 'Bill To'}
+          </div>
+
+          {isFranchiseContext && resolvedParentCompanyName ? (
+            <>
+              <div>
+                <div className="text-[10px] font-semibold text-slate-500">
+                  {isAr ? 'الشركة الأم' : 'Parent Company'}
+                </div>
+                <div className="text-sm font-black text-slate-950">
+                  {resolvedParentCompanyName}
+                </div>
+              </div>
+              {!record.isFranchiseInvoice && matchedClient && (
+                <div className="text-xs font-semibold text-slate-800">
+                  {isAr ? 'الفرع:' : 'Branch:'} {matchedClient.branchName || matchedClient.name}
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="text-sm font-black text-slate-950">
+              {record.clientName}
+              {matchedClient?.nameAr ? ` (${matchedClient.nameAr})` : ''}
+            </div>
+          )}
+
+          {resolvedClientTrn && (
+            <div className="text-[11px] font-mono text-slate-700">
+              <span className="font-semibold text-slate-500">
+                {isAr ? 'الرقم الضريبي للعميل (TRN):' : 'TRN:'}{' '}
+              </span>
+              <span className="font-bold">{resolvedClientTrn}</span>
+            </div>
+          )}
+
+          {(record.clientLocation || matchedClient?.location) && (
+            <div className="text-[11px] text-slate-600">
+              {record.clientLocation || matchedClient?.location}
+            </div>
+          )}
+          {(record.clientPhone || matchedClient?.phone) && (
+            <div className="text-[11px] font-mono text-slate-600">
+              {record.clientPhone || matchedClient?.phone}
+            </div>
+          )}
         </div>
-        <p className="text-[8px] font-medium text-slate-400 mt-0.5">
-          {lang === 'ar'
-            ? 'تم إنشاء الفاتورة من دفاتر الحسابات الرسمية المعتمدة. خاضعة للوائح واللوائح البيئية لمياه الصرف الصحي التجاري في العين، الإمارات العربية المتحدة.'
-            : 'Generated on official ledger. Subject to commercial wastewater guidelines in Al Ain, UAE.'}
-        </p>
+
+        {/* Key UAE Tax Invoice Fields */}
+        <div className="border border-slate-200 rounded-lg p-3.5 grid grid-cols-2 gap-x-4 gap-y-2 text-[11px] content-start">
+          <div>
+            <span className="block text-[10px] text-slate-500">
+              {isAr ? 'تاريخ الفاتورة' : 'Invoice Date'}
+            </span>
+            <span className="font-mono font-bold text-slate-900">{issueDateStr}</span>
+          </div>
+          <div>
+            <span className="block text-[10px] text-slate-500">
+              {isAr ? 'تاريخ الاستحقاق' : 'Due Date'}
+            </span>
+            <span className="font-mono font-bold text-slate-900">{record.dueDate || '—'}</span>
+          </div>
+          <div>
+            <span className="block text-[10px] text-slate-500">
+              {isAr ? 'فترة الفوترة' : 'Billing Period'}
+            </span>
+            <span className="font-bold text-slate-900">{record.billingPeriod || '—'}</span>
+          </div>
+          <div>
+            <span className="block text-[10px] text-slate-500">
+              {isAr ? 'طريقة الدفع' : 'Payment'}
+            </span>
+            <span className="font-semibold text-slate-800">
+              {(record.paymentType || 'postpaid') === 'prepaid'
+                ? isAr
+                  ? 'مسبق'
+                  : 'Prepaid'
+                : isAr
+                ? 'آجل'
+                : 'Postpaid'}
+              {record.paidDate ? ` · ${record.paidDate}` : ''}
+            </span>
+          </div>
+          {itemizedBranches.length === 0 && (
+            <>
+              <div>
+                <span className="block text-[10px] text-slate-500">
+                  {isAr ? 'نوع الخدمة' : 'Service Type'}
+                </span>
+                <span className="font-semibold text-slate-900">{uniqueServiceTypes}</span>
+              </div>
+              <div>
+                <span className="block text-[10px] text-slate-500">
+                  {isAr ? 'التكرار' : 'Frequency'}
+                </span>
+                <span className="font-semibold text-slate-900">{uniqueFrequencies}</span>
+              </div>
+            </>
+          )}
+          {record.serviceDate && (
+            <div className="col-span-2">
+              <span className="block text-[10px] text-slate-500">
+                {isAr ? 'تاريخ التوريد' : 'Supply Date'}
+              </span>
+              <span className="font-mono font-semibold text-slate-900">{record.serviceDate}</span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* UAE Tax Invoice Line Items Table */}
+      <div className="overflow-x-auto border border-slate-300 rounded-lg">
+        {itemizedBranches.length > 0 ? (
+          <table className="w-full text-start text-[11px] border-collapse">
+            <thead>
+              <tr className="bg-slate-900 text-white text-[9.5px] font-bold uppercase tracking-wider">
+                <th className="px-2.5 py-2 text-start">#</th>
+                <th className="px-2.5 py-2 text-start">
+                  {isAr ? 'الفرع' : 'Branch'}
+                </th>
+                <th className="px-2.5 py-2 text-start">
+                  {isAr ? 'الرقم الضريبي' : 'TRN'}
+                </th>
+                <th className="px-2.5 py-2 text-start">
+                  {isAr ? 'الخدمة والتكرار' : 'Service & Frequency'}
+                </th>
+                <th className="px-2.5 py-2 text-start">
+                  {isAr ? 'الفترة' : 'Period'}
+                </th>
+                <th className="px-2.5 py-2 text-start">
+                  {isAr ? 'البيان' : 'Description'}
+                </th>
+                <th className="px-2.5 py-2 text-end">
+                  {isAr ? 'قبل الضريبة' : `Net (${currencyUnit})`}
+                </th>
+                <th className="px-2.5 py-2 text-end">
+                  {isAr ? 'ضريبة 5%' : 'VAT 5%'}
+                </th>
+                <th className="px-2.5 py-2 text-end">
+                  {isAr ? 'الإجمالي' : `Total (${currencyUnit})`}
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 bg-white">
+              {itemizedBranches.map((b, idx) => {
+                const matchedBranchClient = clients.find(
+                  (c) => Boolean(c.id && b.clientId) && c.id === b.clientId
+                );
+                const officialRegisteredName = (
+                  isAr
+                    ? b.nameAr || matchedBranchClient?.nameAr || matchedBranchClient?.name || b.clientName
+                    : matchedBranchClient?.name || b.clientName
+                )?.trim() || '';
+                const rawBranchName = (b.branchName || matchedBranchClient?.branchName || '').trim();
+                const rawLocation = (b.location || matchedBranchClient?.location || '').trim();
+
+                let branchLocationDisplay = '';
+                if (rawBranchName && rawLocation) {
+                  branchLocationDisplay = rawBranchName.toLowerCase().includes(rawLocation.toLowerCase())
+                    ? rawBranchName
+                    : `${rawBranchName} (${rawLocation})`;
+                } else {
+                  branchLocationDisplay = rawBranchName || rawLocation || officialRegisteredName;
+                }
+
+                return (
+                  <tr key={`${b.clientId}_${idx}`} className="align-top">
+                    <td className="px-2.5 py-2 font-mono text-slate-500">{idx + 1}</td>
+                    <td className="px-2.5 py-2 min-w-[140px]">
+                      {officialRegisteredName && (
+                        <div className="text-[9.5px] font-medium text-slate-500 leading-tight">
+                          {officialRegisteredName}
+                        </div>
+                      )}
+                      <div className="text-[11px] font-bold text-slate-950 leading-snug mt-0.5">
+                        {branchLocationDisplay}
+                      </div>
+                    </td>
+                    <td className="px-2.5 py-2 font-mono text-[10px] text-slate-700 whitespace-nowrap">
+                      {b.vatNumber || resolvedClientTrn || '—'}
+                    </td>
+                    <td className="px-2.5 py-2 min-w-[115px]">
+                      <div className="font-semibold text-slate-900">{b.serviceType}</div>
+                      <div className="text-[10px] text-slate-600">
+                        {formatFrequencyLabel(b.frequency, lang)}
+                      </div>
+                    </td>
+                    <td className="px-2.5 py-2 text-[10.5px] text-slate-700 whitespace-nowrap">
+                      {b.billingPeriod || record.billingPeriod || '—'}
+                    </td>
+                    <td className="px-2.5 py-2 text-slate-700 min-w-[125px]">
+                      {b.serviceDescription || `${b.serviceType} — ${formatFrequencyLabel(b.frequency, lang)}`}
+                    </td>
+                    <td className="px-2.5 py-2 text-end font-mono text-slate-800 tabular-nums whitespace-nowrap">
+                      {fmtCurrency(b.netAmountExclVat)}
+                    </td>
+                    <td className="px-2.5 py-2 text-end font-mono text-slate-700 tabular-nums whitespace-nowrap">
+                      {fmtCurrency(b.vatAmount)}
+                    </td>
+                    <td className="px-2.5 py-2 text-end font-mono font-bold text-slate-950 tabular-nums whitespace-nowrap">
+                      {fmtCurrency(b.totalAmountInclVat)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        ) : (
+          <table className="w-full text-start text-xs border-collapse">
+            <thead>
+              <tr className="bg-slate-900 text-white text-[10px] font-bold uppercase tracking-wider">
+                <th className="px-3.5 py-2.5 text-start">
+                  {isAr ? 'البيان' : 'Description'}
+                </th>
+                <th className="px-3 py-2.5 text-end">
+                  {isAr ? 'قبل الضريبة' : `Net (${currencyUnit})`}
+                </th>
+                <th className="px-3 py-2.5 text-end">
+                  {isAr ? 'ضريبة 5%' : `VAT 5% (${currencyUnit})`}
+                </th>
+                <th className="px-3.5 py-2.5 text-end">
+                  {isAr ? 'الإجمالي' : `Total (${currencyUnit})`}
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 bg-white">
+              <tr>
+                <td className="px-3.5 py-3 text-start">
+                  <div className="font-bold text-slate-950">
+                    {record.serviceName ||
+                      (isAr
+                        ? 'خدمات تنظيف مصائد الدهون وإزالة النفايات'
+                        : 'Grease Trap Cleaning & Waste Removal')}
+                  </div>
+                  {record.serviceDescription && (
+                    <div className="text-[11px] text-slate-600 mt-0.5">
+                      {record.serviceDescription}
+                    </div>
+                  )}
+                  <div className="text-[10px] text-slate-500 mt-1">
+                    {uniqueServiceTypes} · {uniqueFrequencies} · {record.billingPeriod}
+                  </div>
+                </td>
+                <td className="px-3 py-3 text-end font-mono text-slate-800 tabular-nums whitespace-nowrap">
+                  {fmtCurrency(netAmount)}
+                </td>
+                <td className="px-3 py-3 text-end font-mono text-slate-700 tabular-nums whitespace-nowrap">
+                  {fmtCurrency(vatAmount)}
+                </td>
+                <td className="px-3.5 py-3 text-end font-mono font-bold text-slate-950 tabular-nums whitespace-nowrap">
+                  {fmtCurrency(totalAmount)}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {/* UAE Tax Totals Box */}
+      <div className="flex justify-end">
+        <div className="w-full sm:w-72 border border-slate-300 rounded-lg p-3.5 space-y-1.5 text-xs bg-slate-50/60">
+          <div className="flex justify-between text-slate-700">
+            <span>{isAr ? 'الإجمالي قبل الضريبة:' : 'Subtotal (Excl. VAT):'}</span>
+            <span className="font-mono font-semibold tabular-nums">
+              {currencyUnit} {fmtCurrency(netAmount)}
+            </span>
+          </div>
+          <div className="flex justify-between text-slate-700">
+            <span>{isAr ? 'ضريبة القيمة المضافة (5%):' : 'VAT (5%):'}</span>
+            <span className="font-mono font-semibold tabular-nums">
+              {currencyUnit} {fmtCurrency(vatAmount)}
+            </span>
+          </div>
+          <div className="border-t border-slate-300 pt-1.5 flex justify-between text-sm font-black text-slate-950">
+            <span>{isAr ? 'الإجمالي شامل الضريبة:' : 'Total (Incl. VAT):'}</span>
+            <span className="font-mono tabular-nums">
+              {currencyUnit} {fmtCurrency(totalAmount)}
+            </span>
+          </div>
+          {paidAmount > 0 && balanceRemaining > 0 && (
+            <>
+              <div className="flex justify-between text-emerald-700 text-[11px] font-semibold pt-1 border-t border-slate-200">
+                <span>{isAr ? 'المدفوع:' : 'Paid:'}</span>
+                <span className="font-mono tabular-nums">
+                  {currencyUnit} {fmtCurrency(paidAmount)}
+                </span>
+              </div>
+              <div className="flex justify-between text-[11px] font-bold text-rose-700">
+                <span>{isAr ? 'المتبقي:' : 'Balance Due:'}</span>
+                <span className="font-mono tabular-nums">
+                  {currencyUnit} {fmtCurrency(balanceRemaining)}
+                </span>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Custom Notes (only when manually entered) */}
+      {cleanNotes && (
+        <div className="border border-slate-200 rounded-lg p-3 text-[11px] text-slate-700">
+          <span className="font-bold uppercase text-[9.5px] text-slate-500 block mb-0.5">
+            {isAr ? 'ملاحظات' : 'Notes'}
+          </span>
+          {cleanNotes}
+        </div>
+      )}
+
+      {/* Signatures */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+        <div className="border border-slate-200 rounded-lg p-3 flex flex-col justify-between min-h-[100px]">
+          <div className="text-[9.5px] font-bold uppercase text-slate-500">
+            {isAr ? 'توقيع وختم المورد (وينجي)' : 'Authorized Signature & Stamp (WINGI)'}
+          </div>
+          <div className="my-1.5 flex items-center justify-center min-h-[38px]">
+            {effectiveSigMode === 'digital' && validIssuerSig ? (
+              <img
+                src={validIssuerSig}
+                alt="Issuer Signature"
+                className="h-10 max-w-[180px] object-contain mix-blend-multiply"
+              />
+            ) : (
+              <div className="border-b border-slate-300 w-3/4 mt-4" />
+            )}
+          </div>
+          <div className="flex justify-between text-[9px] font-mono text-slate-500">
+            <span className="truncate">{resolvedIssuerSigner}</span>
+            <span>{effectiveSigMode === 'digital' && validIssuerSig ? '✓' : 'Date: ___/___/2026'}</span>
+          </div>
+        </div>
+
+        <div className="border border-slate-200 rounded-lg p-3 flex flex-col justify-between min-h-[100px]">
+          <div className="text-[9.5px] font-bold uppercase text-slate-500">
+            {isAr ? 'توقيع واستلام العميل' : 'Customer Signature & Stamp'}
+          </div>
+          <div className="my-1.5 flex items-center justify-center min-h-[38px]">
+            {effectiveSigMode === 'digital' && validClientSig ? (
+              <img
+                src={validClientSig}
+                alt="Client Signature"
+                className="h-10 max-w-[180px] object-contain mix-blend-multiply"
+              />
+            ) : (
+              <div className="border-b border-slate-300 w-3/4 mt-4" />
+            )}
+          </div>
+          <div className="flex justify-between text-[9px] font-mono text-slate-500">
+            <span className="truncate">{resolvedClientSigner}</span>
+            <span>{effectiveSigMode === 'digital' && validClientSig ? '✓' : 'Date: ___/___/2026'}</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Minimal Footer */}
+      <div className="border-t border-slate-200 pt-2.5 text-center text-[9px] text-slate-500">
+        {isAr
+          ? 'وينجي لتنظيف مصائد الدهون وإزالة النفايات ذ.م.م - ش.ش.و • العين، الإمارات العربية المتحدة'
+          : 'WINGI For Grease Traps Cleaning & Wastes Removal L.L.C -S.P.C • Al Ain, UAE'}
       </div>
     </div>
   );

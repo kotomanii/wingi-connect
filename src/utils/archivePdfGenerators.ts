@@ -79,7 +79,10 @@ export function buildInvoicePdfBuffer(
 
   const invRef = formatInvoiceRef(record);
   const recRef = formatReceiptRef(record);
-  const clientNameRaw = record.clientName || client?.name || 'Client';
+  const isFranchiseInv = Boolean(record.isFranchiseInvoice);
+  const clientNameRaw = isFranchiseInv
+    ? (record.franchiseName || record.clientName || 'Parent Company')
+    : (record.clientName || client?.name || 'Client');
 
   const shouldShowCompanyTrn =
     record.showCompanyTrn !== false && (record.isTaxIncluded !== false || record.paysVat === true);
@@ -87,7 +90,7 @@ export function buildInvoicePdfBuffer(
     shouldShowCompanyTrn &&
     (record.paysVat !== undefined
       ? record.paysVat
-      : Boolean(client?.vatNumber && client.vatNumber.trim() && client?.paysVat !== false));
+      : Boolean((record.clientTrn || client?.vatNumber || '').trim() && client?.paysVat !== false));
 
   const amountDue = Math.round((Number(record.amountDue) || 0) * 100) / 100;
   const amountPaid = Math.round((Number(record.amountPaid) || 0) * 100) / 100;
@@ -178,15 +181,15 @@ export function buildInvoicePdfBuffer(
   doc.text(statusUpper === 'PAID' ? '✓' : '$', margin + 9.5, 53.5, { align: 'center' });
 
   doc.setTextColor(15, 23, 42);
-  doc.setFontSize(9.5);
-  doc.text('OFFICIAL COLLECTION DOCUMENT • SETTLEMENT VOUCHER & PROOF OF PAYMENT', margin + 19, 50.5);
+  doc.setFontSize(11);
+  doc.text('TAX INVOICE', margin + 19, 50.5);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
   doc.setTextColor(51, 65, 85);
   doc.text(
     statusUpper === 'PAID'
-      ? 'Official Payment Receipt & Statement of Settled Account.'
-      : 'Official Billing Invoice & Settlement Statement. Please remit payment on or before due date.',
+      ? 'Paid'
+      : 'Payment due on or before due date.',
     margin + 19,
     56.5
   );
@@ -212,14 +215,18 @@ export function buildInvoicePdfBuffer(
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
   doc.setTextColor(100, 116, 139);
+  const billLocationText = isFranchiseInv
+    ? (record.clientLocation || `${record.franchiseBranches?.length || 0} Connected Branch(es)`)
+    : (record.clientLocation || client?.location || 'Official Address registered on billing ledger profiles.');
   doc.text(
-    safeAscii(record.clientLocation || client?.location || 'Official Address registered on billing ledger profiles.'),
+    safeAscii(billLocationText),
     margin,
     gridY + 14,
     { maxWidth: halfW }
   );
-  if (record.clientPhone || client?.phone) {
-    doc.text(`Tel: ${safeAscii(record.clientPhone || client?.phone)}`, margin, gridY + 23);
+  const billPhoneText = isFranchiseInv ? record.clientPhone : (record.clientPhone || client?.phone);
+  if (billPhoneText) {
+    doc.text(`Tel: ${safeAscii(billPhoneText)}`, margin, gridY + 23);
   }
 
   doc.setTextColor(71, 85, 105);
@@ -261,8 +268,11 @@ export function buildInvoicePdfBuffer(
   doc.rect(margin, tableY + 9, contentWidth, 24, 'FD');
   doc.setTextColor(15, 23, 42);
   doc.setFontSize(8.5);
+  const pdfDescTitle = isFranchiseInv && Array.isArray(record.franchiseBranches) && record.franchiseBranches.length > 0
+    ? `${record.serviceName || 'GREASE TRAP MAINTENANCE'} (${record.franchiseBranches.length} BRANCHES)`
+    : (record.serviceName || 'Grease Trap Maintenance & Cleaning Service').toUpperCase();
   doc.text(
-    safeAscii(record.serviceName || 'Grease Trap Maintenance & Cleaning Service').toUpperCase(),
+    safeAscii(pdfDescTitle),
     margin + 3,
     tableY + 15.5,
     { maxWidth: 64 }
@@ -270,8 +280,11 @@ export function buildInvoicePdfBuffer(
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.2);
   doc.setTextColor(100, 116, 139);
+  const branchBrief = isFranchiseInv && Array.isArray(record.franchiseBranches) && record.franchiseBranches.length > 0
+    ? record.franchiseBranches.map(b => `${b.clientName || b.branchName} (${b.branchName}${b.location ? ` - ${b.location}` : ''})`).slice(0, 3).join(', ')
+    : `Cycle: ${safeAscii(record.billingPeriod)} | Ref: ${recRef}`;
   doc.text(
-    `Cycle: ${safeAscii(record.billingPeriod)} | Ref: ${recRef}`,
+    safeAscii(branchBrief),
     margin + 3,
     tableY + 26,
     { maxWidth: 64 }

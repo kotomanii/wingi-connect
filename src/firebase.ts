@@ -629,8 +629,12 @@ function triggerListeners(collectionName: string, data: any[]) {
   }
 }
 
+export function cacheServiceLogsFallback(logs: ServiceLog[]): void {
+  saveFallbackData('service_logs', logs);
+}
+
 // --- TRANSPARENT WRAPPER API ---
-export { collection, doc, query, where, orderBy, limit, writeBatch } from 'firebase/firestore';
+export { collection, doc, query, where, orderBy, limit, startAfter, documentId, writeBatch } from 'firebase/firestore';
 
 function stripUndefinedDeep<T>(value: T): T {
   if (Array.isArray(value)) {
@@ -1111,10 +1115,16 @@ export function onSnapshot(ref: any, callback: any, errorCallback?: any) {
             dataList.push({ id: docItem.id, ...docItem.data() });
           });
           recordCollectionSyncSuccess(path, dataList.length, fromCache);
-          if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-            (window as any).requestIdleCallback(() => saveFallbackData(path, dataList), { timeout: 2000 });
-          } else {
-            setTimeout(() => saveFallbackData(path, dataList), 50);
+          const hasFiltersOrLimit = Boolean(
+            (Array.isArray(ref?._query?.filters) && ref._query.filters.length > 0) ||
+            ref?._query?.limit != null
+          );
+          if (!hasFiltersOrLimit) {
+            if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+              (window as any).requestIdleCallback(() => saveFallbackData(path, dataList), { timeout: 2000 });
+            } else {
+              setTimeout(() => saveFallbackData(path, dataList), 50);
+            }
           }
         } else if (snapshot && (typeof snapshot.exists === 'function' || typeof snapshot.data === 'function')) {
           // Document Snapshot

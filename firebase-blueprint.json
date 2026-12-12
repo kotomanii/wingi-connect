@@ -359,6 +359,27 @@
           "type": "string",
           "description": "Operational billing notes."
         },
+        "clientTrn": {
+          "type": "string",
+          "description": "Customer / parent company Tax Registration Number (TRN)."
+        },
+        "isFranchiseInvoice": {
+          "type": "boolean",
+          "description": "True when this record is a consolidated tax invoice for an entire franchise."
+        },
+        "franchiseId": {
+          "type": "string",
+          "description": "Unified franchise ID linking connected branches."
+        },
+        "franchiseName": {
+          "type": "string",
+          "description": "Parent company / franchise name."
+        },
+        "franchiseBranches": {
+          "type": "array",
+          "items": { "type": "object" },
+          "description": "Itemized branch details, charges, tax numbers, service types, and frequencies."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

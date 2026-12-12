@@ -29,6 +29,8 @@ import {
 import { getLocalDateStr } from '../utils/locationUtils';
 import { formatDateDDMMYYYY } from '../utils/dateFormat';
 import { canViewFinancials } from '../utils/roleUtils';
+import { fetchAllServiceLogsPaginated } from '../utils/serviceLogsSync';
+import { saveAllFastServiceLogs } from '../utils/portalFastStorage';
 
 interface ClientProfileModalProps {
   client: Client;
@@ -115,17 +117,18 @@ export default function ClientProfileModal({
   const handleSyncCloudDatabase = async () => {
     setIsSyncingCloud(true);
     try {
-      const logsSnap = await getDocs(collection(db, 'service_logs'));
-      const fetchedLogs: ServiceLog[] = [];
-      logsSnap.forEach(d => fetchedLogs.push({ id: d.id, ...(d.data() as any) } as ServiceLog));
+      const { logs: fetchedLogs } = await fetchAllServiceLogsPaginated();
       
       const billsSnap = await getDocs(collection(db, 'billing_records'));
       const fetchedBills: BillingRecord[] = [];
       billsSnap.forEach(d => fetchedBills.push({ id: d.id, ...(d.data() as any) } as BillingRecord));
 
-      localStorage.setItem('wingi_cached_service_logs', JSON.stringify(fetchedLogs));
-      localStorage.setItem('wingi_backup_service_logs', JSON.stringify(fetchedLogs));
-      localStorage.setItem('wingi_cached_billing_records', JSON.stringify(fetchedBills));
+      if (fetchedLogs.length > 0) {
+        void saveAllFastServiceLogs(fetchedLogs);
+      }
+      try {
+        localStorage.setItem('wingi_cached_billing_records', JSON.stringify(fetchedBills));
+      } catch (_) {}
 
       window.dispatchEvent(new Event('wingi_force_refresh'));
       showNotice(
@@ -1125,8 +1128,10 @@ export default function ClientProfileModal({
                     PIN: {client.passcode || (isAr ? 'غير محدد' : 'Not Set')}
                   </span>
                   {client.isFranchise && (
-                    <span className="bg-purple-900/60 border border-purple-700/60 text-purple-200 px-2 py-0.5 rounded font-bold">
-                      {client.franchiseName} ({client.branchName || 'Main'})
+                    <span className="bg-purple-900/60 border border-purple-700/60 text-purple-100 px-2.5 py-0.5 rounded font-bold inline-flex items-center gap-1.5 flex-wrap">
+                      <span>{isAr ? 'الشركة الأم:' : 'Parent Company:'} {client.franchiseName || client.name}</span>
+                      <span className="text-purple-400">·</span>
+                      <span className="text-purple-200">{isAr ? 'الفرع:' : 'Branch:'} {client.branchName || (isAr ? 'الرئيسي' : 'Main')}</span>
                     </span>
                   )}
                   <span>📍 {client.location}</span>

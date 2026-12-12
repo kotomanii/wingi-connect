@@ -77,6 +77,25 @@ export function getFrequencyIntervalDays(frequency?: string): number {
   return 7;
 }
 
+export function formatFrequencyLabel(frequency?: string, lang: 'en' | 'ar' = 'en'): string {
+  const isAr = lang === 'ar';
+  const raw = String(frequency || '').trim();
+  const num = parseInt(raw, 10);
+  if (!raw) return isAr ? 'شهرياً (١×/شهر)' : '1 Time / Month';
+
+  if (num === 1) return isAr ? '١ مرة / شهر' : '1 Time / Month';
+  if (num === 2) return isAr ? '٢ مرة / شهر (نصف شهري)' : '2 Times / Month';
+  if (num === 3) return isAr ? '٣ مرات / شهر' : '3 Times / Month';
+  if (num === 4) return isAr ? '٤ مرات / شهر (أسبوعياً)' : '4 Times / Month';
+  if (num >= 5 && num <= 10) return isAr ? `${num} مرات / شهر` : `${num} Times / Month`;
+  if (num === 14) return isAr ? 'كل ١٤ يوماً' : 'Every 14 Days';
+  if (num === 30) return isAr ? 'كل ٣٠ يوماً (شهرياً)' : 'Every 30 Days';
+  if (num === 60) return isAr ? 'كل ٦٠ يوماً' : 'Every 60 Days';
+  if (num === 90) return isAr ? 'كل ٩٠ يوماً (ربع سنوي)' : 'Every 90 Days';
+  if (!isNaN(num) && num > 0) return isAr ? `كل ${num} يوماً` : `Every ${num} Days`;
+  return raw;
+}
+
 export function isSuppressedDeletedSlot(log?: ServiceLog | null): boolean {
   if (!log) return false;
   return log.status === 'cancelled';
