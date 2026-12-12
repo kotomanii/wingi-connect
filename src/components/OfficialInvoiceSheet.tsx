@@ -263,11 +263,11 @@ export default function OfficialInvoiceSheet({
                 ? 'وينجي لتنظيف مصائد الدهون وإزالة النفايات ذ.م.م - ش.ش.و'
                 : 'WINGI For Grease Traps Cleaning & Wastes Removal L.L.C -S.P.C'}
             </h1>
-            <p className="text-[11px] text-slate-600">
+            <p className="text-[11px] font-medium text-slate-700">
               {isAr ? 'العين، أبوظبي، الإمارات العربية المتحدة' : 'Al Ain, Abu Dhabi, UAE'} · +971 54 305 6752 · info@wingico.com
             </p>
             {shouldShowCompanyTrn && (
-              <p className="text-[11px] font-mono font-bold text-slate-800 pt-0.5">
+              <p className="text-[11px] font-mono font-bold text-slate-950 pt-0.5">
                 {isAr ? `الرقم الضريبي (TRN): ${trnNumber}` : `TRN: ${trnNumber}`}
               </p>
             )}
@@ -300,15 +300,15 @@ export default function OfficialInvoiceSheet({
       {/* Billed To & UAE Tax Invoice Details */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
         {/* Customer / Parent Company Box */}
-        <div className="border border-slate-200 rounded-lg p-3.5 space-y-1.5">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+        <div className="border border-slate-300 rounded-lg p-3.5 space-y-1.5">
+          <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-950">
             {isAr ? 'فاتورة إلى' : 'Bill To'}
           </div>
 
           {isFranchiseContext && resolvedParentCompanyName ? (
             <>
               <div>
-                <div className="text-[10px] font-semibold text-slate-500">
+                <div className="text-[10.5px] font-bold uppercase tracking-wide text-slate-900">
                   {isAr ? 'الشركة الأم' : 'Parent Company'}
                 </div>
                 <div className="text-sm font-black text-slate-950">
@@ -316,8 +316,9 @@ export default function OfficialInvoiceSheet({
                 </div>
               </div>
               {!record.isFranchiseInvoice && matchedClient && (
-                <div className="text-xs font-semibold text-slate-800">
-                  {isAr ? 'الفرع:' : 'Branch:'} {matchedClient.branchName || matchedClient.name}
+                <div className="text-xs text-slate-900">
+                  <span className="font-bold">{isAr ? 'الفرع:' : 'Branch:'}</span>{' '}
+                  <span className="font-bold">{matchedClient.branchName || matchedClient.name}</span>
                 </div>
               )}
             </>
@@ -329,51 +330,51 @@ export default function OfficialInvoiceSheet({
           )}
 
           {resolvedClientTrn && (
-            <div className="text-[11px] font-mono text-slate-700">
-              <span className="font-semibold text-slate-500">
+            <div className="text-[11px] font-mono text-slate-900">
+              <span className="font-bold text-slate-900">
                 {isAr ? 'الرقم الضريبي للعميل (TRN):' : 'TRN:'}{' '}
               </span>
-              <span className="font-bold">{resolvedClientTrn}</span>
+              <span className="font-bold text-slate-950">{resolvedClientTrn}</span>
             </div>
           )}
 
           {(record.clientLocation || matchedClient?.location) && (
-            <div className="text-[11px] text-slate-600">
+            <div className="text-[11px] font-normal text-slate-700">
               {record.clientLocation || matchedClient?.location}
             </div>
           )}
           {(record.clientPhone || matchedClient?.phone) && (
-            <div className="text-[11px] font-mono text-slate-600">
+            <div className="text-[11px] font-mono text-slate-700">
               {record.clientPhone || matchedClient?.phone}
             </div>
           )}
         </div>
 
         {/* Key UAE Tax Invoice Fields */}
-        <div className="border border-slate-200 rounded-lg p-3.5 grid grid-cols-2 gap-x-4 gap-y-2 text-[11px] content-start">
+        <div className="border border-slate-300 rounded-lg p-3.5 grid grid-cols-2 gap-x-4 gap-y-2.5 text-[11px] content-start">
           <div>
-            <span className="block text-[10px] text-slate-500">
+            <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-900">
               {isAr ? 'تاريخ الفاتورة' : 'Invoice Date'}
             </span>
-            <span className="font-mono font-bold text-slate-900">{issueDateStr}</span>
+            <span className="font-mono font-bold text-slate-950">{issueDateStr}</span>
           </div>
           <div>
-            <span className="block text-[10px] text-slate-500">
+            <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-900">
               {isAr ? 'تاريخ الاستحقاق' : 'Due Date'}
             </span>
-            <span className="font-mono font-bold text-slate-900">{record.dueDate || '—'}</span>
+            <span className="font-mono font-bold text-slate-950">{record.dueDate || '—'}</span>
           </div>
           <div>
-            <span className="block text-[10px] text-slate-500">
+            <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-900">
               {isAr ? 'فترة الفوترة' : 'Billing Period'}
             </span>
-            <span className="font-bold text-slate-900">{record.billingPeriod || '—'}</span>
+            <span className="font-bold text-slate-950">{record.billingPeriod || '—'}</span>
           </div>
           <div>
-            <span className="block text-[10px] text-slate-500">
+            <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-900">
               {isAr ? 'طريقة الدفع' : 'Payment'}
             </span>
-            <span className="font-semibold text-slate-800">
+            <span className="font-semibold text-slate-900">
               {(record.paymentType || 'postpaid') === 'prepaid'
                 ? isAr
                   ? 'مسبق'
@@ -387,25 +388,25 @@ export default function OfficialInvoiceSheet({
           {itemizedBranches.length === 0 && (
             <>
               <div>
-                <span className="block text-[10px] text-slate-500">
+                <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-900">
                   {isAr ? 'نوع الخدمة' : 'Service Type'}
                 </span>
-                <span className="font-semibold text-slate-900">{uniqueServiceTypes}</span>
+                <span className="font-semibold text-slate-950">{uniqueServiceTypes}</span>
               </div>
               <div>
-                <span className="block text-[10px] text-slate-500">
+                <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-900">
                   {isAr ? 'التكرار' : 'Frequency'}
                 </span>
-                <span className="font-semibold text-slate-900">{uniqueFrequencies}</span>
+                <span className="font-semibold text-slate-950">{uniqueFrequencies}</span>
               </div>
             </>
           )}
           {record.serviceDate && (
             <div className="col-span-2">
-              <span className="block text-[10px] text-slate-500">
+              <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-900">
                 {isAr ? 'تاريخ التوريد' : 'Supply Date'}
               </span>
-              <span className="font-mono font-semibold text-slate-900">{record.serviceDate}</span>
+              <span className="font-mono font-semibold text-slate-950">{record.serviceDate}</span>
             </div>
           )}
         </div>
@@ -416,30 +417,30 @@ export default function OfficialInvoiceSheet({
         {itemizedBranches.length > 0 ? (
           <table className="w-full text-start text-[11px] border-collapse">
             <thead>
-              <tr className="bg-slate-900 text-white text-[9.5px] font-bold uppercase tracking-wider">
-                <th className="px-2.5 py-2 text-start">#</th>
-                <th className="px-2.5 py-2 text-start">
+              <tr className="bg-slate-100 text-slate-950 border-b-2 border-slate-900 text-[10px] font-extrabold uppercase tracking-wider [print-color-adjust:exact]">
+                <th className="px-2.5 py-2.5 text-start font-extrabold">#</th>
+                <th className="px-2.5 py-2.5 text-start font-extrabold">
                   {isAr ? 'الفرع' : 'Branch'}
                 </th>
-                <th className="px-2.5 py-2 text-start">
+                <th className="px-2.5 py-2.5 text-start font-extrabold">
                   {isAr ? 'الرقم الضريبي' : 'TRN'}
                 </th>
-                <th className="px-2.5 py-2 text-start">
+                <th className="px-2.5 py-2.5 text-start font-extrabold">
                   {isAr ? 'الخدمة والتكرار' : 'Service & Frequency'}
                 </th>
-                <th className="px-2.5 py-2 text-start">
+                <th className="px-2.5 py-2.5 text-start font-extrabold">
                   {isAr ? 'الفترة' : 'Period'}
                 </th>
-                <th className="px-2.5 py-2 text-start">
+                <th className="px-2.5 py-2.5 text-start font-extrabold">
                   {isAr ? 'البيان' : 'Description'}
                 </th>
-                <th className="px-2.5 py-2 text-end">
+                <th className="px-2.5 py-2.5 text-end font-extrabold">
                   {isAr ? 'قبل الضريبة' : `Net (${currencyUnit})`}
                 </th>
-                <th className="px-2.5 py-2 text-end">
+                <th className="px-2.5 py-2.5 text-end font-extrabold">
                   {isAr ? 'ضريبة 5%' : 'VAT 5%'}
                 </th>
-                <th className="px-2.5 py-2 text-end">
+                <th className="px-2.5 py-2.5 text-end font-extrabold">
                   {isAr ? 'الإجمالي' : `Total (${currencyUnit})`}
                 </th>
               </tr>
@@ -454,50 +455,61 @@ export default function OfficialInvoiceSheet({
                     ? b.nameAr || matchedBranchClient?.nameAr || matchedBranchClient?.name || b.clientName
                     : matchedBranchClient?.name || b.clientName
                 )?.trim() || '';
-                const rawBranchName = (b.branchName || matchedBranchClient?.branchName || '').trim();
+                let rawBranchName = (b.branchName || matchedBranchClient?.branchName || '').trim();
                 const rawLocation = (b.location || matchedBranchClient?.location || '').trim();
 
-                let branchLocationDisplay = '';
                 if (rawBranchName && rawLocation) {
-                  branchLocationDisplay = rawBranchName.toLowerCase().includes(rawLocation.toLowerCase())
-                    ? rawBranchName
-                    : `${rawBranchName} (${rawLocation})`;
-                } else {
-                  branchLocationDisplay = rawBranchName || rawLocation || officialRegisteredName;
+                  const locSuffixRegex = new RegExp(`\\s*\\(${rawLocation.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)\\s*$`, 'i');
+                  rawBranchName = rawBranchName.replace(locSuffixRegex, '').trim();
                 }
+
+                const showLocationSeparately =
+                  Boolean(rawLocation) &&
+                  (!rawBranchName || !rawBranchName.toLowerCase().includes(rawLocation.toLowerCase()));
 
                 return (
                   <tr key={`${b.clientId}_${idx}`} className="align-top">
-                    <td className="px-2.5 py-2 font-mono text-slate-500">{idx + 1}</td>
-                    <td className="px-2.5 py-2 min-w-[140px]">
+                    <td className="px-2.5 py-2 font-mono font-semibold text-slate-700">{idx + 1}</td>
+                    <td className="px-2.5 py-2 min-w-[150px]">
                       {officialRegisteredName && (
-                        <div className="text-[9.5px] font-medium text-slate-500 leading-tight">
+                        <div className="text-[9.5px] font-bold text-slate-800 leading-tight">
                           {officialRegisteredName}
                         </div>
                       )}
-                      <div className="text-[11px] font-bold text-slate-950 leading-snug mt-0.5">
-                        {branchLocationDisplay}
+                      <div className="text-[11px] leading-snug mt-0.5">
+                        {rawBranchName ? (
+                          <>
+                            <span className="font-bold text-slate-950">{rawBranchName}</span>
+                            {showLocationSeparately && (
+                              <span className="font-normal text-slate-700"> ({rawLocation})</span>
+                            )}
+                          </>
+                        ) : rawLocation ? (
+                          <span className="font-normal text-slate-700">{rawLocation}</span>
+                        ) : (
+                          <span className="font-bold text-slate-950">{officialRegisteredName}</span>
+                        )}
                       </div>
                     </td>
-                    <td className="px-2.5 py-2 font-mono text-[10px] text-slate-700 whitespace-nowrap">
+                    <td className="px-2.5 py-2 font-mono text-[10px] text-slate-800 whitespace-nowrap">
                       {b.vatNumber || resolvedClientTrn || '—'}
                     </td>
                     <td className="px-2.5 py-2 min-w-[115px]">
                       <div className="font-semibold text-slate-900">{b.serviceType}</div>
-                      <div className="text-[10px] text-slate-600">
+                      <div className="text-[10px] text-slate-700">
                         {formatFrequencyLabel(b.frequency, lang)}
                       </div>
                     </td>
-                    <td className="px-2.5 py-2 text-[10.5px] text-slate-700 whitespace-nowrap">
+                    <td className="px-2.5 py-2 text-[10.5px] text-slate-800 whitespace-nowrap">
                       {b.billingPeriod || record.billingPeriod || '—'}
                     </td>
-                    <td className="px-2.5 py-2 text-slate-700 min-w-[125px]">
+                    <td className="px-2.5 py-2 text-slate-800 min-w-[125px]">
                       {b.serviceDescription || `${b.serviceType} — ${formatFrequencyLabel(b.frequency, lang)}`}
                     </td>
-                    <td className="px-2.5 py-2 text-end font-mono text-slate-800 tabular-nums whitespace-nowrap">
+                    <td className="px-2.5 py-2 text-end font-mono text-slate-900 tabular-nums whitespace-nowrap">
                       {fmtCurrency(b.netAmountExclVat)}
                     </td>
-                    <td className="px-2.5 py-2 text-end font-mono text-slate-700 tabular-nums whitespace-nowrap">
+                    <td className="px-2.5 py-2 text-end font-mono text-slate-800 tabular-nums whitespace-nowrap">
                       {fmtCurrency(b.vatAmount)}
                     </td>
                     <td className="px-2.5 py-2 text-end font-mono font-bold text-slate-950 tabular-nums whitespace-nowrap">
@@ -511,17 +523,17 @@ export default function OfficialInvoiceSheet({
         ) : (
           <table className="w-full text-start text-xs border-collapse">
             <thead>
-              <tr className="bg-slate-900 text-white text-[10px] font-bold uppercase tracking-wider">
-                <th className="px-3.5 py-2.5 text-start">
+              <tr className="bg-slate-100 text-slate-950 border-b-2 border-slate-900 text-[10.5px] font-extrabold uppercase tracking-wider [print-color-adjust:exact]">
+                <th className="px-3.5 py-2.5 text-start font-extrabold">
                   {isAr ? 'البيان' : 'Description'}
                 </th>
-                <th className="px-3 py-2.5 text-end">
+                <th className="px-3 py-2.5 text-end font-extrabold">
                   {isAr ? 'قبل الضريبة' : `Net (${currencyUnit})`}
                 </th>
-                <th className="px-3 py-2.5 text-end">
+                <th className="px-3 py-2.5 text-end font-extrabold">
                   {isAr ? 'ضريبة 5%' : `VAT 5% (${currencyUnit})`}
                 </th>
-                <th className="px-3.5 py-2.5 text-end">
+                <th className="px-3.5 py-2.5 text-end font-extrabold">
                   {isAr ? 'الإجمالي' : `Total (${currencyUnit})`}
                 </th>
               </tr>
@@ -562,15 +574,15 @@ export default function OfficialInvoiceSheet({
       {/* UAE Tax Totals Box */}
       <div className="flex justify-end">
         <div className="w-full sm:w-72 border border-slate-300 rounded-lg p-3.5 space-y-1.5 text-xs bg-slate-50/60">
-          <div className="flex justify-between text-slate-700">
-            <span>{isAr ? 'الإجمالي قبل الضريبة:' : 'Subtotal (Excl. VAT):'}</span>
-            <span className="font-mono font-semibold tabular-nums">
+          <div className="flex justify-between text-slate-900">
+            <span className="font-bold">{isAr ? 'الإجمالي قبل الضريبة:' : 'Subtotal (Excl. VAT):'}</span>
+            <span className="font-mono font-bold tabular-nums">
               {currencyUnit} {fmtCurrency(netAmount)}
             </span>
           </div>
-          <div className="flex justify-between text-slate-700">
-            <span>{isAr ? 'ضريبة القيمة المضافة (5%):' : 'VAT (5%):'}</span>
-            <span className="font-mono font-semibold tabular-nums">
+          <div className="flex justify-between text-slate-900">
+            <span className="font-bold">{isAr ? 'ضريبة القيمة المضافة (5%):' : 'VAT (5%):'}</span>
+            <span className="font-mono font-bold tabular-nums">
               {currencyUnit} {fmtCurrency(vatAmount)}
             </span>
           </div>
@@ -582,13 +594,13 @@ export default function OfficialInvoiceSheet({
           </div>
           {paidAmount > 0 && balanceRemaining > 0 && (
             <>
-              <div className="flex justify-between text-emerald-700 text-[11px] font-semibold pt-1 border-t border-slate-200">
+              <div className="flex justify-between text-emerald-800 text-[11px] font-bold pt-1 border-t border-slate-200">
                 <span>{isAr ? 'المدفوع:' : 'Paid:'}</span>
                 <span className="font-mono tabular-nums">
                   {currencyUnit} {fmtCurrency(paidAmount)}
                 </span>
               </div>
-              <div className="flex justify-between text-[11px] font-bold text-rose-700">
+              <div className="flex justify-between text-[11px] font-extrabold text-rose-800">
                 <span>{isAr ? 'المتبقي:' : 'Balance Due:'}</span>
                 <span className="font-mono tabular-nums">
                   {currencyUnit} {fmtCurrency(balanceRemaining)}
@@ -601,8 +613,8 @@ export default function OfficialInvoiceSheet({
 
       {/* Custom Notes (only when manually entered) */}
       {cleanNotes && (
-        <div className="border border-slate-200 rounded-lg p-3 text-[11px] text-slate-700">
-          <span className="font-bold uppercase text-[9.5px] text-slate-500 block mb-0.5">
+        <div className="border border-slate-300 rounded-lg p-3 text-[11px] text-slate-800">
+          <span className="font-extrabold uppercase text-[10px] text-slate-950 block mb-0.5">
             {isAr ? 'ملاحظات' : 'Notes'}
           </span>
           {cleanNotes}
@@ -611,8 +623,8 @@ export default function OfficialInvoiceSheet({
 
       {/* Signatures */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-        <div className="border border-slate-200 rounded-lg p-3 flex flex-col justify-between min-h-[100px]">
-          <div className="text-[9.5px] font-bold uppercase text-slate-500">
+        <div className="border border-slate-300 rounded-lg p-3 flex flex-col justify-between min-h-[100px]">
+          <div className="text-[10px] font-extrabold uppercase text-slate-950">
             {isAr ? 'توقيع وختم المورد (وينجي)' : 'Authorized Signature & Stamp (WINGI)'}
           </div>
           <div className="my-1.5 flex items-center justify-center min-h-[38px]">
@@ -623,17 +635,17 @@ export default function OfficialInvoiceSheet({
                 className="h-10 max-w-[180px] object-contain mix-blend-multiply"
               />
             ) : (
-              <div className="border-b border-slate-300 w-3/4 mt-4" />
+              <div className="border-b border-slate-400 w-3/4 mt-4" />
             )}
           </div>
-          <div className="flex justify-between text-[9px] font-mono text-slate-500">
+          <div className="flex justify-between text-[9.5px] font-mono font-bold text-slate-700">
             <span className="truncate">{resolvedIssuerSigner}</span>
             <span>{effectiveSigMode === 'digital' && validIssuerSig ? '✓' : 'Date: ___/___/2026'}</span>
           </div>
         </div>
 
-        <div className="border border-slate-200 rounded-lg p-3 flex flex-col justify-between min-h-[100px]">
-          <div className="text-[9.5px] font-bold uppercase text-slate-500">
+        <div className="border border-slate-300 rounded-lg p-3 flex flex-col justify-between min-h-[100px]">
+          <div className="text-[10px] font-extrabold uppercase text-slate-950">
             {isAr ? 'توقيع واستلام العميل' : 'Customer Signature & Stamp'}
           </div>
           <div className="my-1.5 flex items-center justify-center min-h-[38px]">
@@ -644,10 +656,10 @@ export default function OfficialInvoiceSheet({
                 className="h-10 max-w-[180px] object-contain mix-blend-multiply"
               />
             ) : (
-              <div className="border-b border-slate-300 w-3/4 mt-4" />
+              <div className="border-b border-slate-400 w-3/4 mt-4" />
             )}
           </div>
-          <div className="flex justify-between text-[9px] font-mono text-slate-500">
+          <div className="flex justify-between text-[9.5px] font-mono font-bold text-slate-700">
             <span className="truncate">{resolvedClientSigner}</span>
             <span>{effectiveSigMode === 'digital' && validClientSig ? '✓' : 'Date: ___/___/2026'}</span>
           </div>

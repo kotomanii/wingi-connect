@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo, Suspense } from 'react';
 import { lazyWithRetry } from './utils/lazyWithRetry';
-import { db, auth, onAuthStateChanged, firebaseSignOut, testFirestoreConnection, reconnectFirestoreNetwork, collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, getDocFromServer, getDocsFromServer, ACTIVE_FIREBASE_PROJECT_ID, setDoc, strictSetDocToCloud, strictUpdateDocToCloud, isFirestoreOfflineOrUnavailableError, getDocs, query, orderBy, limit, handleFirestoreError, OperationType, cacheServiceLogsFallback } from './firebase';
+import { db, auth, onAuthStateChanged, firebaseSignOut, testFirestoreConnection, reconnectFirestoreNetwork, collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, getDocFromServer, getDocsFromServer, ACTIVE_FIREBASE_PROJECT_ID, ACTIVE_FIRESTORE_DATABASE_ID, setDoc, strictSetDocToCloud, strictUpdateDocToCloud, isFirestoreOfflineOrUnavailableError, getDocs, query, orderBy, limit, handleFirestoreError, OperationType, cacheServiceLogsFallback } from './firebase';
 import { subscribeServiceLogsSafe, fetchAllServiceLogsPaginated } from './utils/serviceLogsSync';
 import { Client, OffDay, ServiceLog, BillingRecord } from './types';
 import {
@@ -158,6 +158,7 @@ export default function App() {
   const [isQuotaExceeded, setIsQuotaExceeded] = useState<boolean>(() => {
     return localStorage.getItem('wingi_quota_exceeded') === 'true';
   });
+  const [quotaErrorDetail, setQuotaErrorDetail] = useState<SyncDiagnosticDetail | null>(null);
   const [userProfiles, setUserProfiles] = useState<UserProfile[]>([]);
   const [profilesLoading, setProfilesLoading] = useState(true);
 
@@ -769,6 +770,10 @@ export default function App() {
   useEffect(() => {
     const handleQuotaEvent = () => {
       setIsQuotaExceeded(true);
+      const snap = getFirestoreSyncSnapshot();
+      if (snap.lastError && snap.lastError.category === 'quota') {
+        setQuotaErrorDetail(snap.lastError);
+      }
     };
     window.addEventListener('wingi_quota_exceeded_event', handleQuotaEvent);
     return () => {
@@ -2940,44 +2945,61 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50/50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 font-sans antialiased transition-colors duration-200 flex flex-col items-center overflow-x-hidden w-full">
-      {isQuotaExceeded && (
-        <div id="wingi-quota-exceeded-banner" className="bg-gradient-to-r from-amber-500 to-orange-600 text-white px-6 py-3.5 shadow-md relative z-50 flex flex-col md:flex-row items-center justify-between gap-4 text-xs font-semibold">
-          <div className="flex items-start md:items-center gap-3">
-            <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 md:mt-0" />
-            <div>
-              <span className="font-extrabold text-sm tracking-tight block md:inline-block">
-                {language === 'ar' ? 'تجاوز حد الحصة لـ Firestore - وضع التجربة المحلي نشط' : 'Firestore Daily Free Quota Exceeded — Offline Local Sandbox Mode Active'}
-              </span>
-              <p className="text-[11px] text-amber-50 font-medium mt-0.5 max-w-4xl">
-                {language === 'ar' 
-                  ? 'تم تجاوز حد الاستخدام المجاني لـ Firestore اليوم. لقد قام تطبيق Wingi بتنشيط وضع التشغيل المحلي السلس والآمن لتتمكن من تصفح وتعديل وإضافة عملائك وفواتيرك وتقاريرك محلياً بالكامل!'
-                  : 'The Google Firestore daily free quota has been fully utilized. Wingi has seamlessly activated its self-healing local database fallback so you can still browse, create, and manage clients, bills, logs, and expenses. All your changes are safely stored in your browser cache!'}
-              </p>
+      {isQuotaExceeded && (() => {
+        const rawErrMsg = quotaErrorDetail?.message || '';
+        const isFreeTierMsg = /free daily|free tier/i.test(rawErrMsg);
+        return (
+          <div id="wingi-quota-exceeded-banner" className="bg-gradient-to-r from-amber-500 to-orange-600 text-white px-6 py-3.5 shadow-md relative z-50 flex flex-col md:flex-row items-center justify-between gap-4 text-xs font-semibold">
+            <div className="flex items-start md:items-center gap-3">
+              <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 md:mt-0" />
+              <div>
+                <span className="font-extrabold text-sm tracking-tight block md:inline-block">
+                  {isFreeTierMsg
+                    ? (language === 'ar'
+                        ? 'تجاوز حد الحصة المجانية لـ Firestore — الوضع المحلي نشط'
+                        : 'Firestore Free-Tier Quota Exceeded — Local Fallback Mode Active')
+                    : (language === 'ar'
+                        ? 'تم بلوغ حد موارد أو معدل Firestore السحابي — الوضع المحلي نشط'
+                        : 'Firestore Resource / Rate Limit Reached — Local Fallback Mode Active')}
+                </span>
+                <p className="text-[11px] text-amber-50 font-medium mt-0.5 max-w-4xl">
+                  {language === 'ar'
+                    ? 'تم تفعيل وضع الحفظ المحلي مؤقتاً للحفاظ على بياناتك. إذا كنت على خطة Blaze المدفوعة، فقد يكون السبب حد استعلام/معدل لحظي أو سقف إنفاق في Google Cloud أو عدم مطابقة معرّف المشروع.'
+                    : 'Local cache fallback is temporarily active so your edits stay safe. On a Blaze plan, this is triggered by a Firestore rate/resource limit, a Cloud billing cap, or a project mismatch.'}
+                </p>
+                <div className="mt-1 text-[10px] font-mono bg-black/20 rounded-md px-2.5 py-1 text-amber-50/95 break-words">
+                  <span>Project: {ACTIVE_FIREBASE_PROJECT_ID || 'unknown'} · DB: {ACTIVE_FIRESTORE_DATABASE_ID}</span>
+                  {quotaErrorDetail && (
+                    <span> · {quotaErrorDetail.path} ({quotaErrorDetail.code}): {quotaErrorDetail.message}</span>
+                  )}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 self-end md:self-center shrink-0">
+              <button
+                onClick={() => {
+                  localStorage.removeItem('wingi_quota_exceeded');
+                  localStorage.setItem('wingi_quota_exceeded', 'false');
+                  setIsQuotaExceeded(false);
+                  setQuotaErrorDetail(null);
+                  window.location.reload();
+                }}
+                className="px-3 py-1 bg-white hover:bg-amber-50 text-amber-800 rounded-lg shadow-sm font-bold transition-all cursor-pointer text-[10px] uppercase tracking-wider"
+              >
+                {language === 'ar' ? 'إعادة التحقق من السحابة' : 'Retry Cloud'}
+              </button>
+              <button
+                onClick={() => {
+                  setIsQuotaExceeded(false);
+                }}
+                className="px-3 py-1 bg-white/20 hover:bg-white/30 text-white rounded-lg border border-white/25 transition-all cursor-pointer text-[10px] font-bold uppercase tracking-wider"
+              >
+                {language === 'ar' ? 'إغلاق' : 'Dismiss'}
+              </button>
             </div>
           </div>
-          <div className="flex items-center gap-2 self-end md:self-center shrink-0">
-            <button
-              onClick={() => {
-                localStorage.removeItem('wingi_quota_exceeded');
-                localStorage.setItem('wingi_quota_exceeded', 'false');
-                setIsQuotaExceeded(false);
-                window.location.reload();
-              }}
-              className="px-3 py-1 bg-white hover:bg-amber-50 text-amber-800 rounded-lg shadow-sm font-bold transition-all cursor-pointer text-[10px] uppercase tracking-wider"
-            >
-              {language === 'ar' ? 'إعادة التحقق من السحابة' : 'Retry Cloud'}
-            </button>
-            <button 
-              onClick={() => {
-                setIsQuotaExceeded(false);
-              }} 
-              className="px-3 py-1 bg-white/20 hover:bg-white/30 text-white rounded-lg border border-white/25 transition-all cursor-pointer text-[10px] font-bold uppercase tracking-wider"
-            >
-              {language === 'ar' ? 'إغلاق' : 'Dismiss'}
-            </button>
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Upper Navigation banner */}
       <header className="sm:sticky sm:top-0 z-40 bg-white/85 dark:bg-slate-950/85 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-2.5 sm:px-6 py-2.5 sm:py-4 w-full transition-colors">

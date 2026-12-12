@@ -16,8 +16,8 @@ import { ServiceLog } from '../types';
 
 const DEFAULT_PAGE_SIZE = 25;
 const MIN_PAGE_SIZE = 5;
-const MAX_PARTITION_BYTES = 20 * 1024 * 1024; // 20 MiB target per live partition (< 1/6th of 128 MiB limit)
-const MAX_LIVE_PARTITIONS = 14;
+const MAX_PARTITION_BYTES = 35 * 1024 * 1024; // 35 MiB target per live partition (< 1/3rd of 128 MiB limit)
+const MAX_LIVE_PARTITIONS = 6;
 
 export function isFirestoreMemoryLimitError(err: any): boolean {
   const msg = String(err?.message || err || '').toLowerCase();

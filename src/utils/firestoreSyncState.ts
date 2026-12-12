@@ -58,15 +58,35 @@ export function classifyFirestoreError(err: any): {
   message: string;
   isNetworkIssue: boolean;
 } {
+  const errName = String(err?.name || '').toLowerCase().trim();
   const code = String(err?.code || '').toLowerCase().trim();
   const rawMessage = String(err?.message || err || 'Unknown Firestore error');
   const msgLower = rawMessage.toLowerCase();
 
-  // Check for browser LocalStorage QuotaExceeded first so it is never confused with Firestore quota
-  const isLocalStorageQuota =
+  // Check for browser LocalStorage / IndexedDB QuotaExceededError first so device cache limits
+  // are never confused with Firestore cloud billing quota.
+  const isBrowserStorageQuota =
+    errName === 'quotaexceedederror' ||
+    err?.code === 22 ||
+    err?.code === 1014 ||
     msgLower.includes('localstorage') ||
+    msgLower.includes('indexeddb') ||
     msgLower.includes('setitem') ||
-    (msgLower.includes('quotaexceeded') && !code.includes('resource-exhausted'));
+    (msgLower.includes('quotaexceeded') && !code.includes('resource-exhausted')) ||
+    (msgLower.includes('quota') &&
+      !code &&
+      !msgLower.includes('free daily') &&
+      !msgLower.includes('firestore') &&
+      !msgLower.includes('project'));
+
+  if (isBrowserStorageQuota) {
+    return {
+      category: 'cache_only',
+      code: 'browser-storage-quota',
+      message: rawMessage,
+      isNetworkIssue: false,
+    };
+  }
 
   if (
     msgLower.includes('api has not been used') ||
@@ -102,6 +122,7 @@ export function classifyFirestoreError(err: any): {
     msgLower.includes('128.00 mib') ||
     msgLower.includes('134,217,728') ||
     msgLower.includes('attempted to use') ||
+    msgLower.includes('scanning over large documents') ||
     (msgLower.includes('in-memory') && msgLower.includes('limit'));
 
   if (isPerQueryMemoryLimit) {
@@ -114,8 +135,10 @@ export function classifyFirestoreError(err: any): {
   }
 
   if (
-    !isLocalStorageQuota &&
-    (code === 'resource-exhausted' || msgLower.includes('resource_exhausted') || msgLower.includes('quota exceeded') || msgLower.includes('limit exceeded'))
+    code === 'resource-exhausted' ||
+    msgLower.includes('resource_exhausted') ||
+    msgLower.includes('free daily') ||
+    ((msgLower.includes('quota exceeded') || msgLower.includes('limit exceeded')) && Boolean(code))
   ) {
     return {
       category: 'quota',

@@ -696,15 +696,15 @@ export default function FranchiseConsolidatedInvoiceModal({
                           </td>
                           <td className="p-3 align-top space-y-0.5">
                             {row.clientName && (
-                              <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400 leading-tight">
+                              <div className="text-[10.5px] font-bold text-slate-700 dark:text-slate-300 leading-tight">
                                 {isAr && row.nameAr ? row.nameAr : row.clientName}
                               </div>
                             )}
-                            <div className="font-extrabold text-slate-900 dark:text-white leading-snug">
-                              {row.branchName}
-                              {row.location && !row.branchName.toLowerCase().includes(row.location.toLowerCase())
-                                ? ` (${row.location})`
-                                : ''}
+                            <div className="leading-snug">
+                              <span className="font-bold text-slate-900 dark:text-white">{row.branchName}</span>
+                              {row.location && !row.branchName.toLowerCase().includes(row.location.toLowerCase()) && (
+                                <span className="font-normal text-slate-600 dark:text-slate-400"> ({row.location})</span>
+                              )}
                             </div>
                           </td>
                           <td className="p-3 align-top space-y-1.5">

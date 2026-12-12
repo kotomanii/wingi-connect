@@ -131,7 +131,7 @@ try {
         ...transportConfig,
         localCache: persistentLocalCache({
           tabManager: persistentSingleTabManager({ forceOwnership: true }),
-          cacheSizeBytes: CACHE_SIZE_UNLIMITED,
+          cacheSizeBytes: 100 * 1024 * 1024,
         }),
       },
       FIRESTORE_DATABASE_ID
