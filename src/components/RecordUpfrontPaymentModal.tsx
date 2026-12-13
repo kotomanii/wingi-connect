@@ -55,7 +55,7 @@ export default function RecordUpfrontPaymentModal({
 
   useEffect(() => {
     if (initialClient) {
-      setSelectedClientId(initialClient.id);
+      setSelectedClientId(initialClient.id || '');
       const monthlyRate = (initialClient.pricePerClean || 0) * (parseInt(String(initialClient.frequency || '1'), 10) || 1);
       const defaultMonths = initialClient.lastPaymentCoveredMonths || 3;
       setCoveredMonths(defaultMonths);
@@ -67,7 +67,7 @@ export default function RecordUpfrontPaymentModal({
         setReference(initialClient.lastPaymentReference);
       }
     } else if (clients.length > 0 && !selectedClientId) {
-      setSelectedClientId(clients[0].id);
+      setSelectedClientId(clients[0].id || '');
     }
   }, [initialClient, clients]);
 

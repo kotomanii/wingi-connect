@@ -627,7 +627,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
   // Bulk delete selected records (Password Confirmed + Actions History Logged)
   const handleBulkDeleteRecords = async (ids: string[]) => {
     if (ids.length === 0) return;
-    const recordsToDelete = billingRecords.filter(r => ids.includes(r.id));
+    const recordsToDelete = billingRecords.filter(r => Boolean(r.id && ids.includes(r.id)));
     const actorUser: UserProfile = currentUser || {
       id: 'accounting_usr',
       name: 'Accounting Desk',
@@ -5684,20 +5684,21 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
           const periodLabel = c.paymentDuePeriod ? `Period: ${c.paymentDuePeriod}` : (c.paymentDueDayEnd ? `Day ${c.paymentDueDayEnd}` : 'Standard 10th');
           const displayTitle = c.isFranchise && c.branchName ? `${c.name} (${c.branchName})` : c.name;
 
+          const rowKey = c.id || `${c.name}_${displayTitle}`;
           if (skipCheck.shouldSkip) {
             coveredCount++;
-            previewRows.push({ key: c.id, title: displayTitle, subtitle: periodLabel, amount: price, status: 'prepaid' });
+            previewRows.push({ key: rowKey, title: displayTitle, subtitle: periodLabel, amount: price, status: 'prepaid' });
             return;
           }
           const alreadyExists = billingRecords.some(r => r.clientId === c.id && r.billingPeriod?.trim().toLowerCase() === autoGenPeriod.trim().toLowerCase());
           if (alreadyExists) {
             alreadyInvoicedCount++;
-            previewRows.push({ key: c.id, title: displayTitle, subtitle: periodLabel, amount: price, status: 'invoiced' });
+            previewRows.push({ key: rowKey, title: displayTitle, subtitle: periodLabel, amount: price, status: 'invoiced' });
             return;
           }
           readyToBillCount++;
           estimatedTotal += price;
-          previewRows.push({ key: c.id, title: displayTitle, subtitle: periodLabel, amount: price, status: 'ready' });
+          previewRows.push({ key: rowKey, title: displayTitle, subtitle: periodLabel, amount: price, status: 'ready' });
         });
 
         const currMonthName = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });

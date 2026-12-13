@@ -598,7 +598,7 @@ export function verifyClientAccessCandidate(
   
   // 1. Direct Token Match
   const clientToken = generatePortalToken(client).toUpperCase();
-  if (upperInput === clientToken || upperInput.includes(hashClientAuth(client.id, client.passcode))) {
+  if (upperInput === clientToken || upperInput.includes(hashClientAuth(client.id || '', client.passcode))) {
     return { isValid: true, method: 'token' };
   }
   

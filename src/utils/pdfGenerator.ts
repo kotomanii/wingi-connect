@@ -821,8 +821,10 @@ export async function sendWhatsAppWithPdf({
   let waWindow: Window | null = null;
   
   // Check if Web Share API with files is natively available on device (e.g. Mobile iOS/Android)
-  const canUseNativeShare = typeof navigator !== 'undefined' && 
-    Boolean(navigator.share && navigator.canShare);
+  const canUseNativeShare =
+    typeof navigator !== 'undefined' &&
+    typeof navigator.share === 'function' &&
+    typeof navigator.canShare === 'function';
 
   if (!canUseNativeShare) {
     try {

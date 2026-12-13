@@ -255,8 +255,8 @@ export default function ServiceNotificationBell({
     ...overdueBills.map(b => ({
       id: `bill_${b.id}`,
       category: 'billing' as const,
-      title: `Overdue Invoice #${(b as any).invoiceNumber || (b as any).invoiceNo || b.id.substring(0, 6)}`,
-      titleAr: `فاتورة متأخرة #${(b as any).invoiceNumber || (b as any).invoiceNo || b.id.substring(0, 6)}`,
+      title: `Overdue Invoice #${(b as any).invoiceNumber || (b as any).invoiceNo || (b.id || '').substring(0, 6)}`,
+      titleAr: `فاتورة متأخرة #${(b as any).invoiceNumber || (b as any).invoiceNo || (b.id || '').substring(0, 6)}`,
       subtitle: `AED ${b.amountDue} due from client`,
       subtitleAr: `مبلغ ${b.amountDue} د.إ مستحق من العميل`,
       timestamp: b.dueDate || 'Overdue',

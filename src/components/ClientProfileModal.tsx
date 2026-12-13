@@ -480,13 +480,14 @@ export default function ClientProfileModal({
   const handleExecuteDeleteInvoice = async () => {
     if (!isAuthorizedRole || !invoiceToDelete?.id) return;
     const targetInv = invoiceToDelete;
+    const targetInvId = invoiceToDelete.id;
     setInvoiceToDelete(null);
 
     const confirmed = await requestPasswordDeletion({
       currentUser,
       actionType: 'BILLING_DELETE',
       entityType: 'billing_record',
-      entityId: targetInv.id,
+      entityId: targetInvId,
       entityLabel: `${formatInvoiceRef(targetInv)} — ${client.name}`,
       changeSummary: `Deleted billing invoice ${formatInvoiceRef(targetInv)} for ${client.name} (${targetInv.amountDue} AED)`,
       beforeSnapshot: targetInv
@@ -495,7 +496,7 @@ export default function ClientProfileModal({
 
     setIsProcessing(true);
     try {
-      const docRef = doc(db, 'billing_records', targetInv.id);
+      const docRef = doc(db, 'billing_records', targetInvId);
       await deleteDoc(docRef);
       showNotice(isAr ? 'تم حذف الفاتورة بنجاح' : 'Invoice deleted successfully', 'success');
     } catch (err: any) {
@@ -710,13 +711,14 @@ export default function ClientProfileModal({
   const handleExecuteDeleteServiceLog = async () => {
     if (!isAuthorizedRole || !logToDelete?.id) return;
     const targetLog = logToDelete;
+    const targetLogId = logToDelete.id;
     setLogToDelete(null);
 
     const confirmed = await requestPasswordDeletion({
       currentUser,
       actionType: 'SERVICE_LOG_DELETE',
       entityType: 'service_log',
-      entityId: targetLog.id,
+      entityId: targetLogId,
       entityLabel: `${client.name} — ${targetLog.rescheduledDate || targetLog.originalDate || 'Service Log'}`,
       changeSummary: `Deleted service log (${targetLog.status}) for ${client.name} dated ${targetLog.rescheduledDate || targetLog.originalDate || 'N/A'}`,
       beforeSnapshot: targetLog
@@ -730,7 +732,7 @@ export default function ClientProfileModal({
         localStorage.setItem('wingi_last_deleted_log', JSON.stringify(targetLog));
       } catch (e) {}
 
-      const docRef = doc(db, 'service_logs', targetLog.id);
+      const docRef = doc(db, 'service_logs', targetLogId);
       await deleteDoc(docRef);
       showNotice(
         isAr 

@@ -493,6 +493,7 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
   };
 
   const handleTogglePaidStatus = async (alloc: ClientAllocation) => {
+    if (!alloc.id) return;
     const nextStatus = alloc.status === 'paid' ? 'pending' : 'paid';
     const nowStr = new Date().toISOString().split('T')[0];
     try {
@@ -519,9 +520,11 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
     }>();
 
     clients.forEach(c => {
+      const clientId = c.id || '';
+      if (!clientId) return;
       const rev = getClientMonthlyRevenue(c);
-      const accStatus = getClientAccountingStatus(c.id);
-      map.set(c.id, {
+      const accStatus = getClientAccountingStatus(clientId);
+      map.set(clientId, {
         client: c,
         monthlyRevenue: rev,
         allocatedTotal: 0,
@@ -902,7 +905,8 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
               </div>
             ) : (
               displayedClientsForSplit.map(client => {
-                const finData = clientFinancialMap.get(client.id) || {
+                const safeClientId = client.id || '';
+                const finData = clientFinancialMap.get(safeClientId) || {
                   client,
                   monthlyRevenue: getClientMonthlyRevenue(client),
                   allocatedTotal: 0,
@@ -913,10 +917,10 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
                 };
 
                 const { monthlyRevenue, allocatedTotal, netRetained, allocations: clientAllocs, isPaidAndUsed } = finData;
-                const clientCode = client.clientUniqueCode || client.id.replace('client_', '');
+                const clientCode = client.clientUniqueCode || safeClientId.replace('client_', '');
                 const allocPercentage = monthlyRevenue > 0 ? Math.min(100, Math.round((allocatedTotal / monthlyRevenue) * 100)) : 0;
                 const isOverAllocated = allocatedTotal > monthlyRevenue;
-                const accountingStatus = getClientAccountingStatus(client.id);
+                const accountingStatus = getClientAccountingStatus(safeClientId);
 
                 return (
                   <div
@@ -1218,7 +1222,7 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
                   {clientsWithExpenses
                     .filter(entry => selectedClientId === 'all' || entry.client.id === selectedClientId)
                     .map(({ client, monthlyRevenue, allocatedTotal, netRetained, allocations: clientExpenses }) => {
-                      const clientCode = client.clientUniqueCode || client.id.replace('client_', '');
+                      const clientCode = client.clientUniqueCode || (client.id || '').replace('client_', '');
                       const clientName = (isAr && client.nameAr) ? client.nameAr : client.name;
                       const isOver = allocatedTotal > monthlyRevenue;
 
@@ -1369,7 +1373,7 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
                                         </button>
                                         <button
                                           type="button"
-                                          onClick={() => handleDeleteAllocation(exp.id)}
+                                          onClick={() => exp.id && handleDeleteAllocation(exp.id)}
                                           className="p-1 rounded-lg text-slate-400 hover:text-rose-600 transition"
                                           title="Delete"
                                         >
@@ -1474,7 +1478,7 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleDeleteAllocation(alloc.id)}
+                              onClick={() => alloc.id && handleDeleteAllocation(alloc.id)}
                               className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition cursor-pointer"
                               title={isAr ? 'حذف' : 'Delete'}
                             >
@@ -1605,7 +1609,7 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => handleDeleteAllocation(alloc.id)}
+                                  onClick={() => alloc.id && handleDeleteAllocation(alloc.id)}
                                   className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"
                                   title={isAr ? 'حذف' : 'Delete'}
                                 >

@@ -180,7 +180,7 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
     if (effectiveClient && !hasLoggedScan) {
       setHasLoggedScan(true);
       recordQrScanAudit({
-        clientId: effectiveClient.id,
+        clientId: effectiveClient.id || 'UNKNOWN_CLIENT',
         clientName: effectiveClient.name,
         branchName: effectiveClient.branchName,
         clientLocation: effectiveClient.location,
@@ -321,7 +321,7 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
     return formatDateTimeDDMMYYYY(d, effectiveLog?.timeIn || '09:00');
   })();
 
-  const certificateRefNumber = `WG-MUNI-${effectiveClient.id.substring(0, 5).toUpperCase()}-${(effectiveLog?.id || '2026').substring(0, 6).toUpperCase()}`;
+  const certificateRefNumber = `WG-MUNI-${(effectiveClient.id || 'WINGI').substring(0, 5).toUpperCase()}-${(effectiveLog?.id || '2026').substring(0, 6).toUpperCase()}`;
 
   return (
     <div className={`min-h-screen bg-slate-900 text-slate-900 font-sans antialiased py-6 px-3 sm:px-6 flex flex-col items-center ${isRtl ? 'rtl' : 'ltr'}`} dir={isRtl ? 'rtl' : 'ltr'}>

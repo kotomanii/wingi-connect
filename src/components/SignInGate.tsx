@@ -822,12 +822,13 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
       let storedData: Record<string, any> | null = null;
 
       if (querySnapshot && !querySnapshot.empty) {
-        storedData = querySnapshot.docs[0].data() || {};
+        const snapData = (querySnapshot.docs[0].data() || {}) as Record<string, any>;
+        storedData = snapData;
         profileId = querySnapshot.docs[0].id;
-        if (storedData.password) storedPassword = storedData.password;
-        if (storedData.passcode) storedPasscode = storedData.passcode;
-        if (storedData.role) storedRole = storedData.role;
-        if (storedData.name) storedName = storedData.name;
+        if (snapData.password) storedPassword = snapData.password;
+        if (snapData.passcode) storedPasscode = snapData.passcode;
+        if (snapData.role) storedRole = snapData.role;
+        if (snapData.name) storedName = snapData.name;
       }
 
       // Hash-aware credential check (supports SHA-256 hashes & legacy un-migrated records)
@@ -939,7 +940,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
         return;
       }
 
-      let signupIdToUse = existingPendingId;
+      let signupIdToUse: string | null = existingPendingId;
       if (existingPendingId) {
         await updateDoc(doc(db, 'pending_signups', existingPendingId), {
           name: `${cleanFirst} ${cleanLast}`,

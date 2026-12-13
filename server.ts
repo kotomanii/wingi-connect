@@ -317,14 +317,15 @@ Extracted Generic Terms:
 
     try {
       const dbClient = getClientDb();
-      const clientSnap = await getClientDocs(getClientQuery(getClientCollection(dbClient, "clients"), getClientWhere("id", "==", clientId)));
       let phone = '';
-      if (!clientSnap.empty) {
-        phone = clientSnap.docs[0].data()?.phone || '';
+      const directSnap = await getClientGetDoc(getClientDoc(dbClient, "clients", clientId)).catch(() => null);
+      if (directSnap && directSnap.exists && directSnap.exists()) {
+        phone = directSnap.data()?.phone || '';
       } else {
-        const directDoc = await getClientDocs(getClientCollection(dbClient, "clients"));
-        const match = directDoc.docs.find((d: any) => d.id === clientId || d.data()?.id === clientId);
-        phone = match?.data()?.phone || '';
+        const clientSnap = await getClientDocs(getClientQuery(getClientCollection(dbClient, "clients"), getClientWhere("id", "==", clientId)));
+        if (!clientSnap.empty) {
+          phone = clientSnap.docs[0].data()?.phone || '';
+        }
       }
       if (!phone) return;
 
@@ -790,7 +791,7 @@ Extracted Generic Terms:
         });
       }
 
-      const results = [];
+      const results: any[] = [];
       for (const rec of recipients) {
         let cleanPhone = (rec.phone || '').replace(/\s+/g, '').replace(/\+/g, '');
         if (cleanPhone.startsWith('05')) cleanPhone = '971' + cleanPhone.substring(1);

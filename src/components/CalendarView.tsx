@@ -1236,7 +1236,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
           .filter((v) => Boolean(v.client.id))
           .map((v) =>
             syncDailyTripRouteMembership({
-              clientId: v.client.id,
+              clientId: v.client.id || '',
               removeDates: [v.currentDateStr, v.originalDateStr],
               updatedBy: currentUser?.name,
             })
@@ -1352,7 +1352,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
           .filter((v) => Boolean(v.client.id))
           .map((v) =>
             syncDailyTripRouteMembership({
-              clientId: v.client.id,
+              clientId: v.client.id || '',
               removeDates: v.currentDateStr !== normDestDate ? [v.currentDateStr] : [],
               addDates: [normDestDate],
               updatedBy: currentUser?.name,
@@ -3553,14 +3553,14 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                     const logId = selectedService.id ? selectedService.id.substring(0, 8).toUpperCase() : 'DISP';
                     const branchText = client.isFranchise ? ` (Branch: *${client.branchName || 'Main Branch'}*)` : '';
                     const formattedServiceDt = formatDateTimeDDMMYYYY(
-                      getEffectiveServiceLogDate(selectedService.log) ||
+                      (selectedService.log ? getEffectiveServiceLogDate(selectedService.log) : '') ||
                         selectedService.currentDateStr ||
                         selectedService.originalDateStr,
-                      selectedService.log.timeIn
+                      selectedService.log?.timeIn
                     );
                     const msg = jobCardLang === 'ar'
-                      ? `🛡️ *شهادة تنظيف وصيانة مصيدة الدهون - وينجي للحلول البيئية* 🚚\n\nعزيزي *${client.name}*${branchText}،\n\nنود إعلامكم بإنجاز واعتماد عملية تنظيف وصيانة مصيدة الدهون بفرعكم بنجاح بتاريخ *${formattedServiceDt}*.\n\n✨ *بيانات الخدمة المنجزة:*\n• *نوع الخدمة:* ${client.serviceType}\n• *حالة المطابقة:* نظيفة ومعتمدة إلكترونياً ✓\n• *التوقيت:* ${selectedService.log.timeIn || '00:00'} - ${selectedService.log.timeOut || '08:00'}\n${client.isFranchise ? `• *الفرع:* ${client.branchName || 'Main Branch'}\n` : ''}\n📸 *معاينة الصور والشهادة الرسمية:* ${window.location.origin}\n🔑 *رمز العميل:* \`${client.id}\`\n\nمرفق نسخة PDF رسمية بالشهادة البلدية لتفتيش السلامة والصحة. شكرًا لتعاونكم! 🧼`
-                      : `🛡️ *Official Grease Trap Service Certificate - Wingi Solutions* 🚚\n\nHello *${client.name}*${branchText},\n\nOur operations team has completed and certified the scheduled grease trap cleaning and maintenance service on *${formattedServiceDt}*.\n\n✨ *Service Summary:*\n• *Category:* ${client.serviceType}\n• *Compliance Status:* Fully Compliant & Certified ✓\n• *Service Window:* ${selectedService.log.timeIn || '00:00'} - ${selectedService.log.timeOut || '08:00'}\n${client.isFranchise ? `• *Branch:* ${client.branchName || 'Main Branch'}\n` : ''}\n📸 *View Photos & Digital Record:* ${window.location.origin}\n🔑 *Client ID:* \`${client.id}\`\n\nOfficial PDF Compliance Certificate attached for health inspector audits. Thank you! 🧼`;
+                      ? `🛡️ *شهادة تنظيف وصيانة مصيدة الدهون - وينجي للحلول البيئية* 🚚\n\nعزيزي *${client.name}*${branchText}،\n\nنود إعلامكم بإنجاز واعتماد عملية تنظيف وصيانة مصيدة الدهون بفرعكم بنجاح بتاريخ *${formattedServiceDt}*.\n\n✨ *بيانات الخدمة المنجزة:*\n• *نوع الخدمة:* ${client.serviceType}\n• *حالة المطابقة:* نظيفة ومعتمدة إلكترونياً ✓\n• *التوقيت:* ${selectedService.log?.timeIn || '00:00'} - ${selectedService.log?.timeOut || '08:00'}\n${client.isFranchise ? `• *الفرع:* ${client.branchName || 'Main Branch'}\n` : ''}\n📸 *معاينة الصور والشهادة الرسمية:* ${window.location.origin}\n🔑 *رمز العميل:* \`${client.id || ''}\`\n\nمرفق نسخة PDF رسمية بالشهادة البلدية لتفتيش السلامة والصحة. شكرًا لتعاونكم! 🧼`
+                      : `🛡️ *Official Grease Trap Service Certificate - Wingi Solutions* 🚚\n\nHello *${client.name}*${branchText},\n\nOur operations team has completed and certified the scheduled grease trap cleaning and maintenance service on *${formattedServiceDt}*.\n\n✨ *Service Summary:*\n• *Category:* ${client.serviceType}\n• *Compliance Status:* Fully Compliant & Certified ✓\n• *Service Window:* ${selectedService.log?.timeIn || '00:00'} - ${selectedService.log?.timeOut || '08:00'}\n${client.isFranchise ? `• *Branch:* ${client.branchName || 'Main Branch'}\n` : ''}\n📸 *View Photos & Digital Record:* ${window.location.origin}\n🔑 *Client ID:* \`${client.id || ''}\`\n\nOfficial PDF Compliance Certificate attached for health inspector audits. Thank you! 🧼`;
 
                     await sendWhatsAppWithPdf({
                       phone: client.phone || '',

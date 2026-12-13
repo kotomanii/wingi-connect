@@ -615,7 +615,9 @@ export default function HomePage({
               onClick={() => {
                 if (rememberedClient && onSelectDirectClient) {
                   try {
-                    sessionStorage.setItem('wingi_portal_verified_client_id', rememberedClient.id);
+                    if (rememberedClient.id) {
+                      sessionStorage.setItem('wingi_portal_verified_client_id', rememberedClient.id);
+                    }
                   } catch {}
                   onSelectDirectClient(rememberedClient);
                 } else {
@@ -703,8 +705,10 @@ export default function HomePage({
                 type="button"
                 onClick={() => {
                   try {
-                    sessionStorage.setItem('wingi_portal_verified_client_id', rememberedClient.id);
-                    localStorage.setItem('wingi_portal_remember_client_id', rememberedClient.id);
+                    if (rememberedClient.id) {
+                      sessionStorage.setItem('wingi_portal_verified_client_id', rememberedClient.id);
+                      localStorage.setItem('wingi_portal_remember_client_id', rememberedClient.id);
+                    }
                   } catch {}
                   if (onSelectDirectClient) {
                     onSelectDirectClient(rememberedClient);

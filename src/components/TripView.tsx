@@ -2160,7 +2160,7 @@ export default function TripView({
                   .filter(c => {
                     if (!addStopSearch.trim()) return true;
                     const q = addStopSearch.toLowerCase();
-                    return c.name.toLowerCase().includes(q) || (c.nameAr && c.nameAr.toLowerCase().includes(q)) || c.id.toLowerCase().includes(q);
+                    return c.name.toLowerCase().includes(q) || (c.nameAr && c.nameAr.toLowerCase().includes(q)) || Boolean(c.id && c.id.toLowerCase().includes(q));
                   })
                   .slice(0, 30)
                   .map(client => {

@@ -579,7 +579,9 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
 
     try {
       setInventoryItems([]);
-      const deletePromises = itemsToDelete.map((item) => deleteDoc(doc(db, 'job_inventory', item.id)));
+      const deletePromises = itemsToDelete
+        .filter((item): item is typeof item & { id: string } => Boolean(item.id))
+        .map((item) => deleteDoc(doc(db, 'job_inventory', item.id)));
       await Promise.all(deletePromises);
     } catch (err) {
       console.error('Failed to clear inventory items:', err);

@@ -304,6 +304,7 @@ export interface BillingRecord {
   franchiseId?: string;
   franchiseName?: string; // Parent company / franchise group name
   franchiseBranches?: FranchiseInvoiceBranchItem[]; // Itemized branch breakdown for the Tax Invoice
+  paidBranchIds?: string[]; // Individual franchise branch IDs settled independently via branch portals
 
   // Chronological Audit & History Log for this invoice
   history?: InvoiceHistoryEntry[];

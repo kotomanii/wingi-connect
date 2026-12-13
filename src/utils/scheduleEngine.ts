@@ -771,12 +771,15 @@ export async function upsertScheduledVisitInCloud(params: {
     skipAlreadyDone = true,
   } = params;
 
+  const safeClientId = (client.id || '').trim();
   const normDate = normalizeServiceDateISO(targetDateStr) || targetDateStr;
-  const matching = await findMatchingLogsForClientDate(client.id, normDate, knownLogs);
+  const matching = await findMatchingLogsForClientDate(safeClientId, normDate, knownLogs);
 
   const doneLog = matching.find((l) => (l.status || '').toLowerCase() === 'done');
   if (doneLog && skipAlreadyDone) {
-    await syncDailyTripRouteMembership({ clientId: client.id, addDates: [normDate], updatedBy });
+    if (safeClientId) {
+      await syncDailyTripRouteMembership({ clientId: safeClientId, addDates: [normDate], updatedBy });
+    }
     return { outcome: 'already_done', docId: doneLog.id || '', dateStr: normDate, savedLog: doneLog };
   }
 
@@ -847,7 +850,9 @@ export async function upsertScheduledVisitInCloud(params: {
     }
   }
 
-  await syncDailyTripRouteMembership({ clientId: client.id, addDates: [normDate], updatedBy });
+  if (safeClientId) {
+    await syncDailyTripRouteMembership({ clientId: safeClientId, addDates: [normDate], updatedBy });
+  }
   return {
     outcome,
     docId: savedId,
@@ -888,11 +893,12 @@ export async function shiftScheduledVisitInCloud(params: {
   const normOldCurrent = normalizeServiceDateISO(oldCurrentDateStr) || oldCurrentDateStr;
   const normNewDate = normalizeServiceDateISO(newDateStr) || newDateStr;
 
+  const safeClientId = (client.id || '').trim();
   let docIdToSave: string | null = isRealFirestoreLogId(existingLog?.id) ? existingLog!.id! : null;
-  if (!docIdToSave) {
+  if (!docIdToSave && safeClientId) {
     const q = query(
       collection(db, 'service_logs'),
-      where('clientId', '==', client.id),
+      where('clientId', '==', safeClientId),
       where('originalDate', '==', normOrig)
     );
     try {
@@ -906,7 +912,7 @@ export async function shiftScheduledVisitInCloud(params: {
   }
 
   // Also clear any cancelled/duplicate uncompleted log sitting on the destination date so the shifted visit never gets hidden or duplicated
-  const destMatches = await findMatchingLogsForClientDate(client.id, normNewDate, knownLogs);
+  const destMatches = await findMatchingLogsForClientDate(safeClientId, normNewDate, knownLogs);
   const conflictingDestCancelled = destMatches.filter(
     (m) =>
       isRealFirestoreLogId(m.id) &&
@@ -962,12 +968,14 @@ export async function shiftScheduledVisitInCloud(params: {
     }
   }
 
-  await syncDailyTripRouteMembership({
-    clientId: client.id,
-    removeDates: normOldCurrent !== normNewDate ? [normOldCurrent] : [],
-    addDates: [normNewDate],
-    updatedBy,
-  });
+  if (safeClientId) {
+    await syncDailyTripRouteMembership({
+      clientId: safeClientId,
+      removeDates: normOldCurrent !== normNewDate ? [normOldCurrent] : [],
+      addDates: [normNewDate],
+      updatedBy,
+    });
+  }
 
   return { outcome, docId: savedId, newDateStr: normNewDate };
 }
@@ -1074,9 +1082,11 @@ export async function deleteScheduledVisitInCloud(params: {
     notifyScheduleQueueChanged();
   }
 
-  await syncDailyTripRouteMembership({
-    clientId: client.id,
-    removeDates: [normCurrent, normOrig],
-    updatedBy,
-  });
+  if (client.id) {
+    await syncDailyTripRouteMembership({
+      clientId: client.id,
+      removeDates: [normCurrent, normOrig],
+      updatedBy,
+    });
+  }
 }

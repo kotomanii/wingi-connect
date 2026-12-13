@@ -602,8 +602,8 @@ export default function ClientForm({ initialClient, clients = [], onSubmit, onCa
     }
 
     // Franchise Linking & Passcode Unification Logic
-    let finalFranchiseId = undefined;
-    let finalPasscode = undefined;
+    let finalFranchiseId: string | undefined = undefined;
+    let finalPasscode: string | undefined = undefined;
 
     if (isFranchise) {
       if (!franchiseName.trim()) return failValidation(isAr ? 'اسم مجموعة الفرنشايز مطلوب' : 'Franchise Name is required for franchise clients.', 'franchise-registration-section');

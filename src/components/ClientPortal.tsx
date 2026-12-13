@@ -514,7 +514,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
 
     if (activeClient.isFranchise && (activeClient.franchiseId || activeClient.franchiseName)) {
       try {
-        const branchQueries = [];
+        const branchQueries: ReturnType<typeof query>[] = [];
         if (activeClient.franchiseId) {
           branchQueries.push(query(collection(db, 'clients'), where('franchiseId', '==', activeClient.franchiseId), limit(50)));
         }
@@ -1488,16 +1488,19 @@ const contractChunkCache = new Map<string, string>();
         setPendingFranchiseBanner(null);
 
         if (typeof window !== 'undefined') {
+          const safeTargetId = targetClient.id || '';
           sessionStorage.setItem('wingi_portal_auth_token', secureToken);
-          sessionStorage.setItem('wingi_portal_verified_client_id', targetClient.id);
+          if (safeTargetId) {
+            sessionStorage.setItem('wingi_portal_verified_client_id', safeTargetId);
+          }
           if (enterFranchiseOverview) {
             sessionStorage.setItem('wingi_portal_franchise_overview_mode', 'true');
           } else {
             sessionStorage.removeItem('wingi_portal_franchise_overview_mode');
           }
-          if (rememberMe) {
-            localStorage.setItem('wingi_portal_remember_client_id', targetClient.id);
-            localStorage.setItem('wingi_portal_client_id', targetClient.id);
+          if (rememberMe && safeTargetId) {
+            localStorage.setItem('wingi_portal_remember_client_id', safeTargetId);
+            localStorage.setItem('wingi_portal_client_id', safeTargetId);
             localStorage.setItem('wingi_portal_remember_me', 'true');
           } else {
             localStorage.removeItem('wingi_portal_remember_client_id');
@@ -1668,12 +1671,15 @@ const contractChunkCache = new Map<string, string>();
               setActiveClient(repBranch);
               setIsFranchiseOverviewMode(true);
               setPendingFranchiseBanner(null);
+              const safeBranchId = repBranch.id || '';
               sessionStorage.setItem('wingi_portal_franchise_overview_mode', 'true');
               sessionStorage.setItem('wingi_portal_auth_token', generatePortalToken(repBranch));
-              sessionStorage.setItem('wingi_portal_verified_client_id', repBranch.id);
-              if (localStorage.getItem('wingi_portal_remember_me') !== 'false') {
-                localStorage.setItem('wingi_portal_remember_client_id', repBranch.id);
-                localStorage.setItem('wingi_portal_client_id', repBranch.id);
+              if (safeBranchId) {
+                sessionStorage.setItem('wingi_portal_verified_client_id', safeBranchId);
+                if (localStorage.getItem('wingi_portal_remember_me') !== 'false') {
+                  localStorage.setItem('wingi_portal_remember_client_id', safeBranchId);
+                  localStorage.setItem('wingi_portal_client_id', safeBranchId);
+                }
               }
 
               await recordPortalLoginAttempt({
@@ -1761,7 +1767,7 @@ const contractChunkCache = new Map<string, string>();
         if (!matched && tokenParam) {
           matched = candidateList.find(c => {
             const genToken = generatePortalToken(c).toUpperCase();
-            return genToken === tokenParam.toUpperCase() || tokenParam.toUpperCase().includes(hashClientAuth(c.id, c.passcode));
+            return genToken === tokenParam.toUpperCase() || tokenParam.toUpperCase().includes(hashClientAuth(c.id || '', c.passcode));
           }) || null;
         }
 
@@ -1775,12 +1781,15 @@ const contractChunkCache = new Map<string, string>();
               setIsFranchiseOverviewMode(false);
               setPendingFranchiseBanner(null);
               const secureToken = generatePortalToken(matched);
+              const safeMatchedId = matched.id || '';
               sessionStorage.removeItem('wingi_portal_franchise_overview_mode');
               sessionStorage.setItem('wingi_portal_auth_token', secureToken);
-              sessionStorage.setItem('wingi_portal_verified_client_id', matched.id);
-              if (localStorage.getItem('wingi_portal_remember_me') !== 'false') {
-                localStorage.setItem('wingi_portal_remember_client_id', matched.id);
-                localStorage.setItem('wingi_portal_client_id', matched.id);
+              if (safeMatchedId) {
+                sessionStorage.setItem('wingi_portal_verified_client_id', safeMatchedId);
+                if (localStorage.getItem('wingi_portal_remember_me') !== 'false') {
+                  localStorage.setItem('wingi_portal_remember_client_id', safeMatchedId);
+                  localStorage.setItem('wingi_portal_client_id', safeMatchedId);
+                }
               }
 
               await recordPortalLoginAttempt({
@@ -1873,9 +1882,12 @@ const contractChunkCache = new Map<string, string>();
       setReqContactPerson(activeClient.phoneTitle || activeClient.name || '');
       setReqContactPhone(activeClient.phone || '');
 
+      const activeClientId = activeClient.id || '';
+      if (!activeClientId) return;
+
       // IT Desk Audit: Record client portal login and establish live presence heartbeat
       recordClientActivity({
-        clientId: activeClient.id,
+        clientId: activeClientId,
         clientName: activeClient.name,
         action: 'login',
         actionTitle: 'Client Signed Into Portal',
@@ -1883,7 +1895,7 @@ const contractChunkCache = new Map<string, string>();
       });
 
       updateClientPresenceSession(
-        activeClient.id,
+        activeClientId,
         activeClient.name,
         activeClient.phone,
         'online',
@@ -1892,7 +1904,7 @@ const contractChunkCache = new Map<string, string>();
 
       const heartbeatTimer = setInterval(() => {
         updateClientPresenceSession(
-          activeClient.id,
+          activeClientId,
           activeClient.name,
           activeClient.phone,
           'online',
@@ -1901,14 +1913,14 @@ const contractChunkCache = new Map<string, string>();
       }, 30000);
 
       const handleBeforeUnload = () => {
-        recordClientLogoutSession(activeClient.id, activeClient.name, 'Browser tab closed or navigated away');
+        recordClientLogoutSession(activeClientId, activeClient.name, 'Browser tab closed or navigated away');
       };
       window.addEventListener('beforeunload', handleBeforeUnload);
 
       return () => {
         clearInterval(heartbeatTimer);
         window.removeEventListener('beforeunload', handleBeforeUnload);
-        recordClientLogoutSession(activeClient.id, activeClient.name, 'Client portal session ended');
+        recordClientLogoutSession(activeClientId, activeClient.name, 'Client portal session ended');
       };
     }
   }, [activeClient?.id]);
@@ -3369,7 +3381,8 @@ const contractChunkCache = new Map<string, string>();
         const dateStr = `${yyyy}-${mm}-${dd}`;
 
         // Check if this date already has a completed/done service log or cancelled/rescheduled
-        const cIdRaw = client.id.replace(/^CL[-_\s]*/i, '').replace(/[-_\s]/g, '');
+        const safeCid = client.id || '';
+        const cIdRaw = safeCid.replace(/^CL[-_\s]*/i, '').replace(/[-_\s]/g, '');
         const cName = (client.name || '').trim().toLowerCase();
         const cBranch = (client.branchName || '').trim().toLowerCase();
 
@@ -3400,7 +3413,7 @@ const contractChunkCache = new Map<string, string>();
               status: status,
               logId: existingLog?.id,
               clientName: client.branchName || client.name,
-              clientId: client.id
+              clientId: client.id || ''
             });
           }
         }
@@ -3638,7 +3651,7 @@ const contractChunkCache = new Map<string, string>();
                       sessionStorage.removeItem('wingi_portal_franchise_overview_mode');
                       if (activeClient) {
                         const branchUrl = generateSecurePortalUrl(activeClient).replace(window.location.origin, '');
-                        window.history.replaceState({}, '', branchUrl || `?portal=1&client=${encodeURIComponent(activeClient.id)}`);
+                        window.history.replaceState({}, '', branchUrl || `?portal=1&client=${encodeURIComponent(activeClient.id || '')}`);
                       }
                     }
                   }}
@@ -3826,7 +3839,7 @@ const contractChunkCache = new Map<string, string>();
                           type="button"
                           onClick={() => {
                             setSelectedLoginCandidate(cand);
-                            setClientIdentifierInput(cand.name || cand.id);
+                            setClientIdentifierInput(cand.name || cand.id || '');
                             setPortalAuthError(null);
                             setTimeout(() => pinBoxRefs.current[0]?.focus(), 50);
                           }}
@@ -4201,7 +4214,7 @@ const contractChunkCache = new Map<string, string>();
           /* FRANCHISE OWNER ALL-BRANCHES UNIFIED DASHBOARD */
           <FranchiseOverviewDashboard
             franchiseName={activeClient.franchiseName || activeClient.name}
-            franchiseId={activeClient.franchiseId || activeClient.id}
+            franchiseId={activeClient.franchiseId || activeClient.id || ''}
             branches={franchiseBranches}
             serviceLogs={effectiveServiceLogs}
             billingRecords={effectiveBillingRecords}
@@ -4216,7 +4229,7 @@ const contractChunkCache = new Map<string, string>();
               if (typeof window !== 'undefined') {
                 sessionStorage.removeItem('wingi_portal_franchise_overview_mode');
                 const branchUrl = generateSecurePortalUrl(branch).replace(window.location.origin, '');
-                window.history.replaceState({}, '', branchUrl || `?portal=1&client=${encodeURIComponent(branch.id)}`);
+                window.history.replaceState({}, '', branchUrl || `?portal=1&client=${encodeURIComponent(branch.id || '')}`);
               }
             }}
             onOpenCertificate={(log, branch) => {
@@ -7365,7 +7378,7 @@ const contractChunkCache = new Map<string, string>();
                       const v = e.target.value.replace(/\s+/g, '').replace(/[^0-9]/gi, '');
                       const matches = v.match(/\d{4,16}/g);
                       const match = (matches && matches[0]) || '';
-                      const parts = [];
+                      const parts: string[] = [];
                       for (let i = 0, len = match.length; i < len; i += 4) {
                         parts.push(match.substring(i, i + 4));
                       }

@@ -62,8 +62,8 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
   // Construct official verification URL for instant compliance document viewer
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://wingiconnect.com';
   const verificationUrl = currentLog
-    ? `${origin}/?verify=1&doc=1&client=${encodeURIComponent(client.id)}&cert=${encodeURIComponent(currentLog.id)}&name=${encodeURIComponent(client.name)}`
-    : `${origin}/?verify=1&doc=1&client=${encodeURIComponent(client.id)}&name=${encodeURIComponent(client.name)}`;
+    ? `${origin}/?verify=1&doc=1&client=${encodeURIComponent(client.id || '')}&cert=${encodeURIComponent(currentLog.id || '')}&name=${encodeURIComponent(client.name)}`
+    : `${origin}/?verify=1&doc=1&client=${encodeURIComponent(client.id || '')}&name=${encodeURIComponent(client.name)}`;
 
   // Generate QR code whenever the selected log or client changes
   useEffect(() => {
