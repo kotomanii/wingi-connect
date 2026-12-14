@@ -22,6 +22,7 @@ import {
 import { Client, ServiceLog } from '../types';
 import { downloadElementAsPdf } from '../utils/pdfGenerator';
 import WingiLogo from './WingiLogo';
+import OfficialComplianceCertificateSheet from './OfficialComplianceCertificateSheet';
 import { showAppToast } from '../utils/appToast';
 import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { compareServiceLogsByDateDesc, getEffectiveServiceLogDate, isSavedAndLoggedVisit } from '../utils/serviceLogUtils';
@@ -483,46 +484,12 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
       {/* Hidden off-screen Certificate DOM element for rendering instant PDF download */}
       {currentLog && (
         <div className="absolute left-[-9999px] top-[-9999px] w-[800px] bg-white text-slate-900 p-8" id="qr-certificate-preview-area">
-          <div className="flex justify-between items-center pb-4 border-b border-slate-200">
-            <div className="flex items-center gap-3">
-              <WingiLogo size="sm" showTagline={false} isLink={false} />
-              <div>
-                <h2 className="text-base font-black uppercase text-slate-900">WINGI SOLUTIONS FOR GREASE TRAPS CLEANING</h2>
-                <p className="text-[10px] text-slate-700 uppercase font-mono font-bold">Commercial Wastewater Disposal Services • Al Ain, UAE</p>
-              </div>
-            </div>
-            <div className="text-right font-mono">
-              <span className="text-[9px] font-black uppercase text-indigo-700 block">Municipal Compliance Certificate</span>
-              <span className="text-sm font-black text-slate-900 block">WT-DISP-{currentLog.id?.substring(0, 8).toUpperCase()}</span>
-              <span className="text-[9px] text-slate-700 block">Issued: {formatDateTimeDDMMYYYY(getEffectiveServiceLogDate(currentLog) || currentLog.signedAt || currentLog.updatedAt, currentLog.timeOut || currentLog.timeIn)}</span>
-            </div>
-          </div>
-
-          <div className="my-4 p-3 bg-slate-50 border border-slate-200 rounded-xl">
-            <h3 className="text-xs font-black uppercase text-slate-900 border-b border-slate-200 pb-1 mb-2">Facility & Compliance Certification</h3>
-            <div className="grid grid-cols-2 gap-2 text-[11px]">
-              <div><strong>Client:</strong> {client.name} {client.branchName ? `(${client.branchName})` : ''}</div>
-              <div><strong>Client ID:</strong> {client.id}</div>
-              <div><strong>Location:</strong> {client.location}</div>
-              <div><strong>Service Date:</strong> {formatDateTimeDDMMYYYY(getEffectiveServiceLogDate(currentLog) || currentLog.originalDate, currentLog.timeIn)}</div>
-              <div><strong>Status:</strong> <span className="text-emerald-700 font-bold uppercase">VERIFIED DONE & COMPLIANT</span></div>
-              <div><strong>Service Type:</strong> Grease Trap Siphoning & Biological Treatment</div>
-            </div>
-          </div>
-
-          <div className="my-4 p-3 bg-slate-50 border border-slate-200 rounded-xl text-[10.5px] leading-relaxed text-slate-800">
-            <p><strong>Regulatory Declaration:</strong> We certify that the grease trap waste volume extracted on the specified date has been processed and disposed of in full compliance with local environment regulations of Al Ain Municipality, United Arab Emirates.</p>
-          </div>
-
-          <div className="pt-4 border-t border-slate-200 flex justify-between items-center text-[10px] font-mono">
-            <div>
-              <span>Technical Representative: <strong>Wingi Technical Operations</strong></span>
-              <div className="text-[9px] text-slate-500">Digitally Verified & Sealed</div>
-            </div>
-            <div>
-              <span>Secure Blockchain Hash: 557601-{currentLog.id?.substring(0, 8).toUpperCase()}</span>
-            </div>
-          </div>
+          <OfficialComplianceCertificateSheet
+            log={currentLog}
+            client={client}
+            lang={language}
+            isExport={true}
+          />
         </div>
       )}
     </div>

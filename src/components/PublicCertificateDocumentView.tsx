@@ -33,8 +33,9 @@ import { DocumentShareModal } from './DocumentShareModal';
 import { shareOrDownloadPdf } from '../utils/pdfGenerator';
 import { getClientTrapCount, resolveMediaTrapInfo, getTrapShortBadge } from '../utils/trapUtils';
 import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
-import { compareServiceLogsByDateDesc, getEffectiveServiceLogDate } from '../utils/serviceLogUtils';
-import { db, doc, getDoc, collection, query, where, limit, getDocs } from '../firebase';
+import { compareServiceLogsByDateDesc, getEffectiveServiceLogDate, isSavedAndLoggedVisit } from '../utils/serviceLogUtils';
+import { db, doc, getDoc, getDocFromServer, isValidSignatureDataUrl, collection, query, where, limit, getDocs } from '../firebase';
+import { getFastLogById, isRealDataImageUrl, mergeLogWithPreservedMedia, mergePreserveMediaLogs } from '../utils/portalFastStorage';
 
 interface PublicCertificateDocumentViewProps {
   client: Client | null;
@@ -68,9 +69,20 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
 
   const isRtl = language === 'ar';
 
+  const hasRealPhotos = (l?: ServiceLog | null) => {
+    if (!l) return false;
+    return (
+      [l.beforePicture, ...(l.beforeMedia || [])].some(isRealDataImageUrl) ||
+      [l.afterPicture, ...(l.afterMedia || [])].some(isRealDataImageUrl) ||
+      (l.damagePhotos || []).some(isRealDataImageUrl)
+    );
+  };
+
   useEffect(() => {
-    if (client && (selectedLog || allLogs.length > 0)) return;
-    if (!clientId && !certId) return;
+    const baseLog = selectedLog || (allLogs.length > 0 ? allLogs[0] : null);
+    const needsPhotoHydration = Boolean(baseLog?.id && !hasRealPhotos(baseLog));
+    if (client && baseLog && !needsPhotoHydration) return;
+    if (!clientId && !certId && !baseLog?.id) return;
     let cancelled = false;
 
     const loadIsolated = async () => {
@@ -82,27 +94,79 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
             setFetchedClient({ id: cSnap.id, ...(cSnap.data() as Omit<Client, 'id'>) });
           }
         }
-        if (!selectedLog && allLogs.length === 0) {
-          if (certId) {
-            const lSnap: any = await getDoc(doc(db, 'service_logs', certId));
-            const exists = lSnap && (typeof lSnap.exists === 'function' ? lSnap.exists() : Boolean(lSnap.exists));
-            if (!cancelled && exists && typeof lSnap.data === 'function') {
-              setFetchedLogs([{ id: lSnap.id, ...(lSnap.data() as Omit<ServiceLog, 'id'>) }]);
+
+        const targetLogId = (certId || baseLog?.id || '').trim();
+        if (targetLogId) {
+          const fastHit = await getFastLogById(targetLogId).catch(() => null);
+          if (!cancelled && fastHit && hasRealPhotos(fastHit)) {
+            setFetchedLogs([fastHit]);
+            return;
+          }
+          let lSnap: any = null;
+          try {
+            lSnap = await getDocFromServer(doc(db, 'service_logs', targetLogId));
+          } catch {
+            lSnap = await getDoc(doc(db, 'service_logs', targetLogId));
+          }
+          const exists = lSnap && (typeof lSnap.exists === 'function' ? lSnap.exists() : Boolean(lSnap.exists));
+          if (!cancelled && exists && typeof lSnap.data === 'function') {
+            const loaded = { id: lSnap.id, ...(lSnap.data() as Omit<ServiceLog, 'id'>) };
+            const preserved = await mergePreserveMediaLogs([loaded]);
+            if (!cancelled) {
+              setFetchedLogs(preserved);
               return;
             }
           }
-          if (clientId) {
-            const logsSnap = await getDocs(
-              query(collection(db, 'service_logs'), where('clientId', '==', clientId), limit(15))
-            );
-            const list: ServiceLog[] = [];
-            logsSnap.forEach((d: any) => {
-              list.push({ id: d.id, ...(d.data() as Omit<ServiceLog, 'id'>) });
+        }
+
+        if (!selectedLog && allLogs.length === 0 && clientId) {
+          const clean = clientId.trim();
+          const rawNum = clean.toUpperCase().replace(/^CL[-_\s]*/i, '').replace(/[-_\s]/g, '');
+          const variantIds = Array.from(new Set([
+            clean,
+            clean.toUpperCase(),
+            clean.toLowerCase(),
+            rawNum ? `CL_${rawNum}` : '',
+            rawNum ? `CL-${rawNum}` : '',
+            rawNum,
+          ].filter(Boolean))).slice(0, 10);
+
+          let logsSnap: any;
+          try {
+            logsSnap = await getDocFromServer(doc(db, 'service_logs', clean)).catch(() => null);
+          } catch {
+            logsSnap = null;
+          }
+          const qLogs = variantIds.length > 1
+            ? query(collection(db, 'service_logs'), where('clientId', 'in', variantIds), limit(30))
+            : query(collection(db, 'service_logs'), where('clientId', '==', clean), limit(30));
+
+          let querySnap: any;
+          try {
+            const { getDocsFromServer } = await import('../firebase');
+            querySnap = await getDocsFromServer(qLogs);
+          } catch {
+            querySnap = await getDocs(qLogs);
+          }
+
+          const list: ServiceLog[] = [];
+          if (querySnap && typeof querySnap.forEach === 'function') {
+            querySnap.forEach((d: any) => {
+              const item = { id: d.id, ...(d.data() as Omit<ServiceLog, 'id'>) };
+              list.push(item);
             });
-            if (!cancelled && list.length > 0) {
-              list.sort(compareServiceLogsByDateDesc);
-              setFetchedLogs(list);
-            }
+          }
+          if (!cancelled && list.length > 0) {
+            const executed = list.filter(isSavedAndLoggedVisit);
+            const pool = executed.length > 0 ? executed : list;
+            pool.sort((a, b) => {
+              const pa = hasRealPhotos(a) ? 1 : 0;
+              const pb = hasRealPhotos(b) ? 1 : 0;
+              if (pa !== pb) return pb - pa;
+              return compareServiceLogsByDateDesc(a, b);
+            });
+            const preserved = await mergePreserveMediaLogs(pool);
+            if (!cancelled) setFetchedLogs(preserved);
           }
         }
       } catch (err) {
@@ -110,7 +174,7 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
       }
     };
 
-    loadIsolated();
+    void loadIsolated();
     return () => { cancelled = true; };
   }, [client, selectedLog, allLogs.length, clientId, certId]);
 
@@ -144,8 +208,16 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
     };
   })();
 
-  // Derive effectiveLog immediately
-  const effectiveLog: ServiceLog = selectedLog || (allLogs.length > 0 ? allLogs[0] : null) || (fetchedLogs.length > 0 ? fetchedLogs[0] : null) || (() => {
+  // Derive effectiveLog immediately, always preserving photos from hydrated fetchedLogs when available
+  const effectiveLog: ServiceLog = (() => {
+    const propLog = selectedLog || (allLogs.length > 0 ? allLogs[0] : null);
+    const hydratedHit = fetchedLogs.find((l) => (propLog?.id ? l.id === propLog.id : true)) || null;
+    if (propLog && hydratedHit) {
+      return mergeLogWithPreservedMedia(propLog, hydratedHit);
+    }
+    if (propLog) return propLog;
+    if (hydratedHit) return hydratedHit;
+
     try {
       const cached = localStorage.getItem('wingi_cached_service_logs');
       if (cached) {
@@ -615,114 +687,165 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
               const beforeImages = Array.from(new Set([
                 effectiveLog?.beforePicture,
                 ...(effectiveLog?.beforeMedia || [])
-              ].filter(Boolean))) as string[];
+              ].filter(isRealDataImageUrl))) as string[];
               const afterImages = Array.from(new Set([
                 effectiveLog?.afterPicture,
                 ...(effectiveLog?.afterMedia || [])
-              ].filter(Boolean))) as string[];
+              ].filter(isRealDataImageUrl))) as string[];
+              const issueImages = Array.from(new Set(
+                (effectiveLog?.damagePhotos || []).filter(isRealDataImageUrl)
+              )) as string[];
 
+              const isDemoPreview = effectiveLog?.id === 'CERT-2026-MUNI-091';
               const fallbackBefore = 'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?auto=format&fit=crop&w=800&q=80';
               const fallbackAfter = 'https://images.unsplash.com/photo-1581578731548-c64695cc6952?auto=format&fit=crop&w=800&q=80';
-              const displayBefore = beforeImages.length > 0 ? beforeImages : [fallbackBefore];
-              const displayAfter = afterImages.length > 0 ? afterImages : [fallbackAfter];
+              const displayBefore = beforeImages.length > 0 ? beforeImages : (isDemoPreview ? [fallbackBefore] : []);
+              const displayAfter = afterImages.length > 0 ? afterImages : (isDemoPreview ? [fallbackAfter] : []);
 
               return (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {/* Before Photos */}
-                  <div className="bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden p-3 space-y-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-0.5 rounded-md uppercase tracking-wider text-[10px]">
-                        {language === 'ar' ? 'قبل المعالجة والتفريغ' : 'Before Service'} ({beforeImages.length || 1})
-                      </span>
-                      <span className="text-[10px] text-slate-400 font-mono">
-                        {effectiveLog?.timeIn || '09:00 AM'}
-                      </span>
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {/* Before Photos */}
+                    <div className="bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden p-3 space-y-2">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-0.5 rounded-md uppercase tracking-wider text-[10px]">
+                          {language === 'ar' ? 'قبل المعالجة والتفريغ' : 'Before Service'} ({displayBefore.length})
+                        </span>
+                        <span className="text-[10px] text-slate-400 font-mono">
+                          {effectiveLog?.timeIn || '09:00 AM'}
+                        </span>
+                      </div>
+
+                      {displayBefore.length > 0 ? (
+                        <div className={`grid ${displayBefore.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2`}>
+                          {displayBefore.map((src, idx) => {
+                            const trapInfo = beforeImages.length > 0 ? resolveMediaTrapInfo(effectiveLog, 'before', src, idx) : {};
+                            const trapTitle = trapInfo.trapNumber ? ` • ${getTrapShortBadge(trapInfo.trapNumber, language === 'ar', trapInfo.trapLabel)}` : '';
+                            return (
+                              <div
+                                key={idx}
+                                className="relative aspect-video rounded-xl overflow-hidden bg-slate-200 group cursor-pointer border border-slate-300/60"
+                                onClick={() => {
+                                  setSelectedPhoto(src);
+                                  setPhotoCaption((language === 'ar' ? 'صورة مصيدة الدهون قبل بدء التنظيف' : 'Grease trap state before specialized cleaning') + trapTitle);
+                                }}
+                              >
+                                <img
+                                  src={src}
+                                  alt={`Before Service ${idx + 1}`}
+                                  className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                                  referrerPolicy="no-referrer"
+                                />
+                                {trapInfo.trapNumber && (
+                                  <span className="absolute top-1.5 left-1.5 bg-indigo-600/95 text-white text-[9px] font-black font-mono px-2 py-0.5 rounded-md shadow">
+                                    🛢️ {getTrapShortBadge(trapInfo.trapNumber, language === 'ar', trapInfo.trapLabel)}
+                                  </span>
+                                )}
+                                <div className="absolute inset-0 bg-slate-950/30 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-bold gap-1">
+                                  <Maximize2 className="w-4 h-4" />
+                                  <span>{language === 'ar' ? 'تكبير الصورة' : 'Inspect'}</span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="aspect-video rounded-xl bg-slate-100 border border-dashed border-slate-300 flex flex-col items-center justify-center text-slate-500 text-xs font-semibold">
+                          <Camera className="w-5 h-5 text-slate-400 mb-1" />
+                          <span>{language === 'ar' ? 'لم تُرفق صورة قبل التنظيف' : 'No "Before" photo recorded'}</span>
+                        </div>
+                      )}
+                      <p className="text-[10px] text-slate-500 italic text-center">
+                        {language === 'ar' ? 'تراكم الدهون والشحوم العضوية قبل المعالجة' : 'Grease & sludge accumulation before extraction'}
+                      </p>
                     </div>
 
-                    <div className={`grid ${displayBefore.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2`}>
-                      {displayBefore.map((src, idx) => {
-                        const trapInfo = beforeImages.length > 0 ? resolveMediaTrapInfo(effectiveLog, 'before', src, idx) : {};
-                        const trapTitle = trapInfo.trapNumber ? ` • ${getTrapShortBadge(trapInfo.trapNumber, language === 'ar', trapInfo.trapLabel)}` : '';
-                        return (
-                          <div
-                            key={idx}
-                            className="relative aspect-video rounded-xl overflow-hidden bg-slate-200 group cursor-pointer border border-slate-300/60"
-                            onClick={() => {
-                              setSelectedPhoto(src);
-                              setPhotoCaption((language === 'ar' ? 'صورة مصيدة الدهون قبل بدء التنظيف' : 'Grease trap state before specialized cleaning') + trapTitle);
-                            }}
-                          >
-                            <img
-                              src={src}
-                              alt={`Before Service ${idx + 1}`}
-                              className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
-                              referrerPolicy="no-referrer"
-                            />
-                            {trapInfo.trapNumber && (
-                              <span className="absolute top-1.5 left-1.5 bg-indigo-600/95 text-white text-[9px] font-black font-mono px-2 py-0.5 rounded-md shadow">
-                                🛢️ {getTrapShortBadge(trapInfo.trapNumber, language === 'ar', trapInfo.trapLabel)}
-                              </span>
-                            )}
-                            <div className="absolute inset-0 bg-slate-950/30 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-bold gap-1">
-                              <Maximize2 className="w-4 h-4" />
-                              <span>{language === 'ar' ? 'تكبير الصورة' : 'Inspect'}</span>
-                            </div>
-                          </div>
-                        );
-                      })}
+                    {/* After Photos */}
+                    <div className="bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden p-3 space-y-2">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-md uppercase tracking-wider text-[10px]">
+                          {language === 'ar' ? 'بعد المعالجة والتطهير التام' : 'After Full Service'} ({displayAfter.length})
+                        </span>
+                        <span className="text-[10px] text-slate-400 font-mono">
+                          {effectiveLog?.timeOut || '10:15 AM'}
+                        </span>
+                      </div>
+
+                      {displayAfter.length > 0 ? (
+                        <div className={`grid ${displayAfter.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2`}>
+                          {displayAfter.map((src, idx) => {
+                            const trapInfo = afterImages.length > 0 ? resolveMediaTrapInfo(effectiveLog, 'after', src, idx) : {};
+                            const trapTitle = trapInfo.trapNumber ? ` • ${getTrapShortBadge(trapInfo.trapNumber, language === 'ar', trapInfo.trapLabel)}` : '';
+                            return (
+                              <div
+                                key={idx}
+                                className="relative aspect-video rounded-xl overflow-hidden bg-slate-200 group cursor-pointer border border-slate-300/60"
+                                onClick={() => {
+                                  setSelectedPhoto(src);
+                                  setPhotoCaption((language === 'ar' ? 'صورة مصيدة الدهون بعد اكتمال التنظيف والمعالجة البيولوجية' : 'Grease trap state after extraction & bio-treatment') + trapTitle);
+                                }}
+                              >
+                                <img
+                                  src={src}
+                                  alt={`After Service ${idx + 1}`}
+                                  className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                                  referrerPolicy="no-referrer"
+                                />
+                                {trapInfo.trapNumber && (
+                                  <span className="absolute top-1.5 left-1.5 bg-emerald-600/95 text-white text-[9px] font-black font-mono px-2 py-0.5 rounded-md shadow">
+                                    🛢️ {getTrapShortBadge(trapInfo.trapNumber, language === 'ar', trapInfo.trapLabel)}
+                                  </span>
+                                )}
+                                <div className="absolute inset-0 bg-slate-950/30 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-bold gap-1">
+                                  <Maximize2 className="w-4 h-4" />
+                                  <span>{language === 'ar' ? 'تكبير الصورة' : 'Inspect'}</span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="aspect-video rounded-xl bg-slate-100 border border-dashed border-slate-300 flex flex-col items-center justify-center text-slate-500 text-xs font-semibold">
+                          <Camera className="w-5 h-5 text-slate-400 mb-1" />
+                          <span>{language === 'ar' ? 'لم تُرفق صورة بعد التنظيف' : 'No "After" photo recorded'}</span>
+                        </div>
+                      )}
+                      <p className="text-[10px] text-slate-500 italic text-center">
+                        {language === 'ar' ? 'تنظيف شامل وتطهير بيولوجي كامل للمصيدة' : 'Complete evacuation, pressure wash & odor neutralization'}
+                      </p>
                     </div>
-                    <p className="text-[10px] text-slate-500 italic text-center">
-                      {language === 'ar' ? 'تراكم الدهون والشحوم العضوية قبل المعالجة' : 'Grease & sludge accumulation before extraction'}
-                    </p>
                   </div>
 
-                  {/* After Photos */}
-                  <div className="bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden p-3 space-y-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-md uppercase tracking-wider text-[10px]">
-                        {language === 'ar' ? 'بعد المعالجة والتطهير التام' : 'After Full Service'} ({afterImages.length || 1})
+                  {issueImages.length > 0 && (
+                    <div className="bg-rose-50/70 border border-rose-200 rounded-2xl p-3 space-y-2">
+                      <span className="font-bold text-rose-700 uppercase tracking-wider text-[10px] block">
+                        {language === 'ar' ? 'صور الملاحظات والأعطال الفنية' : 'Inspection Issue Media'} ({issueImages.length})
                       </span>
-                      <span className="text-[10px] text-slate-400 font-mono">
-                        {effectiveLog?.timeOut || '10:15 AM'}
-                      </span>
-                    </div>
-
-                    <div className={`grid ${displayAfter.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2`}>
-                      {displayAfter.map((src, idx) => {
-                        const trapInfo = afterImages.length > 0 ? resolveMediaTrapInfo(effectiveLog, 'after', src, idx) : {};
-                        const trapTitle = trapInfo.trapNumber ? ` • ${getTrapShortBadge(trapInfo.trapNumber, language === 'ar', trapInfo.trapLabel)}` : '';
-                        return (
-                          <div
-                            key={idx}
-                            className="relative aspect-video rounded-xl overflow-hidden bg-slate-200 group cursor-pointer border border-slate-300/60"
-                            onClick={() => {
-                              setSelectedPhoto(src);
-                              setPhotoCaption((language === 'ar' ? 'صورة مصيدة الدهون بعد اكتمال التنظيف والمعالجة البيولوجية' : 'Grease trap state after extraction & bio-treatment') + trapTitle);
-                            }}
-                          >
-                            <img
-                              src={src}
-                              alt={`After Service ${idx + 1}`}
-                              className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
-                              referrerPolicy="no-referrer"
-                            />
-                            {trapInfo.trapNumber && (
-                              <span className="absolute top-1.5 left-1.5 bg-emerald-600/95 text-white text-[9px] font-black font-mono px-2 py-0.5 rounded-md shadow">
-                                🛢️ {getTrapShortBadge(trapInfo.trapNumber, language === 'ar', trapInfo.trapLabel)}
-                              </span>
-                            )}
-                            <div className="absolute inset-0 bg-slate-950/30 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-bold gap-1">
-                              <Maximize2 className="w-4 h-4" />
-                              <span>{language === 'ar' ? 'تكبير الصورة' : 'Inspect'}</span>
+                      <div className={`grid ${issueImages.length === 1 ? 'grid-cols-1' : 'grid-cols-2 sm:grid-cols-3'} gap-2`}>
+                        {issueImages.map((src, idx) => {
+                          const trapInfo = resolveMediaTrapInfo(effectiveLog, 'damage', src, idx);
+                          const trapTitle = trapInfo.trapNumber ? ` • ${getTrapShortBadge(trapInfo.trapNumber, language === 'ar', trapInfo.trapLabel)}` : '';
+                          return (
+                            <div
+                              key={idx}
+                              className="relative aspect-video rounded-xl overflow-hidden bg-slate-200 group cursor-pointer border border-rose-300/60"
+                              onClick={() => {
+                                setSelectedPhoto(src);
+                                setPhotoCaption((language === 'ar' ? 'صورة ملاحظة / عطل فني' : 'Inspection Issue Photograph') + trapTitle);
+                              }}
+                            >
+                              <img
+                                src={src}
+                                alt={`Issue Photo ${idx + 1}`}
+                                className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                                referrerPolicy="no-referrer"
+                              />
                             </div>
-                          </div>
-                        );
-                      })}
+                          );
+                        })}
+                      </div>
                     </div>
-                    <p className="text-[10px] text-slate-500 italic text-center">
-                      {language === 'ar' ? 'تنظيف شامل وتطهير بيولوجي كامل للمصيدة' : 'Complete evacuation, pressure wash & odor neutralization'}
-                    </p>
-                  </div>
+                  )}
                 </div>
               );
             })()}
@@ -787,7 +910,7 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
                 {language === 'ar' ? 'اعتماد ممثل المنشأة المستلمة' : 'Facility Representative Acceptance'}
               </span>
               <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-center space-y-2">
-                {effectiveLog?.clientSignature ? (
+                {isValidSignatureDataUrl(effectiveLog?.clientSignature) ? (
                   <img 
                     src={effectiveLog.clientSignature} 
                     alt="Client Signature" 

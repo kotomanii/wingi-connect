@@ -147,28 +147,83 @@ export async function getFastClientLogs(clientId: string): Promise<ServiceLog[]>
 }
 
 /**
- * Saves client service logs to both In-Memory Hot Cache and IndexedDB asynchronously
+ * Fast IndexedDB lookup for a single service log by ID (for certificate photo hydration)
+ */
+export async function getFastLogById(logId: string): Promise<ServiceLog | null> {
+  if (!logId) return null;
+  const cleanId = logId.trim();
+  const memHit = hotLogsByIdCache.get(cleanId);
+  if (memHit && (countLogMedia(memHit) > 0 || isRealDataImageUrl(memHit.clientSignature))) {
+    return memHit;
+  }
+
+  try {
+    const db = await openDB();
+    return await new Promise((resolve) => {
+      const tx = db.transaction(STORE_LOGS, 'readonly');
+      const store = tx.objectStore(STORE_LOGS);
+      const req = store.get(cleanId);
+      req.onsuccess = () => {
+        const res = req.result as ServiceLog | undefined;
+        if (res?.id) {
+          const merged = memHit ? mergeLogWithPreservedMedia(res, memHit) : res;
+          hotLogsByIdCache.set(res.id, merged);
+          resolve(merged);
+        } else {
+          resolve(memHit || null);
+        }
+      };
+      req.onerror = () => resolve(memHit || null);
+    });
+  } catch {
+    return memHit || null;
+  }
+}
+
+/**
+ * Saves client service logs to both In-Memory Hot Cache and IndexedDB asynchronously,
+ * always preserving any previously cached photos or signatures if incoming records were stripped.
  */
 export async function saveFastClientLogs(clientId: string, logs: ServiceLog[]): Promise<void> {
   if (!clientId || !Array.isArray(logs) || logs.length === 0) return;
   const cleanId = clientId.trim();
 
-  // 1. Update in-memory hot cache immediately (0ms)
-  hotLogsCache.set(cleanId, logs);
-
-  // 2. Persist to IndexedDB in background
   try {
+    if (hotLogsByIdCache.size === 0) {
+      const existingAll = await getAllFastServiceLogs().catch(() => []);
+      existingAll.forEach((item) => {
+        if (item?.id) hotLogsByIdCache.set(item.id, item);
+      });
+    }
+
+    const mergedLogs: ServiceLog[] = [];
+    const existingList = getSyncMemoryLogs(cleanId) || [];
+    const existingListMap = new Map<string, ServiceLog>();
+    existingList.forEach((item) => {
+      if (item?.id) existingListMap.set(item.id, item);
+    });
+
+    for (const log of logs) {
+      if (!log?.id) continue;
+      const logId = log.id;
+      const baseRecord: ServiceLog = { ...log, clientId: log.clientId || cleanId };
+      const cached = hotLogsByIdCache.get(logId) || existingListMap.get(logId);
+      const preserved = cached ? mergeLogWithPreservedMedia(baseRecord, cached) : baseRecord;
+      hotLogsByIdCache.set(logId, preserved);
+      existingListMap.set(logId, preserved);
+      mergedLogs.push(preserved);
+    }
+
+    // Update in-memory hot cache with merged logs (retaining any sibling records already loaded)
+    hotLogsCache.set(cleanId, Array.from(existingListMap.values()));
+
+    // Persist to IndexedDB in background
     const db = await openDB();
     const tx = db.transaction(STORE_LOGS, 'readwrite');
     const store = tx.objectStore(STORE_LOGS);
 
-    logs.forEach(log => {
-      if (log.id) {
-        // Guarantee clientId is associated with this record
-        const record = { ...log, clientId: log.clientId || cleanId };
-        hotLogsByIdCache.set(log.id, record);
-        store.put(record);
-      }
+    mergedLogs.forEach((record) => {
+      store.put(record);
     });
 
     return new Promise((resolve) => {
@@ -329,10 +384,21 @@ export async function getAllFastServiceLogs(): Promise<ServiceLog[]> {
 
 export async function saveAllFastServiceLogs(logs: ServiceLog[]): Promise<void> {
   if (!Array.isArray(logs) || logs.length === 0) return;
-  logs.forEach((log) => {
-    if (log?.id) hotLogsByIdCache.set(log.id, log);
+  if (hotLogsByIdCache.size === 0) {
+    const existingAll = await getAllFastServiceLogs().catch(() => []);
+    existingAll.forEach((item) => {
+      if (item?.id) hotLogsByIdCache.set(item.id, item);
+    });
+  }
+  const preservedLogs = logs.map((log) => {
+    if (!log?.id) return log;
+    const logId = log.id;
+    const cached = hotLogsByIdCache.get(logId);
+    const merged = cached ? mergeLogWithPreservedMedia(log, cached) : log;
+    hotLogsByIdCache.set(logId, merged);
+    return merged;
   });
-  return replaceAllInStore(STORE_LOGS, logs);
+  return replaceAllInStore(STORE_LOGS, preservedLogs);
 }
 
 export async function getAllFastBillingRecords(): Promise<BillingRecord[]> {
@@ -373,20 +439,20 @@ export function mergeLogWithPreservedMedia(incoming: ServiceLog, cached?: Servic
   if (!cached) return incoming;
   const merged: ServiceLog = { ...incoming };
 
-  if ((!merged.beforeMedia || merged.beforeMedia.filter(isRealDataImageUrl).length === 0) && cached.beforeMedia && cached.beforeMedia.length > 0) {
-    merged.beforeMedia = cached.beforeMedia;
+  if ((!merged.beforeMedia || merged.beforeMedia.filter(isRealDataImageUrl).length === 0) && cached.beforeMedia && cached.beforeMedia.some(isRealDataImageUrl)) {
+    merged.beforeMedia = cached.beforeMedia.filter(isRealDataImageUrl);
     if (!merged.beforeMediaMeta?.length && cached.beforeMediaMeta?.length) {
       merged.beforeMediaMeta = cached.beforeMediaMeta;
     }
   }
-  if ((!merged.afterMedia || merged.afterMedia.filter(isRealDataImageUrl).length === 0) && cached.afterMedia && cached.afterMedia.length > 0) {
-    merged.afterMedia = cached.afterMedia;
+  if ((!merged.afterMedia || merged.afterMedia.filter(isRealDataImageUrl).length === 0) && cached.afterMedia && cached.afterMedia.some(isRealDataImageUrl)) {
+    merged.afterMedia = cached.afterMedia.filter(isRealDataImageUrl);
     if (!merged.afterMediaMeta?.length && cached.afterMediaMeta?.length) {
       merged.afterMediaMeta = cached.afterMediaMeta;
     }
   }
-  if ((!merged.damagePhotos || merged.damagePhotos.filter(isRealDataImageUrl).length === 0) && cached.damagePhotos && cached.damagePhotos.length > 0) {
-    merged.damagePhotos = cached.damagePhotos;
+  if ((!merged.damagePhotos || merged.damagePhotos.filter(isRealDataImageUrl).length === 0) && cached.damagePhotos && cached.damagePhotos.some(isRealDataImageUrl)) {
+    merged.damagePhotos = cached.damagePhotos.filter(isRealDataImageUrl);
     if (!merged.damageMediaMeta?.length && cached.damageMediaMeta?.length) {
       merged.damageMediaMeta = cached.damageMediaMeta;
     }

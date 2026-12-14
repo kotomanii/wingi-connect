@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { db, handleFirestoreError, OperationType, collection, doc, getDoc, updateDoc, onSnapshot, query, where, setDoc, getDocs, limit, orderBy } from '../firebase';
+import { db, isValidSignatureDataUrl, handleFirestoreError, OperationType, collection, doc, getDoc, updateDoc, onSnapshot, query, where, setDoc, getDocs, limit, orderBy } from '../firebase';
 import { Client, CleaningFrequency, ServiceLog, BillingRecord, BillingStatus, FranchiseInvoiceBranchItem, ServiceRequest, ServiceRequestPriority, ClientFeedback, ClientReport, OffDay } from '../types';
 import PhotoInspectionGallery, { InspectionPhotoItem } from './PhotoInspectionGallery';
 import ClientPortalSkeleton from './ClientPortalSkeleton';
@@ -15,7 +15,11 @@ import {
   saveFastClient,
   getFastBillingRecords,
   saveFastBillingRecords,
+  isRealDataImageUrl,
+  mergeLogWithPreservedMedia,
+  mergePreserveMediaLogs,
 } from '../utils/portalFastStorage';
+import { fetchClientServiceLogsSafe, isFirestoreMemoryLimitError } from '../utils/serviceLogsSync';
 import { calculateClientBalance, shouldSkipMonthlyInvoiceForClient } from '../utils/clientBalanceUtils';
 import { getClientTrapCount, resolveMediaTrapInfo, getTrapShortBadge } from '../utils/trapUtils';
 import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '../utils/dateFormat';
@@ -727,13 +731,6 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
           )
         ) as string[];
 
-        const logsCol = collection(db, 'service_logs');
-        const queries: Promise<any>[] = [];
-        for (let i = 0; i < variantIds.length; i += 10) {
-          const chunk = variantIds.slice(i, i + 10);
-          queries.push(getDocs(query(logsCol, where('clientId', 'in', chunk), limit(300))));
-        }
-
         const candidateNames = activeClient.isFranchise
           ? Array.from(
               new Set(
@@ -746,33 +743,30 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
           : Array.from(
               new Set([activeClient.branchName, activeClient.name, activeClient.nameAr].map((n) => (n || '').trim()).filter(Boolean))
             );
-        candidateNames.forEach((targetName) => {
-          queries.push(getDocs(query(logsCol, where('clientName', '==', targetName), limit(200))));
+
+        const rawFetchedLogs = await fetchClientServiceLogsSafe({
+          clientIds: variantIds,
+          clientNames: candidateNames,
+          matchFn: isLogForFranchiseOrActiveClient,
         });
 
-        const snapshots = await Promise.allSettled(queries);
-        const fetchedMap = new Map<string, ServiceLog>();
-
-        snapshots.forEach(res => {
-          if (res.status === 'fulfilled' && res.value) {
-            res.value.forEach((docSnap: any) => {
-              const data = docSnap.data() as Record<string, any>;
-              const item = { id: docSnap.id, ...data } as ServiceLog;
-              fetchedMap.set(docSnap.id, item);
-            });
-          }
-        });
-
-        const fetchedLogs = Array.from(fetchedMap.values());
-        if (fetchedLogs.length > 0) {
+        if (rawFetchedLogs.length > 0) {
+          const fetchedLogs = await mergePreserveMediaLogs(rawFetchedLogs);
           setRealtimePortalLogs(prev => {
             const map = new Map<string, ServiceLog>();
-            (prev || []).forEach(l => { if (l.id) map.set(l.id, l); });
-            fetchedLogs.forEach(l => { if (l.id) map.set(l.id, l); });
+            (prev || []).forEach(l => {
+              if (l.id) map.set(l.id, l);
+            });
+            fetchedLogs.forEach(l => {
+              if (l.id) {
+                const existing = map.get(l.id);
+                map.set(l.id, existing ? mergeLogWithPreservedMedia(l, existing) : l);
+              }
+            });
             return Array.from(map.values());
           });
           // Save to IndexedDB and memory hot-cache (no 5MB quota errors)
-          saveFastClientLogs(activeCid, fetchedLogs);
+          void saveFastClientLogs(activeCid, fetchedLogs);
           try {
             localStorage.setItem(`wingi_cached_service_logs_${activeCid}`, JSON.stringify(fetchedLogs));
           } catch (e) {}
@@ -1100,12 +1094,16 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
       const beforeList = Array.from(new Set([
         log.beforePicture,
         ...(log.beforeMedia || [])
-      ].filter(Boolean))) as string[];
+      ].filter(isRealDataImageUrl))) as string[];
 
       const afterList = Array.from(new Set([
         log.afterPicture,
         ...(log.afterMedia || [])
-      ].filter(Boolean))) as string[];
+      ].filter(isRealDataImageUrl))) as string[];
+
+      const issueList = Array.from(new Set(
+        (log.damagePhotos || []).filter(isRealDataImageUrl)
+      )) as string[];
 
       beforeList.forEach((url, i) => {
         const trapInfo = resolveMediaTrapInfo(log, 'before', url, i);
@@ -1132,6 +1130,23 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
           type: 'after',
           title: customTitle || `${language === 'ar' ? 'صورة بعد التنظيف' : 'After Cleaning Proof'} #${i + 1}`,
           timestamp: svcDate ? `${svcDate} ${log.timeOut || '11:00'}` : undefined,
+          gps: '📍 24.1302° N, 55.8023° E • Al Ain, UAE',
+          logId: log.id,
+          clientName: resolvedBranch?.name,
+          locationName: resolvedBranch?.location,
+          trapNumber: trapInfo.trapNumber,
+          trapLabel: trapInfo.trapLabel
+        });
+      });
+
+      issueList.forEach((url, i) => {
+        const trapInfo = resolveMediaTrapInfo(log, 'damage', url, i);
+        const svcDate = formatDateDDMMYYYY(getEffectiveServiceLogDate(log) || log.originalDate);
+        items.push({
+          url,
+          type: 'before',
+          title: customTitle || `${language === 'ar' ? 'صورة ملاحظة / عطل فني' : 'Inspection Issue Photo'} #${i + 1}`,
+          timestamp: svcDate ? `${svcDate} ${log.timeOut || log.timeIn || '10:30'}` : undefined,
           gps: '📍 24.1302° N, 55.8023° E • Al Ain, UAE',
           logId: log.id,
           clientName: resolvedBranch?.name,
@@ -2169,24 +2184,27 @@ const contractChunkCache = new Map<string, string>();
       if (!activeCid) return;
 
       const resultMap = new Map<string, ServiceLog>();
+      const mergeIntoResultMap = (incoming: ServiceLog) => {
+        if (!incoming?.id) return;
+        const existing = resultMap.get(incoming.id);
+        resultMap.set(incoming.id, existing ? mergeLogWithPreservedMedia(incoming, existing) : incoming);
+      };
 
       const syncMem = getSyncMemoryLogs(activeCid);
       if (syncMem && syncMem.length > 0) {
-        syncMem.forEach(l => { if (l.id) resultMap.set(l.id, l); });
+        syncMem.forEach(mergeIntoResultMap);
         setRealtimePortalLogs(Array.from(resultMap.values()));
         setIsSyncingLogs(false);
-      } else {
-        getFastClientLogs(activeCid).then((fastLogs) => {
-          if (isCancelled) return;
-          if (fastLogs && fastLogs.length > 0) {
-            fastLogs.forEach(l => {
-              if (l.id) resultMap.set(l.id, l);
-            });
-            setRealtimePortalLogs(Array.from(resultMap.values()));
-            setIsSyncingLogs(false);
-          }
-        }).catch(() => {});
       }
+
+      getFastClientLogs(activeCid).then((fastLogs) => {
+        if (isCancelled) return;
+        if (fastLogs && fastLogs.length > 0) {
+          fastLogs.forEach(mergeIntoResultMap);
+          setRealtimePortalLogs(Array.from(resultMap.values()));
+          setIsSyncingLogs(false);
+        }
+      }).catch(() => {});
 
       if (!realtimePortalLogs || realtimePortalLogs.length === 0) {
         try {
@@ -2194,8 +2212,15 @@ const contractChunkCache = new Map<string, string>();
           if (cached) {
             const parsed = JSON.parse(cached);
             if (Array.isArray(parsed) && parsed.length > 0) {
-              setRealtimePortalLogs(parsed);
-              setIsSyncingLogs(false);
+              parsed.forEach((l: ServiceLog) => {
+                if (l?.id && isLogForFranchiseOrActiveClient(l)) {
+                  mergeIntoResultMap(l);
+                }
+              });
+              if (resultMap.size > 0) {
+                setRealtimePortalLogs(Array.from(resultMap.values()));
+                setIsSyncingLogs(false);
+              }
             }
           }
         } catch (e) {}
@@ -2230,7 +2255,7 @@ const contractChunkCache = new Map<string, string>();
       if (serviceLogs && serviceLogs.length > 0) {
         serviceLogs.forEach(l => {
           if (l.id && isLogForFranchiseOrActiveClient(l)) {
-            resultMap.set(l.id, l);
+            mergeIntoResultMap(l);
           }
         });
         if (resultMap.size > 0) {
@@ -2239,13 +2264,17 @@ const contractChunkCache = new Map<string, string>();
         }
       }
 
-      const publishLogs = () => {
-        const list = Array.from(resultMap.values());
-        setRealtimePortalLogs(list);
+      const publishLogs = async () => {
+        const rawList = Array.from(resultMap.values());
+        const list = await mergePreserveMediaLogs(rawList);
+        if (isCancelled) return;
+        list.forEach(mergeIntoResultMap);
+        const published = Array.from(resultMap.values());
+        setRealtimePortalLogs(published);
         setIsSyncingLogs(false);
-        saveFastClientLogs(activeCid, list.filter(isLogForActiveClient));
+        void saveFastClientLogs(activeCid, published.filter(isLogForFranchiseOrActiveClient));
         try {
-          localStorage.setItem(`wingi_cached_service_logs_${activeCid}`, JSON.stringify(list));
+          localStorage.setItem(`wingi_cached_service_logs_${activeCid}`, JSON.stringify(published));
         } catch (e) {}
       };
 
@@ -2253,43 +2282,6 @@ const contractChunkCache = new Map<string, string>();
       for (let i = 0; i < possibleIds.length; i += 10) {
         idChunks.push(possibleIds.slice(i, i + 10));
       }
-
-      idChunks.forEach((chunkIds) => {
-        const inQuery = query(logsCol, where('clientId', 'in', chunkIds), limit(300));
-        getDocs(inQuery).then((snapshot) => {
-          if (isCancelled) return;
-          snapshot.forEach((docSnap) => {
-            const data = docSnap.data() as Omit<ServiceLog, 'id'>;
-            const logItem = { id: docSnap.id, ...data };
-            if (isLogForFranchiseOrActiveClient(logItem)) {
-              resultMap.set(docSnap.id, logItem);
-            }
-          });
-          if (resultMap.size > 0) publishLogs();
-        }).catch((e) => {
-          console.warn('Initial fast getDocs error (non-fatal):', e);
-        });
-
-        const unsubIn = onSnapshot(
-          inQuery,
-          (snapshot) => {
-            if (isCancelled) return;
-            snapshot.forEach((docSnap) => {
-              const data = docSnap.data() as Omit<ServiceLog, 'id'>;
-              const logItem = { id: docSnap.id, ...data };
-              if (isLogForFranchiseOrActiveClient(logItem)) {
-                resultMap.set(docSnap.id, logItem);
-              }
-            });
-            publishLogs();
-          },
-          (err) => {
-            console.warn('Firestore service_logs in-query error:', err);
-            setIsSyncingLogs(false);
-          }
-        );
-        unsubscribers.push(unsubIn);
-      });
 
       const candidateNames = activeClient.isFranchise
         ? Array.from(
@@ -2304,6 +2296,60 @@ const contractChunkCache = new Map<string, string>();
             new Set([activeClient.name, activeClient.branchName, activeClient.nameAr].map((n) => (n || '').trim()).filter(Boolean))
           );
 
+      // Safe paginated/chunked initial fetch that resists 128 MiB query memory errors & media stripping
+      void fetchClientServiceLogsSafe({
+        clientIds: possibleIds,
+        clientNames: candidateNames,
+        matchFn: isLogForFranchiseOrActiveClient,
+      }).then((safeLogs) => {
+        if (isCancelled || safeLogs.length === 0) return;
+        safeLogs.forEach(mergeIntoResultMap);
+        void publishLogs();
+      }).catch((e) => {
+        console.warn('Initial safe client log fetch warning (non-fatal):', e);
+      });
+
+      let triggeredMemorySafeRecovery = false;
+      const handleListenerMemoryFallback = (err: any) => {
+        if (isCancelled || triggeredMemorySafeRecovery) return;
+        if (isFirestoreMemoryLimitError(err)) {
+          triggeredMemorySafeRecovery = true;
+          void fetchClientServiceLogsSafe({
+            clientIds: possibleIds,
+            clientNames: candidateNames,
+            matchFn: isLogForFranchiseOrActiveClient,
+          }).then((safeLogs) => {
+            if (isCancelled || safeLogs.length === 0) return;
+            safeLogs.forEach(mergeIntoResultMap);
+            void publishLogs();
+          });
+        }
+      };
+
+      idChunks.forEach((chunkIds) => {
+        const inQuery = query(logsCol, where('clientId', 'in', chunkIds), limit(300));
+        const unsubIn = onSnapshot(
+          inQuery,
+          (snapshot) => {
+            if (isCancelled) return;
+            snapshot.forEach((docSnap) => {
+              const data = docSnap.data() as Omit<ServiceLog, 'id'>;
+              const logItem = { id: docSnap.id, ...data };
+              if (isLogForFranchiseOrActiveClient(logItem)) {
+                mergeIntoResultMap(logItem);
+              }
+            });
+            void publishLogs();
+          },
+          (err) => {
+            console.warn('Firestore service_logs in-query error:', err);
+            handleListenerMemoryFallback(err);
+            setIsSyncingLogs(false);
+          }
+        );
+        unsubscribers.push(unsubIn);
+      });
+
       candidateNames.forEach((targetName) => {
         const nameQuery = query(logsCol, where('clientName', '==', targetName), limit(200));
         const unsubName = onSnapshot(
@@ -2314,13 +2360,14 @@ const contractChunkCache = new Map<string, string>();
               const data = docSnap.data() as Omit<ServiceLog, 'id'>;
               const logItem = { id: docSnap.id, ...data };
               if (isLogForFranchiseOrActiveClient(logItem)) {
-                resultMap.set(docSnap.id, logItem);
+                mergeIntoResultMap(logItem);
               }
             });
-            publishLogs();
+            void publishLogs();
           },
           (err) => {
             console.warn('Firestore service_logs name-query error:', err);
+            handleListenerMemoryFallback(err);
           }
         );
         unsubscribers.push(unsubName);
@@ -3028,9 +3075,14 @@ const contractChunkCache = new Map<string, string>();
     }, 2000);
   };
 
-  // Combine cached serviceLogs prop with real-time Firestore portal logs & localStorage
+  // Combine cached serviceLogs prop with real-time Firestore portal logs & localStorage (never drop photos)
   const effectiveServiceLogs = React.useMemo(() => {
     const map = new Map<string, ServiceLog>();
+    const upsertPreservingMedia = (l: ServiceLog) => {
+      if (!l?.id) return;
+      const existing = map.get(l.id);
+      map.set(l.id, existing ? mergeLogWithPreservedMedia(l, existing) : l);
+    };
 
     // 1. LocalStorage cached service logs (0ms instant render)
     try {
@@ -3038,19 +3090,19 @@ const contractChunkCache = new Map<string, string>();
       if (cachedStr) {
         const parsed = JSON.parse(cachedStr);
         if (Array.isArray(parsed)) {
-          parsed.forEach((l: ServiceLog) => { if (l.id) map.set(l.id, l); });
+          parsed.forEach(upsertPreservingMedia);
         }
       }
     } catch (e) {}
 
     // 2. Parent props serviceLogs
     if (serviceLogs && serviceLogs.length > 0) {
-      serviceLogs.forEach(l => { if (l.id) map.set(l.id, l); });
+      serviceLogs.forEach(upsertPreservingMedia);
     }
 
-    // 3. Targeted real-time portal logs from Firestore
+    // 3. Targeted real-time portal logs from Firestore / IndexedDB
     if (realtimePortalLogs && realtimePortalLogs.length > 0) {
-      realtimePortalLogs.forEach(l => { if (l.id) map.set(l.id, l); });
+      realtimePortalLogs.forEach(upsertPreservingMedia);
     }
 
     return Array.from(map.values());
@@ -5209,135 +5261,183 @@ const contractChunkCache = new Map<string, string>();
                     </h4>
 
                     {/* Before & After Photos */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                      {/* Before view */}
-                      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 space-y-2">
-                        <div className="flex justify-between items-center">
-                          <span className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
-                            <Camera className="w-3.5 h-3.5 text-rose-500" />
-                            {language === 'ar' ? 'قبل التنظيف' : 'Before Cleaning'}
-                          </span>
-                        </div>
-                        {log.beforePicture ? (() => {
-                          const primaryTrap = resolveMediaTrapInfo(log, 'before', log.beforePicture, 0);
-                          return (
-                            <div
-                              onClick={() => openPhotoGallery(log, log.beforePicture)}
-                              className="h-32 bg-slate-100 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden cursor-zoom-in hover:border-indigo-500 transition relative group"
-                            >
-                              <img src={log.beforePicture} alt="Before cleaning" className="h-full w-full object-cover" referrerPolicy="no-referrer" />
-                              {primaryTrap.trapNumber && (
-                                <span className="absolute top-2 start-2 bg-indigo-600/95 text-white text-[11px] font-bold px-2 py-0.5 rounded-md shadow">
-                                  {getTrapShortBadge(primaryTrap.trapNumber, language === 'ar', primaryTrap.trapLabel)}
-                                </span>
-                              )}
-                              <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
-                                <span className="text-xs font-bold text-white bg-indigo-600 px-3 py-1.5 rounded-lg">
-                                  {language === 'ar' ? 'تكبير الصورة' : 'Tap to Zoom'}
+                    {(() => {
+                      const beforeImgs = Array.from(
+                        new Set([log.beforePicture, ...(log.beforeMedia || [])].filter(isRealDataImageUrl))
+                      ) as string[];
+                      const afterImgs = Array.from(
+                        new Set([log.afterPicture, ...(log.afterMedia || [])].filter(isRealDataImageUrl))
+                      ) as string[];
+                      const issueImgs = Array.from(
+                        new Set((log.damagePhotos || []).filter(isRealDataImageUrl))
+                      ) as string[];
+                      const primaryBefore = beforeImgs[0];
+                      const extraBefore = beforeImgs.slice(1);
+                      const primaryAfter = afterImgs[0];
+                      const extraAfter = afterImgs.slice(1);
+
+                      return (
+                        <>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                            {/* Before view */}
+                            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 space-y-2">
+                              <div className="flex justify-between items-center">
+                                <span className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                                  <Camera className="w-3.5 h-3.5 text-rose-500" />
+                                  {language === 'ar' ? 'قبل التنظيف' : 'Before Cleaning'} ({beforeImgs.length})
                                 </span>
                               </div>
-                            </div>
-                          );
-                        })() : (
-                          <div className="h-28 bg-slate-50 dark:bg-slate-950 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl flex flex-col items-center justify-center p-3 text-center">
-                            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                              {language === 'ar' ? 'تم التنظيف الكامل وإزالة الدهون' : 'Before photo not attached'}
-                            </span>
-                          </div>
-                        )}
-
-                        {log.beforeMedia && log.beforeMedia.length > 0 && (
-                          <div className="space-y-1.5 pt-2 border-t border-slate-200 dark:border-slate-800">
-                            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">
-                              {language === 'ar' ? 'صور إضافية (قبل):' : 'More before photos:'}
-                            </span>
-                            <div className="flex flex-wrap gap-2">
-                              {log.beforeMedia.map((mediaSrc, idx) => {
-                                const trapInfo = resolveMediaTrapInfo(log, 'before', mediaSrc, idx);
+                              {primaryBefore ? (() => {
+                                const primaryTrap = resolveMediaTrapInfo(log, 'before', primaryBefore, 0);
                                 return (
                                   <div
-                                    key={idx}
-                                    onClick={() => openPhotoGallery(log, mediaSrc)}
-                                    className="w-12 h-12 bg-slate-100 dark:bg-slate-950 rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden cursor-zoom-in hover:border-indigo-500 transition relative shrink-0"
+                                    onClick={() => openPhotoGallery(log, primaryBefore)}
+                                    className="h-32 bg-slate-100 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden cursor-zoom-in hover:border-indigo-500 transition relative group"
                                   >
-                                    <img src={mediaSrc} alt={`Before ${idx}`} className="h-full w-full object-cover" referrerPolicy="no-referrer" />
-                                    {trapInfo.trapNumber && (
-                                      <span className="absolute bottom-0 inset-x-0 bg-indigo-950/90 text-white text-[9px] font-bold text-center py-0.5 leading-none">
-                                        #{trapInfo.trapNumber}
+                                    <img src={primaryBefore} alt="Before cleaning" className="h-full w-full object-cover" referrerPolicy="no-referrer" />
+                                    {primaryTrap.trapNumber && (
+                                      <span className="absolute top-2 start-2 bg-indigo-600/95 text-white text-[11px] font-bold px-2 py-0.5 rounded-md shadow">
+                                        {getTrapShortBadge(primaryTrap.trapNumber, language === 'ar', primaryTrap.trapLabel)}
                                       </span>
                                     )}
+                                    <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
+                                      <span className="text-xs font-bold text-white bg-indigo-600 px-3 py-1.5 rounded-lg">
+                                        {language === 'ar' ? 'تكبير الصورة' : 'Tap to Zoom'}
+                                      </span>
+                                    </div>
                                   </div>
                                 );
-                              })}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* After view */}
-                      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 space-y-2">
-                        <div className="flex justify-between items-center">
-                          <span className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
-                            <Camera className="w-3.5 h-3.5 text-emerald-500" />
-                            {language === 'ar' ? 'بعد التنظيف' : 'After Cleaning'}
-                          </span>
-                        </div>
-                        {log.afterPicture ? (() => {
-                          const primaryAfterTrap = resolveMediaTrapInfo(log, 'after', log.afterPicture, 0);
-                          return (
-                            <div
-                              onClick={() => openPhotoGallery(log, log.afterPicture)}
-                              className="h-32 bg-slate-100 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden cursor-zoom-in hover:border-indigo-500 transition relative group"
-                            >
-                              <img src={log.afterPicture} alt="After cleaning" className="h-full w-full object-cover" referrerPolicy="no-referrer" />
-                              {primaryAfterTrap.trapNumber && (
-                                <span className="absolute top-2 start-2 bg-emerald-600/95 text-white text-[11px] font-bold px-2 py-0.5 rounded-md shadow">
-                                  {getTrapShortBadge(primaryAfterTrap.trapNumber, language === 'ar', primaryAfterTrap.trapLabel)}
-                                </span>
+                              })() : (
+                                <div className="h-28 bg-slate-50 dark:bg-slate-950 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl flex flex-col items-center justify-center p-3 text-center">
+                                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                                    {language === 'ar' ? 'تم التنظيف الكامل وإزالة الدهون' : 'Before photo not attached'}
+                                  </span>
+                                </div>
                               )}
-                              <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
-                                <span className="text-xs font-bold text-white bg-indigo-600 px-3 py-1.5 rounded-lg">
-                                  {language === 'ar' ? 'تكبير الصورة' : 'Tap to Zoom'}
+
+                              {extraBefore.length > 0 && (
+                                <div className="space-y-1.5 pt-2 border-t border-slate-200 dark:border-slate-800">
+                                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">
+                                    {language === 'ar' ? 'صور إضافية (قبل):' : 'More before photos:'}
+                                  </span>
+                                  <div className="flex flex-wrap gap-2">
+                                    {extraBefore.map((mediaSrc, idx) => {
+                                      const trapInfo = resolveMediaTrapInfo(log, 'before', mediaSrc, idx + 1);
+                                      return (
+                                        <div
+                                          key={idx}
+                                          onClick={() => openPhotoGallery(log, mediaSrc)}
+                                          className="w-12 h-12 bg-slate-100 dark:bg-slate-950 rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden cursor-zoom-in hover:border-indigo-500 transition relative shrink-0"
+                                        >
+                                          <img src={mediaSrc} alt={`Before ${idx + 2}`} className="h-full w-full object-cover" referrerPolicy="no-referrer" />
+                                          {trapInfo.trapNumber && (
+                                            <span className="absolute bottom-0 inset-x-0 bg-indigo-950/90 text-white text-[9px] font-bold text-center py-0.5 leading-none">
+                                              #{trapInfo.trapNumber}
+                                            </span>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+
+                            {/* After view */}
+                            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 space-y-2">
+                              <div className="flex justify-between items-center">
+                                <span className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                                  <Camera className="w-3.5 h-3.5 text-emerald-500" />
+                                  {language === 'ar' ? 'بعد التنظيف' : 'After Cleaning'} ({afterImgs.length})
                                 </span>
                               </div>
-                            </div>
-                          );
-                        })() : (
-                          <div className="h-28 bg-slate-50 dark:bg-slate-950 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl flex flex-col items-center justify-center p-3 text-center">
-                            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                              {language === 'ar' ? 'تم التنظيف والغسيل والتعقيم' : 'After photo not attached'}
-                            </span>
-                          </div>
-                        )}
-
-                        {log.afterMedia && log.afterMedia.length > 0 && (
-                          <div className="space-y-1.5 pt-2 border-t border-slate-200 dark:border-slate-800">
-                            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">
-                              {language === 'ar' ? 'صور إضافية (بعد):' : 'More after photos:'}
-                            </span>
-                            <div className="flex flex-wrap gap-2">
-                              {log.afterMedia.map((mediaSrc, idx) => {
-                                const trapInfo = resolveMediaTrapInfo(log, 'after', mediaSrc, idx);
+                              {primaryAfter ? (() => {
+                                const primaryAfterTrap = resolveMediaTrapInfo(log, 'after', primaryAfter, 0);
                                 return (
                                   <div
-                                    key={idx}
-                                    onClick={() => openPhotoGallery(log, mediaSrc)}
-                                    className="w-12 h-12 bg-slate-100 dark:bg-slate-950 rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden cursor-zoom-in hover:border-indigo-500 transition relative shrink-0"
+                                    onClick={() => openPhotoGallery(log, primaryAfter)}
+                                    className="h-32 bg-slate-100 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden cursor-zoom-in hover:border-indigo-500 transition relative group"
                                   >
-                                    <img src={mediaSrc} alt={`After ${idx}`} className="h-full w-full object-cover" referrerPolicy="no-referrer" />
-                                    {trapInfo.trapNumber && (
-                                      <span className="absolute bottom-0 inset-x-0 bg-emerald-950/90 text-white text-[9px] font-bold text-center py-0.5 leading-none">
-                                        #{trapInfo.trapNumber}
+                                    <img src={primaryAfter} alt="After cleaning" className="h-full w-full object-cover" referrerPolicy="no-referrer" />
+                                    {primaryAfterTrap.trapNumber && (
+                                      <span className="absolute top-2 start-2 bg-emerald-600/95 text-white text-[11px] font-bold px-2 py-0.5 rounded-md shadow">
+                                        {getTrapShortBadge(primaryAfterTrap.trapNumber, language === 'ar', primaryAfterTrap.trapLabel)}
                                       </span>
                                     )}
+                                    <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
+                                      <span className="text-xs font-bold text-white bg-indigo-600 px-3 py-1.5 rounded-lg">
+                                        {language === 'ar' ? 'تكبير الصورة' : 'Tap to Zoom'}
+                                      </span>
+                                    </div>
                                   </div>
                                 );
-                              })}
+                              })() : (
+                                <div className="h-28 bg-slate-50 dark:bg-slate-950 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl flex flex-col items-center justify-center p-3 text-center">
+                                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                                    {language === 'ar' ? 'تم التنظيف والغسيل والتعقيم' : 'After photo not attached'}
+                                  </span>
+                                </div>
+                              )}
+
+                              {extraAfter.length > 0 && (
+                                <div className="space-y-1.5 pt-2 border-t border-slate-200 dark:border-slate-800">
+                                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">
+                                    {language === 'ar' ? 'صور إضافية (بعد):' : 'More after photos:'}
+                                  </span>
+                                  <div className="flex flex-wrap gap-2">
+                                    {extraAfter.map((mediaSrc, idx) => {
+                                      const trapInfo = resolveMediaTrapInfo(log, 'after', mediaSrc, idx + 1);
+                                      return (
+                                        <div
+                                          key={idx}
+                                          onClick={() => openPhotoGallery(log, mediaSrc)}
+                                          className="w-12 h-12 bg-slate-100 dark:bg-slate-950 rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden cursor-zoom-in hover:border-indigo-500 transition relative shrink-0"
+                                        >
+                                          <img src={mediaSrc} alt={`After ${idx + 2}`} className="h-full w-full object-cover" referrerPolicy="no-referrer" />
+                                          {trapInfo.trapNumber && (
+                                            <span className="absolute bottom-0 inset-x-0 bg-emerald-950/90 text-white text-[9px] font-bold text-center py-0.5 leading-none">
+                                              #{trapInfo.trapNumber}
+                                            </span>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
                             </div>
                           </div>
-                        )}
-                      </div>
-                    </div>
+
+                          {issueImgs.length > 0 && (
+                            <div className="bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 rounded-xl p-3 space-y-2 text-xs">
+                              <span className="font-bold text-rose-700 dark:text-rose-300 flex items-center gap-1.5">
+                                <Camera className="w-3.5 h-3.5 text-rose-600" />
+                                {language === 'ar' ? 'صور الملاحظات والأعطال الفنية' : 'Inspection Issue Media'} ({issueImgs.length})
+                              </span>
+                              <div className="flex flex-wrap gap-2">
+                                {issueImgs.map((mediaSrc, idx) => {
+                                  const trapInfo = resolveMediaTrapInfo(log, 'damage', mediaSrc, idx);
+                                  return (
+                                    <div
+                                      key={idx}
+                                      onClick={() => openPhotoGallery(log, mediaSrc)}
+                                      className="w-16 h-16 bg-slate-100 dark:bg-slate-950 rounded-lg border border-rose-200 dark:border-rose-800 overflow-hidden cursor-zoom-in hover:border-rose-500 transition relative shrink-0"
+                                    >
+                                      <img src={mediaSrc} alt={`Issue ${idx + 1}`} className="h-full w-full object-cover" referrerPolicy="no-referrer" />
+                                      {trapInfo.trapNumber && (
+                                        <span className="absolute bottom-0 inset-x-0 bg-rose-950/90 text-white text-[9px] font-bold text-center py-0.5 leading-none">
+                                          #{trapInfo.trapNumber}
+                                        </span>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
 
                     {/* Sign-off Details */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
@@ -5353,7 +5453,7 @@ const contractChunkCache = new Map<string, string>();
                       </div>
 
                       <div className="shrink-0">
-                        {log.clientSignature ? (
+                        {isValidSignatureDataUrl(log.clientSignature) ? (
                           <div
                             onClick={() => setLightboxImage(log.clientSignature || null)}
                             className="h-12 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1 bg-white flex items-center justify-center cursor-zoom-in transition"

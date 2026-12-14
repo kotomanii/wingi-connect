@@ -167,6 +167,105 @@ export async function fetchAllServiceLogsPaginated(options?: {
   };
 }
 
+/**
+ * Safely fetches service logs for one client or franchise branch set without falling back to
+ * media-stripped localStorage if a large multi-branch query hits Firestore's 128 MiB memory limit.
+ */
+export async function fetchClientServiceLogsSafe(options: {
+  clientIds: string[];
+  clientNames: string[];
+  matchFn?: (log: ServiceLog) => boolean;
+}): Promise<ServiceLog[]> {
+  const { clientIds, clientNames, matchFn } = options;
+  const logsCol = collection(db, 'service_logs');
+  const resultMap = new Map<string, ServiceLog>();
+  let hitMemoryLimit = false;
+
+  const collectSnap = (snap: any) => {
+    if (!snap || typeof snap.forEach !== 'function') return;
+    snap.forEach((docSnap: any) => {
+      const data = typeof docSnap.data === 'function' ? docSnap.data() : {};
+      const logItem: ServiceLog = { id: docSnap.id, ...(data as Omit<ServiceLog, 'id'>) };
+      if (!matchFn || matchFn(logItem)) {
+        resultMap.set(docSnap.id, logItem);
+      }
+    });
+  };
+
+  if (isFallbackActive()) {
+    const idChunks: string[][] = [];
+    for (let i = 0; i < clientIds.length; i += 10) {
+      idChunks.push(clientIds.slice(i, i + 10));
+    }
+    const snaps = await Promise.allSettled([
+      ...idChunks.map((chunk) => getDocs(query(logsCol, where('clientId', 'in', chunk), limit(300)))),
+      ...clientNames.map((name) => getDocs(query(logsCol, where('clientName', '==', name), limit(200)))),
+    ]);
+    snaps.forEach((res) => {
+      if (res.status === 'fulfilled') collectSnap(res.value);
+    });
+    return Array.from(resultMap.values());
+  }
+
+  const idChunks: string[][] = [];
+  for (let i = 0; i < clientIds.length; i += 10) {
+    idChunks.push(clientIds.slice(i, i + 10));
+  }
+
+  // Query clientId chunks using getDocsFromServer (auto-falls back to cache on offline network errors,
+  // but throws 128 MiB memory errors cleanly instead of silently serving photo-stripped localStorage).
+  for (const chunk of idChunks) {
+    try {
+      const snap = await getDocsFromServer(query(logsCol, where('clientId', 'in', chunk), limit(300)));
+      collectSnap(snap);
+    } catch (err: any) {
+      if (isFirestoreMemoryLimitError(err)) {
+        if (chunk.length > 1) {
+          // Split franchise chunk into per-branch single-ID queries before resorting to full pagination
+          for (const singleId of chunk) {
+            try {
+              const singleSnap = await getDocsFromServer(query(logsCol, where('clientId', '==', singleId), limit(100)));
+              collectSnap(singleSnap);
+            } catch (singleErr: any) {
+              if (isFirestoreMemoryLimitError(singleErr)) {
+                hitMemoryLimit = true;
+              }
+            }
+          }
+        } else {
+          hitMemoryLimit = true;
+        }
+      }
+    }
+  }
+
+  for (const targetName of clientNames) {
+    try {
+      const snap = await getDocsFromServer(query(logsCol, where('clientName', '==', targetName), limit(200)));
+      collectSnap(snap);
+    } catch (err: any) {
+      if (isFirestoreMemoryLimitError(err)) {
+        hitMemoryLimit = true;
+      }
+    }
+  }
+
+  if (hitMemoryLimit) {
+    try {
+      const paginated = await fetchAllServiceLogsPaginated({ fromServer: true, initialPageSize: 15 });
+      paginated.logs.forEach((logItem) => {
+        if (logItem.id && (!matchFn || matchFn(logItem))) {
+          resultMap.set(logItem.id, logItem);
+        }
+      });
+    } catch (pagErr) {
+      console.warn('[ClientLogsSafe] Paginated memory-limit fallback warning:', pagErr);
+    }
+  }
+
+  return Array.from(resultMap.values());
+}
+
 export interface SubscribeServiceLogsOptions {
   onLogsUpdated: (logs: ServiceLog[], info: { isFullReconciliation: boolean }) => void;
   onError?: (error: any) => void;

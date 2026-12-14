@@ -1,11 +1,17 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertCircle, Building, Calendar, Camera, User } from 'lucide-react';
 import WingiLogo from './WingiLogo';
 import { Client, ServiceLog } from '../types';
 import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { getClientTrapCount, getTrapShortBadge, resolveMediaTrapInfo } from '../utils/trapUtils';
 import { getEffectiveServiceLogDate, normalizeServiceDateISO } from '../utils/serviceLogUtils';
-import { isValidSignatureDataUrl } from '../firebase';
+import { db, doc, getDoc, getDocFromServer, isValidSignatureDataUrl } from '../firebase';
+import {
+  getFastLogById,
+  isRealDataImageUrl,
+  mergeLogWithPreservedMedia,
+  saveFastClientLogs,
+} from '../utils/portalFastStorage';
 
 export interface OfficialComplianceCertificateSheetProps {
   log: ServiceLog;
@@ -70,9 +76,19 @@ export default function OfficialComplianceCertificateSheet({
   const isRtl = lang === 'ar';
   const certT = CERT_LABELS[lang === 'ar' ? 'ar' : 'en'];
 
+  const [hydratedLog, setHydratedLog] = useState<ServiceLog>(log);
+
+  useEffect(() => {
+    setHydratedLog((prev) =>
+      prev?.id && log?.id && prev.id === log.id ? mergeLogWithPreservedMedia(log, prev) : log
+    );
+  }, [log]);
+
+  const effectiveLog = hydratedLog || log;
+
   const targetClient: Partial<Client> = (() => {
-    if (log.clientId && clients.length > 0) {
-      const cidUpper = log.clientId.trim().toUpperCase();
+    if (effectiveLog.clientId && clients.length > 0) {
+      const cidUpper = effectiveLog.clientId.trim().toUpperCase();
       const matched = clients.find((c) => {
         const id = (c.id || '').trim().toUpperCase();
         return id === cidUpper || id.replace(/[-_\s]/g, '') === cidUpper.replace(/[-_\s]/g, '');
@@ -81,30 +97,86 @@ export default function OfficialComplianceCertificateSheet({
     }
     if (explicitClient) return explicitClient;
     return {
-      id: log.clientId || 'CLIENT',
-      name: log.clientName || 'Client Facility',
-      location: log.locationName || 'Al Ain, UAE',
+      id: effectiveLog.clientId || 'CLIENT',
+      name: effectiveLog.clientName || 'Client Facility',
+      location: effectiveLog.locationName || 'Al Ain, UAE',
       serviceType: 'GTC',
       numberOfTraps: 1,
     };
   })();
 
-  const isValidImg = (val?: string | null) =>
-    Boolean(val && typeof val === 'string' && val.trim().length >= 180);
-
   const beforeImages = Array.from(
-    new Set([log.beforePicture, ...(log.beforeMedia || [])].filter(isValidImg))
+    new Set([effectiveLog.beforePicture, ...(effectiveLog.beforeMedia || [])].filter(isRealDataImageUrl))
   ) as string[];
 
   const afterImages = Array.from(
-    new Set([log.afterPicture, ...(log.afterMedia || [])].filter(isValidImg))
+    new Set([effectiveLog.afterPicture, ...(effectiveLog.afterMedia || [])].filter(isRealDataImageUrl))
   ) as string[];
 
   const issueImages = Array.from(
-    new Set((log.damagePhotos || []).filter(isValidImg))
+    new Set((effectiveLog.damagePhotos || []).filter(isRealDataImageUrl))
   ) as string[];
 
-  const hasValidClientSig = isValidSignatureDataUrl(log.clientSignature);
+  useEffect(() => {
+    if (isExport) return;
+    const logId = (effectiveLog?.id || '').trim();
+    if (
+      !logId ||
+      logId.startsWith('synth_log_') ||
+      logId.startsWith('trip_') ||
+      logId.startsWith('offline_temp_log_') ||
+      logId.startsWith('CERT-')
+    ) {
+      return;
+    }
+    const totalImgs = beforeImages.length + afterImages.length + issueImages.length;
+    const hasSig = isValidSignatureDataUrl(effectiveLog.clientSignature);
+    if (totalImgs > 0 && hasSig) return;
+
+    let cancelled = false;
+    const hydrateFromFastOrCloud = async () => {
+      try {
+        const fast = await getFastLogById(logId);
+        if (!cancelled && fast) {
+          const mergedFast = mergeLogWithPreservedMedia(effectiveLog, fast);
+          const fastImgCount =
+            [mergedFast.beforePicture, ...(mergedFast.beforeMedia || [])].filter(isRealDataImageUrl).length +
+            [mergedFast.afterPicture, ...(mergedFast.afterMedia || [])].filter(isRealDataImageUrl).length +
+            (mergedFast.damagePhotos || []).filter(isRealDataImageUrl).length;
+          if (fastImgCount > totalImgs || (!hasSig && isValidSignatureDataUrl(mergedFast.clientSignature))) {
+            setHydratedLog(mergedFast);
+            if (fastImgCount > 0) return;
+          }
+        }
+
+        let snap: any = null;
+        try {
+          snap = await getDocFromServer(doc(db, 'service_logs', logId));
+        } catch {
+          snap = await getDoc(doc(db, 'service_logs', logId));
+        }
+        const exists = snap && (typeof snap.exists === 'function' ? snap.exists() : Boolean(snap.exists));
+        if (!cancelled && exists && typeof snap.data === 'function') {
+          const cloudLog = { id: snap.id, ...(snap.data() as Omit<ServiceLog, 'id'>) };
+          const mergedCloud = mergeLogWithPreservedMedia(effectiveLog, cloudLog);
+          setHydratedLog(mergedCloud);
+          const cid = mergedCloud.clientId || targetClient.id || '';
+          if (cid) {
+            void saveFastClientLogs(cid, [mergedCloud]);
+          }
+        }
+      } catch (err) {
+        console.warn('Certificate media hydration skipped:', err);
+      }
+    };
+
+    void hydrateFromFastOrCloud();
+    return () => {
+      cancelled = true;
+    };
+  }, [isExport, effectiveLog?.id, beforeImages.length, afterImages.length, issueImages.length]);
+
+  const hasValidClientSig = isValidSignatureDataUrl(effectiveLog.clientSignature);
 
   return (
     <div
@@ -140,13 +212,13 @@ export default function OfficialComplianceCertificateSheet({
             Compliance Certificate
           </span>
           <span className="text-xs font-black text-slate-900 block font-mono">
-            WT-DISP-{(log.id || 'WINGI1').substring(0, 6).toUpperCase()}
+            WT-DISP-{(effectiveLog.id || 'WINGI1').substring(0, 6).toUpperCase()}
           </span>
           <span className="text-[8px] font-extrabold text-slate-800 block font-mono">
             {certT.dateOfIssue}:{' '}
             {formatDateTimeDDMMYYYY(
-              getEffectiveServiceLogDate(log) || log.originalDate || log.signedAt || new Date(),
-              log.timeOut || log.timeIn
+              getEffectiveServiceLogDate(effectiveLog) || effectiveLog.originalDate || effectiveLog.signedAt || new Date(),
+              effectiveLog.timeOut || effectiveLog.timeIn
             )}
           </span>
         </div>
@@ -176,7 +248,7 @@ export default function OfficialComplianceCertificateSheet({
                 {isRtl ? 'اسم المنشأة:' : 'Client Name:'}
               </span>
               <span className="font-extrabold text-slate-900 text-end">
-                {targetClient.name || log.clientName}
+                {targetClient.name || effectiveLog.clientName}
               </span>
             </div>
             {targetClient.branchName && (
@@ -194,7 +266,7 @@ export default function OfficialComplianceCertificateSheet({
                 {isRtl ? 'معرف المنشأة:' : 'Client ID:'}
               </span>
               <span className="font-mono font-bold text-slate-900">
-                {targetClient.id || log.clientId}
+                {targetClient.id || effectiveLog.clientId}
               </span>
             </div>
             {targetClient.passcode && (
@@ -207,13 +279,13 @@ export default function OfficialComplianceCertificateSheet({
                 </span>
               </div>
             )}
-            {(targetClient.location || log.locationName) && (
+            {(targetClient.location || effectiveLog.locationName) && (
               <div className="flex justify-between gap-2">
                 <span className="text-slate-700 font-extrabold">
                   {isRtl ? 'الموقع البلدي:' : 'Municipal Area:'}
                 </span>
                 <span className="font-bold text-slate-900 text-end">
-                  {targetClient.location || log.locationName}
+                  {targetClient.location || effectiveLog.locationName}
                 </span>
               </div>
             )}
@@ -243,8 +315,8 @@ export default function OfficialComplianceCertificateSheet({
               </span>
               <span className="font-bold text-slate-900 font-mono">
                 {formatDateTimeDDMMYYYY(
-                  getEffectiveServiceLogDate(log) || log.originalDate,
-                  log.timeIn
+                  getEffectiveServiceLogDate(effectiveLog) || effectiveLog.originalDate,
+                  effectiveLog.timeIn
                 )}
               </span>
             </div>
@@ -261,7 +333,7 @@ export default function OfficialComplianceCertificateSheet({
                 {isRtl ? 'توقيت الحضور:' : 'Work Hours:'}
               </span>
               <span className="font-mono font-bold text-slate-900">
-                {log.timeIn && log.timeOut ? `${log.timeIn} - ${log.timeOut}` : 'N/A'}
+                {effectiveLog.timeIn && effectiveLog.timeOut ? `${effectiveLog.timeIn} - ${effectiveLog.timeOut}` : 'N/A'}
               </span>
             </div>
             <div className="flex justify-between gap-2">
@@ -270,10 +342,10 @@ export default function OfficialComplianceCertificateSheet({
               </span>
               <span
                 className={`font-bold uppercase ${
-                  log.status === 'done' ? 'text-emerald-700' : 'text-rose-600'
+                  effectiveLog.status === 'done' ? 'text-emerald-700' : 'text-rose-600'
                 }`}
               >
-                {log.status === 'done' ? 'Verified Done' : log.status}
+                {effectiveLog.status === 'done' ? 'Verified Done' : effectiveLog.status}
               </span>
             </div>
           </div>
@@ -306,14 +378,14 @@ export default function OfficialComplianceCertificateSheet({
                 {certT.beforePhoto} ({beforeImages.length})
               </span>
               <span className="text-[8.5px] text-slate-700 font-mono font-bold">
-                {log.timeIn ? `In: ${log.timeIn}` : 'Before Operations'}
+                {effectiveLog.timeIn ? `In: ${effectiveLog.timeIn}` : 'Before Operations'}
               </span>
             </div>
 
             {beforeImages.length > 0 ? (
               <div className={`grid ${beforeImages.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2`}>
                 {beforeImages.map((imgSrc, i) => {
-                  const trapInfo = resolveMediaTrapInfo(log, 'before', imgSrc, i);
+                  const trapInfo = resolveMediaTrapInfo(effectiveLog, 'before', imgSrc, i);
                   return (
                     <div
                       key={i}
@@ -328,6 +400,7 @@ export default function OfficialComplianceCertificateSheet({
                         src={imgSrc}
                         alt={`Before cleaning proof ${i + 1}`}
                         className="object-contain max-h-full max-w-full w-auto h-auto rounded select-none cert-photo-img"
+                        style={{ maxWidth: '100%', maxHeight: isExport ? '136px' : '124px', objectFit: 'contain' }}
                         referrerPolicy="no-referrer"
                       />
                       <div className="absolute bottom-1 left-1 bg-slate-950/85 backdrop-blur-sm text-amber-300 font-mono text-[7.5px] font-extrabold px-1.5 py-0.5 rounded border border-slate-800 flex items-center gap-1">
@@ -358,14 +431,14 @@ export default function OfficialComplianceCertificateSheet({
                 {certT.afterPhoto} ({afterImages.length})
               </span>
               <span className="text-[8.5px] text-slate-700 font-mono font-bold">
-                {log.timeOut ? `Out: ${log.timeOut}` : 'After Operations'}
+                {effectiveLog.timeOut ? `Out: ${effectiveLog.timeOut}` : 'After Operations'}
               </span>
             </div>
 
             {afterImages.length > 0 ? (
               <div className={`grid ${afterImages.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2`}>
                 {afterImages.map((imgSrc, i) => {
-                  const trapInfo = resolveMediaTrapInfo(log, 'after', imgSrc, i);
+                  const trapInfo = resolveMediaTrapInfo(effectiveLog, 'after', imgSrc, i);
                   return (
                     <div
                       key={i}
@@ -380,6 +453,7 @@ export default function OfficialComplianceCertificateSheet({
                         src={imgSrc}
                         alt={`After cleaning proof ${i + 1}`}
                         className="object-contain max-h-full max-w-full w-auto h-auto rounded select-none cert-photo-img"
+                        style={{ maxWidth: '100%', maxHeight: isExport ? '136px' : '124px', objectFit: 'contain' }}
                         referrerPolicy="no-referrer"
                       />
                       <div className="absolute bottom-1 left-1 bg-slate-950/85 backdrop-blur-sm text-emerald-300 font-mono text-[7.5px] font-extrabold px-1.5 py-0.5 rounded border border-slate-800 flex items-center gap-1">
@@ -411,15 +485,15 @@ export default function OfficialComplianceCertificateSheet({
                 <span className="w-2 h-2 rounded-full bg-rose-500"></span>
                 {certT.issuePhoto} ({issueImages.length})
               </span>
-              {log.issueTypes && log.issueTypes.length > 0 && (
+              {effectiveLog.issueTypes && effectiveLog.issueTypes.length > 0 && (
                 <span className="text-[8px] font-mono font-bold text-rose-700 uppercase">
-                  {log.issueTypes.join(' • ')}
+                  {effectiveLog.issueTypes.join(' • ')}
                 </span>
               )}
             </div>
             <div className={`grid ${issueImages.length === 1 ? 'grid-cols-1' : 'grid-cols-3'} gap-2`}>
               {issueImages.map((imgSrc, i) => {
-                const trapInfo = resolveMediaTrapInfo(log, 'damage', imgSrc, i);
+                const trapInfo = resolveMediaTrapInfo(effectiveLog, 'damage', imgSrc, i);
                 return (
                   <div
                     key={i}
@@ -434,6 +508,7 @@ export default function OfficialComplianceCertificateSheet({
                       src={imgSrc}
                       alt={`Issue proof ${i + 1}`}
                       className="object-contain max-h-full max-w-full w-auto h-auto rounded select-none cert-photo-img"
+                      style={{ maxWidth: '100%', maxHeight: isExport ? '120px' : '108px', objectFit: 'contain' }}
                       referrerPolicy="no-referrer"
                     />
                     <div className="absolute bottom-1 left-1 bg-slate-950/85 text-rose-300 font-mono text-[7.5px] font-extrabold px-1.5 py-0.5 rounded border border-slate-800">
@@ -459,7 +534,7 @@ export default function OfficialComplianceCertificateSheet({
           {certT.technicianNotes}
         </h4>
         <p className="text-[10px] text-slate-900 italic leading-relaxed whitespace-pre-line font-semibold font-sans">
-          {log.comments ||
+          {effectiveLog.comments ||
             'No custom notes logged. Service verified compliant with local municipality standards and grease clearance directives.'}
         </p>
       </div>
@@ -501,12 +576,12 @@ export default function OfficialComplianceCertificateSheet({
           <h5 className="text-[8.5px] font-black uppercase tracking-widest text-slate-800">
             {certT.clientSignature}
           </h5>
-          {hasValidClientSig || log.isSigned ? (
+          {hasValidClientSig || effectiveLog.isSigned ? (
             <div className="space-y-1 text-center sm:text-right w-full max-w-[260px]">
               <div className="p-2 border border-slate-200 bg-white rounded-xl flex items-center justify-center min-h-[48px]">
                 {hasValidClientSig ? (
                   <img
-                    src={log.clientSignature}
+                    src={effectiveLog.clientSignature}
                     alt="Client signature"
                     className="h-10 object-contain"
                     referrerPolicy="no-referrer"
@@ -518,18 +593,18 @@ export default function OfficialComplianceCertificateSheet({
                 )}
               </div>
               <span className="block text-[9.5px] font-bold text-slate-900 font-sans">
-                {log.clientSigneeName || 'Representative Manager'}
+                {effectiveLog.clientSigneeName || 'Representative Manager'}
               </span>
               <span className="block text-[7.5px] font-bold text-slate-700 font-mono">
                 {(() => {
-                  const serviceIso = normalizeServiceDateISO(getEffectiveServiceLogDate(log) || log.originalDate);
-                  const signedIso = normalizeServiceDateISO(log.signedAt);
+                  const serviceIso = normalizeServiceDateISO(getEffectiveServiceLogDate(effectiveLog) || effectiveLog.originalDate);
+                  const signedIso = normalizeServiceDateISO(effectiveLog.signedAt);
                   const displaySigDate =
                     serviceIso && (!signedIso || signedIso !== serviceIso)
                       ? serviceIso
-                      : log.signedAt || serviceIso;
+                      : effectiveLog.signedAt || serviceIso;
                   return displaySigDate
-                    ? `${isRtl ? 'وُقّع في' : 'Signed at'} ${formatDateTimeDDMMYYYY(displaySigDate, log.timeOut || log.timeIn)}`
+                    ? `${isRtl ? 'وُقّع في' : 'Signed at'} ${formatDateTimeDDMMYYYY(displaySigDate, effectiveLog.timeOut || effectiveLog.timeIn)}`
                     : '';
                 })()}
               </span>
@@ -538,11 +613,11 @@ export default function OfficialComplianceCertificateSheet({
             <div className="py-3 px-3 border border-dashed border-slate-300 bg-slate-50 rounded-xl flex flex-col items-center justify-center text-slate-700 text-[9.5px] max-w-[260px] w-full text-center">
               <AlertCircle className="w-4 h-4 text-amber-500 mb-0.5" />
               <span className="font-bold text-slate-800 block">
-                {log.unsignedReasonCategory || certT.notSigned}
+                {effectiveLog.unsignedReasonCategory || certT.notSigned}
               </span>
-              {log.unsignedReasonDetails && (
+              {effectiveLog.unsignedReasonDetails && (
                 <span className="text-[8px] text-slate-700 leading-tight block mt-0.5 font-medium">
-                  {log.unsignedReasonDetails}
+                  {effectiveLog.unsignedReasonDetails}
                 </span>
               )}
             </div>
@@ -554,7 +629,7 @@ export default function OfficialComplianceCertificateSheet({
       <div className="text-center text-[8.5px] font-mono text-slate-700 font-bold pt-2 border-t border-slate-200 space-y-1">
         <div>
           Secure certificate ledger blockchain hash: 557601-
-          {(log.id || '00000000').substring(0, 8).toUpperCase()}
+          {(effectiveLog.id || '00000000').substring(0, 8).toUpperCase()}
         </div>
         <div className="flex flex-wrap items-center justify-center gap-2.5 text-[9px] text-slate-500">
           <span className="text-indigo-600 font-bold">✉ info@wingico.com</span>
