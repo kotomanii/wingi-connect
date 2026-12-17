@@ -7,11 +7,24 @@ export interface AppToastDetail {
   title?: string;
 }
 
+let lastFailureSignalAt = 0;
+
+export function markSaveActionFailure(): void {
+  lastFailureSignalAt = Date.now();
+}
+
+export function getLastSaveFailureAt(): number {
+  return lastFailureSignalAt;
+}
+
 export function showAppToast(
   message: string,
   type: AppToastType = 'info',
   title?: string
 ): void {
+  if (type === 'error' || type === 'warning') {
+    lastFailureSignalAt = Date.now();
+  }
   if (typeof window === 'undefined') return;
   try {
     const detail: AppToastDetail = {

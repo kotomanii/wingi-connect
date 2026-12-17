@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { WingiInlineLoader } from './WingiLoader';
 import { 
   ShieldAlert, 
   Lock, 
@@ -190,7 +191,7 @@ export default function AccessRequiredView({
             disabled={isRefreshing}
             className="w-full sm:w-auto px-5 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-slate-600 text-slate-200 font-extrabold text-xs uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 active:scale-95 shadow-md disabled:opacity-50"
           >
-            <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-amber-400' : ''}`} />
+            {isRefreshing ? <WingiInlineLoader className="w-5 h-5" /> : <RefreshCw className="w-4 h-4" />}
             <span>{isRefreshing ? (isAr ? 'جارٍ الفحص...' : 'Checking...') : (isAr ? 'تحديث والتحقق الآن' : 'Check Access Now')}</span>
           </button>
         </div>

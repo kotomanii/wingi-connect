@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import WingiLoader from './WingiLoader';
 import { 
   User, 
   Clock, 
@@ -321,8 +322,8 @@ export const ITClientActivityDesk: React.FC = () => {
 
         {/* Client Cards List */}
         {loading ? (
-          <div className="py-24 flex flex-col items-center justify-center gap-3">
-            <RefreshCw className="w-8 h-8 text-indigo-500 animate-spin" />
+          <div className="py-16 flex flex-col items-center justify-center gap-2">
+            <WingiLoader fullScreen={false} size="sm" />
             <span className="text-xs font-bold text-slate-400 font-mono uppercase tracking-widest">
               Compiling Client Presence & Audit Records...
             </span>

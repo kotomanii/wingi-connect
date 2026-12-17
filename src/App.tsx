@@ -15,7 +15,7 @@ import type { FinanceSubTab } from './components/FinanceHub';
 import type { CommunicationsSubTab } from './components/CommunicationsHub';
 import type { RouteOpsSubTab } from './components/RouteScheduleOps';
 import WingiLogo from './components/WingiLogo';
-import WingiLoader from './components/WingiLoader';
+import WingiLoader, { WingiInlineLoader } from './components/WingiLoader';
 import ServiceNotificationBell from './components/ServiceNotificationBell';
 import DevicePushModal from './components/DevicePushModal';
 import FloatingScrollButton from './components/FloatingScrollButton';
@@ -59,6 +59,7 @@ import {
   checkDevicePushSubscription
 } from './utils/pushNotifications';
 import PasswordDeleteConfirmModal from './components/PasswordDeleteConfirmModal';
+import { AnimatedCheckmark } from './components/SaveActionButton';
 import { AppToastDetail, showAppToast } from './utils/appToast';
 import {
   getAllFastClients,
@@ -637,12 +638,12 @@ export default function App() {
     };
   }, [updateQueuedCount]);
 
-  // Initial splash screen loading timer (prevents unrendered flash and guarantees clean database setup)
+  // Initial splash screen loading fallback timer (primary completion fires at 3.65s via WingiLoader reveal onComplete)
   useEffect(() => {
     const timer = setTimeout(() => {
       setIsAppInitializing(false);
       setIsLoading(false);
-    }, 1000);
+    }, 4200);
     return () => clearTimeout(timer);
   }, []);
 
@@ -2176,6 +2177,8 @@ export default function App() {
               : `Client "${cleanedData.name}" registered as Active (${clientId}).`),
         savedOfflineOnly ? 'warning' : 'success'
       );
+      setIsSubmitting(false);
+      await new Promise((r) => setTimeout(r, 720));
       setSelectedClient(null);
       setShowForm(false);
     } catch (err: any) {
@@ -2551,6 +2554,47 @@ export default function App() {
         }}
       />
       <OfflineIndicator language={language} queuedCount={queuedCount} />
+      {toasts.length > 0 && (
+        <div className={`fixed top-4 ${isRtl ? 'left-4' : 'right-4'} z-[300] flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)] pointer-events-none no-print`}>
+          {toasts.map((toast) => (
+            <div
+              key={toast.id}
+              className={`pointer-events-auto flex items-start gap-2.5 p-3.5 rounded-2xl border shadow-xl backdrop-blur-md text-xs font-bold animate-fade-in ${
+                toast.type === 'error'
+                  ? 'bg-rose-950/95 border-rose-700 text-rose-100'
+                  : toast.type === 'warning'
+                  ? 'bg-amber-950/95 border-amber-700 text-amber-100'
+                  : toast.type === 'success'
+                  ? 'bg-emerald-950/95 border-emerald-500/60 text-emerald-50 shadow-emerald-950/30'
+                  : 'bg-slate-900/95 border-slate-700 text-slate-100'
+              }`}
+            >
+              {toast.type === 'success' ? (
+                <AnimatedCheckmark
+                  size={20}
+                  strokeWidth={2.7}
+                  strokeColor="#34d399"
+                  circleColor="#34d399"
+                  className="mt-0.5"
+                />
+              ) : (
+                <AlertCircle className={`w-4 h-4 shrink-0 mt-0.5 ${
+                  toast.type === 'error' ? 'text-rose-400' : toast.type === 'warning' ? 'text-amber-400' : 'text-indigo-400'
+                }`} />
+              )}
+              <div className="flex-1 min-w-0 leading-relaxed whitespace-pre-line">{toast.message}</div>
+              <button
+                type="button"
+                onClick={() => setToasts((prev) => prev.filter((t) => t.id !== toast.id))}
+                className="p-0.5 opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+                aria-label="Dismiss notification"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </>
   );
 
@@ -2720,7 +2764,20 @@ export default function App() {
   }
 
   if (isAppInitializing || isNavigatingHome) {
-    return <WingiLoader fullScreen />;
+    return (
+      <WingiLoader
+        fullScreen
+        loop={!isAppInitializing}
+        onComplete={
+          isAppInitializing
+            ? () => {
+                setIsAppInitializing(false);
+                setIsLoading(false);
+              }
+            : undefined
+        }
+      />
+    );
   }
 
   if (urlActionStatus) {
@@ -2739,8 +2796,8 @@ export default function App() {
           </div>
 
           {urlActionStatus.loading ? (
-            <div className="space-y-4 py-8 flex flex-col items-center justify-center text-slate-400 font-mono text-xs">
-              <RefreshCw className="w-8 h-8 animate-spin text-indigo-400 mb-2" />
+            <div className="space-y-3 py-6 flex flex-col items-center justify-center text-slate-400 font-mono text-xs">
+              <WingiLoader fullScreen={false} size="sm" />
               <span>Transacting secure state clearance in Firestore...</span>
             </div>
           ) : (
@@ -3047,7 +3104,7 @@ export default function App() {
               className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition cursor-pointer shadow-xs whitespace-nowrap ${isSyncing ? 'ring-2 ring-indigo-400' : ''}`}
               title={language === 'ar' ? 'تحديث ومزامنة البيانات من قاعدة البيانات' : 'Refresh and sync data from database'}
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin text-indigo-400' : ''}`} />
+              {isSyncing ? <WingiInlineLoader className="w-5 h-5" /> : <RefreshCw className="w-3.5 h-3.5" />}
               <span className="hidden sm:inline">{language === 'ar' ? 'تحديث' : 'Refresh'}</span>
             </button>
 
@@ -3064,7 +3121,7 @@ export default function App() {
                     className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-full text-[10px] font-extrabold uppercase tracking-wider transition-all cursor-pointer shrink-0 whitespace-nowrap tabular-nums"
                     title={language === 'ar' ? 'انقر للمزامنة الفورية مع السحابة' : 'Click to sync offline records with cloud'}
                   >
-                    {isSyncing ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                    {isSyncing ? <WingiInlineLoader className="w-4 h-4" /> : <Check className="w-3 h-3" />}
                     {language === 'ar' ? `${queuedCount} معلق` : `${queuedCount} Pending`}
                   </button>
                 )}
@@ -3295,7 +3352,7 @@ export default function App() {
                 }}
                 className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white rounded-xl text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer shadow-xs"
               >
-                {isUploadingLocalCache ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                {isUploadingLocalCache ? <WingiInlineLoader className="w-5 h-5" /> : <Upload className="w-3.5 h-3.5" />}
                 <span>{language === 'ar' ? 'رفع البيانات المحلية إلى السحابة' : 'Upload Local Cache to Cloud'}</span>
               </button>
               <button
@@ -4176,39 +4233,6 @@ export default function App() {
 
       {/* Global Floating Scroll Navigation Button */}
       <FloatingScrollButton disabled={isFloatingChatOpen || activeMainTab === 'messages' || activeMainTab === 'team_chat'} />
-
-      {/* Global Non-Blocking Toast Notifications */}
-      {toasts.length > 0 && (
-        <div className={`fixed top-4 ${isRtl ? 'left-4' : 'right-4'} z-[300] flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)] pointer-events-none no-print`}>
-          {toasts.map((toast) => (
-            <div
-              key={toast.id}
-              className={`pointer-events-auto flex items-start gap-2.5 p-3.5 rounded-2xl border shadow-xl backdrop-blur-md text-xs font-bold animate-fade-in ${
-                toast.type === 'error'
-                  ? 'bg-rose-950/95 border-rose-700 text-rose-100'
-                  : toast.type === 'warning'
-                  ? 'bg-amber-950/95 border-amber-700 text-amber-100'
-                  : toast.type === 'success'
-                  ? 'bg-emerald-950/95 border-emerald-700 text-emerald-100'
-                  : 'bg-slate-900/95 border-slate-700 text-slate-100'
-              }`}
-            >
-              <AlertCircle className={`w-4 h-4 shrink-0 mt-0.5 ${
-                toast.type === 'error' ? 'text-rose-400' : toast.type === 'warning' ? 'text-amber-400' : toast.type === 'success' ? 'text-emerald-400' : 'text-indigo-400'
-              }`} />
-              <div className="flex-1 min-w-0 leading-relaxed whitespace-pre-line">{toast.message}</div>
-              <button
-                type="button"
-                onClick={() => setToasts((prev) => prev.filter((t) => t.id !== toast.id))}
-                className="p-0.5 opacity-70 hover:opacity-100 cursor-pointer shrink-0"
-                aria-label="Dismiss notification"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
 
       {/* Global Account Password Confirmation Modal for Permanent Deletions */}
       <PasswordDeleteConfirmModal currentUser={currentUser} />

@@ -17,6 +17,7 @@ import { Client, UserProfile } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
 import { calculateUpfrontPaidThroughDate } from '../utils/paymentScheduleUtils';
 import { showAppToast } from '../utils/appToast';
+import SaveActionButton from './SaveActionButton';
 
 interface RecordUpfrontPaymentModalProps {
   isOpen: boolean;
@@ -122,12 +123,17 @@ export default function RecordUpfrontPaymentModal({
         console.warn('Optional billing record write warning:', billingErr);
       }
 
+      showAppToast(
+        isAr ? 'تم تسجيل الدفعة المقدّمة بنجاح!' : 'Upfront payment recorded successfully!',
+        'success'
+      );
+      setIsSubmitting(false);
+      await new Promise((r) => setTimeout(r, 700));
       if (onSuccess) onSuccess();
       onClose();
     } catch (err) {
       console.error('Failed to save upfront payment:', err);
       showAppToast(isAr ? 'حدث خطأ أثناء تسجيل الدفعة المقدمة' : 'Error saving upfront payment.', 'error');
-    } finally {
       setIsSubmitting(false);
     }
   };
@@ -317,14 +323,17 @@ export default function RecordUpfrontPaymentModal({
             >
               {isAr ? 'إلغاء' : 'Cancel'}
             </button>
-            <button
+            <SaveActionButton
               type="submit"
-              disabled={isSubmitting}
+              isLoading={isSubmitting}
+              isAr={isAr}
+              savingText={isAr ? 'جاري الحفظ...' : 'Saving...'}
+              savedText={isAr ? 'تم الحفظ' : 'Payment Saved'}
               className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black transition shadow-lg shadow-emerald-600/30 cursor-pointer flex items-center gap-2"
             >
               <CheckCircle2 className="w-4 h-4" />
-              <span>{isAr ? (isSubmitting ? 'جاري الحفظ...' : 'حفظ الدفعة المقدّمة') : (isSubmitting ? 'Saving...' : 'Save Upfront Payment')}</span>
-            </button>
+              <span>{isAr ? 'حفظ الدفعة المقدّمة' : 'Save Upfront Payment'}</span>
+            </SaveActionButton>
           </div>
         </form>
       </div>

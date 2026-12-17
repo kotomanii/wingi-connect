@@ -7,7 +7,8 @@ import { isAppOnlineNow } from '../utils/networkConnectivity';
 import { classifyFirestoreError } from '../utils/firestoreSyncState';
 import { getClientTrapCount, getTrapDisplayLabel, getTrapShortBadge, buildAlignedMediaMeta } from '../utils/trapUtils';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
-import { showAppToast } from '../utils/appToast';
+import { showAppToast, markSaveActionFailure } from '../utils/appToast';
+import SaveActionButton from './SaveActionButton';
 import { encodeCanvasOptimized } from '../utils/imageUtils';
 import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { getCurrentHHMM, getLocalDateStr, getStopArrivalTime } from '../utils/locationUtils';
@@ -1111,6 +1112,8 @@ export default function ServiceLogModal({
             : 'Visit record saved!',
         'success'
       );
+      setIsSaving(false);
+      await new Promise((r) => setTimeout(r, 720));
       onClose();
       onSaveSuccess?.({ clientId: targetClientId, dateStr: targetDateStr, status: logStatus, openNextStop });
     } catch (err: any) {
@@ -1173,7 +1176,6 @@ export default function ServiceLogModal({
       avatarColor: 'bg-indigo-600',
     };
 
-    setShowDeleteConfirm(false);
     const confirmed = await requestPasswordDeletion({
       currentUser: actor,
       actionType: 'SERVICE_LOG_DELETE',
@@ -1183,7 +1185,10 @@ export default function ServiceLogModal({
       changeSummary: `Deleted service schedule / log (${targetLog.status}) for ${targetClientName} on ${targetLog.rescheduledDate || targetLog.originalDate || target.currentDateStr}`,
       beforeSnapshot: targetLog,
     });
-    if (!confirmed) return;
+    if (!confirmed) {
+      markSaveActionFailure();
+      return;
+    }
 
     setIsDeleting(true);
     try {
@@ -1206,6 +1211,9 @@ export default function ServiceLogModal({
       }
 
       showAppToast(isAr ? 'تم حذف سجل الخدمة.' : 'Service log deleted.', 'success');
+      setIsDeleting(false);
+      await new Promise((r) => setTimeout(r, 620));
+      setShowDeleteConfirm(false);
       onClose();
       onDeleted?.(docIdToDelete);
     } catch (err) {
@@ -2214,14 +2222,18 @@ export default function ServiceLogModal({
                               >
                                 {isAr ? 'إلغاء' : 'Cancel'}
                               </button>
-                              <button
+                              <SaveActionButton
                                 type="button"
+                                isLoading={isDeleting}
+                                isAr={isAr}
+                                savingText={isAr ? 'جاري الحذف...' : 'Deleting...'}
+                                savedText={isAr ? 'تم الحذف' : 'Deleted'}
                                 onClick={handleDeleteLog}
                                 disabled={isDeleting}
                                 className="px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[11px] font-bold cursor-pointer disabled:opacity-50"
                               >
-                                {isDeleting ? (isAr ? 'جاري الحذف...' : 'Deleting...') : isAr ? 'حذف' : 'Delete'}
-                              </button>
+                                {isAr ? 'حذف' : 'Delete'}
+                              </SaveActionButton>
                             </div>
                           </div>
                         ) : (
@@ -2252,8 +2264,12 @@ export default function ServiceLogModal({
 
               {!isReadOnly && (
                 <>
-                  <button
+                  <SaveActionButton
                     type="submit"
+                    isLoading={isSaving && !submitNextFlagRef.current}
+                    isAr={isAr}
+                    savingText={isAr ? 'جاري الحفظ...' : 'Saving...'}
+                    savedText={isAr ? 'تم الحفظ' : 'Saved'}
                     disabled={isSaving}
                     onClick={() => {
                       submitNextFlagRef.current = false;
@@ -2265,21 +2281,25 @@ export default function ServiceLogModal({
                     }`}
                   >
                     <Check className="w-4 h-4" />
-                    <span>{isSaving ? (isAr ? 'جاري الحفظ...' : 'Saving...') : isAr ? 'حفظ الزيارة' : 'Save Visit'}</span>
-                  </button>
+                    <span>{isAr ? 'حفظ الزيارة' : 'Save Visit'}</span>
+                  </SaveActionButton>
 
                   {hasNextStop && (
-                    <button
+                    <SaveActionButton
                       type="submit"
+                      isLoading={isSaving && submitNextFlagRef.current}
+                      isAr={isAr}
+                      savingText={isAr ? 'جاري الحفظ...' : 'Saving...'}
+                      savedText={isAr ? 'تم الحفظ' : 'Saved'}
                       disabled={isSaving}
                       onClick={() => {
                         submitNextFlagRef.current = true;
                       }}
                       className="flex-1 py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-sm whitespace-nowrap"
                     >
-                      <span>{isSaving ? (isAr ? 'جاري الحفظ...' : 'Saving...') : isAr ? 'حفظ والمحطة التالية' : 'Save & Next Stop'}</span>
+                      <span>{isAr ? 'حفظ والمحطة التالية' : 'Save & Next Stop'}</span>
                       <ChevronRight className="w-4 h-4" />
-                    </button>
+                    </SaveActionButton>
                   )}
                 </>
               )}

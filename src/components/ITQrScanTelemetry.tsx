@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import WingiLoader from './WingiLoader';
 import { 
   QrCode, 
   Smartphone, 
@@ -279,8 +280,8 @@ export const ITQrScanTelemetry: React.FC = () => {
 
         {/* Scan Log Feed & Table */}
         {loading ? (
-          <div className="py-24 flex flex-col items-center justify-center gap-3">
-            <RefreshCw className="w-8 h-8 text-indigo-500 animate-spin" />
+          <div className="py-16 flex flex-col items-center justify-center gap-2">
+            <WingiLoader fullScreen={false} size="sm" />
             <span className="text-xs font-bold text-slate-400 font-mono uppercase tracking-widest">
               Connecting to Firestore QR Telemetry Stream...
             </span>

@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { Client, ServiceLog } from '../types';
 import WingiLogo from './WingiLogo';
+import { WingiInlineLoader } from './WingiLoader';
 import { recordQrScanAudit } from '../utils/itAuditLogger';
 import { DocumentShareModal } from './DocumentShareModal';
 import { shareOrDownloadPdf } from '../utils/pdfGenerator';
@@ -442,7 +443,7 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
               title={language === 'ar' ? 'مشاركة ملف المستند (Web Share API / تنزيل PDF)' : 'Share PDF Document File (Web Share API / Download)'}
             >
               {isSharing ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <WingiInlineLoader className="w-5 h-5" />
               ) : (
                 <Share2 className="w-3.5 h-3.5" />
               )}

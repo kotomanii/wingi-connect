@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { encodeCanvasOptimized } from '../utils/imageUtils';
 import { isAppOnlineNow } from '../utils/networkConnectivity';
+import WingiLoader, { WingiInlineLoader } from './WingiLoader';
+import SaveActionButton, { AnimatedCheckmark } from './SaveActionButton';
 import { 
   Plus, 
   Search, 
@@ -55,7 +57,7 @@ import { canViewFinancials } from '../utils/roleUtils';
 import PasscodeVerificationModal from './PasscodeVerificationModal';
 import { logPasscodeAction } from '../utils/passcodeAuditLogger';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
-import { showAppToast } from '../utils/appToast';
+import { showAppToast, markSaveActionFailure } from '../utils/appToast';
 import { buildApiUrl } from '../utils/pushNotifications';
 
 interface ConsumablesViewProps {
@@ -285,6 +287,8 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
   // Inventory Modals & Actions
   const [showAddInventoryModal, setShowAddInventoryModal] = useState(false);
   const [editingInventoryItem, setEditingInventoryItem] = useState<InventoryItem | null>(null);
+  const [isSavingInventory, setIsSavingInventory] = useState(false);
+  const [isSavingStockAdjust, setIsSavingStockAdjust] = useState(false);
   const [stockAdjustItem, setStockAdjustItem] = useState<InventoryItem | null>(null);
   const [stockAdjustType, setStockAdjustType] = useState<'add' | 'deduct'>('deduct');
   const [stockAdjustAmount, setStockAdjustAmount] = useState<number>(1);
@@ -454,8 +458,12 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
   // Inventory Save & Update Handlers
   const handleSaveInventoryItem = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newItemName.trim()) return;
+    if (!newItemName.trim()) {
+      showAppToast(language === 'ar' ? 'يرجى إدخال اسم الصنف.' : 'Please enter an item name.', 'warning');
+      return;
+    }
 
+    setIsSavingInventory(true);
     try {
       if (editingInventoryItem && editingInventoryItem.id) {
         await updateDoc(doc(db, 'job_inventory', editingInventoryItem.id), {
@@ -486,11 +494,21 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
         });
       }
 
+      setIsSavingInventory(false);
+      showAppToast(
+        editingInventoryItem
+          ? (language === 'ar' ? 'تم تحديث صنف المخزون بنجاح!' : 'Inventory item updated successfully!')
+          : (language === 'ar' ? 'تمت إضافة الصنف للمخزون بنجاح!' : 'New inventory item added to stock!'),
+        'success'
+      );
+      await new Promise((r) => setTimeout(r, 700));
       setShowAddInventoryModal(false);
       setEditingInventoryItem(null);
       resetInventoryForm();
     } catch (err) {
       console.error('Error saving inventory item:', err);
+      showAppToast(language === 'ar' ? 'فشل حفظ صنف المخزون.' : 'Failed to save inventory item.', 'error');
+      setIsSavingInventory(false);
     }
   };
 
@@ -525,6 +543,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
     const change = stockAdjustType === 'add' ? stockAdjustAmount : -stockAdjustAmount;
     const newQty = Math.max(0, currentQty + change);
 
+    setIsSavingStockAdjust(true);
     try {
       await updateDoc(doc(db, 'job_inventory', stockAdjustItem.id), {
         quantity: newQty,
@@ -532,16 +551,29 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
         lastRestocked: stockAdjustType === 'add' ? new Date().toISOString().split('T')[0] : (stockAdjustItem.lastRestocked || new Date().toISOString().split('T')[0])
       });
 
+      setIsSavingStockAdjust(false);
+      showAppToast(
+        stockAdjustType === 'add'
+          ? (language === 'ar' ? 'تم تزويد المخزون بنجاح!' : 'Stock restocked successfully!')
+          : (language === 'ar' ? 'تم تسجيل الاستهلاك بنجاح!' : 'Stock usage recorded successfully!'),
+        'success'
+      );
+      await new Promise((r) => setTimeout(r, 700));
       setStockAdjustItem(null);
       setStockAdjustAmount(1);
       setStockAdjustReason('');
     } catch (err) {
       console.error('Failed to update stock quantity:', err);
+      showAppToast(language === 'ar' ? 'تعذر تحديث رصيد المخزون.' : 'Failed to update stock quantity.', 'error');
+      setIsSavingStockAdjust(false);
     }
   };
 
   const handleDeleteInventoryItem = async (itemId?: string) => {
-    if (!itemId) return;
+    if (!itemId) {
+      markSaveActionFailure();
+      return false;
+    }
     const item = inventoryItems.find((i) => i.id === itemId);
     const confirmed = await requestPasswordDeletion({
       currentUser,
@@ -552,19 +584,29 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
       changeSummary: `Deleted job stock inventory item "${item?.name || itemId}"`,
       beforeSnapshot: item || { id: itemId }
     });
-    if (!confirmed) return;
+    if (!confirmed) {
+      markSaveActionFailure();
+      return false;
+    }
 
     try {
       setInventoryItems((prev) => prev.filter((it) => it.id !== itemId));
       await deleteDoc(doc(db, 'job_inventory', itemId));
+      showAppToast(language === 'ar' ? 'تم حذف الصنف بنجاح.' : 'Inventory item deleted.', 'success');
+      return true;
     } catch (err) {
       console.error('Failed to delete inventory item:', err);
+      markSaveActionFailure();
       handleFirestoreError(err, OperationType.DELETE, `job_inventory/${itemId}`);
+      return false;
     }
   };
 
   const handleClearAllInventory = async () => {
-    if (inventoryItems.length === 0) return;
+    if (inventoryItems.length === 0) {
+      markSaveActionFailure();
+      return false;
+    }
     const itemsToDelete = [...inventoryItems];
     const confirmed = await requestPasswordDeletion({
       currentUser,
@@ -575,7 +617,10 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
       changeSummary: `Cleared all ${itemsToDelete.length} inventory items from job stock`,
       beforeSnapshot: itemsToDelete.map(i => ({ id: i.id, name: i.name, quantity: i.quantity }))
     });
-    if (!confirmed) return;
+    if (!confirmed) {
+      markSaveActionFailure();
+      return false;
+    }
 
     try {
       setInventoryItems([]);
@@ -583,9 +628,13 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
         .filter((item): item is typeof item & { id: string } => Boolean(item.id))
         .map((item) => deleteDoc(doc(db, 'job_inventory', item.id)));
       await Promise.all(deletePromises);
+      showAppToast(language === 'ar' ? 'تم تفريغ المخزون بنجاح.' : 'All inventory items cleared.', 'success');
+      return true;
     } catch (err) {
       console.error('Failed to clear inventory items:', err);
+      markSaveActionFailure();
       handleFirestoreError(err, OperationType.DELETE, 'job_inventory');
+      return false;
     }
   };
 
@@ -1425,7 +1474,13 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
       setInvoiceFileType('');
       setNotes('');
       setAiAnalysisStatus(null);
+      setIsSubmitting(false);
       setSubmitSuccess(true);
+      showAppToast(
+        language === 'ar' ? 'تم حفظ المصروف وتسجيل الفاتورة بنجاح!' : 'Expense and invoice logged successfully!',
+        'success'
+      );
+      await new Promise((r) => setTimeout(r, 700));
       setShowForm(false);
 
       setTimeout(() => {
@@ -1433,8 +1488,9 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
       }, 5000);
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, 'consumables');
-      setFormError(language === 'ar' ? 'فشل تسجيل العملية في قاعدة البيانات.' : 'Failed to save expense record in database.');
-    } finally {
+      const errTxt = language === 'ar' ? 'فشل تسجيل العملية في قاعدة البيانات.' : 'Failed to save expense record in database.';
+      setFormError(errTxt);
+      showAppToast(errTxt, 'error');
       setIsSubmitting(false);
     }
   };
@@ -1856,7 +1912,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
       {/* Success Alert Banner */}
       {submitSuccess && (
         <div className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 p-3.5 rounded-2xl flex items-center gap-3 animate-fade-in">
-          <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          <AnimatedCheckmark size={20} strokeWidth={2.5} strokeColor="#10b981" circleColor="#10b981" />
           <span className="text-xs font-semibold">{t('expenseSaved')}</span>
         </div>
       )}
@@ -2229,28 +2285,28 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
 
               {/* Submit Buttons */}
               <div className="pt-4 border-t border-slate-100 flex flex-col sm:flex-row gap-3">
-                <button
+                <SaveActionButton
                   type="submit"
-                  disabled={isSubmitting || !!duplicateMatch}
+                  isLoading={isSubmitting}
+                  disabled={!!duplicateMatch}
+                  hasError={Boolean(formError)}
+                  isAr={language === 'ar'}
+                  savingText={language === 'ar' ? 'جاري الحفظ...' : 'Saving procurement record...'}
+                  savedText={language === 'ar' ? 'تم الحفظ' : 'Saved'}
                   className="flex-1 py-3.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed disabled:shadow-none text-white font-extrabold text-xs uppercase tracking-widest rounded-xl transition cursor-pointer select-none text-center shadow-lg hover:shadow-indigo-500/10 flex items-center justify-center gap-2"
                 >
-                  {isSubmitting ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      {language === 'ar' ? 'جاري الحفظ...' : 'Saving procurement record...'}
-                    </>
-                  ) : !!duplicateMatch ? (
+                  {duplicateMatch ? (
                     <>
                       <X className="w-4 h-4 text-rose-500" />
-                      {language === 'ar' ? 'فاتورة مكررة (تم حظر الحفظ)' : 'Duplicate Invoice (Blocked)'}
+                      <span>{language === 'ar' ? 'فاتورة مكررة (تم حظر الحفظ)' : 'Duplicate Invoice (Blocked)'}</span>
                     </>
                   ) : (
                     <>
                       <Check className="w-4 h-4" />
-                      {language === 'ar' ? 'حفظ وتسجيل الفاتورة' : 'Save & Log Purchase'}
+                      <span>{language === 'ar' ? 'حفظ وتسجيل الفاتورة' : 'Save & Log Purchase'}</span>
                     </>
                   )}
-                </button>
+                </SaveActionButton>
               </div>
             </form>
           </div>
@@ -2293,7 +2349,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
               {/* AI auto-extraction loader */}
               {isAiAnalyzing && (
                 <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-4 flex items-center gap-3">
-                  <Loader2 className="w-5 h-5 text-indigo-600 animate-spin shrink-0" />
+                  <WingiInlineLoader className="w-7 h-7" />
                   <div className="space-y-0.5">
                     <p className="text-[11px] font-black text-indigo-900 uppercase tracking-wide">
                       {language === 'ar' ? 'تحليل ذكي للفاتورة...' : 'Smart Receipt Processing...'}
@@ -2702,14 +2758,13 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
               </select>
 
               {inventoryItems.length > 0 && (
-                <button
-                  type="button"
+                <SaveActionButton
                   onClick={handleClearAllInventory}
                   className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 bg-rose-50 dark:bg-rose-950/30 hover:bg-rose-100 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-800/60 font-semibold text-xs rounded-xl transition cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>{language === 'ar' ? 'تفريغ' : 'Clear'}</span>
-                </button>
+                </SaveActionButton>
               )}
 
               <button
@@ -2729,8 +2784,8 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
 
           {/* Inventory Grid List */}
           {inventoryLoading ? (
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-10 text-center text-slate-400 text-xs flex flex-col items-center justify-center space-y-3">
-              <Loader2 className="w-7 h-7 animate-spin text-indigo-600" />
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center text-slate-400 text-xs flex flex-col items-center justify-center space-y-2">
+              <WingiLoader fullScreen={false} size="xs" />
               <span>{language === 'ar' ? 'جاري تحميل المخزون...' : 'Loading stock...'}</span>
             </div>
           ) : filteredInventory.length === 0 ? (
@@ -2858,14 +2913,14 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                         >
                           <Edit2 className="w-4 h-4" />
                         </button>
-                        <button
-                          type="button"
+                        <SaveActionButton
+                          compact
                           onClick={() => handleDeleteInventoryItem(item.id)}
                           className="min-h-[38px] min-w-[38px] flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-xl transition cursor-pointer"
                           title={language === 'ar' ? 'حذف' : 'Delete'}
                         >
                           <Trash2 className="w-4 h-4" />
-                        </button>
+                        </SaveActionButton>
                       </div>
                     </div>
                   </div>
@@ -3302,8 +3357,8 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
 
           {/* Ledger History List (Grouped under Specific Month Consumables) */}
           {loading ? (
-            <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center text-slate-400 font-mono text-xs flex flex-col items-center justify-center space-y-4">
-              <Loader2 className="w-8 h-8 animate-spin text-indigo-600" />
+            <div className="bg-white rounded-3xl border border-slate-200 p-10 text-center text-slate-400 font-mono text-xs flex flex-col items-center justify-center space-y-2">
+              <WingiLoader fullScreen={false} size="sm" />
               <span>{language === 'ar' ? 'جاري تحميل دفتر المشتريات من السحابة...' : 'Synchronizing procurement logbook from cloud...'}</span>
             </div>
           ) : sortedMonthKeys.length === 0 ? (
@@ -3772,13 +3827,17 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                   {language === 'ar' ? 'إلغاء' : 'Cancel'}
                 </button>
 
-                <button
+                <SaveActionButton
                   type="submit"
+                  isLoading={isSavingInventory}
+                  isAr={language === 'ar'}
+                  savingText={language === 'ar' ? 'جاري الحفظ...' : 'Saving...'}
+                  savedText={language === 'ar' ? 'تم الحفظ' : 'Saved'}
                   className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl shadow transition cursor-pointer flex items-center gap-1.5"
                 >
                   <Check className="w-4 h-4" />
                   <span>{editingInventoryItem ? (language === 'ar' ? 'حفظ التعديلات' : 'Update Item') : (language === 'ar' ? 'إضافة للمخزون' : 'Save to Stock')}</span>
-                </button>
+                </SaveActionButton>
               </div>
             </form>
           </div>
@@ -3885,8 +3944,12 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
                 {language === 'ar' ? 'إلغاء' : 'Cancel'}
               </button>
 
-              <button
+              <SaveActionButton
                 type="button"
+                isLoading={isSavingStockAdjust}
+                isAr={language === 'ar'}
+                savingText={language === 'ar' ? 'جاري التحديث...' : 'Updating...'}
+                savedText={language === 'ar' ? 'تم التحديث' : 'Updated'}
                 onClick={handleConfirmStockAdjust}
                 className={`px-5 py-2 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl shadow transition cursor-pointer flex items-center gap-1.5 ${
                   stockAdjustType === 'add' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-amber-600 hover:bg-amber-700'
@@ -3894,7 +3957,7 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
               >
                 <Check className="w-4 h-4" />
                 <span>{language === 'ar' ? 'تأكيد التعديل' : 'Confirm Stock Change'}</span>
-              </button>
+              </SaveActionButton>
             </div>
           </div>
         </div>

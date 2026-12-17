@@ -10,6 +10,8 @@ import {
   PaymentPeriodPreset,
 } from '../utils/paymentScheduleUtils';
 import { useLanguage } from '../utils/LanguageContext';
+import SaveActionButton, { AnimatedCheckmark } from './SaveActionButton';
+import { showAppToast, markSaveActionFailure } from '../utils/appToast';
 import {
   Calendar,
   DollarSign,
@@ -70,6 +72,7 @@ export default function OwnerPaymentScheduleDesk({
   const [sortBy, setSortBy] = useState<'period' | 'name' | 'code' | 'revenue'>('period');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
   const [isUpdatingId, setIsUpdatingId] = useState<string | null>(null);
+  const [updatingPresetId, setUpdatingPresetId] = useState<string | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<{ text: string; type: 'success' | 'info' | 'error' } | null>(null);
 
   // Custom Period Modal State
@@ -83,10 +86,12 @@ export default function OwnerPaymentScheduleDesk({
   const [selectedClientIds, setSelectedClientIds] = useState<string[]>([]);
   const [showBatchModal, setShowBatchModal] = useState(false);
   const [batchTargetPeriod, setBatchTargetPeriod] = useState<string>('1-5');
+  const [isSavingBatch, setIsSavingBatch] = useState(false);
 
   // Show feedback alert briefly
   const triggerNotification = (text: string, type: 'success' | 'info' | 'error' = 'success') => {
     setFeedbackMessage({ text, type });
+    showAppToast(text, type);
     setTimeout(() => {
       setFeedbackMessage(null);
     }, 4000);
@@ -94,8 +99,12 @@ export default function OwnerPaymentScheduleDesk({
 
   // Quick 1-click update period handler
   const handleQuickAssignPeriod = async (client: Client, preset: PaymentPeriodPreset) => {
-    if (!client.id) return;
+    if (!client.id) {
+      markSaveActionFailure();
+      return false;
+    }
     setIsUpdatingId(client.id);
+    setUpdatingPresetId(preset.id);
     try {
       const clientDocRef = doc(db, 'clients', client.id);
       await updateDoc(clientDocRef, {
@@ -124,14 +133,18 @@ export default function OwnerPaymentScheduleDesk({
           ? `تم تعيين فترة سداد العميل (${client.clientUniqueCode || client.name}) إلى [${preset.shortLabelAr}] بنجاح.`
           : `Assigned payment period [${preset.shortLabelEn}] to client ${client.clientUniqueCode ? '#' + client.clientUniqueCode : client.name}.`
       );
+      return true;
     } catch (err: any) {
       console.error('Error assigning payment period:', err);
+      markSaveActionFailure();
       triggerNotification(
         isAr ? 'فشل حفظ فترة السداد، يرجى إعادة المحاولة' : 'Failed to save payment period. Please try again.',
         'error'
       );
+      return false;
     } finally {
       setIsUpdatingId(null);
+      setUpdatingPresetId(null);
     }
   };
 
@@ -185,6 +198,8 @@ export default function OwnerPaymentScheduleDesk({
           ? `تم حفظ فترة السداد المخصصة (${customStartDay} - ${customEndDay}) للعميل بنجاح.`
           : `Custom payment period (${customStartDay} - ${customEndDay}) saved successfully.`
       );
+      setIsSavingCustom(false);
+      await new Promise((r) => setTimeout(r, 700));
       setCustomModalClient(null);
     } catch (err: any) {
       console.error('Error saving custom period:', err);
@@ -203,6 +218,7 @@ export default function OwnerPaymentScheduleDesk({
     const preset = DEFAULT_PAYMENT_PERIODS.find(p => p.id === batchTargetPeriod);
     if (!preset) return;
 
+    setIsSavingBatch(true);
     try {
       for (const id of selectedClientIds) {
         const docRef = doc(db, 'clients', id);
@@ -217,6 +233,8 @@ export default function OwnerPaymentScheduleDesk({
           ? `تم تعيين فترة [${preset.shortLabelAr}] لعدد ${selectedClientIds.length} عميل دفعة واحدة!`
           : `Successfully updated ${selectedClientIds.length} client(s) to [${preset.shortLabelEn}].`
       );
+      setIsSavingBatch(false);
+      await new Promise((r) => setTimeout(r, 700));
       setSelectedClientIds([]);
       setShowBatchModal(false);
     } catch (err) {
@@ -225,6 +243,8 @@ export default function OwnerPaymentScheduleDesk({
         isAr ? 'فشلت عملية التحديث المجمعة' : 'Batch update failed.',
         'error'
       );
+    } finally {
+      setIsSavingBatch(false);
     }
   };
 
@@ -434,7 +454,9 @@ export default function OwnerPaymentScheduleDesk({
             ? 'bg-rose-600 text-white border-rose-500'
             : 'bg-indigo-600 text-white border-indigo-500'
         }`}>
-          {feedbackMessage.type === 'success' && <CheckCircle2 className="w-4 h-4 shrink-0" />}
+          {feedbackMessage.type === 'success' && (
+            <AnimatedCheckmark size={18} strokeWidth={2.7} strokeColor="#ffffff" circleColor="#ffffff" />
+          )}
           {feedbackMessage.type === 'error' && <AlertCircle className="w-4 h-4 shrink-0" />}
           <span>{feedbackMessage.text}</span>
         </div>
@@ -742,21 +764,23 @@ export default function OwnerPaymentScheduleDesk({
                   <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     {DEFAULT_PAYMENT_PERIODS.map(preset => {
                       const isActive = start === preset.startDay && end === preset.endDay;
+                      const isUpdatingPreset = isUpdatingThis && updatingPresetId === preset.id;
                       return (
-                        <button
+                        <SaveActionButton
                           key={preset.id}
-                          type="button"
+                          compact
                           disabled={isUpdatingThis}
+                          isLoading={isUpdatingPreset}
                           onClick={() => handleQuickAssignPeriod(client, preset)}
                           className={`min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-mono font-semibold transition cursor-pointer ${
                             isActive
                               ? 'bg-indigo-600 text-white shadow-xs'
                               : 'bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-                          } ${isUpdatingThis ? 'opacity-50 cursor-not-allowed' : ''}`}
+                          } ${isUpdatingThis && !isUpdatingPreset ? 'opacity-50 cursor-not-allowed' : ''}`}
                           title={preset.labelEn}
                         >
                           {preset.shortLabelEn}
-                        </button>
+                        </SaveActionButton>
                       );
                     })}
 
@@ -909,21 +933,20 @@ export default function OwnerPaymentScheduleDesk({
               >
                 {isAr ? 'إلغاء' : 'Cancel'}
               </button>
-              <button
+              <SaveActionButton
                 type="button"
+                isLoading={isSavingCustom}
+                hasError={feedbackMessage?.type === 'error'}
+                isAr={isAr}
+                savingText={isAr ? 'جاري الحفظ...' : 'Saving...'}
+                savedText={isAr ? 'تم الحفظ' : 'Saved'}
                 disabled={isSavingCustom}
                 onClick={handleSaveCustomPeriod}
                 className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition flex items-center gap-2 shadow-sm cursor-pointer"
               >
-                {isSavingCustom ? (
-                  <span>{isAr ? 'جاري الحفظ...' : 'Saving...'}</span>
-                ) : (
-                  <>
-                    <Check className="w-4 h-4" />
-                    <span>{isAr ? 'حفظ فترة السداد' : 'Save Payment Period'}</span>
-                  </>
-                )}
-              </button>
+                <Check className="w-4 h-4" />
+                <span>{isAr ? 'حفظ فترة السداد' : 'Save Payment Period'}</span>
+              </SaveActionButton>
             </div>
           </div>
         </div>
@@ -976,13 +999,20 @@ export default function OwnerPaymentScheduleDesk({
               >
                 {isAr ? 'إلغاء' : 'Cancel'}
               </button>
-              <button
+              <SaveActionButton
+                type="button"
+                isLoading={isSavingBatch}
+                hasError={feedbackMessage?.type === 'error'}
+                isAr={isAr}
+                savingText={isAr ? 'جاري التحديث...' : 'Applying...'}
+                savedText={isAr ? 'تم التحديث' : 'Updated'}
+                disabled={isSavingBatch}
                 onClick={handleBatchAssign}
                 className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition shadow-sm cursor-pointer flex items-center gap-1.5"
               >
                 <Check className="w-4 h-4" />
                 <span>{isAr ? 'تطبيق على المحددين' : 'Apply to Selected'}</span>
-              </button>
+              </SaveActionButton>
             </div>
           </div>
         </div>

@@ -7,6 +7,8 @@ import ServiceMenuExporter from './ServiceMenuExporter';
 import { FranchiseOverviewDashboard } from './FranchiseOverviewDashboard';
 import TrustedClientsBanner from './TrustedClientsBanner';
 import ClientBalanceBar from './ClientBalanceBar';
+import WingiLoader, { WingiInlineLoader } from './WingiLoader';
+import SaveActionButton, { AnimatedCheckmark } from './SaveActionButton';
 import {
   getFastClientLogs,
   saveFastClientLogs,
@@ -807,7 +809,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
       className={`relative group flex items-center justify-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white rounded-xl text-[11px] font-black uppercase tracking-wider transition cursor-pointer shadow-xs disabled:opacity-80 shrink-0 ${extraClassName || ''}`}
       title={language === 'ar' ? 'تحديث ومزامنة البيانات من السحابة فوراً' : 'Force real-time cloud synchronization for this tab'}
     >
-      <RefreshCw className={`w-3.5 h-3.5 transition-transform duration-700 ${isRefreshingCloud ? 'animate-spin text-amber-300' : 'group-hover:rotate-180'}`} />
+      {isRefreshingCloud ? <WingiInlineLoader className="w-5 h-5" /> : <RefreshCw className="w-3.5 h-3.5 group-hover:rotate-180 transition-transform duration-700" />}
       <span>{customLabel || (language === 'ar' ? 'تحديث' : 'Refresh')}</span>
       {isRefreshingCloud && (
         <span className="absolute -top-1 -right-1 flex h-3 w-3">
@@ -955,14 +957,18 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
 
       setActiveClient(prev => prev ? { ...prev, ...updatedFields } : null);
 
-      setEmpClientSuccess(language === 'ar' ? 'تم تحديث بيانات العميل بنجاح في النظام' : 'Client details updated successfully in database!');
+      const empMsg = language === 'ar' ? 'تم تحديث بيانات العميل بنجاح في النظام' : 'Client details updated successfully in database!';
+      setIsSavingEmpClient(false);
+      setEmpClientSuccess(empMsg);
+      showAppToast(empMsg, 'success');
       setTimeout(() => {
         setShowEmployeeEditClientModal(false);
-      }, 1200);
+      }, 900);
     } catch (err: any) {
       console.error('Error updating client details:', err);
-      setEmpClientError(err.message || 'Failed to update client details.');
-    } finally {
+      const errMsg = err.message || 'Failed to update client details.';
+      setEmpClientError(errMsg);
+      showAppToast(errMsg, 'error');
       setIsSavingEmpClient(false);
     }
   };
@@ -2411,15 +2417,16 @@ const contractChunkCache = new Map<string, string>();
       };
 
       await setDoc(doc(db, 'client_feedback', fbId), newFb);
-      setFeedbackSuccessMsg(
-        language === 'ar' 
-          ? 'تم استلام تقييمك وملاحظاتك بنجاح! نشكرك على التعامل مع وينجي كونيكت.'
-          : 'Thank you! Your rating and feedback have been recorded successfully.'
-      );
+      const fbMsg = language === 'ar'
+        ? 'تم استلام تقييمك وملاحظاتك بنجاح! نشكرك على التعامل مع وينجي كونيكت.'
+        : 'Thank you! Your rating and feedback have been recorded successfully.';
+      setFeedbackSuccessMsg(fbMsg);
+      showAppToast(fbMsg, 'success');
       setFeedbackComments('');
       setFeedbackRequestCallback(false);
     } catch (err: any) {
       console.error('Submit Feedback Error:', err);
+      showAppToast(language === 'ar' ? 'تعذر إرسال التقييم، يرجى المحاولة مجدداً.' : 'Failed to submit feedback.', 'error');
       handleFirestoreError(err, OperationType.CREATE, 'client_feedback');
     } finally {
       setIsSubmittingFeedback(false);
@@ -2469,15 +2476,16 @@ const contractChunkCache = new Map<string, string>();
       };
       await setDoc(doc(db, 'service_requests', reqId), autoReq);
 
-      setReportSuccessMsg(
-        language === 'ar'
-          ? `تم تقديم البلاغ بنجاح برقم مرجعي (${repId})، وتم إنشاء طلب خدمة طارئة رقم (${reqId}) للبدء الفوري!`
-          : `Incident report filed successfully (Ref: ${repId}). Emergency service request (${reqId}) generated!`
-      );
+      const repMsg = language === 'ar'
+        ? `تم تقديم البلاغ بنجاح برقم مرجعي (${repId})، وتم إنشاء طلب خدمة طارئة رقم (${reqId}) للبدء الفوري!`
+        : `Incident report filed successfully (Ref: ${repId}). Emergency service request (${reqId}) generated!`;
+      setReportSuccessMsg(repMsg);
+      showAppToast(repMsg, 'success');
       setReportDescription('');
       setReportPhoto(null);
     } catch (err: any) {
       console.error('Submit Report Error:', err);
+      showAppToast(language === 'ar' ? 'تعذر إرسال البلاغ، يرجى المحاولة مجدداً.' : 'Failed to file incident report.', 'error');
       handleFirestoreError(err, OperationType.CREATE, 'client_reports');
     } finally {
       setIsSubmittingReport(false);
@@ -2662,19 +2670,19 @@ const contractChunkCache = new Map<string, string>();
       await setDoc(reqRef, newReq);
 
       setSubmittedReqRef(newReqId);
-      setReqSuccessMsg(
-        language === 'ar'
-          ? `تم إرسال طلب الخدمة بنجاح برقم المرجعية (${newReqId})!`
-          : `Service request submitted successfully! Reference Code: ${newReqId}`
-      );
+      const reqOkMsg = language === 'ar'
+        ? `تم إرسال طلب الخدمة بنجاح برقم المرجعية (${newReqId})!`
+        : `Service request submitted successfully! Reference Code: ${newReqId}`;
+      setReqSuccessMsg(reqOkMsg);
+      showAppToast(reqOkMsg, 'success');
       setReqNotes('');
     } catch (err) {
       console.error('Error submitting service request:', err);
-      setReqErrorMsg(
-        language === 'ar'
-          ? 'تعذر إرسال الطلب، يرجى المحاولة لاحقاً.'
-          : 'Failed to submit request. Please try again.'
-      );
+      const reqErr = language === 'ar'
+        ? 'تعذر إرسال الطلب، يرجى المحاولة لاحقاً.'
+        : 'Failed to submit request. Please try again.';
+      setReqErrorMsg(reqErr);
+      showAppToast(reqErr, 'error');
       handleFirestoreError(err, OperationType.WRITE, 'service_requests');
     } finally {
       setIsSubmittingReq(false);
@@ -2922,22 +2930,22 @@ const contractChunkCache = new Map<string, string>();
         ...updateData,
       };
       setActiveClient(updatedClient);
-      setAccountSuccess(
-        activeClient.isFranchise && applyPinToAllBranches && franchiseBranches.length > 1
-          ? language === 'ar'
-            ? 'تم حفظ بيانات الفرع وتطبيق رمز الدخول الجديد على جميع فروع الامتياز.'
-            : 'Branch details saved and new PIN applied across all franchise branches.'
-          : language === 'ar'
-            ? 'تم حفظ إعدادات هذا الفرع بنجاح.'
-            : 'Branch account settings have been saved successfully.'
-      );
+      const accMsg = activeClient.isFranchise && applyPinToAllBranches && franchiseBranches.length > 1
+        ? language === 'ar'
+          ? 'تم حفظ بيانات الفرع وتطبيق رمز الدخول الجديد على جميع فروع الامتياز.'
+          : 'Branch details saved and new PIN applied across all franchise branches.'
+        : language === 'ar'
+          ? 'تم حفظ إعدادات هذا الفرع بنجاح.'
+          : 'Branch account settings have been saved successfully.';
+      setAccountSuccess(accMsg);
+      showAppToast(accMsg, 'success');
     } catch (err) {
       console.error('Failed to update account settings:', err);
-      setAccountError(
-        language === 'ar'
-          ? 'تعذر حفظ الإعدادات. يرجى التحقق من الاتصال بالإنترنت والمحاولة مجدداً.'
-          : 'Failed to save settings. Please check your network connection and try again.'
-      );
+      const accErr = language === 'ar'
+        ? 'تعذر حفظ الإعدادات. يرجى التحقق من الاتصال بالإنترنت والمحاولة مجدداً.'
+        : 'Failed to save settings. Please check your network connection and try again.';
+      setAccountError(accErr);
+      showAppToast(accErr, 'error');
       handleFirestoreError(err, OperationType.UPDATE, `clients/${activeClient.id}`);
     } finally {
       setIsSavingAccount(false);
@@ -4037,7 +4045,7 @@ const contractChunkCache = new Map<string, string>();
                 >
                   {isVerifyingCredentials ? (
                     <>
-                      <Loader2 className="w-5 h-5 animate-spin" />
+                      <WingiInlineLoader className="w-6 h-6" />
                       <span>{language === 'ar' ? 'جاري الدخول...' : 'Signing In...'}</span>
                     </>
                   ) : (
@@ -4240,24 +4248,19 @@ const contractChunkCache = new Map<string, string>();
                     <LogOut className="w-4 h-4" />
                     <span>{language === 'ar' ? 'تسجيل الخروج' : 'Sign Out'}</span>
                   </button>
-                  <button
+                  <SaveActionButton
                     type="button"
                     onClick={handleSubmitContractSignature}
-                    disabled={isSavingContractSignatures}
-                    className="min-h-[48px] flex-1 sm:flex-initial px-6 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-extrabold transition cursor-pointer flex items-center justify-center gap-2 shadow-lg disabled:opacity-50 order-1 sm:order-2"
+                    isLoading={isSavingContractSignatures}
+                    hasError={Boolean(contractSignError)}
+                    isAr={language === 'ar'}
+                    savingText={language === 'ar' ? 'جاري اعتماد التوقيع وفتح البوابة...' : 'Saving Signature & Unlocking...'}
+                    savedText={language === 'ar' ? 'تم اعتماد التوقيع' : 'Contract Signed'}
+                    className="min-h-[48px] flex-1 sm:flex-initial px-6 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-extrabold transition cursor-pointer flex items-center justify-center gap-2 shadow-lg order-1 sm:order-2"
                   >
-                    {isSavingContractSignatures ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>{language === 'ar' ? 'جاري اعتماد التوقيع وفتح البوابة...' : 'Saving Signature & Unlocking...'}</span>
-                      </>
-                    ) : (
-                      <>
-                        <CheckCircle2 className="w-5 h-5" />
-                        <span>{language === 'ar' ? 'توقيع العقد وفتح البوابة' : 'Sign Contract & Unlock Portal'}</span>
-                      </>
-                    )}
-                  </button>
+                    <CheckCircle2 className="w-5 h-5" />
+                    <span>{language === 'ar' ? 'توقيع العقد وفتح البوابة' : 'Sign Contract & Unlock Portal'}</span>
+                  </SaveActionButton>
                 </div>
               </div>
             </div>
@@ -5084,24 +5087,20 @@ const contractChunkCache = new Map<string, string>();
                         </div>
 
                         {(!activeClient.contractClientSignature || (!activeClient.contractOMSignature && portalOMSignature)) && (
-                          <button
+                          <SaveActionButton
                             type="button"
+                            fullWidth
                             onClick={handleSubmitContractSignature}
-                            disabled={isSavingContractSignatures}
-                            className="w-full min-h-[48px] py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm rounded-xl transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
+                            isLoading={isSavingContractSignatures}
+                            hasError={Boolean(contractSignError)}
+                            isAr={language === 'ar'}
+                            savingText={language === 'ar' ? 'جاري حفظ التوقيع...' : 'Saving Signature...'}
+                            savedText={language === 'ar' ? 'تم اعتماد التوقيع' : 'Signature Saved'}
+                            className="w-full min-h-[48px] py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm rounded-xl transition cursor-pointer flex items-center justify-center gap-2"
                           >
-                            {isSavingContractSignatures ? (
-                              <>
-                                <Loader2 className="w-4 h-4 animate-spin" />
-                                <span>{language === 'ar' ? 'جاري حفظ التوقيع...' : 'Saving Signature...'}</span>
-                              </>
-                            ) : (
-                              <>
-                                <Check className="w-5 h-5" />
-                                <span>{language === 'ar' ? 'اعتماد التوقيع' : 'Save & Submit Signature'}</span>
-                              </>
-                            )}
-                          </button>
+                            <Check className="w-5 h-5" />
+                            <span>{language === 'ar' ? 'اعتماد التوقيع' : 'Save & Submit Signature'}</span>
+                          </SaveActionButton>
                         )}
                       </div>
                     )}
@@ -5504,8 +5503,8 @@ const contractChunkCache = new Map<string, string>();
 
                     {/* Loading Records State */}
                     {isSyncingLogs && pastLogs.length === 0 ? (
-                      <div className="p-10 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl flex flex-col items-center justify-center text-center space-y-3 shadow-xs">
-                        <Loader2 className="w-9 h-9 text-indigo-600 dark:text-indigo-400 animate-spin" />
+                      <div className="p-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl flex flex-col items-center justify-center text-center space-y-2 shadow-xs">
+                        <WingiLoader fullScreen={false} size="sm" />
                         <p className="text-sm font-bold text-slate-700 dark:text-slate-300">
                           {language === 'ar' ? 'جاري تحميل السجلات والشهادات...' : 'Loading your cleanings & certificates...'}
                         </p>
@@ -5582,7 +5581,7 @@ const contractChunkCache = new Map<string, string>();
                                 {language === 'ar' ? 'جميع الزيارات والشهادات السابقة' : 'All Past Cleanings'}
                               </h4>
                               <span className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5 tabular-nums">
-                                {isSyncingLogs && <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600 dark:text-indigo-400 shrink-0" />}
+                                {isSyncingLogs && <WingiInlineLoader className="w-5 h-5" />}
                                 {pastLogs.length} {language === 'ar' ? 'زيارة سابقة' : 'earlier visits'}
                               </span>
                             </div>
@@ -6201,28 +6200,24 @@ const contractChunkCache = new Map<string, string>();
 
                         {accountSuccess && (
                           <div className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 p-3.5 rounded-xl text-xs text-emerald-700 dark:text-emerald-300 font-medium leading-relaxed flex items-start gap-2">
-                            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-500" />
+                            <AnimatedCheckmark size={18} strokeWidth={2.5} strokeColor="#10b981" circleColor="#10b981" />
                             <span>{accountSuccess}</span>
                           </div>
                         )}
 
-                        <button
+                        <SaveActionButton
                           type="submit"
-                          disabled={isSavingAccount}
-                          className="w-full min-h-[48px] py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm rounded-xl transition cursor-pointer disabled:opacity-50 select-none text-center shadow-sm flex items-center justify-center gap-2"
+                          fullWidth
+                          isLoading={isSavingAccount}
+                          hasError={Boolean(accountError)}
+                          isAr={language === 'ar'}
+                          savingText={language === 'ar' ? 'جاري الحفظ...' : 'Saving...'}
+                          savedText={language === 'ar' ? 'تم الحفظ' : 'Saved'}
+                          className="w-full min-h-[48px] py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm rounded-xl transition cursor-pointer select-none text-center shadow-sm flex items-center justify-center gap-2"
                         >
-                          {isSavingAccount ? (
-                            <>
-                              <RefreshCw className="w-4 h-4 animate-spin" />
-                              <span>{language === 'ar' ? 'جاري الحفظ...' : 'Saving...'}</span>
-                            </>
-                          ) : (
-                            <>
-                              <Check className="w-4 h-4 text-white" />
-                              <span>{language === 'ar' ? 'حفظ التغييرات' : 'Save Changes'}</span>
-                            </>
-                          )}
-                        </button>
+                          <Check className="w-4 h-4 text-white" />
+                          <span>{language === 'ar' ? 'حفظ التغييرات' : 'Save Changes'}</span>
+                        </SaveActionButton>
                       </div>
                     </div>
 
@@ -6574,23 +6569,19 @@ const contractChunkCache = new Map<string, string>();
                           </div>
                         )}
 
-                        <button
+                        <SaveActionButton
                           type="submit"
-                          disabled={isSubmittingReq}
-                          className="w-full min-h-[48px] py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm rounded-xl transition shadow-md flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                          fullWidth
+                          isLoading={isSubmittingReq}
+                          hasError={Boolean(reqErrorMsg)}
+                          isAr={language === 'ar'}
+                          savingText={language === 'ar' ? 'جاري الإرسال...' : 'Sending Request...'}
+                          savedText={language === 'ar' ? 'تم إرسال الطلب' : 'Request Sent'}
+                          className="w-full min-h-[48px] py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm rounded-xl transition shadow-md flex items-center justify-center gap-2 cursor-pointer"
                         >
-                          {isSubmittingReq ? (
-                            <>
-                              <RefreshCw className="w-4 h-4 animate-spin" />
-                              <span>{language === 'ar' ? 'جاري الإرسال...' : 'Sending Request...'}</span>
-                            </>
-                          ) : (
-                            <>
-                              <Send className="w-4 h-4" />
-                              <span>{language === 'ar' ? 'إرسال الطلب الآن' : 'Send Request'}</span>
-                            </>
-                          )}
-                        </button>
+                          <Send className="w-4 h-4" />
+                          <span>{language === 'ar' ? 'إرسال الطلب الآن' : 'Send Request'}</span>
+                        </SaveActionButton>
                       </form>
                     </div>
 
@@ -6878,28 +6869,23 @@ const contractChunkCache = new Map<string, string>();
                         {/* Success Banner */}
                         {feedbackSuccessMsg && (
                           <div className="p-4 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 rounded-2xl text-xs text-emerald-800 dark:text-emerald-200 flex items-center gap-2 font-bold">
-                            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                            <AnimatedCheckmark size={20} strokeWidth={2.5} strokeColor="#059669" circleColor="#10b981" />
                             <span>{feedbackSuccessMsg}</span>
                           </div>
                         )}
 
-                        <button
+                        <SaveActionButton
                           type="submit"
-                          disabled={isSubmittingFeedback}
-                          className="w-full py-3.5 bg-amber-500 hover:bg-amber-600 active:scale-[0.99] text-white font-black text-xs uppercase tracking-wider rounded-xl transition shadow-md flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                          fullWidth
+                          isLoading={isSubmittingFeedback}
+                          isAr={language === 'ar'}
+                          savingText={language === 'ar' ? 'جاري إرسال التقييم...' : 'Submitting Feedback...'}
+                          savedText={language === 'ar' ? 'تم إرسال التقييم' : 'Feedback Saved'}
+                          className="w-full py-3.5 bg-amber-500 hover:bg-amber-600 active:scale-[0.99] text-white font-black text-xs uppercase tracking-wider rounded-xl transition shadow-md flex items-center justify-center gap-2 cursor-pointer"
                         >
-                          {isSubmittingFeedback ? (
-                            <>
-                              <RefreshCw className="w-4 h-4 animate-spin" />
-                              <span>{language === 'ar' ? 'جاري إرسال التقييم...' : 'Submitting Feedback...'}</span>
-                            </>
-                          ) : (
-                            <>
-                              <Star className="w-4 h-4 fill-white" />
-                              <span>{language === 'ar' ? 'إرسال التقييم والملاحظات' : 'Submit Rating & Feedback'}</span>
-                            </>
-                          )}
-                        </button>
+                          <Star className="w-4 h-4 fill-white" />
+                          <span>{language === 'ar' ? 'إرسال التقييم والملاحظات' : 'Submit Rating & Feedback'}</span>
+                        </SaveActionButton>
                       </form>
                     </div>
 
@@ -7127,29 +7113,24 @@ const contractChunkCache = new Map<string, string>();
                         {reportSuccessMsg && (
                           <div className="p-4 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 rounded-2xl text-xs text-emerald-800 dark:text-emerald-200 space-y-2">
                             <div className="flex items-center gap-2 font-bold">
-                              <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                              <AnimatedCheckmark size={20} strokeWidth={2.5} strokeColor="#059669" circleColor="#10b981" />
                               <span>{reportSuccessMsg}</span>
                             </div>
                           </div>
                         )}
 
-                        <button
+                        <SaveActionButton
                           type="submit"
-                          disabled={isSubmittingReport}
-                          className="w-full py-3.5 bg-rose-600 hover:bg-rose-700 active:scale-[0.99] text-white font-black text-xs uppercase tracking-wider rounded-xl transition shadow-md flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                          fullWidth
+                          isLoading={isSubmittingReport}
+                          isAr={language === 'ar'}
+                          savingText={language === 'ar' ? 'جاري رفع البلاغ وتنبيه الطوارئ...' : 'Filing Incident & Alerting Emergency Team...'}
+                          savedText={language === 'ar' ? 'تم إرسال البلاغ' : 'Report Filed'}
+                          className="w-full py-3.5 bg-rose-600 hover:bg-rose-700 active:scale-[0.99] text-white font-black text-xs uppercase tracking-wider rounded-xl transition shadow-md flex items-center justify-center gap-2 cursor-pointer"
                         >
-                          {isSubmittingReport ? (
-                            <>
-                              <RefreshCw className="w-4 h-4 animate-spin" />
-                              <span>{language === 'ar' ? 'جاري رفع البلاغ وتنبيه الطوارئ...' : 'Filing Incident & Alerting Emergency Team...'}</span>
-                            </>
-                          ) : (
-                            <>
-                              <AlertOctagon className="w-4 h-4" />
-                              <span>{language === 'ar' ? 'تقديم البلاغ وإرسال فرقة الاستجابة' : 'Submit Report & Trigger Emergency Response'}</span>
-                            </>
-                          )}
-                        </button>
+                          <AlertOctagon className="w-4 h-4" />
+                          <span>{language === 'ar' ? 'تقديم البلاغ وإرسال فرقة الاستجابة' : 'Submit Report & Trigger Emergency Response'}</span>
+                        </SaveActionButton>
                       </form>
                     </div>
 
@@ -7287,8 +7268,8 @@ const contractChunkCache = new Map<string, string>();
 
                       {isAiThinking && (
                         <div className="flex items-center gap-3 text-start">
-                          <div className="w-8 h-8 rounded-2xl bg-emerald-600 flex items-center justify-center text-white">
-                            <Loader2 className="w-4 h-4 animate-spin" />
+                          <div className="w-8 h-8 rounded-2xl bg-transparent flex items-center justify-center">
+                            <WingiInlineLoader className="w-7 h-7" />
                           </div>
                           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3 rounded-2xl text-xs font-semibold text-indigo-600 dark:text-indigo-400">
                             <span>{language === 'ar' ? 'جاري الرد...' : 'Replying...'}</span>
@@ -7538,7 +7519,7 @@ const contractChunkCache = new Map<string, string>();
                 >
                   {isPaying ? (
                     <>
-                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <WingiInlineLoader className="w-5 h-5" />
                       <span>{language === 'ar' ? 'جاري الدفع...' : 'Paying...'}</span>
                     </>
                   ) : (
@@ -7923,7 +7904,7 @@ const contractChunkCache = new Map<string, string>();
                 className="min-h-[44px] px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-2 shadow-sm disabled:opacity-60 whitespace-nowrap shrink-0"
               >
                 {isDownloadingCertPdf ? (
-                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  <WingiInlineLoader className="w-5 h-5" />
                 ) : (
                   <Download className="w-4 h-4 shrink-0" />
                 )}
@@ -8039,8 +8020,8 @@ const contractChunkCache = new Map<string, string>();
             {/* A4 Document Stage or Uploaded File Embed */}
             <div className="p-4 md:p-10 bg-slate-950/40 text-slate-950 overflow-x-auto print:p-0 print:bg-white flex flex-col items-center justify-center min-h-[40vh]">
               {isLoadingContract ? (
-                <div className="flex flex-col items-center justify-center p-12 text-slate-400 gap-3 font-mono text-xs">
-                  <div className="w-8 h-8 rounded-full border-2 border-indigo-500 border-t-transparent animate-spin" />
+                <div className="flex flex-col items-center justify-center p-10 text-slate-400 gap-2 font-mono text-xs">
+                  <WingiLoader fullScreen={false} size="xs" />
                   <span>Reassembling Secure Contract Chunks...</span>
                 </div>
               ) : loadedContractFile ? (
@@ -8528,23 +8509,18 @@ const contractChunkCache = new Map<string, string>();
                 >
                   {language === 'ar' ? 'إلغاء' : 'Cancel'}
                 </button>
-                <button
+                <SaveActionButton
                   type="submit"
-                  disabled={isSavingEmpClient}
-                  className="px-6 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl transition cursor-pointer flex items-center gap-2 shadow-md active:scale-95 disabled:opacity-50"
+                  isLoading={isSavingEmpClient}
+                  hasError={Boolean(empClientError)}
+                  isAr={language === 'ar'}
+                  savingText={language === 'ar' ? 'جاري الحفظ...' : 'Saving Changes...'}
+                  savedText={language === 'ar' ? 'تم الحفظ' : 'Saved'}
+                  className="px-6 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs uppercase tracking-wider rounded-xl transition cursor-pointer flex items-center gap-2 shadow-md active:scale-95"
                 >
-                  {isSavingEmpClient ? (
-                    <>
-                      <RefreshCw className="w-4 h-4 animate-spin text-slate-950" />
-                      <span>{language === 'ar' ? 'جاري الحفظ...' : 'Saving Changes...'}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Check className="w-4 h-4 text-slate-950" />
-                      <span>{language === 'ar' ? 'حفظ التغييرات في قاعدة البيانات' : 'Save Changes'}</span>
-                    </>
-                  )}
-                </button>
+                  <Check className="w-4 h-4 text-slate-950" />
+                  <span>{language === 'ar' ? 'حفظ التغييرات في قاعدة البيانات' : 'Save Changes'}</span>
+                </SaveActionButton>
               </div>
             </form>
           </div>

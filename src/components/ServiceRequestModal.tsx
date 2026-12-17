@@ -5,6 +5,7 @@ import { X, Wrench, Calendar, Clock, MapPin, User, Phone, Send, CheckCircle2, Bu
 import { showAppToast } from '../utils/appToast';
 import { getLocalDateStr } from '../utils/locationUtils';
 import SearchableClientSelect from './SearchableClientSelect';
+import SaveActionButton from './SaveActionButton';
 
 interface ServiceRequestModalProps {
   isOpen: boolean;
@@ -102,14 +103,15 @@ export default function ServiceRequestModal({
       const reqRef = doc(db, 'service_requests', reqId);
       await setDoc(reqRef, newRequest);
 
+      setIsSubmitting(false);
+      showAppToast(`Service request ${reqId} created successfully!`, 'success');
       setSuccessMessage(`Service request ${reqId} created successfully!`);
       if (onSuccess) onSuccess();
 
       setTimeout(() => {
         setSuccessMessage(null);
-        setIsSubmitting(false);
         onClose();
-      }, 1500);
+      }, 1100);
     } catch (err) {
       console.error('Error submitting service request:', err);
       showAppToast('Failed to submit service request. Please check your network connection.', 'error');
@@ -384,14 +386,16 @@ export default function ServiceRequestModal({
                 >
                   Cancel
                 </button>
-                <button
+                <SaveActionButton
                   type="submit"
-                  disabled={isSubmitting}
-                  className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-md disabled:opacity-50"
+                  isLoading={isSubmitting}
+                  savingText="Creating Request..."
+                  savedText="Request Sent"
+                  className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-md"
                 >
                   <Send className="w-4 h-4 text-amber-300" />
-                  <span>{isSubmitting ? 'Creating Request...' : 'Submit Dispatch Request'}</span>
-                </button>
+                  <span>Submit Dispatch Request</span>
+                </SaveActionButton>
               </div>
 
             </form>

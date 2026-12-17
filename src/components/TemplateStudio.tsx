@@ -9,9 +9,11 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../utils/LanguageContext';
 import WingiLogo from './WingiLogo';
+import { WingiInlineLoader } from './WingiLoader';
 import { downloadElementAsPdf } from '../utils/pdfGenerator';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
-import { showAppToast } from '../utils/appToast';
+import { showAppToast, markSaveActionFailure } from '../utils/appToast';
+import SaveActionButton, { AnimatedCheckmark } from './SaveActionButton';
 
 interface TemplateStudioProps {
   isOpenInWindow?: boolean;
@@ -512,12 +514,16 @@ export default function TemplateStudio({ isOpenInWindow, onCloseWindow, currentU
         const docRef = await addDoc(collection(db, 'document_templates'), updatedTemplateData);
         setSelectedTemplateId(docRef.id);
       }
-      setSaveMessage(isAr ? 'تم حفظ القالب بنجاح في السجل!' : 'Template saved successfully to registry!');
+      const okMsg = isAr ? 'تم حفظ القالب بنجاح في السجل!' : 'Template saved successfully to registry!';
+      setSaveMessage(okMsg);
+      showAppToast(okMsg, 'success');
     } catch (err: any) {
       console.error("Save Template Error:", err);
       // Fallback local update
       setTemplates(prev => prev.map(t => t.id === selectedTemplateId ? { ...t, ...updatedTemplateData } : t));
-      setSaveMessage(isAr ? 'تم الحفظ محلياً' : 'Saved locally');
+      const localMsg = isAr ? 'تم الحفظ محلياً' : 'Saved locally';
+      setSaveMessage(localMsg);
+      showAppToast(localMsg, 'info');
     } finally {
       setIsSaving(false);
       setTimeout(() => setSaveMessage(null), 3000);
@@ -529,7 +535,8 @@ export default function TemplateStudio({ isOpenInWindow, onCloseWindow, currentU
     if (templateId.startsWith('default-')) {
       setSaveMessage(isAr ? 'لا يمكن حذف القوالب الافتراضية للنظام.' : 'System default templates cannot be deleted.');
       setTimeout(() => setSaveMessage(null), 3000);
-      return;
+      markSaveActionFailure();
+      return false;
     }
 
     const templateToDelete = templates.find(t => t.id === templateId);
@@ -550,7 +557,10 @@ export default function TemplateStudio({ isOpenInWindow, onCloseWindow, currentU
       changeSummary: `Deleted custom document template "${templateToDelete?.title || templateId}"`,
       beforeSnapshot: templateToDelete || { id: templateId }
     });
-    if (!confirmed) return;
+    if (!confirmed) {
+      markSaveActionFailure();
+      return false;
+    }
 
     try {
       await deleteDoc(doc(db, 'document_templates', templateId));
@@ -560,9 +570,14 @@ export default function TemplateStudio({ isOpenInWindow, onCloseWindow, currentU
         setSelectedTemplateId(remaining[0].id!);
       }
       setSaveMessage(isAr ? 'تم حذف القالب وتوثيق العملية.' : 'Template deleted and logged in Actions History.');
+      showAppToast(isAr ? 'تم حذف القالب بنجاح.' : 'Template deleted.', 'success');
       setTimeout(() => setSaveMessage(null), 3000);
+      return true;
     } catch (err) {
       console.error("Delete Error:", err);
+      markSaveActionFailure();
+      showAppToast(isAr ? 'تعذر حذف القالب.' : 'Failed to delete template.', 'error');
+      return false;
     }
   };
 
@@ -821,14 +836,18 @@ export default function TemplateStudio({ isOpenInWindow, onCloseWindow, currentU
             {isAr ? 'توليد قالب جديد بالذكاء الاصطناعي' : 'Generate with AI'}
           </button>
 
-          <button
+          <SaveActionButton
+            type="button"
             onClick={handleSaveTemplate}
-            disabled={isSaving}
-            className="px-4 py-2 rounded-xl text-xs font-semibold bg-cyan-600 hover:bg-cyan-500 text-white shadow-lg shadow-cyan-600/20 flex items-center gap-2 transition-all active:scale-95 disabled:opacity-50"
+            isLoading={isSaving}
+            isAr={isAr}
+            savingText={isAr ? 'جاري الحفظ...' : 'Saving...'}
+            savedText={isAr ? 'تم الحفظ' : 'Saved'}
+            className="px-4 py-2 rounded-xl text-xs font-semibold bg-cyan-600 hover:bg-cyan-500 text-white shadow-lg shadow-cyan-600/20 flex items-center gap-2 transition-all active:scale-95"
           >
-            {isSaving ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-            {isSaving ? (isAr ? 'جاري الحفظ...' : 'Saving...') : (isAr ? 'حفظ القالب' : 'Save Template')}
-          </button>
+            <Save className="w-4 h-4" />
+            <span>{isAr ? 'حفظ القالب' : 'Save Template'}</span>
+          </SaveActionButton>
 
           <button
             onClick={() => setIsStandaloneWindow(!isStandaloneWindow)}
@@ -853,7 +872,8 @@ export default function TemplateStudio({ isOpenInWindow, onCloseWindow, currentU
       {saveMessage && (
         <div className="bg-emerald-500/20 border-b border-emerald-500/30 px-6 py-2 text-xs font-medium text-emerald-300 flex items-center justify-between">
           <span className="flex items-center gap-2">
-            <Check className="w-4 h-4" /> {saveMessage}
+            <AnimatedCheckmark size={18} strokeWidth={2.5} strokeColor="#34d399" circleColor="#34d399" />
+            <span>{saveMessage}</span>
           </span>
           <button onClick={() => setSaveMessage(null)} className="text-emerald-400 hover:text-white">
             <X className="w-3.5 h-3.5" />
@@ -960,16 +980,17 @@ export default function TemplateStudio({ isOpenInWindow, onCloseWindow, currentU
                     </div>
 
                     {!tpl.isDefault && (
-                      <button
+                      <SaveActionButton
+                        compact
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleDeleteTemplate(tpl.id!);
+                          return handleDeleteTemplate(tpl.id!);
                         }}
-                        className="opacity-0 group-hover:opacity-100 p-1 text-slate-500 hover:text-rose-400 transition-opacity"
+                        className="opacity-0 group-hover:opacity-100 p-1 text-slate-500 hover:text-rose-400 transition-opacity cursor-pointer"
                         title="Delete template"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      </SaveActionButton>
                     )}
                   </div>
 
@@ -1140,14 +1161,18 @@ export default function TemplateStudio({ isOpenInWindow, onCloseWindow, currentU
                       {isAr ? 'معاينة القالب بنماذج العملاء 👁️' : 'Preview Document with Client Samples 👁️'}
                     </button>
 
-                    <button
+                    <SaveActionButton
+                      type="button"
                       onClick={handleSaveTemplate}
-                      disabled={isSaving}
+                      isLoading={isSaving}
+                      isAr={isAr}
+                      savingText={isAr ? 'جاري الحفظ...' : 'Saving...'}
+                      savedText={isAr ? 'تم الحفظ' : 'Saved'}
                       className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white flex items-center gap-1.5 transition-all shadow-md cursor-pointer"
                     >
                       <Save className="w-3.5 h-3.5" />
-                      {isSaving ? (isAr ? 'جاري الحفظ...' : 'Saving...') : (isAr ? 'حفظ القالب' : 'Save Template')}
-                    </button>
+                      <span>{isAr ? 'حفظ القالب' : 'Save Template'}</span>
+                    </SaveActionButton>
                   </div>
                 </div>
 
@@ -1434,7 +1459,7 @@ export default function TemplateStudio({ isOpenInWindow, onCloseWindow, currentU
                   disabled={isAiEditing || !aiInstruction.trim()}
                   className="px-5 py-2.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white shadow-lg shadow-purple-600/30 flex items-center gap-2 transition-all active:scale-95 disabled:opacity-50"
                 >
-                  {isAiEditing ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                  {isAiEditing ? <WingiInlineLoader className="w-5 h-5" /> : <Sparkles className="w-4 h-4" />}
                   {isAiEditing ? (isAr ? 'جاري معالجة التعديلات...' : 'Gemini is modifying...') : (isAr ? 'تطبيق التعديلات بالذكاء الاصطناعي' : 'Apply AI Edit')}
                 </button>
 
@@ -1525,7 +1550,7 @@ export default function TemplateStudio({ isOpenInWindow, onCloseWindow, currentU
                 disabled={isGenerating || !generatorPrompt.trim()}
                 className="px-5 py-2.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white shadow-lg shadow-indigo-600/30 flex items-center justify-center gap-2 transition-all active:scale-95 disabled:opacity-50"
               >
-                {isGenerating ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}
+                {isGenerating ? <WingiInlineLoader className="w-5 h-5" /> : <Wand2 className="w-4 h-4" />}
                 {isGenerating ? (isAr ? 'جاري إنشاء القالب بالذكاء الاصطناعي...' : 'Generating Template...') : (isAr ? 'إنشاء القالب بالذكاء الاصطناعي' : 'Generate Template')}
               </button>
             </div>

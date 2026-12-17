@@ -2,6 +2,9 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Client, ServiceLog, BillingRecord, UserProfile, ServiceType, CleaningFrequency, ContractStatus, BillingStatus, ServiceLogStatus, ExtraService, VisitMediaMeta } from '../types';
 import { db, doc, updateDoc, deleteDoc, addDoc, collection, getDocs, onSnapshot, strictAddDocToCloud, strictUpdateDocToCloud } from '../firebase';
 import { useLanguage } from '../utils/LanguageContext';
+import { WingiInlineLoader } from './WingiLoader';
+import SaveActionButton, { AnimatedCheckmark } from './SaveActionButton';
+import { showAppToast, markSaveActionFailure } from '../utils/appToast';
 import { generateSecurePortalUrl } from '../utils/portalAuth';
 import { WINGI_COMPANY_INFO } from '../utils/companyInfo';
 import { formatInvoiceRef } from '../utils/invoiceUtils';
@@ -75,6 +78,7 @@ export default function ClientProfileModal({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [activeSaveTarget, setActiveSaveTarget] = useState<string | null>(null);
 
   // Custom in-app Confirmation & Dialog states (Bypasses iframe window.confirm & prompt suppression)
   const [logToDelete, setLogToDelete] = useState<ServiceLog | null>(null);
@@ -299,6 +303,7 @@ export default function ClientProfileModal({
   // Helper notice display
   const showNotice = (text: string, type: 'success' | 'error' | 'info' = 'success') => {
     setActionNotice({ text, type });
+    showAppToast(text, type === 'error' ? 'error' : type === 'success' ? 'success' : 'info');
     setTimeout(() => {
       setActionNotice(null);
     }, 4500);
@@ -317,6 +322,7 @@ export default function ClientProfileModal({
       return;
     }
     if (!client.id) return;
+    setActiveSaveTarget('mark_paid');
     setIsProcessing(true);
 
     try {
@@ -363,6 +369,7 @@ export default function ClientProfileModal({
       showNotice(err.message || 'Operation failed', 'error');
     } finally {
       setIsProcessing(false);
+      setActiveSaveTarget(null);
     }
   };
 
@@ -418,6 +425,7 @@ export default function ClientProfileModal({
   const handleCreateInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAuthorizedRole || !client.id) return;
+    setActiveSaveTarget('create_invoice');
     setIsProcessing(true);
     try {
       const todayIso = new Date().toISOString().split('T')[0];
@@ -438,6 +446,9 @@ export default function ClientProfileModal({
         createdAt: new Date().toISOString()
       });
       showNotice(isAr ? 'تم إضافة الفاتورة بنجاح!' : 'Invoice record created successfully!', 'success');
+      setIsProcessing(false);
+      setActiveSaveTarget(null);
+      await new Promise((r) => setTimeout(r, 700));
       setShowAddInvoiceForm(false);
       setNewInvoiceNotes('');
     } catch (err: any) {
@@ -445,6 +456,7 @@ export default function ClientProfileModal({
       showNotice(err.message || 'Failed to create invoice', 'error');
     } finally {
       setIsProcessing(false);
+      setActiveSaveTarget(null);
     }
   };
 
@@ -481,7 +493,6 @@ export default function ClientProfileModal({
     if (!isAuthorizedRole || !invoiceToDelete?.id) return;
     const targetInv = invoiceToDelete;
     const targetInvId = invoiceToDelete.id;
-    setInvoiceToDelete(null);
 
     const confirmed = await requestPasswordDeletion({
       currentUser,
@@ -492,18 +503,27 @@ export default function ClientProfileModal({
       changeSummary: `Deleted billing invoice ${formatInvoiceRef(targetInv)} for ${client.name} (${targetInv.amountDue} AED)`,
       beforeSnapshot: targetInv
     });
-    if (!confirmed) return;
+    if (!confirmed) {
+      markSaveActionFailure();
+      return;
+    }
 
+    setActiveSaveTarget('delete_invoice');
     setIsProcessing(true);
     try {
       const docRef = doc(db, 'billing_records', targetInvId);
       await deleteDoc(docRef);
       showNotice(isAr ? 'تم حذف الفاتورة بنجاح' : 'Invoice deleted successfully', 'success');
+      setIsProcessing(false);
+      setActiveSaveTarget(null);
+      await new Promise((r) => setTimeout(r, 620));
+      setInvoiceToDelete(null);
     } catch (err: any) {
       console.error('Failed to delete invoice:', err);
       showNotice(err.message || 'Delete failed', 'error');
     } finally {
       setIsProcessing(false);
+      setActiveSaveTarget(null);
     }
   };
 
@@ -600,6 +620,7 @@ export default function ClientProfileModal({
   const handleCreateServiceLog = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAuthorizedRole || !client.id) return;
+    setActiveSaveTarget('create_log');
     setIsProcessing(true);
     try {
       const logsColl = collection(db, 'service_logs');
@@ -664,6 +685,9 @@ export default function ClientProfileModal({
       }
 
       showNotice(isAr ? 'تم تسجيل تقرير الخدمة بنجاح!' : 'Service log recorded successfully!', 'success');
+      setIsProcessing(false);
+      setActiveSaveTarget(null);
+      await new Promise((r) => setTimeout(r, 700));
       setShowAddLogForm(false);
       setNewLogDate(getLocalDateStr());
       setNewLogRescheduledDate('');
@@ -680,6 +704,7 @@ export default function ClientProfileModal({
       showNotice(err.message || 'Failed to save service log', 'error');
     } finally {
       setIsProcessing(false);
+      setActiveSaveTarget(null);
     }
   };
 
@@ -687,6 +712,7 @@ export default function ClientProfileModal({
   const handleExecuteReschedule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAuthorizedRole || !rescheduleModalData?.log.id) return;
+    setActiveSaveTarget('reschedule');
     setIsProcessing(true);
     try {
       const docRef = doc(db, 'service_logs', rescheduleModalData.log.id);
@@ -698,12 +724,16 @@ export default function ClientProfileModal({
         updatedAt: new Date().toISOString().slice(0, 64)
       });
       showNotice(isAr ? `تمت إعادة جدولة الزيارة إلى تاريخ ${rescheduleModalData.newDate} بنجاح` : `Visit rescheduled to ${rescheduleModalData.newDate} successfully!`, 'success');
+      setIsProcessing(false);
+      setActiveSaveTarget(null);
+      await new Promise((r) => setTimeout(r, 700));
       setRescheduleModalData(null);
     } catch (err: any) {
       console.error('Failed to reschedule log:', err);
       showNotice(err.message || 'Reschedule failed', 'error');
     } finally {
       setIsProcessing(false);
+      setActiveSaveTarget(null);
     }
   };
 
@@ -712,7 +742,6 @@ export default function ClientProfileModal({
     if (!isAuthorizedRole || !logToDelete?.id) return;
     const targetLog = logToDelete;
     const targetLogId = logToDelete.id;
-    setLogToDelete(null);
 
     const confirmed = await requestPasswordDeletion({
       currentUser,
@@ -723,8 +752,12 @@ export default function ClientProfileModal({
       changeSummary: `Deleted service log (${targetLog.status}) for ${client.name} dated ${targetLog.rescheduledDate || targetLog.originalDate || 'N/A'}`,
       beforeSnapshot: targetLog
     });
-    if (!confirmed) return;
+    if (!confirmed) {
+      markSaveActionFailure();
+      return;
+    }
 
+    setActiveSaveTarget('delete_log');
     setIsProcessing(true);
     try {
       // Save for undo
@@ -740,11 +773,16 @@ export default function ClientProfileModal({
           : 'Service log deleted successfully. You can undo this deletion.', 
         'success'
       );
+      setIsProcessing(false);
+      setActiveSaveTarget(null);
+      await new Promise((r) => setTimeout(r, 620));
+      setLogToDelete(null);
     } catch (err: any) {
       console.error('Failed to delete service log:', err);
       showNotice(err.message || 'Delete failed', 'error');
     } finally {
       setIsProcessing(false);
+      setActiveSaveTarget(null);
     }
   };
 
@@ -752,6 +790,7 @@ export default function ClientProfileModal({
   const handleSaveProfileChanges = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAuthorizedRole || !client.id) return;
+    setActiveSaveTarget('edit_profile');
     setIsProcessing(true);
     try {
       const isTaxIncluded = editFormData.monthlyAmountTaxType === 'tax_included';
@@ -806,12 +845,16 @@ export default function ClientProfileModal({
         onClientUpdated({ ...client, ...updatePayload });
       }
       showNotice(isAr ? 'تم حفظ التعديلات على ملف العميل بنجاح!' : 'Client profile updated successfully!', 'success');
+      setIsProcessing(false);
+      setActiveSaveTarget(null);
+      await new Promise((r) => setTimeout(r, 700));
       setActiveTab('overview');
     } catch (err: any) {
       console.error('Failed to update client profile:', err);
       showNotice(err.message || 'Failed to update profile', 'error');
     } finally {
       setIsProcessing(false);
+      setActiveSaveTarget(null);
     }
   };
 
@@ -819,6 +862,7 @@ export default function ClientProfileModal({
   const handleCreateExtraService = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAuthorizedRole || !client.id) return;
+    setActiveSaveTarget('extra_service');
     setIsProcessing(true);
     try {
       const finalServiceName = extraServiceName === 'Custom' 
@@ -881,6 +925,9 @@ export default function ClientProfileModal({
           : `Extra service "${finalServiceName}" recorded and UAE VAT Tax Invoice issued!`,
         'success'
       );
+      setIsProcessing(false);
+      setActiveSaveTarget(null);
+      await new Promise((r) => setTimeout(r, 700));
       setShowAddExtraModal(false);
       setExtraServiceNotes('');
       setExtraServiceCustomName('');
@@ -889,6 +936,7 @@ export default function ClientProfileModal({
       showNotice(err.message || 'Failed to save extra service', 'error');
     } finally {
       setIsProcessing(false);
+      setActiveSaveTarget(null);
     }
   };
 
@@ -944,7 +992,6 @@ export default function ClientProfileModal({
   // DELETE EXTRA SERVICE
   const handleDeleteExtraService = async (extra: ExtraService) => {
     if (!isAuthorizedRole || !extra.id) return;
-    setExtraToDelete(null);
 
     const confirmed = await requestPasswordDeletion({
       currentUser,
@@ -955,8 +1002,12 @@ export default function ClientProfileModal({
       changeSummary: `Deleted extra service "${extra.serviceName}" (${extra.totalPrice} AED) for ${client.name}`,
       beforeSnapshot: extra
     });
-    if (!confirmed) return;
+    if (!confirmed) {
+      markSaveActionFailure();
+      return;
+    }
 
+    setActiveSaveTarget('delete_extra');
     setIsProcessing(true);
     try {
       await deleteDoc(doc(db, 'extra_services', extra.id));
@@ -966,11 +1017,16 @@ export default function ClientProfileModal({
         } catch (_) {}
       }
       showNotice(isAr ? 'تم حذف الخدمة الإضافية وفاتورتها بنجاح' : 'Extra service and its invoice deleted', 'success');
+      setIsProcessing(false);
+      setActiveSaveTarget(null);
+      await new Promise((r) => setTimeout(r, 620));
+      setExtraToDelete(null);
     } catch (err: any) {
       console.error('Failed to delete extra service:', err);
       showNotice(err.message || 'Delete failed', 'error');
     } finally {
       setIsProcessing(false);
+      setActiveSaveTarget(null);
     }
   };
 
@@ -1001,7 +1057,6 @@ export default function ClientProfileModal({
   // EXECUTE DELETE ENTIRE CLIENT PROFILE
   const handleExecuteDeleteClientAccount = async () => {
     if (!isAuthorizedRole || !client.id) return;
-    setShowDeleteClientConfirm(false);
 
     const confirmed = await requestPasswordDeletion({
       currentUser,
@@ -1012,12 +1067,21 @@ export default function ClientProfileModal({
       changeSummary: `Permanently deleted client account "${client.name}" from 360° Profile Modal`,
       beforeSnapshot: client
     });
-    if (!confirmed) return;
+    if (!confirmed) {
+      markSaveActionFailure();
+      return;
+    }
 
+    setActiveSaveTarget('delete_client');
     setIsProcessing(true);
     try {
       const docRef = doc(db, 'clients', client.id);
       await deleteDoc(docRef);
+      showNotice(isAr ? 'تم حذف ملف العميل بنجاح' : 'Client account deleted', 'success');
+      setIsProcessing(false);
+      setActiveSaveTarget(null);
+      await new Promise((r) => setTimeout(r, 620));
+      setShowDeleteClientConfirm(false);
       if (onClientDeleted) {
         onClientDeleted(client.id);
       }
@@ -1027,6 +1091,7 @@ export default function ClientProfileModal({
       showNotice(err.message || 'Delete failed', 'error');
     } finally {
       setIsProcessing(false);
+      setActiveSaveTarget(null);
     }
   };
 
@@ -1212,15 +1277,20 @@ export default function ClientProfileModal({
               </span>
 
               {/* 1-Click Pay Current Month */}
-              <button
+              <SaveActionButton
                 type="button"
+                isLoading={isProcessing && activeSaveTarget === 'mark_paid'}
+                hasError={actionNotice?.type === 'error'}
+                isAr={isAr}
+                savingText={isAr ? 'جاري التسجيل...' : 'Recording...'}
+                savedText={isAr ? 'تم السداد' : 'Paid'}
                 disabled={isProcessing}
                 onClick={handleMarkCurrentMonthPaid}
                 className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-extrabold transition flex items-center gap-1.5 cursor-pointer shadow-md disabled:opacity-50"
               >
                 <DollarSign className="w-3.5 h-3.5" />
                 <span>{isAr ? 'دفع فاتورة هذا الشهر فوراً' : "Mark This Month's Invoice Paid"}</span>
-              </button>
+              </SaveActionButton>
 
               {/* Quick Add Extra Service */}
               <button
@@ -1265,16 +1335,21 @@ export default function ClientProfileModal({
               )}
 
               {/* Sync & Refresh from Cloud DB */}
-              <button
+              <SaveActionButton
                 type="button"
+                isLoading={isSyncingCloud}
+                hasError={actionNotice?.type === 'error'}
+                isAr={isAr}
+                savingText={isAr ? 'جاري المزامنة...' : 'Syncing...'}
+                savedText={isAr ? 'تم التحديث' : 'Synced'}
                 disabled={isSyncingCloud}
                 onClick={handleSyncCloudDatabase}
                 className="px-3 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl text-xs font-extrabold transition flex items-center gap-1.5 cursor-pointer shadow-md disabled:opacity-50 ml-auto"
                 title="Sync & Refresh from Cloud Database"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${isSyncingCloud ? 'animate-spin' : ''}`} />
+                <RefreshCw className="w-3.5 h-3.5" />
                 <span>{isAr ? 'مزامنة وتحديث من السحاب' : 'Sync & Refresh Cloud'}</span>
-              </button>
+              </SaveActionButton>
             </div>
           )}
         </div>
@@ -1283,7 +1358,7 @@ export default function ClientProfileModal({
         {hasDeletedLog && (
           <div className="bg-amber-500 text-slate-950 px-6 py-2.5 text-xs font-black flex items-center justify-between shrink-0 shadow-md">
             <span className="flex items-center gap-2">
-              <Clock className="w-4 h-4 animate-spin" />
+              <WingiInlineLoader className="w-5 h-5" />
               {isAr ? 'يوجد سجل زيارة محذوف مؤخراً. هل تريد التراجع عن الحذف؟' : 'A visit log was recently deleted. Want to restore it?'}
             </span>
             <div className="flex items-center gap-2">
@@ -1317,7 +1392,12 @@ export default function ClientProfileModal({
                 ? 'bg-rose-600 text-white'
                 : 'bg-indigo-600 text-white'
           }`}>
-            <span>{actionNotice.text}</span>
+            <div className="flex items-center gap-2">
+              {actionNotice.type === 'success' && (
+                <AnimatedCheckmark size={18} strokeWidth={2.7} strokeColor="#ffffff" circleColor="#ffffff" />
+              )}
+              <span>{actionNotice.text}</span>
+            </div>
             <button onClick={() => setActionNotice(null)} className="p-0.5 hover:bg-black/20 rounded">
               <X className="w-4 h-4" />
             </button>
@@ -2058,13 +2138,18 @@ export default function ClientProfileModal({
                     >
                       {isAr ? 'إلغاء' : 'Cancel'}
                     </button>
-                    <button
+                    <SaveActionButton
                       type="submit"
+                      isLoading={isProcessing && activeSaveTarget === 'create_invoice'}
+                      hasError={actionNotice?.type === 'error'}
+                      isAr={isAr}
+                      savingText={isAr ? 'جاري حفظ الفاتورة...' : 'Saving Invoice...'}
+                      savedText={isAr ? 'تم الحفظ' : 'Saved'}
                       disabled={isProcessing}
                       className="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-extrabold cursor-pointer shadow-md disabled:opacity-50"
                     >
                       {isAr ? 'حفظ الفاتورة' : 'Save Invoice Record'}
-                    </button>
+                    </SaveActionButton>
                   </div>
                 </form>
               )}
@@ -2408,13 +2493,18 @@ export default function ClientProfileModal({
                     >
                       {isAr ? 'إلغاء' : 'Cancel'}
                     </button>
-                    <button
+                    <SaveActionButton
                       type="submit"
+                      isLoading={isProcessing && activeSaveTarget === 'create_log'}
+                      hasError={actionNotice?.type === 'error'}
+                      isAr={isAr}
+                      savingText={isAr ? 'جاري حفظ التقرير...' : 'Saving Log...'}
+                      savedText={isAr ? 'تم الحفظ' : 'Saved'}
                       disabled={isProcessing}
                       className="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-extrabold cursor-pointer shadow-md disabled:opacity-50"
                     >
                       {isAr ? 'حفظ تقرير الخدمة' : 'Save Service Log'}
-                    </button>
+                    </SaveActionButton>
                   </div>
                 </form>
               )}
@@ -2992,13 +3082,18 @@ export default function ClientProfileModal({
                   >
                     {isAr ? 'إلغاء' : 'Cancel'}
                   </button>
-                  <button
+                  <SaveActionButton
                     type="submit"
+                    isLoading={isProcessing && activeSaveTarget === 'edit_profile'}
+                    hasError={actionNotice?.type === 'error'}
+                    isAr={isAr}
+                    savingText={isAr ? 'جاري الحفظ...' : 'Saving Changes...'}
+                    savedText={isAr ? 'تم الحفظ' : 'Saved'}
                     disabled={isProcessing}
                     className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer shadow-md disabled:opacity-50"
                   >
                     {isAr ? 'حفظ كافة التغييرات' : 'Save All Changes'}
-                  </button>
+                  </SaveActionButton>
                 </div>
               </div>
             </form>
@@ -3038,15 +3133,20 @@ export default function ClientProfileModal({
               >
                 {isAr ? 'إلغاء' : 'Cancel'}
               </button>
-              <button
+              <SaveActionButton
                 type="button"
+                isLoading={isProcessing && activeSaveTarget === 'delete_log'}
+                hasError={actionNotice?.type === 'error'}
+                isAr={isAr}
+                savingText={isAr ? 'جارٍ الحذف...' : 'Deleting...'}
+                savedText={isAr ? 'تم الحذف' : 'Deleted'}
                 disabled={isProcessing}
                 onClick={handleExecuteDeleteServiceLog}
                 className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-black transition cursor-pointer shadow-md disabled:opacity-50 flex items-center gap-1.5"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>{isProcessing ? (isAr ? 'جارٍ الحذف...' : 'Deleting...') : (isAr ? 'تأكيد الحذف' : 'Yes, Delete Log')}</span>
-              </button>
+                <span>{isAr ? 'تأكيد الحذف' : 'Yes, Delete Log'}</span>
+              </SaveActionButton>
             </div>
           </div>
         </div>
@@ -3102,14 +3202,19 @@ export default function ClientProfileModal({
               >
                 {isAr ? 'إلغاء' : 'Cancel'}
               </button>
-              <button
+              <SaveActionButton
                 type="submit"
+                isLoading={isProcessing && activeSaveTarget === 'reschedule'}
+                hasError={actionNotice?.type === 'error'}
+                isAr={isAr}
+                savingText={isAr ? 'جارٍ الحفظ...' : 'Saving...'}
+                savedText={isAr ? 'تمت الجدولة' : 'Saved'}
                 disabled={isProcessing}
                 className="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-black transition cursor-pointer shadow-md disabled:opacity-50 flex items-center gap-1.5"
               >
                 <Check className="w-3.5 h-3.5" />
-                <span>{isProcessing ? (isAr ? 'جارٍ الحفظ...' : 'Saving...') : (isAr ? 'تأكيد الجدولة' : 'Save Reschedule')}</span>
-              </button>
+                <span>{isAr ? 'تأكيد الجدولة' : 'Save Reschedule'}</span>
+              </SaveActionButton>
             </div>
           </form>
         </div>
@@ -3141,15 +3246,20 @@ export default function ClientProfileModal({
               >
                 {isAr ? 'إلغاء' : 'Cancel'}
               </button>
-              <button
+              <SaveActionButton
                 type="button"
+                isLoading={isProcessing && activeSaveTarget === 'delete_invoice'}
+                hasError={actionNotice?.type === 'error'}
+                isAr={isAr}
+                savingText={isAr ? 'جارٍ الحذف...' : 'Deleting...'}
+                savedText={isAr ? 'تم الحذف' : 'Deleted'}
                 disabled={isProcessing}
                 onClick={handleExecuteDeleteInvoice}
                 className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-black transition cursor-pointer shadow-md disabled:opacity-50 flex items-center gap-1.5"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>{isProcessing ? (isAr ? 'جارٍ الحذف...' : 'Deleting...') : (isAr ? 'تأكيد الحذف' : 'Yes, Delete Invoice')}</span>
-              </button>
+                <span>{isAr ? 'تأكيد الحذف' : 'Yes, Delete Invoice'}</span>
+              </SaveActionButton>
             </div>
           </div>
         </div>
@@ -3185,15 +3295,20 @@ export default function ClientProfileModal({
               >
                 {isAr ? 'إلغاء' : 'Cancel'}
               </button>
-              <button
+              <SaveActionButton
                 type="button"
+                isLoading={isProcessing && activeSaveTarget === 'delete_client'}
+                hasError={actionNotice?.type === 'error'}
+                isAr={isAr}
+                savingText={isAr ? 'جارٍ الحذف...' : 'Deleting...'}
+                savedText={isAr ? 'تم الحذف' : 'Deleted'}
                 disabled={isProcessing}
                 onClick={handleExecuteDeleteClientAccount}
                 className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-black transition cursor-pointer shadow-md disabled:opacity-50 flex items-center gap-1.5"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>{isProcessing ? (isAr ? 'جارٍ الحذف...' : 'Deleting...') : (isAr ? 'نعم، حذف الحساب نهائياً' : 'Confirm Permanent Delete')}</span>
-              </button>
+                <span>{isAr ? 'نعم، حذف الحساب نهائياً' : 'Confirm Permanent Delete'}</span>
+              </SaveActionButton>
             </div>
           </div>
         </div>
@@ -3408,14 +3523,19 @@ export default function ClientProfileModal({
                 >
                   {isAr ? 'إلغاء' : 'Cancel'}
                 </button>
-                <button
+                <SaveActionButton
                   type="submit"
+                  isLoading={isProcessing && activeSaveTarget === 'extra_service'}
+                  hasError={actionNotice?.type === 'error'}
+                  isAr={isAr}
+                  savingText={isAr ? 'جارٍ الحفظ...' : 'Saving...'}
+                  savedText={isAr ? 'تم الحفظ' : 'Saved'}
                   disabled={isProcessing}
                   className="px-5 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer shadow-md disabled:opacity-50 flex items-center gap-1.5"
                 >
                   <Check className="w-4 h-4" />
-                  <span>{isProcessing ? (isAr ? 'جارٍ الحفظ...' : 'Saving...') : (isAr ? 'حفظ الخدمة وإصدار الفاتورة' : 'Save & Issue Invoice')}</span>
-                </button>
+                  <span>{isAr ? 'حفظ الخدمة وإصدار الفاتورة' : 'Save & Issue Invoice'}</span>
+                </SaveActionButton>
               </div>
             </form>
           </div>
@@ -3621,15 +3741,20 @@ export default function ClientProfileModal({
               >
                 {isAr ? 'إلغاء' : 'Cancel'}
               </button>
-              <button
+              <SaveActionButton
                 type="button"
+                isLoading={isProcessing && activeSaveTarget === 'delete_extra'}
+                hasError={actionNotice?.type === 'error'}
+                isAr={isAr}
+                savingText={isAr ? 'جارٍ الحذف...' : 'Deleting...'}
+                savedText={isAr ? 'تم الحذف' : 'Deleted'}
                 disabled={isProcessing}
                 onClick={() => handleDeleteExtraService(extraToDelete)}
                 className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-black transition cursor-pointer shadow-md disabled:opacity-50 flex items-center gap-1.5"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>{isProcessing ? (isAr ? 'جارٍ الحذف...' : 'Deleting...') : (isAr ? 'تأكيد الحذف' : 'Yes, Delete')}</span>
-              </button>
+                <span>{isAr ? 'تأكيد الحذف' : 'Yes, Delete'}</span>
+              </SaveActionButton>
             </div>
           </div>
         </div>

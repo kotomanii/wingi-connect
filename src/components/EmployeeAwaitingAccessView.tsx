@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { WingiInlineLoader } from './WingiLoader';
 import { 
   ShieldAlert, 
   Lock, 
@@ -247,7 +248,7 @@ export default function EmployeeAwaitingAccessView({
               disabled={isRefreshing}
               className="w-full sm:w-auto px-6 py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-2xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer shadow-lg shadow-indigo-600/20 flex items-center justify-center gap-2 active:scale-95 disabled:opacity-60"
             >
-              <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+              {isRefreshing ? <WingiInlineLoader className="w-5 h-5" /> : <RefreshCw className="w-4 h-4" />}
               <span>
                 {isRefreshing 
                   ? (language === 'ar' ? 'جارٍ الفحص...' : 'Checking...') 

@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { Client } from '../types';
 import WingiLogo from './WingiLogo';
+import { WingiInlineLoader } from './WingiLoader';
 import ClientLookupInput from './ClientLookupInput';
 import {
   Printer,
@@ -232,7 +233,7 @@ export const MunicipalLogBookModal: React.FC<MunicipalLogBookModalProps> = ({
                 className="min-h-[42px] px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
               >
                 {isSharing ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-white" />
+                  <WingiInlineLoader className="w-5 h-5" />
                 ) : (
                   <Share2 className="w-4 h-4" />
                 )}

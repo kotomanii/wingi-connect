@@ -1,4 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import WingiLoader, { WingiInlineLoader } from './WingiLoader';
+import SaveActionButton, { AnimatedCheckmark } from './SaveActionButton';
+import { showAppToast } from '../utils/appToast';
 import { 
   Shield, 
   Key, 
@@ -909,18 +912,16 @@ export default function TabAccessGrantsManager({
       window.dispatchEvent(new CustomEvent('wingi_tab_access_grants_updated'));
 
       setHasUnsavedChanges(false);
-      setFeedbackMsg({
-        type: 'success',
-        text: `Permanent permissions saved to database and cloud! Operations Hub tabs for ${emp.name} will stay locked/unlocked indefinitely until edited.`
-      });
+      const okText = `Permanent permissions saved to database and cloud! Operations Hub tabs for ${emp.name} will stay locked/unlocked indefinitely until edited.`;
+      setFeedbackMsg({ type: 'success', text: okText });
+      showAppToast(`Permissions saved for ${emp.name}!`, 'success');
 
       if (onGrantChanged) onGrantChanged();
     } catch (err: any) {
       console.error('Failed to save employee tab permissions:', err);
-      setFeedbackMsg({
-        type: 'error',
-        text: `Error saving permissions to cloud: ${err.message}`
-      });
+      const errText = `Error saving permissions to cloud: ${err.message}`;
+      setFeedbackMsg({ type: 'error', text: errText });
+      showAppToast(errText, 'error');
       try {
         handleFirestoreError(err, OperationType.WRITE, `employee_tab_permissions/${emp.id}`);
       } catch (_) {}
@@ -1157,16 +1158,20 @@ export default function TabAccessGrantsManager({
 
           {/* Quick Scenario 1-Click Button */}
           <div className="flex items-center gap-2 flex-wrap shrink-0">
-            <button
+            <SaveActionButton
               type="button"
               onClick={handleQuickGrantExpensesToSales}
-              disabled={isSavingPermissions}
+              isLoading={isSavingPermissions}
+              hasError={feedbackMsg?.type === 'error'}
+              isAr={language === 'ar'}
+              savingText={language === 'ar' ? 'جاري التفعيل...' : 'Granting...'}
+              savedText={language === 'ar' ? 'تم التفعيل' : 'Granted'}
               className="px-4 py-3 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-black text-xs uppercase tracking-wider rounded-2xl shadow-lg hover:shadow-amber-500/20 transition-all cursor-pointer flex items-center justify-center gap-2 active:scale-95 shrink-0 border border-amber-300"
               title="Execute instant 10-day unlock of Expenses Tab to a Sales Person"
             >
               <Sparkles className="w-4 h-4 fill-slate-950" />
               <span>{language === 'ar' ? '⚡ فتح سريع: المصروفات للمبيعات (10 أيام)' : '⚡ Quick Grant: Expenses to Sales (10 Days)'}</span>
-            </button>
+            </SaveActionButton>
           </div>
         </div>
 
@@ -1226,7 +1231,7 @@ export default function TabAccessGrantsManager({
         }`}>
           <div className="flex items-center gap-2.5">
             {feedbackMsg.type === 'success' ? (
-              <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <AnimatedCheckmark size={18} strokeWidth={2.5} strokeColor="#059669" circleColor="#10b981" />
             ) : (
               <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
             )}
@@ -1382,10 +1387,13 @@ export default function TabAccessGrantsManager({
                 </span>
               )}
 
-              <button
+              <SaveActionButton
                 type="button"
                 onClick={handleSavePermissions}
-                disabled={isSavingPermissions}
+                isLoading={isSavingPermissions}
+                hasError={feedbackMsg?.type === 'error'}
+                savingText="Saving..."
+                savedText="Saved"
                 className={`px-5 py-2.5 rounded-2xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 shadow-md active:scale-95 whitespace-nowrap ${
                   hasUnsavedChanges
                     ? 'bg-emerald-600 hover:bg-emerald-500 text-white ring-2 ring-emerald-400/40'
@@ -1393,8 +1401,8 @@ export default function TabAccessGrantsManager({
                 }`}
               >
                 <Save className="w-4 h-4" />
-                <span>{isSavingPermissions ? 'Saving...' : `Save Permissions for ${selectedEmp.name.split(' ')[0]}`}</span>
-              </button>
+                <span>Save Permissions for {selectedEmp.name.split(' ')[0]}</span>
+              </SaveActionButton>
             </div>
           </div>
 
@@ -1603,15 +1611,18 @@ export default function TabAccessGrantsManager({
                 >
                   Discard
                 </button>
-                <button
+                <SaveActionButton
                   type="button"
                   onClick={handleSavePermissions}
-                  disabled={isSavingPermissions}
+                  isLoading={isSavingPermissions}
+                  hasError={feedbackMsg?.type === 'error'}
+                  savingText="Saving..."
+                  savedText="Saved"
                   className="px-5 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black uppercase tracking-wider rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-md active:scale-95"
                 >
                   <Save className="w-4 h-4" />
-                  <span>{isSavingPermissions ? 'Saving...' : 'Apply & Save Permissions'}</span>
-                </button>
+                  <span>Apply & Save Permissions</span>
+                </SaveActionButton>
               </div>
             </div>
           )}
@@ -1672,8 +1683,8 @@ export default function TabAccessGrantsManager({
 
           {/* Grants list table / cards */}
           {loading ? (
-            <div className="py-12 text-center text-slate-400 space-y-2">
-              <RotateCw className="w-6 h-6 animate-spin mx-auto text-indigo-500" />
+            <div className="py-8 text-center text-slate-400 space-y-2">
+              <WingiLoader fullScreen={false} size="xs" />
               <p className="text-xs font-mono">Synchronizing clearance records with cloud database...</p>
             </div>
           ) : filteredGrants.length === 0 ? (
@@ -1975,7 +1986,7 @@ export default function TabAccessGrantsManager({
                 >
                   {isVerifying ? (
                     <>
-                      <RotateCw className="w-3.5 h-3.5 animate-spin" />
+                      <WingiInlineLoader className="w-5 h-5" />
                       <span>{language === 'ar' ? 'جارٍ التحقق...' : 'Verifying...'}</span>
                     </>
                   ) : (

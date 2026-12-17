@@ -5,12 +5,14 @@ import { getQueuedServiceLogs, saveQueuedServiceLogs, QueuedServiceLog } from '.
 import { useLanguage } from '../utils/LanguageContext';
 import { Calendar, User, Clock, CheckCircle, XCircle, RefreshCw, X, AlertTriangle, CalendarOff, MessageSquare, Check, FileText, Download, Route, MapPin, Sparkles, ClipboardList, Search, Plus, ChevronLeft, ChevronRight, Grid, List, Maximize2, Phone, Navigation, Trash2, Eye } from 'lucide-react';
 import WingiLogo from './WingiLogo';
+import { WingiInlineLoader } from './WingiLoader';
+import SaveActionButton from './SaveActionButton';
 import OfficialComplianceCertificateSheet from './OfficialComplianceCertificateSheet';
 import { downloadElementAsPdf, sendWhatsAppWithPdf } from '../utils/pdfGenerator';
 import { canViewFinancials } from '../utils/roleUtils';
 import { MunicipalLogBookModal } from './MunicipalLogBookModal';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
-import { showAppToast } from '../utils/appToast';
+import { showAppToast, markSaveActionFailure } from '../utils/appToast';
 import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { getClientCoordinates, calculateDistanceKm, getLocalDateStr, getStopArrivalTime } from '../utils/locationUtils';
 import {
@@ -350,6 +352,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
         }
       });
       if (!confirmed) {
+        markSaveActionFailure();
         setIsDeletingAutoSchedules(false);
         return;
       }
@@ -377,13 +380,15 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
       await handleSaveTimetableToCloud(true);
       window.dispatchEvent(new Event('wingi_force_refresh'));
 
-      setCustomScheduleSuccess(
+      const msg =
         language === 'ar'
           ? `تم بنجاح حذف الجداول غير المكتملة (${deletedCount} سجل) نهائياً من النظام ونشر التحديث!`
-          : `Successfully cleared ${deletedCount} uncompleted schedules from the system and published!`
-      );
+          : `Successfully cleared ${deletedCount} uncompleted schedules from the system and published!`;
+      setCustomScheduleSuccess(msg);
+      showAppToast(msg, 'success');
     } catch (err) {
       console.error('Error deleting uncompleted schedules:', err);
+      markSaveActionFailure();
       setCustomScheduleSuccess(
         language === 'ar' ? 'فشل حذف الجداول غير المكتملة.' : 'Failed to clear uncompleted schedules.'
       );
@@ -919,13 +924,15 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
       setOfflineServiceLogs(getQueuedServiceLogs());
       await handleSaveTimetableToCloud(true);
-      setRescheduleTarget(null);
       showAppToast(
         language === 'ar'
           ? 'تم تعديل موعد الزيارة ومزامنته مع الجدول الشهري ومحرر التقويم ومسار GPS.'
           : 'Visit moved & synced across Monthly Schedule, Schedule Editor & GPS Route.',
         'success'
       );
+      setIsSavingReschedule(false);
+      await new Promise((r) => setTimeout(r, 700));
+      setRescheduleTarget(null);
     } catch (err) {
       console.error('Error saving rescheduled visit:', err);
       showAppToast(language === 'ar' ? 'فشل تعديل موعد الزيارة.' : 'Failed to reschedule visit.', 'error');
@@ -1144,7 +1151,10 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
           visitNumber: visitInfo?.visitNumber || null,
         }
       });
-      if (!confirmed) return;
+      if (!confirmed) {
+        markSaveActionFailure();
+        return;
+      }
 
       await performVisitDeletion(visit);
       setSelectedVisitIds((prev) => {
@@ -1434,6 +1444,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
         }
       });
       if (!confirmed) {
+        markSaveActionFailure();
         return;
       }
 
@@ -1445,9 +1456,11 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
         return next;
       });
       await handleSaveTimetableToCloud(true);
+      showAppToast(language === 'ar' ? 'تم حذف الزيارة من جدول المواعيد وتوثيق العملية بنجاح.' : 'Visit successfully deleted from schedule and action recorded.', 'success');
+      setIsSavingReschedule(false);
+      await new Promise((r) => setTimeout(r, 620));
       setRescheduleTarget(null);
       setShowRescheduleDeleteConfirm(false);
-      showAppToast(language === 'ar' ? 'تم حذف الزيارة من جدول المواعيد وتوثيق العملية بنجاح.' : 'Visit successfully deleted from schedule and action recorded.', 'success');
     } catch (err) {
       console.error('Error deleting visit from schedule:', err);
       showAppToast('Failed to delete visit.', 'error');
@@ -2128,7 +2141,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                           className="min-h-[42px] px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
                           title={language === 'ar' ? 'تأكيد الإنجاز بضغطة واحدة' : 'Mark completed in 1 tap'}
                         >
-                          {isQuickSaving ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-4 h-4" />}
+                          {isQuickSaving ? <WingiInlineLoader className="w-5 h-5" /> : <Check className="w-4 h-4" />}
                           <span>{language === 'ar' ? 'تم' : 'Quick Done'}</span>
                         </button>
                       )}
@@ -2327,16 +2340,20 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                     </button>
                   </div>
 
-                  <button
+                  <SaveActionButton
                     type="button"
+                    isLoading={isDeletingAutoSchedules}
+                    isAr={language === 'ar'}
+                    savingText={language === 'ar' ? 'جاري المسح...' : 'Clearing...'}
+                    savedText={language === 'ar' ? 'تم المسح' : 'Cleared'}
                     onClick={handleDeleteAllSchedules}
                     disabled={isDeletingAutoSchedules}
                     className="min-h-[40px] flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 whitespace-nowrap"
                     title={language === 'ar' ? 'حذف جميع الجداول غير المكتملة' : 'Clear all uncompleted schedules'}
                   >
-                    {isDeletingAutoSchedules ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                    <Trash2 className="w-3.5 h-3.5" />
                     <span>{language === 'ar' ? 'مسح غير المكتملة' : 'Clear Uncompleted'}</span>
-                  </button>
+                  </SaveActionButton>
                 </div>
               </div>
 
@@ -2403,14 +2420,18 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                   </div>
 
                   <div>
-                    <button
+                    <SaveActionButton
                       type="submit"
+                      isLoading={isSavingCustomVisit}
+                      isAr={language === 'ar'}
+                      savingText={language === 'ar' ? 'جاري الحفظ...' : 'Saving...'}
+                      savedText={language === 'ar' ? 'تمت الإضافة' : 'Saved'}
                       disabled={isSavingCustomVisit}
                       className="w-full min-h-[42px] py-2 px-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap"
                     >
-                      {isSavingCustomVisit ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                      <Plus className="w-4 h-4" />
                       <span>{language === 'ar' ? 'إضافة للجدول' : 'Add Visit'}</span>
-                    </button>
+                    </SaveActionButton>
                   </div>
                 </form>
               )}
@@ -2570,24 +2591,32 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                     />
 
                     <div className="lg:col-span-2 flex flex-col sm:flex-row items-center gap-2">
-                      <button
+                      <SaveActionButton
                         type="submit"
+                        isLoading={isSavingMonthlySchedule}
+                        isAr={language === 'ar'}
+                        savingText={language === 'ar' ? 'جاري التوليد...' : 'Generating...'}
+                        savedText={language === 'ar' ? 'تم الحفظ' : 'Saved'}
                         disabled={isSavingMonthlySchedule}
                         className="w-full sm:w-1/2 min-h-[42px] py-2 px-4 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
                       >
-                        {isSavingMonthlySchedule ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Calendar className="w-4 h-4" />}
+                        <Calendar className="w-4 h-4" />
                         <span>{language === 'ar' ? 'توليد مواعيد الشهر' : 'Generate Month'}</span>
-                      </button>
+                      </SaveActionButton>
 
-                      <button
+                      <SaveActionButton
                         type="button"
+                        isLoading={isSavingTimetableGlobal}
+                        isAr={language === 'ar'}
+                        savingText={language === 'ar' ? 'جاري النشر...' : 'Publishing...'}
+                        savedText={language === 'ar' ? 'تم النشر' : 'Published'}
                         onClick={() => handleSaveTimetableToCloud()}
                         disabled={isSavingTimetableGlobal}
                         className="w-full sm:w-1/2 min-h-[42px] py-2 px-4 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
                       >
-                        {isSavingTimetableGlobal ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                        <Check className="w-4 h-4" />
                         <span>{language === 'ar' ? 'حفظ ونشر للجميع' : 'Save & Publish'}</span>
-                      </button>
+                      </SaveActionButton>
                     </div>
                   </div>
                 </form>
@@ -2924,7 +2953,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                           onClick={() => handleBulkDeleteSelected(selectedListVisits)}
                           className="min-h-[40px] px-3 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
                         >
-                          {isBulkProcessing ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                          {isBulkProcessing ? <WingiInlineLoader className="w-5 h-5" /> : <Trash2 className="w-3.5 h-3.5" />}
                           <span>{language === 'ar' ? `حذف المحدد (${selectedListVisits.length})` : `Delete Selected (${selectedListVisits.length})`}</span>
                         </button>
                       </div>
@@ -3034,15 +3063,18 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                               <CheckCircle className="w-3.5 h-3.5" />
                               <span>{language === 'ar' ? 'توثيق' : 'Log'}</span>
                             </button>
-                            <button
+                            <SaveActionButton
                               type="button"
+                              compact
+                              isLoading={isDeletingThis}
+                              isAr={language === 'ar'}
                               disabled={isDeletingThis}
                               onClick={(e) => handleDeleteSingleVisit(visit, e)}
                               className="min-h-[40px] min-w-[40px] p-2 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 rounded-xl transition cursor-pointer flex items-center justify-center disabled:opacity-50"
                               title={language === 'ar' ? 'حذف' : 'Delete'}
                             >
-                              {isDeletingThis ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-                            </button>
+                              <Trash2 className="w-4 h-4" />
+                            </SaveActionButton>
                           </div>
                         </div>
                       );
@@ -3710,14 +3742,18 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                       >
                         {language === 'ar' ? 'إلغاء' : 'Cancel'}
                       </button>
-                      <button
+                      <SaveActionButton
                         type="button"
+                        isLoading={isSavingReschedule}
+                        isAr={language === 'ar'}
+                        savingText={language === 'ar' ? 'جاري الحذف...' : 'Deleting...'}
+                        savedText={language === 'ar' ? 'تم الحذف' : 'Deleted'}
                         onClick={handleDeleteVisitFromReschedule}
                         disabled={isSavingReschedule}
                         className="min-h-[36px] px-3 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold transition cursor-pointer disabled:opacity-50"
                       >
                         {language === 'ar' ? 'نعم، احذف' : 'Delete'}
-                      </button>
+                      </SaveActionButton>
                     </div>
                   </div>
                 ) : (
@@ -3741,14 +3777,17 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                   >
                     {language === 'ar' ? 'إلغاء' : 'Cancel'}
                   </button>
-                  <button
+                  <SaveActionButton
                     type="submit"
+                    isLoading={isSavingReschedule}
+                    isAr={language === 'ar'}
+                    savingText={language === 'ar' ? 'جاري الحفظ...' : 'Saving...'}
+                    savedText={language === 'ar' ? 'تم الحفظ' : 'Saved'}
                     disabled={isSavingReschedule}
                     className="min-h-[42px] px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5"
                   >
-                    {isSavingReschedule && <RefreshCw className="w-4 h-4 animate-spin" />}
                     <span>{language === 'ar' ? 'حفظ الموعد' : 'Save Date'}</span>
-                  </button>
+                  </SaveActionButton>
                 </div>
               </div>
             </form>
@@ -3861,14 +3900,17 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                 >
                   {language === 'ar' ? 'إلغاء' : 'Cancel'}
                 </button>
-                <button
+                <SaveActionButton
                   type="submit"
+                  isLoading={isBulkProcessing}
+                  isAr={language === 'ar'}
+                  savingText={language === 'ar' ? 'جاري النقل...' : 'Moving...'}
+                  savedText={language === 'ar' ? 'تم النقل' : 'Moved'}
                   disabled={isBulkProcessing}
                   className="min-h-[42px] px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
                 >
-                  {isBulkProcessing && <RefreshCw className="w-4 h-4 animate-spin" />}
                   <span>{language === 'ar' ? `نقل (${bulkShiftTargets.length})` : `Move All (${bulkShiftTargets.length})`}</span>
-                </button>
+                </SaveActionButton>
               </div>
             </form>
           </div>
@@ -4114,18 +4156,18 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                               placeholder={language === 'ar' ? 'ملاحظات اختيارية للفريق...' : 'Optional team notes...'}
                               className="flex-1 min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                             />
-                            <button
+                            <SaveActionButton
                               type="submit"
+                              isLoading={isSavingCustomVisit}
+                              isAr={language === 'ar'}
+                              savingText={language === 'ar' ? 'جاري الحفظ...' : 'Saving...'}
+                              savedText={language === 'ar' ? 'تم الحفظ' : 'Saved'}
                               disabled={isSavingCustomVisit}
                               className="min-h-[44px] px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-50"
                             >
-                              {isSavingCustomVisit ? (
-                                <RefreshCw className="w-4 h-4 animate-spin" />
-                              ) : (
-                                <Plus className="w-4 h-4" />
-                              )}
+                              <Plus className="w-4 h-4" />
                               <span>{language === 'ar' ? 'حفظ الزيارة' : 'Save Visit'}</span>
-                            </button>
+                            </SaveActionButton>
                           </div>
                         </form>
                       </div>
@@ -4208,7 +4250,7 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                               className="min-h-[40px] px-3.5 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
                             >
                               {isBulkProcessing ? (
-                                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                                <WingiInlineLoader className="w-5 h-5" />
                               ) : (
                                 <Trash2 className="w-3.5 h-3.5" />
                               )}
@@ -4429,20 +4471,19 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                                   <span>{language === 'ar' ? 'نقل' : 'Move'}</span>
                                 </button>
 
-                                <button
+                                <SaveActionButton
                                   type="button"
+                                  compact
+                                  isLoading={isDeletingThis}
+                                  isAr={language === 'ar'}
                                   disabled={isDeletingThis}
                                   onClick={(e) => handleDeleteSingleVisit(visit, e)}
                                   className="min-h-[42px] min-w-[42px] p-2 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 rounded-xl transition cursor-pointer flex items-center justify-center disabled:opacity-50"
                                   title={language === 'ar' ? 'حذف الزيارة' : 'Delete Visit'}
                                   aria-label="Delete visit"
                                 >
-                                  {isDeletingThis ? (
-                                    <RefreshCw className="w-4 h-4 animate-spin" />
-                                  ) : (
-                                    <Trash2 className="w-4 h-4" />
-                                  )}
-                                </button>
+                                  <Trash2 className="w-4 h-4" />
+                                </SaveActionButton>
                               </div>
                             </div>
                           );

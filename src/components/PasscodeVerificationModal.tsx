@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Lock, X, Delete, AlertCircle, Eye, EyeOff, RefreshCw, Check } from 'lucide-react';
+import { Lock, X, Delete, AlertCircle, Eye, EyeOff, Check } from 'lucide-react';
+import { WingiInlineLoader } from './WingiLoader';
 import { useLanguage } from '../utils/LanguageContext';
 import { verifyUserAccountPassword } from '../utils/passcodeAuditLogger';
 
@@ -260,7 +261,7 @@ export default function PasscodeVerificationModal({
               disabled={isVerifying || !passwordInput.trim()}
               className="w-full py-3 rounded-2xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-black text-xs uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 shadow-lg"
             >
-              {isVerifying ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+              {isVerifying ? <WingiInlineLoader className="w-5 h-5" /> : <Check className="w-4 h-4" />}
               <span>{isAr ? 'تأكيد كلمة المرور وتنفيذ الإجراء' : 'Verify Password & Proceed'}</span>
             </button>
           </form>

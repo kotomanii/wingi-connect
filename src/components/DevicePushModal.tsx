@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { WingiInlineLoader } from './WingiLoader';
 import { 
   Bell, 
   Smartphone, 
@@ -294,7 +295,7 @@ export default function DevicePushModal({
                   disabled={loading}
                   className="w-full sm:w-auto px-4 py-2 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white font-bold text-xs rounded-lg transition flex items-center justify-center gap-2 shadow-sm cursor-pointer"
                 >
-                  {loading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
+                  {loading ? <WingiInlineLoader className="w-5 h-5" /> : <ShieldCheck className="w-3.5 h-3.5" />}
                   <span>{isAr ? 'تفعيل الإشعارات في المتصفح (بدون تثبيت تطبيق)' : 'Enable Browser Notifications (No App Install Needed)'}</span>
                 </button>
               ) : (
@@ -308,7 +309,7 @@ export default function DevicePushModal({
                   >
                     {testCountdown !== null ? (
                       <>
-                        <Clock className="w-3.5 h-3.5 animate-spin" />
+                        <WingiInlineLoader className="w-5 h-5" />
                         <span>{isAr ? `تصل خلال ${testCountdown} ثوانٍ...` : `Arrives in ${testCountdown}s...`}</span>
                       </>
                     ) : (

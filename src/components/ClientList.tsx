@@ -12,6 +12,8 @@ import WingiLogo from './WingiLogo';
 import ClientBalanceBar from './ClientBalanceBar';
 import RecordUpfrontPaymentModal from './RecordUpfrontPaymentModal';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
+import SaveActionButton from './SaveActionButton';
+import { showAppToast, markSaveActionFailure } from '../utils/appToast';
 
 interface ClientListProps {
   clients: Client[];
@@ -280,14 +282,23 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
       changeSummary: `Permanently deleted client account "${label}" (ID: ${id})`,
       beforeSnapshot: clientObj || { id, name: label }
     });
-    if (!confirmed) return;
+    if (!confirmed) {
+      markSaveActionFailure();
+      return false;
+    }
 
     setDeletingId(id);
     try {
       await onDelete(id);
+      showAppToast(isAr ? 'تم حذف العميل بنجاح.' : 'Client deleted successfully.', 'success');
+      setDeletingId(null);
+      await new Promise((r) => setTimeout(r, 600));
       setClientToDelete(null);
+      return true;
     } catch (err) {
       console.error('Delete error:', err);
+      markSaveActionFailure();
+      return false;
     } finally {
       setDeletingId(null);
     }
@@ -296,7 +307,6 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
   const handleExecuteDelete = async () => {
     if (!clientToDelete) return;
     const target = clientToDelete;
-    setClientToDelete(null);
     await handleDeleteConfirm(target.id, target.name);
   };
 
@@ -986,21 +996,25 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                           <Edit3 className="w-3.5 h-3.5 text-slate-400" />
                           Edit Details
                         </button>
-                        <button
+                        <SaveActionButton
                           id={`client-delete-btn-${client.id}`}
                           type="button"
+                          isLoading={deletingId === client.id}
+                          isAr={isAr}
+                          savingText={isAr ? 'جاري الحذف...' : 'Deleting...'}
+                          savedText={isAr ? 'تم الحذف' : 'Deleted'}
                           disabled={deletingId === client.id}
                           onClick={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
-                            if (client.id) handleDeleteConfirm(client.id, client.name);
+                            if (client.id) return handleDeleteConfirm(client.id, client.name);
                           }}
                           className="p-2 py-1.5 text-rose-600 hover:text-rose-700 bg-rose-50/60 hover:bg-rose-100/80 border border-rose-200/80 rounded-lg transition text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                           title="Delete client account"
                         >
                           <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-                          {deletingId === client.id ? 'Deleting...' : 'Delete'}
-                        </button>
+                          <span>Delete</span>
+                        </SaveActionButton>
                       </>
                     )}
                   </div>
@@ -1182,19 +1196,22 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                           <Edit3 className="w-3 h-3" />
                           Edit
                         </button>
-                        <button
+                        <SaveActionButton
                           type="button"
+                          compact
+                          isLoading={deletingId === client.id}
+                          isAr={isAr}
                           disabled={deletingId === client.id}
                           onClick={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
-                            if (client.id) handleDeleteConfirm(client.id, client.name);
+                            if (client.id) return handleDeleteConfirm(client.id, client.name);
                           }}
                           className="p-1 text-rose-600 hover:text-rose-700 bg-rose-50/60 hover:bg-rose-100 border border-rose-200/80 rounded-lg transition cursor-pointer disabled:opacity-50"
                           title="Delete client"
                         >
                           <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-                        </button>
+                        </SaveActionButton>
                       </>
                     ) : (
                       <span className="text-[9px] font-bold text-slate-400 uppercase">Read-only</span>
@@ -1340,19 +1357,22 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                           <Edit3 className="w-3.5 h-3.5" />
                           <span>{isAr ? 'تعديل' : 'Edit'}</span>
                         </button>
-                        <button
+                        <SaveActionButton
                           type="button"
+                          compact
+                          isLoading={deletingId === client.id}
+                          isAr={isAr}
                           disabled={deletingId === client.id}
                           onClick={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
-                            if (client.id) handleDeleteConfirm(client.id, client.name);
+                            if (client.id) return handleDeleteConfirm(client.id, client.name);
                           }}
                           className="p-2 text-rose-600 hover:text-rose-700 bg-rose-50/60 hover:bg-rose-100 border border-rose-200/80 rounded-lg transition cursor-pointer disabled:opacity-50"
                           title="Delete Client"
                         >
                           <Trash2 className="w-4 h-4 text-rose-600" />
-                        </button>
+                        </SaveActionButton>
                       </>
                     ) : (
                       <span className="text-[10px] font-bold text-slate-400 uppercase whitespace-nowrap">Read-only</span>
@@ -1556,19 +1576,22 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                                 <Edit3 className="w-3 h-3" />
                                 Edit
                               </button>
-                              <button
+                              <SaveActionButton
                                 type="button"
+                                compact
+                                isLoading={deletingId === client.id}
+                                isAr={isAr}
                                 disabled={deletingId === client.id}
                                 onClick={(e) => {
                                   e.preventDefault();
                                   e.stopPropagation();
-                                  if (client.id) handleDeleteConfirm(client.id, client.name);
+                                  if (client.id) return handleDeleteConfirm(client.id, client.name);
                                 }}
                                 className="p-1.5 text-rose-600 hover:text-rose-700 bg-rose-50/60 hover:bg-rose-100 border border-rose-200/80 rounded-lg transition cursor-pointer disabled:opacity-50"
                                 title="Delete Client"
                               >
                                 <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-                              </button>
+                              </SaveActionButton>
                             </>
                           ) : (
                             <span className="text-[10px] font-bold text-slate-400 uppercase">Read-only</span>
@@ -1611,15 +1634,19 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
               >
                 Cancel
               </button>
-              <button
+              <SaveActionButton
                 type="button"
+                isLoading={Boolean(deletingId && clientToDelete?.id === deletingId)}
+                isAr={isAr}
+                savingText={isAr ? 'جاري الحذف...' : 'Deleting Account...'}
+                savedText={isAr ? 'تم الحذف' : 'Deleted'}
                 onClick={handleExecuteDelete}
                 disabled={!!deletingId}
                 className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 active:bg-rose-800 rounded-xl shadow-md transition flex items-center gap-2 cursor-pointer disabled:opacity-50"
               >
                 <Trash2 className="w-4 h-4" />
-                {deletingId ? 'Deleting Account...' : 'Yes, Delete Account'}
-              </button>
+                <span>Yes, Delete Account</span>
+              </SaveActionButton>
             </div>
           </div>
         </div>

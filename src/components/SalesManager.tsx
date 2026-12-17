@@ -18,6 +18,8 @@ import { useLanguage } from '../utils/LanguageContext';
 import { motion, AnimatePresence } from 'motion/react';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 import WingiLoader from './WingiLoader';
+import SaveActionButton from './SaveActionButton';
+import { showAppToast, markSaveActionFailure } from '../utils/appToast';
 
 const SalesCallCopilot = lazyWithRetry(() => import('./SalesCallCopilot'));
 import { 
@@ -87,9 +89,11 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
   const [salesNotice, setSalesNotice] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null);
   const [showLostReasonModal, setShowLostReasonModal] = useState(false);
   const [lostReasonInput, setLostReasonInput] = useState('');
+  const [activeSalesTask, setActiveSalesTask] = useState<'add_lead' | 'activity' | 'quotation' | 'lost' | null>(null);
 
   const showSalesNotice = (text: string, type: 'success' | 'error' | 'info' = 'info') => {
     setSalesNotice({ text, type });
+    showAppToast(text, type);
     setTimeout(() => {
       setSalesNotice(prev => (prev?.text === text ? null : prev));
     }, 4500);
@@ -237,6 +241,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
         isAr ? 'الرجاء ملء اسم المطعم والقيمة المتوقعة بشكل صحيح' : 'Please fill restaurant name and estimated value correctly',
         'error'
       );
+      markSaveActionFailure();
       return;
     }
 
@@ -264,10 +269,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
       lastContact: leadForm.lastContact || nowDate
     };
 
-    // Automatically close the modal immediately and reset fields
-    setShowAddLeadModal(false);
-    resetLeadForm();
-
+    setActiveSalesTask('add_lead');
     try {
       const docRef = await addDoc(collection(db, 'leads'), payload);
       await addDoc(collection(db, 'activities'), {
@@ -288,7 +290,13 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
         isAr ? `تم تسجيل فرصة البيع بنجاح باسم الموظف: ${actorName}` : `Sales lead registered under employee: ${actorName}`,
         'success'
       );
+      setActiveSalesTask(null);
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      setShowAddLeadModal(false);
+      resetLeadForm();
     } catch (err) {
+      markSaveActionFailure();
+      setActiveSalesTask(null);
       handleFirestoreError(err, OperationType.CREATE, 'leads');
     }
   };
@@ -370,15 +378,24 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
       changeSummary: `Permanently deleted sales lead "${targetLead?.companyName || id}" (Registered by: ${targetLead?.registeredByName || targetLead?.salesPerson || 'N/A'}, Value: ${targetLead?.estimatedValue || 0} AED)`,
       beforeSnapshot: targetLead || { id }
     });
-    if (!confirmed) return;
+    if (!confirmed) {
+      markSaveActionFailure();
+      return false;
+    }
 
     try {
       await deleteDoc(doc(db, 'leads', id));
-      setShowLeadDetailsModal(false);
-      setSelectedLead(null);
-      showSalesNotice(isAr ? 'تم حذف العميل المحتمل وتسجيل العملية في سجل الإجراءات' : 'Lead deleted and logged in Actions History', 'info');
+      showSalesNotice(isAr ? 'تم حذف العميل المحتمل وتسجيل العملية في سجل الإجراءات' : 'Lead deleted and logged in Actions History', 'success');
+      if (showLeadDetailsModal) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        setShowLeadDetailsModal(false);
+        setSelectedLead(null);
+      }
+      return true;
     } catch (err) {
+      markSaveActionFailure();
       handleFirestoreError(err, OperationType.DELETE, `leads/${id}`);
+      return false;
     }
   };
 
@@ -424,8 +441,12 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
       return;
     }
 
-    if (!selectedLead || !selectedLead.id) return;
+    if (!selectedLead || !selectedLead.id) {
+      markSaveActionFailure();
+      return;
+    }
 
+    setActiveSalesTask('activity');
     try {
       const payload: Omit<LeadActivity, 'id'> = {
         leadId: selectedLead.id,
@@ -457,6 +478,9 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
         skipActivityLog: true
       });
 
+      showSalesNotice(isAr ? `تم تسجيل المتابعة باسم ${actorName}` : `Follow-up recorded under ${actorName}`, 'success');
+      setActiveSalesTask(null);
+      await new Promise((resolve) => setTimeout(resolve, 600));
       setShowActivityModal(false);
       setActivityForm({
         type: 'Call',
@@ -464,8 +488,9 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
         nextFollowUp: '',
         date: new Date().toISOString().split('T')[0]
       });
-      showSalesNotice(isAr ? `تم تسجيل المتابعة باسم ${actorName}` : `Follow-up recorded under ${actorName}`, 'success');
     } catch (err) {
+      markSaveActionFailure();
+      setActiveSalesTask(null);
       handleFirestoreError(err, OperationType.CREATE, 'activities');
     }
   };
@@ -518,8 +543,12 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
     if (e && typeof e.preventDefault === 'function') {
       e.preventDefault();
     }
-    if (!selectedLead || !selectedLead.id) return;
+    if (!selectedLead || !selectedLead.id) {
+      markSaveActionFailure();
+      return;
+    }
 
+    setActiveSalesTask('quotation');
     try {
       const calculatedVat = quoteForm.price * 0.05;
       const quotationDetails = {
@@ -566,14 +595,18 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
       };
       await addDoc(collection(db, 'activities'), activityPayload);
 
-      setShowQuotationModal(false);
       showSalesNotice(
         isAr
           ? `تم إنشاء عرض السعر بواسطة ${actorName} وتحديث الحالة إلى "تم إرسال العرض"`
           : `Quotation generated by ${actorName} and lead status updated to "Quotation Sent"`,
         'success'
       );
+      setActiveSalesTask(null);
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      setShowQuotationModal(false);
     } catch (err) {
+      markSaveActionFailure();
+      setActiveSalesTask(null);
       showSalesNotice(`Error generating quotation: ${err instanceof Error ? err.message : String(err)}`, 'error');
     }
   };
@@ -1260,13 +1293,14 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                               >
                                 <Eye className="w-4 h-4" />
                               </button>
-                              <button
+                              <SaveActionButton
+                                compact
                                 onClick={() => handleDeleteLead(lead.id!)}
                                 className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition cursor-pointer"
                                 title={isAr ? 'حذف' : 'Delete'}
                               >
                                 <Trash2 className="w-4 h-4" />
-                              </button>
+                              </SaveActionButton>
                             </div>
                           </div>
                         </div>
@@ -1347,13 +1381,14 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                                   >
                                     <Eye className="w-4 h-4" />
                                   </button>
-                                  <button
+                                  <SaveActionButton
+                                    compact
                                     onClick={() => handleDeleteLead(lead.id!)}
-                                    className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition"
+                                    className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition cursor-pointer"
                                     title={isAr ? 'حذف' : 'Delete'}
                                   >
                                     <Trash2 className="w-4 h-4" />
-                                  </button>
+                                  </SaveActionButton>
                                 </div>
                               </td>
                             </tr>
@@ -2041,12 +2076,13 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                 >
                   {isAr ? 'إلغاء' : 'Cancel'}
                 </button>
-                <button
+                <SaveActionButton
                   type="submit"
+                  isLoading={activeSalesTask === 'add_lead'}
                   className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold cursor-pointer"
                 >
                   {isAr ? 'حفظ العميل' : 'Add Lead'}
-                </button>
+                </SaveActionButton>
               </div>
             </form>
           </motion.div>
@@ -2284,18 +2320,16 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
 
             {/* Footer */}
             <div className="p-5 border-t border-slate-100 dark:border-slate-800 flex justify-between items-center no-print">
-              <button
-                type="button"
+              <SaveActionButton
                 onClick={() => handleDeleteLead(selectedLead.id!)}
                 className="px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg font-bold text-xs cursor-pointer"
               >
                 {isAr ? 'حذف العميل المحتمل' : 'Delete Lead'}
-              </button>
+              </SaveActionButton>
 
               <div className="flex gap-2">
                 {selectedLead.status !== 'won' && (
-                  <button
-                    type="button"
+                  <SaveActionButton
                     onClick={async () => {
                       await handleUpdateLead(selectedLead.id!, { status: 'won' }, {
                         action: 'Deal Marked as Won',
@@ -2312,7 +2346,7 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                     className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs cursor-pointer"
                   >
                     {isAr ? 'كسب العميل (WON)' : 'Mark as Won'}
-                  </button>
+                  </SaveActionButton>
                 )}
 
                 {selectedLead.status !== 'lost' && (
@@ -2412,12 +2446,13 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                 >
                   {isAr ? 'إلغاء' : 'Cancel'}
                 </button>
-                <button
+                <SaveActionButton
                   type="submit"
+                  isLoading={activeSalesTask === 'activity'}
                   className="px-4 py-2 bg-indigo-600 text-white rounded-lg font-bold cursor-pointer"
                 >
                   {isAr ? 'تسجيل النشاط' : 'Log Activity'}
-                </button>
+                </SaveActionButton>
               </div>
             </form>
           </motion.div>
@@ -2518,12 +2553,13 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                 >
                   {isAr ? 'إلغاء' : 'Cancel'}
                 </button>
-                <button
+                <SaveActionButton
                   type="submit"
+                  isLoading={activeSalesTask === 'quotation'}
                   className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-bold cursor-pointer"
                 >
                   {isAr ? 'إرسال عرض السعر وتغيير الحالة' : 'Send SLA Quotation'}
-                </button>
+                </SaveActionButton>
               </div>
             </form>
           </motion.div>
@@ -2549,18 +2585,29 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (!selectedLead.id) return;
-                await handleUpdateLead(
-                  selectedLead.id,
-                  { status: 'lost', lostReason: lostReasonInput.trim() || 'Not specified' },
-                  {
-                    action: 'Deal Marked as Lost',
-                    actionAr: 'تحديث الصفقة كخسارة (LOST)',
-                    details: `Reason: ${lostReasonInput.trim() || 'Not specified'} (By ${actorName})`
-                  }
-                );
-                setShowLostReasonModal(false);
-                showSalesNotice(isAr ? `تم تحديث حالة الصفقة إلى خسارة بواسطة ${actorName}` : `Lead marked as Lost by ${actorName}.`, 'info');
+                if (!selectedLead.id) {
+                  markSaveActionFailure();
+                  return;
+                }
+                setActiveSalesTask('lost');
+                try {
+                  await handleUpdateLead(
+                    selectedLead.id,
+                    { status: 'lost', lostReason: lostReasonInput.trim() || 'Not specified' },
+                    {
+                      action: 'Deal Marked as Lost',
+                      actionAr: 'تحديث الصفقة كخسارة (LOST)',
+                      details: `Reason: ${lostReasonInput.trim() || 'Not specified'} (By ${actorName})`
+                    }
+                  );
+                  showSalesNotice(isAr ? `تم تحديث حالة الصفقة إلى خسارة بواسطة ${actorName}` : `Lead marked as Lost by ${actorName}.`, 'info');
+                  setActiveSalesTask(null);
+                  await new Promise((resolve) => setTimeout(resolve, 600));
+                  setShowLostReasonModal(false);
+                } catch {
+                  markSaveActionFailure();
+                  setActiveSalesTask(null);
+                }
               }}
               className="p-5 space-y-4 text-xs"
             >
@@ -2584,12 +2631,13 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
                 >
                   {isAr ? 'إلغاء' : 'Cancel'}
                 </button>
-                <button
+                <SaveActionButton
                   type="submit"
+                  isLoading={activeSalesTask === 'lost'}
                   className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold cursor-pointer"
                 >
                   {isAr ? 'تأكيد الخسارة' : 'Confirm Lost'}
-                </button>
+                </SaveActionButton>
               </div>
             </form>
           </motion.div>

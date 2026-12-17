@@ -3,6 +3,9 @@ import { db, collection, addDoc, updateDoc, doc, deleteDoc, isValidSignatureData
 import { Client, BillingRecord, BillingStatus, InvoiceHistoryEntry, FranchiseInvoiceBranchItem, ServiceLog, UserProfile } from '../types';
 import { DollarSign, Search, Calendar, Plus, Trash2, CheckCircle2, AlertTriangle, Clock, CreditCard, Sparkles, Receipt, RefreshCw, FileText, Download, X, Check, MessageSquare, MessageCircle, Upload, Folder, FolderArchive, Edit3, ArrowLeft, BarChart3, Filter, CheckSquare, Layers, PieChart, ExternalLink, ArrowRight, CornerUpLeft, ShieldCheck, ChevronRight, Printer, Truck, Users, PenTool, Eraser, Save, ChevronDown, ArrowUp, ArrowDown, ArrowUpDown, Share2, UserPlus, History, Building2 } from 'lucide-react';
 import WingiLogo from './WingiLogo';
+import { WingiInlineLoader } from './WingiLoader';
+import SaveActionButton, { AnimatedCheckmark } from './SaveActionButton';
+import { showAppToast, markSaveActionFailure } from '../utils/appToast';
 import OfficialInvoiceSheet from './OfficialInvoiceSheet';
 import SearchableClientSelect from './SearchableClientSelect';
 import ClientStatementReport from './ClientStatementReport';
@@ -327,6 +330,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
 
   const triggerAlert = (text: string, type: 'success' | 'error' | 'info' = 'info') => {
     setAlertMessage({ text, type });
+    showAppToast(text, type);
     setTimeout(() => {
       setAlertMessage(null);
     }, 4500);
@@ -418,13 +422,14 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
         `Due ${totalDueNum} AED (VAT: ${vatDueNum} AED), Status: ${finalStatus}`
       ).catch(err => console.warn('History log edit error:', err));
 
+      setIsSavingEdit(false);
+      triggerAlert('Invoice document updated successfully in cloud ledger.', 'success');
+      await new Promise((r) => setTimeout(r, 700));
       setShowEditModal(false);
       setEditingRecord(null);
-      triggerAlert('Invoice document updated successfully in cloud ledger.', 'success');
     } catch (err) {
       console.error('Error updating invoice:', err);
       triggerAlert('Failed to save invoice updates.', 'error');
-    } finally {
       setIsSavingEdit(false);
     }
   };
@@ -858,14 +863,15 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
         `Created invoice for ${recordPayload.clientName} (Due: ${dueDate}, Amount: ${totalDueNum} AED)`
       ).catch(err => console.warn('History log create error:', err));
 
+      setIsSubmittingInvoice(false);
+      triggerAlert('Client invoice generated successfully.', 'success');
+      await new Promise((r) => setTimeout(r, 700));
       setShowCreateModal(false);
       setSelectedClientId('');
       setInvoiceNotes('');
-      triggerAlert('Client invoice generated successfully.', 'success');
     } catch (err) {
       console.error('Error creating invoice:', err);
       triggerAlert('Failed to generate client billing invoice.', 'error');
-    } finally {
       setIsSubmittingInvoice(false);
     }
   };
@@ -1133,7 +1139,6 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
         }
       }
 
-      setShowAutoGenModal(false);
       let summaryMsg = isAr
         ? `تم إنشاء ${createdCount} فاتورة بنجاح (${updatedCount} تم تحديثها).`
         : `Success! Generated ${createdCount} invoices (${updatedCount} updated).`;
@@ -1147,11 +1152,13 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
           ? ` (${skippedExistingCount} فاتورة موجودة مسبقاً لم تتغير).`
           : ` (${skippedExistingCount} existing invoices left intact).`;
       }
+      setIsAutoGenerating(false);
       triggerAlert(summaryMsg, 'success');
+      await new Promise((r) => setTimeout(r, 700));
+      setShowAutoGenModal(false);
     } catch (err) {
       console.error('Error bulk billing with bracket:', err);
       triggerAlert(isAr ? 'فشل إنشاء الفواتير التلقائية' : 'Failed generating bulk monthly bill sheets.', 'error');
-    } finally {
       setIsAutoGenerating(false);
     }
   };
@@ -1210,13 +1217,14 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
           : `Partial payment recorded (${Number(amountPaid)} AED of ${activeRecord.amountDue} AED)`
       ).catch(err => console.warn('History log payment error:', err));
 
+      setIsSubmittingPayment(false);
+      triggerAlert('Receipt recorded and ledger statuses synchronized.', 'success');
+      await new Promise((r) => setTimeout(r, 700));
       setShowPaymentModal(false);
       setActiveRecord(null);
-      triggerAlert('Receipt recorded and ledger statuses synchronized.', 'success');
     } catch (err) {
       console.error('Error saving payment metrics:', err);
       triggerAlert('Failed recording client payment transaction.', 'error');
-    } finally {
       setIsSubmittingPayment(false);
     }
   };
@@ -1232,8 +1240,6 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
       avatarColor: 'bg-indigo-600'
     };
 
-    setDeleteRecordId(null);
-
     const confirmed = await requestPasswordDeletion({
       currentUser: actorUser,
       actionType: 'BILLING_DELETE',
@@ -1243,7 +1249,11 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
       changeSummary: `Deleted billing invoice ${recToDelete ? formatInvoiceRef(recToDelete) : id} (${recToDelete?.amountDue || 0} AED)`,
       beforeSnapshot: recToDelete || { id }
     });
-    if (!confirmed) return;
+    if (!confirmed) {
+      setDeleteRecordId(null);
+      markSaveActionFailure();
+      return false;
+    }
 
     try {
       if (recToDelete) {
@@ -1255,9 +1265,17 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
       }
       await deleteDoc(doc(db, 'billing_records', id));
       triggerAlert('Billing invoice deleted successfully and logged in Actions History.', 'success');
+      if (deleteRecordId === id) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+      }
+      setDeleteRecordId(null);
+      return true;
     } catch (err) {
       console.error('Error removing invoice:', err);
       triggerAlert('Failed to delete billing entry.', 'error');
+      markSaveActionFailure();
+      setDeleteRecordId(null);
+      return false;
     }
   };
 
@@ -2041,9 +2059,9 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                                   Pay
                                 </button>
                               )}
-                              <button type="button" onClick={() => record.id && handleDeleteRecord(record.id)} className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer" title="Delete Invoice">
+                              <SaveActionButton compact onClick={() => record.id && handleDeleteRecord(record.id)} className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer" title="Delete Invoice">
                                 <Trash2 className="w-4 h-4" />
-                              </button>
+                              </SaveActionButton>
                             </div>
                           </div>
                         );
@@ -2241,14 +2259,14 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                                     )}
 
                                     {/* Delete Button */}
-                                    <button
-                                      type="button"
+                                    <SaveActionButton
+                                      compact
                                       onClick={() => record.id && handleDeleteRecord(record.id)}
                                       className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
                                       title="Delete Invoice"
                                     >
                                       <Trash2 className="w-4 h-4" />
-                                    </button>
+                                    </SaveActionButton>
                                   </div>
                                 </td>
                               </tr>
@@ -2289,7 +2307,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                   disabled={isLoadingGlobalHistory}
                   className="min-h-[38px] px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isLoadingGlobalHistory ? 'animate-spin' : ''}`} />
+                  {isLoadingGlobalHistory ? <WingiInlineLoader className="w-5 h-5" /> : <RefreshCw className="w-3.5 h-3.5" />}
                   <span>{isAr ? 'تحديث' : 'Refresh'}</span>
                 </button>
 
@@ -3780,9 +3798,9 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                       )}
                       {deleteRecordId === record.id ? (
                         <div className="flex items-center gap-1.5">
-                          <button onClick={() => record.id && handleDeleteRecord(record.id)} className="px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[10px] font-bold uppercase cursor-pointer whitespace-nowrap">
+                          <SaveActionButton onClick={() => record.id && handleDeleteRecord(record.id)} className="px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[10px] font-bold uppercase cursor-pointer whitespace-nowrap">
                             Confirm
-                          </button>
+                          </SaveActionButton>
                           <button onClick={() => setDeleteRecordId(null)} className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-500 rounded-lg text-[10px] font-bold uppercase cursor-pointer whitespace-nowrap">
                             No
                           </button>
@@ -4070,12 +4088,12 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                             )}
                             {deleteRecordId === record.id ? (
                               <div className="flex items-center gap-1.5 animate-fade-in">
-                                <button
+                                <SaveActionButton
                                   onClick={() => record.id && handleDeleteRecord(record.id)}
                                   className="px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[9px] font-bold uppercase tracking-wider cursor-pointer whitespace-nowrap"
                                 >
                                   Confirm
-                                </button>
+                                </SaveActionButton>
                                 <button
                                   onClick={() => setDeleteRecordId(null)}
                                   className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-500 rounded-lg text-[9px] font-bold uppercase tracking-wider cursor-pointer whitespace-nowrap"
@@ -4297,13 +4315,16 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                 >
                   Discard
                 </button>
-                <button
+                <SaveActionButton
                   type="submit"
-                  disabled={isSubmittingInvoice}
-                  className="flex-1 py-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-[10px] font-bold uppercase tracking-widest transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  isLoading={isSubmittingInvoice}
+                  isAr={isAr}
+                  savingText={isAr ? 'جاري الإنشاء...' : 'Generating...'}
+                  savedText={isAr ? 'تم الإصدار' : 'Issued'}
+                  className="flex-1 py-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-[10px] font-bold uppercase tracking-widest transition flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  {isSubmittingInvoice ? 'Generating...' : 'Issue Invoice'}
-                </button>
+                  {isAr ? 'إصدار الفاتورة' : 'Issue Invoice'}
+                </SaveActionButton>
               </div>
             </form>
           </div>
@@ -4370,13 +4391,16 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                 >
                   Discard
                 </button>
-                <button
+                <SaveActionButton
                   type="submit"
-                  disabled={isSubmittingPayment}
-                  className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[10px] font-bold uppercase tracking-widest transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  isLoading={isSubmittingPayment}
+                  isAr={isAr}
+                  savingText={isAr ? 'جاري التسجيل...' : 'Recording...'}
+                  savedText={isAr ? 'تم تسجيل السداد' : 'Payment Saved'}
+                  className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[10px] font-bold uppercase tracking-widest transition flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  {isSubmittingPayment ? 'Recording...' : 'Register Paid Sum'}
-                </button>
+                  {isAr ? 'تسجيل الدفعة' : 'Register Paid Sum'}
+                </SaveActionButton>
               </div>
             </form>
           </div>
@@ -4521,13 +4545,16 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                 >
                   Cancel
                 </button>
-                <button
+                <SaveActionButton
                   type="submit"
-                  disabled={isSubmittingInvoice}
-                  className="flex-1 py-3 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black rounded-xl text-[10px] uppercase tracking-widest transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  isLoading={isSavingEdit}
+                  isAr={isAr}
+                  savingText={isAr ? 'جاري الحفظ...' : 'Saving...'}
+                  savedText={isAr ? 'تم الحفظ' : 'Saved'}
+                  className="flex-1 py-3 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black rounded-xl text-[10px] uppercase tracking-widest transition flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  {isSubmittingInvoice ? 'Saving...' : 'Save Changes'}
-                </button>
+                  {isAr ? 'حفظ التعديلات' : 'Save Changes'}
+                </SaveActionButton>
               </div>
             </form>
           </div>
@@ -4782,16 +4809,16 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                 >
                   No, Cancel
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    showConfirmModal.onConfirm();
+                <SaveActionButton
+                  onClick={async () => {
+                    await showConfirmModal.onConfirm();
+                    await new Promise((resolve) => setTimeout(resolve, 600));
                     setShowConfirmModal(null);
                   }}
                   className="flex-1 py-2.5 rounded-xl text-[10px] font-bold uppercase tracking-widest text-white bg-slate-900 hover:bg-slate-800 cursor-pointer transition text-center"
                 >
                   Yes, Proceed
-                </button>
+                </SaveActionButton>
               </div>
             </div>
           </div>
@@ -5043,16 +5070,19 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                   </button>
 
                   {activePrintRecord?.id && (invoiceIssuerSig || invoiceClientSig) && (
-                    <button
+                    <SaveActionButton
                       type="button"
                       onClick={handleSaveSignatureToRecord}
-                      disabled={isSavingSignature}
-                      className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[10px] font-black uppercase tracking-wider transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      isLoading={isSavingSignature}
+                      isAr={invoiceLang === 'ar'}
+                      savingText={invoiceLang === 'ar' ? 'جاري الحفظ...' : 'Saving...'}
+                      savedText={invoiceLang === 'ar' ? 'تم الحفظ' : 'Saved'}
+                      className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[10px] font-black uppercase tracking-wider transition flex items-center gap-1 cursor-pointer"
                       title="Save these digital signatures permanently to the billing record"
                     >
                       <Save className="w-3 h-3" />
-                      <span>{isSavingSignature ? 'Saving...' : (invoiceLang === 'ar' ? 'حفظ بالسجل' : 'Save to Record')}</span>
-                    </button>
+                      <span>{invoiceLang === 'ar' ? 'حفظ بالسجل' : 'Save to Record'}</span>
+                    </SaveActionButton>
                   )}
 
                   {(invoiceIssuerSig || invoiceClientSig) && (
@@ -5551,7 +5581,10 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
           alertMessage.type === 'success' ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 
           alertMessage.type === 'error' ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-slate-900 border-slate-800 text-white'
         }`}>
-          {alertMessage.text}
+          {alertMessage.type === 'success' && (
+            <AnimatedCheckmark size={18} strokeWidth={2.6} strokeColor="#059669" circleColor="#10b981" />
+          )}
+          <span>{alertMessage.text}</span>
         </div>
       )}
 
@@ -5961,19 +5994,21 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                   {isAr ? 'إلغاء' : 'Cancel'}
                 </button>
 
-                <button
+                <SaveActionButton
                   type="button"
-                  disabled={isAutoGenerating || readyToBillCount === 0}
+                  isLoading={isAutoGenerating}
+                  disabled={readyToBillCount === 0}
+                  isAr={isAr}
+                  savingText={isAr ? 'جاري إنشاء الفواتير...' : 'Generating Invoices...'}
+                  savedText={isAr ? 'تم الإصدار' : 'Generated'}
                   onClick={() => executeBulkGenerateWithBracket(autoGenPeriod, autoGenBracket)}
-                  className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer shadow-md disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                  className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer shadow-md flex items-center gap-2"
                 >
                   <Sparkles className="w-4 h-4" />
                   <span>
-                    {isAutoGenerating
-                      ? (isAr ? 'جاري إنشاء الفواتير...' : 'Generating Invoices...')
-                      : (isAr ? `تأكيد وإنشاء (${readyToBillCount} فاتورة)` : `Generate ${readyToBillCount} Invoices`)}
+                    {isAr ? `تأكيد وإنشاء (${readyToBillCount} فاتورة)` : `Generate ${readyToBillCount} Invoices`}
                   </span>
-                </button>
+                </SaveActionButton>
               </div>
             </div>
           </div>

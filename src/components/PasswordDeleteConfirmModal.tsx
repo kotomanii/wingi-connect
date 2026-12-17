@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ShieldAlert, Lock, Eye, EyeOff, Trash2, X, AlertCircle, CheckCircle2, RefreshCw } from 'lucide-react';
+import { ShieldAlert, Lock, Eye, EyeOff, Trash2, X, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { WingiInlineLoader } from './WingiLoader';
 import { UserProfile } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
 import { logPasscodeAction, verifyUserAccountPassword } from '../utils/passcodeAuditLogger';
@@ -271,7 +272,7 @@ export default function PasswordDeleteConfirmModal({ currentUser }: PasswordDele
             >
               {isVerifying ? (
                 <>
-                  <RefreshCw className="w-4 h-4 animate-spin" />
+                  <WingiInlineLoader className="w-5 h-5" />
                   <span>{isAr ? 'جارٍ التحقق...' : 'Verifying...'}</span>
                 </>
               ) : (

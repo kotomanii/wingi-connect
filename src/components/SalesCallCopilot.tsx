@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Lead, Client, LeadActivity, SalesCallSession, TranscriptLine, UserProfile } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
 import { motion, AnimatePresence } from 'motion/react';
+import { WingiInlineLoader } from './WingiLoader';
 import { 
   Phone, 
   PhoneCall, 
@@ -1106,7 +1107,7 @@ export default function SalesCallCopilot({
                   {isAr ? 'تكتيكات وردود AI المباشرة' : 'Live AI Copilot Recommended Responses'}
                 </h3>
                 {isCopilotLoading && (
-                  <RefreshCw className="w-4 h-4 text-indigo-600 animate-spin" />
+                  <WingiInlineLoader className="w-5 h-5" />
                 )}
               </div>
 

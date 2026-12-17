@@ -1,5 +1,6 @@
 import React from 'react';
-import { Building2, ShieldCheck, FileText, Calendar, FolderArchive, Loader2 } from 'lucide-react';
+import { Building2, ShieldCheck, Calendar, FolderArchive } from 'lucide-react';
+import { WingiInlineLoader } from './WingiLoader';
 
 interface ClientPortalSkeletonProps {
   seniorMode?: boolean;
@@ -14,12 +15,9 @@ export const ClientPortalSkeleton: React.FC<ClientPortalSkeletonProps> = ({
 
   return (
     <div className="w-full max-w-6xl mx-auto space-y-6 select-none" dir={isRtl ? 'rtl' : 'ltr'}>
-      {/* Top Spinning Loading Circle Badge */}
-      <div className="flex items-center justify-center gap-3 py-2.5 px-5 bg-indigo-50 dark:bg-indigo-950/70 border border-indigo-200 dark:border-indigo-800 rounded-2xl w-fit mx-auto text-indigo-700 dark:text-indigo-300 text-xs font-extrabold font-mono shadow-xs">
-        <div className="relative flex items-center justify-center">
-          <Loader2 className="w-5 h-5 animate-spin text-indigo-600 dark:text-indigo-400" />
-          <div className="absolute inset-0 rounded-full border-2 border-indigo-400/20 animate-ping" />
-        </div>
+      {/* Top Wingi 3D Loading Badge */}
+      <div className="flex items-center justify-center gap-3 py-2 px-5 bg-indigo-50 dark:bg-indigo-950/70 border border-indigo-200 dark:border-indigo-800 rounded-2xl w-fit mx-auto text-indigo-700 dark:text-indigo-300 text-xs font-extrabold font-mono shadow-xs">
+        <WingiInlineLoader className="w-8 h-8" />
         <span>{isRtl ? 'جاري تحميل الملف وسجلات الامتثال من قاعدة البيانات...' : 'Loading client profile & municipal compliance records...'}</span>
       </div>
 
@@ -27,8 +25,8 @@ export const ClientPortalSkeleton: React.FC<ClientPortalSkeletonProps> = ({
         {/* Top Banner Loader */}
         <div className="bg-slate-200/60 dark:bg-slate-900/60 border border-slate-300/40 dark:border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="flex items-center gap-3 w-full sm:w-auto">
-            <div className="w-9 h-9 bg-slate-300 dark:bg-slate-800 rounded-xl shrink-0 flex items-center justify-center">
-              <Loader2 className="w-4 h-4 animate-spin text-slate-400" />
+            <div className="w-9 h-9 bg-transparent rounded-xl shrink-0 flex items-center justify-center">
+              <WingiInlineLoader className="w-8 h-8" />
             </div>
             <div className="space-y-1.5 flex-1">
               <div className="h-3.5 bg-slate-300 dark:bg-slate-800 rounded w-48 sm:w-64" />

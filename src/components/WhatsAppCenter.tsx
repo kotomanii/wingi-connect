@@ -1,6 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { db, handleFirestoreError, OperationType, collection, addDoc, onSnapshot, query, orderBy, limit } from '../firebase';
 import { Client, ServiceLog, BillingRecord, WhatsAppLog, WhatsAppTemplateType } from '../types';
+import WingiLoader, { WingiInlineLoader } from './WingiLoader';
+import SaveActionButton from './SaveActionButton';
+import { markSaveActionFailure } from '../utils/appToast';
 import {
   MessageSquare,
   Send,
@@ -559,15 +562,18 @@ Please ensure our team has safe and unobstructed access to the grease trap unit.
     setFeedback(null);
     if (!selectedClientId) {
       setFeedback({ type: 'error', message: 'Please select a recipient client first.' });
-      return;
+      markSaveActionFailure();
+      return false;
     }
     if (!selectedPhone.trim()) {
       setFeedback({ type: 'error', message: 'Recipient phone number is empty.' });
-      return;
+      markSaveActionFailure();
+      return false;
     }
     if ((templateType === 'custom' || templateType === 'custom_message') && !customMessage.trim()) {
       setFeedback({ type: 'error', message: 'Please write a custom message text.' });
-      return;
+      markSaveActionFailure();
+      return false;
     }
 
     const messageText = getPopulatedMessage();
@@ -613,7 +619,8 @@ Please ensure our team has safe and unobstructed access to the grease trap unit.
             waWebUrl,
             messageText
           });
-          return;
+          markSaveActionFailure();
+          return false;
         }
 
         // Write log record to Firestore only after confirmed API dispatch
@@ -1033,31 +1040,20 @@ Please ensure our team has safe and unobstructed access to the grease trap unit.
 
           {/* Action Send block */}
           <div className="pt-4 border-t border-slate-100 flex flex-col gap-2 mt-4">
-            <button
+            <SaveActionButton
               id="whatsapp-send-api-btn"
-              type="button"
               disabled={isSending || !selectedClientId}
               onClick={() => handleSendMessage('api')}
               className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-700 active:scale-98 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-2 shadow-md shadow-emerald-900/10 cursor-pointer disabled:opacity-50"
               title="Dispatches automatically in the background without opening WhatsApp or requiring technician to press send"
             >
-              {isSending ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin text-white" />
-                  <span>{messageLanguage === 'ar' ? 'جاري الإرسال التلقائي...' : 'Auto-Dispatching via Engine...'}</span>
-                </>
-              ) : (
-                <>
-                  <Zap className="w-4 h-4 text-amber-300" />
-                  <span>{messageLanguage === 'ar' ? '⚡ إرسال تلقائي فوري (بلمسة واحدة)' : '⚡ 1-Press Automated WhatsApp Send'}</span>
-                </>
-              )}
-            </button>
+              <Zap className="w-4 h-4 text-amber-300" />
+              <span>{messageLanguage === 'ar' ? '⚡ إرسال تلقائي فوري (بلمسة واحدة)' : '⚡ 1-Press Automated WhatsApp Send'}</span>
+            </SaveActionButton>
             
             <div className="grid grid-cols-2 gap-2">
-              <button
+              <SaveActionButton
                 id="whatsapp-send-direct-btn"
-                type="button"
                 disabled={isSending || !selectedClientId}
                 onClick={() => handleSendMessage('direct')}
                 className="py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 hover:border-slate-300 font-bold text-[9px] uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
@@ -1065,11 +1061,10 @@ Please ensure our team has safe and unobstructed access to the grease trap unit.
               >
                 <MessageSquare className="w-3 h-3 text-slate-500" />
                 <span>Launch App / Chat</span>
-              </button>
+              </SaveActionButton>
               
-              <button
+              <SaveActionButton
                 id="whatsapp-send-simulated-btn"
-                type="button"
                 disabled={isSending || !selectedClientId}
                 onClick={() => handleSendMessage('simulate')}
                 className="py-2.5 bg-white hover:bg-slate-50 text-slate-600 border border-slate-200 border-dashed hover:border-slate-300 font-bold text-[9px] uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
@@ -1077,7 +1072,7 @@ Please ensure our team has safe and unobstructed access to the grease trap unit.
               >
                 <RefreshCw className="w-3 h-3 text-slate-400 animate-spin-slow" />
                 <span>Simulate Dispatch</span>
-              </button>
+              </SaveActionButton>
             </div>
           </div>
         </div>
@@ -1163,8 +1158,8 @@ Please ensure our team has safe and unobstructed access to the grease trap unit.
             {/* Logs List Container */}
             <div className="overflow-y-auto max-h-[380px] flex-1 space-y-2 pr-1">
               {isLoadingLogs ? (
-                <div className="text-center py-12 text-slate-400 font-medium text-xs font-mono">
-                  <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-indigo-500" />
+                <div className="text-center py-8 text-slate-400 font-medium text-xs font-mono flex flex-col items-center justify-center gap-2">
+                  <WingiLoader fullScreen={false} size="xs" />
                   Syncing logs with cloud...
                 </div>
               ) : filteredLogs.length === 0 ? (

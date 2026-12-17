@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useRef } from 'react';
 import { Client, BillingRecord, BillingStatus } from '../types';
+import { WingiInlineLoader } from './WingiLoader';
 import { 
   Printer, 
   Download, 
@@ -480,7 +481,7 @@ export default function ClientStatementReport({
                 disabled={isSharing}
                 className="min-h-[38px] px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold rounded-l-xl rtl:rounded-l-none rtl:rounded-r-xl text-xs transition flex items-center gap-1.5 cursor-pointer"
               >
-                {isSharing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Share2 className="w-4 h-4" />}
+                {isSharing ? <WingiInlineLoader className="w-5 h-5" /> : <Share2 className="w-4 h-4" />}
                 <span>{isSharing ? (isAr ? 'جارِ المشاركة...' : 'Sharing...') : (isAr ? 'مشاركة' : 'Share')}</span>
               </button>
               <button

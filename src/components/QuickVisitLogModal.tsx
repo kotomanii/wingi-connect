@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import ExifReader from 'exifreader';
+import { WingiInlineLoader } from './WingiLoader';
+import SaveActionButton from './SaveActionButton';
 import {
   db,
   collection,
@@ -1105,6 +1107,8 @@ export default function QuickVisitLogModal({
         setDamageMedia([]);
         setDamageMediaMeta([]);
       } else {
+        setIsSaving(false);
+        await new Promise((r) => setTimeout(r, 720));
         onClose();
       }
     } catch (err: any) {
@@ -2158,8 +2162,12 @@ export default function QuickVisitLogModal({
 
               {!isReadOnly && (
                 <>
-                  <button
+                  <SaveActionButton
                     type="submit"
+                    isLoading={isSaving && saveAnotherRef.current}
+                    isAr={isAr}
+                    savingText={isAr ? 'جاري الحفظ...' : 'Saving...'}
+                    savedText={isAr ? 'تم الحفظ' : 'Saved'}
                     disabled={isSaving || !selectedClientId}
                     onClick={() => {
                       saveAnotherRef.current = true;
@@ -2168,35 +2176,35 @@ export default function QuickVisitLogModal({
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>{isAr ? 'حفظ وإضافة أخرى' : 'Save & Add Another'}</span>
-                  </button>
+                  </SaveActionButton>
 
-                  <button
+                  <SaveActionButton
                     type="submit"
+                    isLoading={isSaving && !saveAnotherRef.current}
+                    isAr={isAr}
+                    savingText={isAr ? 'جاري الحفظ...' : 'Saving visit...'}
+                    savedText={isAr ? 'تم الحفظ' : 'Saved'}
                     disabled={isSaving || !selectedClientId}
                     onClick={() => {
                       saveAnotherRef.current = false;
                     }}
                     className="flex-1 min-h-[44px] px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold transition cursor-pointer disabled:opacity-45 flex items-center justify-center gap-2 shadow-xs whitespace-nowrap"
                   >
-                    {isSaving ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                    <Check className="w-4 h-4" />
                     <span>
                       {!selectedClientId
                         ? isAr
                           ? 'اختر العميل أولاً'
                           : 'Pick a client first'
-                        : isSaving
+                        : visitStatus === 'rescheduled'
                           ? isAr
-                            ? 'جاري الحفظ...'
-                            : 'Saving...'
-                          : visitStatus === 'rescheduled'
-                            ? isAr
-                              ? 'حفظ في الجدول'
-                              : 'Schedule Visit'
-                            : isAr
-                              ? 'حفظ الزيارة'
-                              : 'Save Visit Log'}
+                            ? 'حفظ في الجدول'
+                            : 'Schedule Visit'
+                          : isAr
+                            ? 'حفظ الزيارة'
+                            : 'Save Visit Log'}
                     </span>
-                  </button>
+                  </SaveActionButton>
                 </>
               )}
             </div>

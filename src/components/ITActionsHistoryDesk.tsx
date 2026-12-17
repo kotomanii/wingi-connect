@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import WingiLoader from './WingiLoader';
 import {
   History,
   Search,
@@ -223,8 +224,8 @@ export default function ITActionsHistoryDesk({ currentUser }: { currentUser?: Us
         </div>
 
         {loading ? (
-          <div className="p-12 text-center text-slate-400 text-xs flex items-center justify-center gap-2">
-            <RefreshCw className="w-4 h-4 animate-spin text-purple-600" />
+          <div className="p-8 text-center text-slate-400 text-xs flex flex-col items-center justify-center gap-2">
+            <WingiLoader fullScreen={false} size="xs" />
             <span>{isAr ? 'جاري تحميل سجل الإجراءات...' : 'Loading audit history...'}</span>
           </div>
         ) : filtered.length === 0 ? (

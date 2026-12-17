@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { WingiInlineLoader } from './WingiLoader';
 import { 
   Download, 
   FileSpreadsheet, 
@@ -1200,7 +1201,7 @@ export default function DataExportCenterModal({
               title="Download high-resolution printable PDF report with all filtered rows"
             >
               {isExportingPdf ? (
-                <RefreshCw className="w-4 h-4 animate-spin" />
+                <WingiInlineLoader className="w-5 h-5" />
               ) : (
                 <FileText className="w-4 h-4" />
               )}

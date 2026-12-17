@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { WingiInlineLoader } from './WingiLoader';
 import { 
   X, 
   Share2, 
@@ -359,7 +360,7 @@ export const DocumentShareModal: React.FC<DocumentShareModalProps> = ({
           }`}>
             {statusMessage.type === 'success' ? <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" /> :
              statusMessage.type === 'error' ? <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" /> :
-             <Loader2 className="w-4 h-4 text-indigo-400 shrink-0 animate-spin" />}
+             <WingiInlineLoader className="w-5 h-5" />}
             <span>{statusMessage.text}</span>
           </div>
         )}
@@ -395,7 +396,7 @@ export const DocumentShareModal: React.FC<DocumentShareModalProps> = ({
             >
               {isGenerating ? (
                 <>
-                  <Loader2 className="w-4 h-4 animate-spin text-slate-950" />
+                  <WingiInlineLoader className="w-5 h-5" />
                   <span>{isAr ? 'جاري تجهيز وحفظ ملف الـ PDF...' : 'Generating & Saving PDF File...'}</span>
                 </>
               ) : (

@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { WingiInlineLoader } from './WingiLoader';
+import SaveActionButton from './SaveActionButton';
 import {
   Navigation,
   MapPin,
@@ -43,7 +45,7 @@ import {
   deleteScheduledVisitInCloud,
 } from '../utils/scheduleEngine';
 import { useOfflineSync, getQueuedServiceLogs, QueuedServiceLog } from '../utils/OfflineSync';
-import { showAppToast } from '../utils/appToast';
+import { showAppToast, markSaveActionFailure } from '../utils/appToast';
 import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import {
   AREA_COORDINATES,
@@ -558,7 +560,10 @@ export default function TripView({
         status: removedStop.status,
       },
     });
-    if (!confirmed) return;
+    if (!confirmed) {
+      markSaveActionFailure();
+      return false;
+    }
 
     try {
       await deleteScheduledVisitInCloud({
@@ -587,17 +592,24 @@ export default function TripView({
           : 'Visit deleted and synced across GPS Route, Monthly Schedule & Schedule Editor.',
         'success'
       );
+      return true;
     } catch (err) {
       console.error('Error deleting stop from GPS Route:', err);
+      markSaveActionFailure();
       showAppToast(isAr ? 'فشل حذف الزيارة.' : 'Failed to delete stop from schedule.', 'error');
+      return false;
     }
   };
 
   const handleAddClientAsStop = async (client: Client) => {
-    if (!client.id || isSavingAddStop) return;
+    if (!client.id || isSavingAddStop) {
+      markSaveActionFailure();
+      return false;
+    }
     if (stops.some((s) => s.clientId === client.id)) {
       showAppToast(isAr ? 'العميل مضاف مسبقاً في هذه الرحلة.' : 'Client is already scheduled on this route.', 'info');
-      return;
+      markSaveActionFailure();
+      return false;
     }
 
     setIsSavingAddStop(true);
@@ -639,7 +651,6 @@ export default function TripView({
       layout.orderIds = updated.map((s) => s.clientId);
       persistTripLayoutAndRoute(layout);
       setHasCustomLayout(true);
-      setShowAddStopModal(false);
 
       showAppToast(
         isAr
@@ -647,9 +658,14 @@ export default function TripView({
           : `Added ${client.name} & synced to GPS Route, Monthly Schedule & Schedule Editor.`,
         'success'
       );
+      await new Promise((resolve) => setTimeout(resolve, 550));
+      setShowAddStopModal(false);
+      return true;
     } catch (err) {
       console.error('Error adding stop to schedule:', err);
+      markSaveActionFailure();
       showAppToast(isAr ? 'فشل إضافة المحطة.' : 'Failed to add stop to schedule.', 'error');
+      return false;
     } finally {
       setIsSavingAddStop(false);
     }
@@ -691,17 +707,19 @@ export default function TripView({
             .map((s, idx) => ({ ...s, sequence: idx + 1 }))
         );
       }
-      setShiftStopTarget(null);
+      const shiftedName = shiftStopTarget.client.name;
+      setIsSavingShiftStop(false);
       showAppToast(
         isAr
-          ? `تم ترحيل زيارة ${shiftStopTarget.client.name} إلى ${normNew} وتحديث جميع الجداول.`
-          : `Shifted ${shiftStopTarget.client.name} to ${normNew} — synced across GPS Route, Monthly Schedule & Schedule Editor.`,
+          ? `تم ترحيل زيارة ${shiftedName} إلى ${normNew} وتحديث جميع الجداول.`
+          : `Shifted ${shiftedName} to ${normNew} — synced across GPS Route, Monthly Schedule & Schedule Editor.`,
         'success'
       );
+      await new Promise((r) => setTimeout(r, 700));
+      setShiftStopTarget(null);
     } catch (err) {
       console.error('Error shifting stop date:', err);
       showAppToast(isAr ? 'فشل ترحيل موعد الزيارة.' : 'Failed to shift visit date.', 'error');
-    } finally {
       setIsSavingShiftStop(false);
     }
   };
@@ -1191,7 +1209,7 @@ export default function TripView({
                   disabled={isOfflineSyncing || !isOnline}
                   className="px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 bg-amber-500/20 text-amber-200 border border-amber-500/40 hover:bg-amber-500/30 transition cursor-pointer"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 text-amber-300 ${isOfflineSyncing ? 'animate-spin' : ''}`} />
+                  {isOfflineSyncing ? <WingiInlineLoader className="w-4 h-4" /> : <RefreshCw className="w-3.5 h-3.5 text-amber-300" />}
                   <span>
                     {isOfflineSyncing
                       ? isAr
@@ -1371,7 +1389,7 @@ export default function TripView({
               className="min-h-[42px] px-3.5 py-2 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               {isLocatingGps ? (
-                <RefreshCw className="w-4 h-4 animate-spin" />
+                <WingiInlineLoader className="w-5 h-5" />
               ) : (
                 <Sparkles className="w-4 h-4" />
               )}
@@ -1685,14 +1703,14 @@ export default function TripView({
                         >
                           <ArrowDown className="w-3.5 h-3.5" />
                         </button>
-                        <button
-                          type="button"
+                        <SaveActionButton
+                          compact
                           onClick={() => handleDeleteStop(trueIndex)}
                           className="p-1.5 text-rose-400 hover:text-rose-600 dark:hover:text-rose-300 transition cursor-pointer rounded-md"
                           title={isAr ? 'حذف المحطة' : 'Remove Stop'}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        </SaveActionButton>
                       </div>
                     </div>
 
@@ -2174,7 +2192,7 @@ export default function TripView({
                           <h4 className="text-sm font-bold text-slate-900 dark:text-white truncate">{client.name}</h4>
                           <p className="text-xs text-slate-500 dark:text-slate-400">{client.location || 'Al Ain'}</p>
                         </div>
-                        <button
+                        <SaveActionButton
                           onClick={() => handleAddClientAsStop(client)}
                           disabled={alreadyAdded || isSavingAddStop}
                           className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition shrink-0 ${
@@ -2187,12 +2205,10 @@ export default function TripView({
                             ? isAr
                               ? 'مضاف'
                               : 'Added'
-                            : isSavingAddStop
-                            ? '...'
                             : isAr
                             ? '+ إضافة'
                             : '+ Add'}
-                        </button>
+                        </SaveActionButton>
                       </div>
                     );
                   })}
@@ -2302,19 +2318,16 @@ export default function TripView({
                 >
                   {isAr ? 'إلغاء' : 'Cancel'}
                 </button>
-                <button
+                <SaveActionButton
                   type="submit"
-                  disabled={isSavingShiftStop}
-                  className="min-h-[42px] px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
+                  isLoading={isSavingShiftStop}
+                  isAr={isAr}
+                  savingText={isAr ? 'جاري الحفظ...' : 'Saving...'}
+                  savedText={isAr ? 'تم الترحيل' : 'Date Saved'}
+                  className="min-h-[42px] px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold shadow-xs cursor-pointer"
                 >
-                  {isSavingShiftStop
-                    ? isAr
-                      ? 'جاري الحفظ...'
-                      : 'Saving...'
-                    : isAr
-                    ? 'حفظ وتأجيل'
-                    : 'Save New Date'}
-                </button>
+                  {isAr ? 'حفظ وتأجيل' : 'Save New Date'}
+                </SaveActionButton>
               </div>
             </form>
           </div>

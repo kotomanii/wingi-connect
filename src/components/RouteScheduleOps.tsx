@@ -24,10 +24,11 @@ import {
   ClipboardCheck,
   X,
 } from 'lucide-react';
-import { showAppToast } from '../utils/appToast';
+import { showAppToast, markSaveActionFailure } from '../utils/appToast';
 import { canViewFinancials } from '../utils/roleUtils';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import WingiLoader from './WingiLoader';
+import SaveActionButton from './SaveActionButton';
 import QuickVisitLogModal from './QuickVisitLogModal';
 import { getLocalDateStr } from '../utils/locationUtils';
 import { batchCommitOperations, computeScheduledVisits, parseLocalDate } from '../utils/scheduleEngine';
@@ -154,6 +155,7 @@ export default function RouteScheduleOps({
   const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
   const [reqFilter, setReqFilter] = useState<'all' | 'pending' | 'scheduled' | 'completed' | 'cancelled'>('all');
   const [updatingReqId, setUpdatingReqId] = useState<string | null>(null);
+  const [updatingAction, setUpdatingAction] = useState<'price' | 'schedule' | 'completed' | 'cancelled' | null>(null);
   const [adminNotesInput, setAdminNotesInput] = useState<{ [id: string]: string }>({});
   const [scheduleDateInput, setScheduleDateInput] = useState<Record<string, string>>({});
   const [priceInput, setPriceInput] = useState<Record<string, string>>({});
@@ -285,10 +287,14 @@ export default function RouteScheduleOps({
   const handlePriceAndNotifyClient = async (req: ServiceRequest) => {
     if (!canPriceRequests) {
       showAppToast(isAr ? 'صلاحية تسعير الطلبات غير متاحة لدورك.' : 'Only Operations Manager or authorized staff can price requests.', 'warning');
-      return;
+      markSaveActionFailure();
+      return false;
     }
     const reqId = req.id || '';
-    if (!reqId) return;
+    if (!reqId) {
+      markSaveActionFailure();
+      return false;
+    }
 
     const rawPriceStr = priceInput[reqId] ?? (req.quotedPrice ? String(req.quotedPrice) : '');
     const parsedPrice = Number(rawPriceStr);
@@ -297,7 +303,8 @@ export default function RouteScheduleOps({
         isAr ? 'يرجى إدخال سعر صحيح أكبر من 0 درهم أولاً.' : 'Please enter a valid service fee greater than 0 AED first.',
         'warning'
       );
-      return;
+      markSaveActionFailure();
+      return false;
     }
 
     const noteVal = (pricingNoteInput[reqId] ?? req.pricingNote ?? '').trim().slice(0, 1900);
@@ -308,6 +315,7 @@ export default function RouteScheduleOps({
 
     try {
       setUpdatingReqId(reqId);
+      setUpdatingAction('price');
       await batchCommitOperations([
         {
           type: 'set',
@@ -372,16 +380,23 @@ export default function RouteScheduleOps({
           : `Fee saved (AED ${parsedPrice}) & client notified. Prepared message ready below.`,
         'success'
       );
+      return true;
     } catch (err: any) {
       console.error('Error pricing service request:', err);
       showAppToast(err?.message || 'Failed to save service price.', 'error');
+      markSaveActionFailure();
+      return false;
     } finally {
       setUpdatingReqId(null);
+      setUpdatingAction(null);
     }
   };
 
   const handleUpdateRequestStatus = async (reqId: string, newStatus: ServiceRequestStatus) => {
-    if (!reqId) return;
+    if (!reqId) {
+      markSaveActionFailure();
+      return false;
+    }
     const targetReq = serviceRequests.find((r) => r.id === reqId);
 
     // Completion Gate: require a saved 'done' visit log before marking request completed
@@ -406,12 +421,14 @@ export default function RouteScheduleOps({
             ? `[Service Request ${reqId}] ${targetReq.serviceType}${targetReq.notes ? ` — ${targetReq.notes}` : ''}`
             : '',
         });
-        return;
+        markSaveActionFailure();
+        return false;
       }
     }
 
     try {
       setUpdatingReqId(reqId);
+      setUpdatingAction(newStatus === 'cancelled' ? 'cancelled' : 'completed');
       const nowIso = new Date().toISOString();
       const note = (adminNotesInput[reqId] || '').trim();
       const safeClientId = (targetReq?.clientId || '').trim() || `sr_client_${reqId}`;
@@ -477,8 +494,11 @@ export default function RouteScheduleOps({
     } catch (err: any) {
       console.error('Error updating service request:', err);
       showAppToast(err?.message || 'Failed to update request status.', 'error');
+      markSaveActionFailure();
+      return false;
     } finally {
       setUpdatingReqId(null);
+      setUpdatingAction(null);
     }
   };
 
@@ -486,14 +506,16 @@ export default function RouteScheduleOps({
     const reqId = req.id || '';
     if (!reqId) {
       showAppToast('Missing service request ID.', 'error');
-      return;
+      markSaveActionFailure();
+      return false;
     }
     if (!canPriceRequests) {
       showAppToast(
         isAr ? 'يجب تسعير الطلب من مدير العمليات أو الموظف المختص قبل قبوله وجدولته.' : 'Operations Manager or authorized staff must price this service before accepting.',
         'warning'
       );
-      return;
+      markSaveActionFailure();
+      return false;
     }
 
     const existingDispatch =
@@ -507,7 +529,8 @@ export default function RouteScheduleOps({
           : 'This service request is already scheduled and linked to a visit log.',
         'warning'
       );
-      return;
+      markSaveActionFailure();
+      return false;
     }
 
     const rawPriceStr = priceInput[reqId] ?? (req.quotedPrice ? String(req.quotedPrice) : '');
@@ -519,7 +542,8 @@ export default function RouteScheduleOps({
           : 'Please enter the service price (greater than 0 AED) before accepting & scheduling this request.',
         'warning'
       );
-      return;
+      markSaveActionFailure();
+      return false;
     }
 
     const rawDate = scheduleDateInput[reqId] || req.preferredDate || getLocalDateStr();
@@ -540,6 +564,7 @@ export default function RouteScheduleOps({
 
     try {
       setUpdatingReqId(reqId);
+      setUpdatingAction('schedule');
       const newLogRef = doc(collection(db, 'service_logs'));
 
       await batchCommitOperations([
@@ -637,11 +662,15 @@ export default function RouteScheduleOps({
           : `Priced (AED ${finalPrice}), notified client & scheduled ${resolvedClientName} for ${formatDateDDMMYYYY(chosenDate)}.`,
         'success'
       );
+      return true;
     } catch (err: any) {
       console.error('Error dispatching service request:', err);
       showAppToast(err?.message || 'Failed to schedule service request. Check permissions or network.', 'error');
+      markSaveActionFailure();
+      return false;
     } finally {
       setUpdatingReqId(null);
+      setUpdatingAction(null);
     }
   };
 
@@ -1042,15 +1071,15 @@ export default function RouteScheduleOps({
                                 />
                               </div>
                               <div className="sm:col-span-4 flex items-end pt-0 sm:pt-5">
-                                <button
-                                  type="button"
+                                <SaveActionButton
                                   disabled={isUpdating}
+                                  isLoading={isUpdating && updatingAction === 'price'}
                                   onClick={() => handlePriceAndNotifyClient(req)}
                                   className="w-full min-h-[44px] px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
                                 >
                                   <Send className="w-3.5 h-3.5 shrink-0" />
                                   <span>{isAr ? 'تسعير وإشعار العميل' : 'Price & Notify Client'}</span>
-                                </button>
+                                </SaveActionButton>
                               </div>
                             </div>
                           )}
@@ -1075,21 +1104,19 @@ export default function RouteScheduleOps({
                                       className="min-h-[44px] px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-semibold text-slate-800 dark:text-slate-100"
                                       aria-label={isAr ? 'تاريخ الزيارة' : 'Visit Date'}
                                     />
-                                    <button
-                                      type="button"
+                                    <SaveActionButton
                                       disabled={isUpdating}
+                                      isLoading={isUpdating && updatingAction === 'schedule'}
                                       onClick={() => handleApproveAndSchedule(req)}
                                       className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
                                     >
                                       <CheckCircle2 className="w-4 h-4 shrink-0" />
                                       <span>
-                                        {isUpdating
-                                          ? isAr ? 'جاري الجدولة...' : 'Scheduling...'
-                                          : isAr
-                                            ? `اعتماد وجدولة (${formatDateDDMMYYYY(chosenDispatchDate)})`
-                                            : `Price & Schedule (${formatDateDDMMYYYY(chosenDispatchDate)})`}
+                                        {isAr
+                                          ? `اعتماد وجدولة (${formatDateDDMMYYYY(chosenDispatchDate)})`
+                                          : `Price & Schedule (${formatDateDDMMYYYY(chosenDispatchDate)})`}
                                       </span>
-                                    </button>
+                                    </SaveActionButton>
                                   </>
                                 ) : (
                                   <span className="text-xs font-semibold text-amber-700 dark:text-amber-400 px-2">
@@ -1101,15 +1128,15 @@ export default function RouteScheduleOps({
                               {req.status === 'scheduled' && (
                                 <>
                                   {linkedDoneLog ? (
-                                    <button
-                                      type="button"
+                                    <SaveActionButton
                                       disabled={isUpdating}
+                                      isLoading={isUpdating && updatingAction === 'completed'}
                                       onClick={() => handleUpdateRequestStatus(reqId, 'completed')}
                                       className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
                                     >
                                       <CheckCircle className="w-4 h-4 shrink-0" />
                                       <span>{isAr ? 'تأكيد الإتمام' : 'Mark Completed'}</span>
-                                    </button>
+                                    </SaveActionButton>
                                   ) : (
                                     <button
                                       type="button"
@@ -1167,14 +1194,14 @@ export default function RouteScheduleOps({
                               )}
 
                               {req.status !== 'cancelled' && req.status !== 'completed' && canPriceRequests && (
-                                <button
-                                  type="button"
+                                <SaveActionButton
                                   disabled={isUpdating}
+                                  isLoading={isUpdating && updatingAction === 'cancelled'}
                                   onClick={() => handleUpdateRequestStatus(reqId, 'cancelled')}
                                   className="min-h-[44px] px-3.5 py-2 bg-slate-50 dark:bg-slate-800 hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-950/50 text-slate-600 dark:text-slate-300 rounded-xl text-xs font-semibold transition cursor-pointer border border-slate-200 dark:border-slate-700 whitespace-nowrap"
                                 >
                                   {isAr ? 'إلغاء' : 'Cancel'}
-                                </button>
+                                </SaveActionButton>
                               )}
                             </div>
                           </div>

@@ -1,4 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { WingiInlineLoader } from './WingiLoader';
+import SaveActionButton from './SaveActionButton';
+import { showAppToast } from '../utils/appToast';
 import {
   db,
   doc,
@@ -418,6 +421,10 @@ export default function ProfileSettings({
       };
       
       onChangeCurrentUser(fullyUpdatedUser);
+      showAppToast(
+        language === 'ar' ? 'تمت مزامنة تفاصيل الملف الشخصي بنجاح!' : 'Profile details synchronized to cloud!',
+        'success'
+      );
       onShowSuccessAlert(
         language === 'ar' ? "تم تحديث بيانات الهوية" : "Identity Credentials Upgraded",
         language === 'ar' 
@@ -426,7 +433,9 @@ export default function ProfileSettings({
       );
     } catch (err: any) {
       console.error('Error synchronizing profile to Firestore:', err);
-      setProfileError(language === 'ar' ? `فشل الإرسال: ${err.message || String(err)}` : `Submission failed: ${err.message || String(err)}`);
+      const errMsg = language === 'ar' ? `فشل الإرسال: ${err.message || String(err)}` : `Submission failed: ${err.message || String(err)}`;
+      setProfileError(errMsg);
+      showAppToast(errMsg, 'error');
     } finally {
       setIsSavingProfile(false);
     }
@@ -706,18 +715,18 @@ export default function ProfileSettings({
                 <span>{language === 'ar' ? 'اتصال جلسة فايربيس آمن فوري' : 'Real-time Secure Firebase Session'}</span>
               </div>
               
-              <button
+              <SaveActionButton
                 type="submit"
-                disabled={isSavingProfile}
-                className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[10px] font-bold uppercase tracking-wider cursor-pointer shadow-sm disabled:opacity-50 transition"
+                isLoading={isSavingProfile}
+                hasError={Boolean(profileError)}
+                isAr={language === 'ar'}
+                savingText={language === 'ar' ? 'جاري الحفظ...' : 'Saving...'}
+                savedText={language === 'ar' ? 'تم الحفظ' : 'Synced'}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[10px] font-bold uppercase tracking-wider cursor-pointer shadow-sm transition"
               >
-                {isSavingProfile ? (
-                  <RefreshCw className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Save className="w-3.5 h-3.5" />
-                )}
-                <span>{isSavingProfile ? (language === 'ar' ? 'جاري الحفظ...' : 'Saving...') : (language === 'ar' ? 'مزامنة تفاصيل الملف' : 'Sync Profile Details')}</span>
-              </button>
+                <Save className="w-3.5 h-3.5" />
+                <span>{language === 'ar' ? 'مزامنة تفاصيل الملف' : 'Sync Profile Details'}</span>
+              </SaveActionButton>
             </div>
           </form>
         </div>

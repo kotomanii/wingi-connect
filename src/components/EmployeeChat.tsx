@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { WingiInlineLoader } from './WingiLoader';
+import SaveActionButton from './SaveActionButton';
 import { 
   MessageSquare, 
   Send, 
@@ -1450,20 +1452,15 @@ export default function EmployeeChat({
                   className="flex-1 px-4 py-2 text-xs sm:text-sm bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 font-medium"
                 />
 
-                <button
+                <SaveActionButton
                   type="submit"
+                  isLoading={isSending}
                   disabled={isSending || (!inputText.trim() && !attachedImage)}
                   className="p-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl transition text-xs font-black flex items-center gap-1.5 cursor-pointer shrink-0 shadow-sm"
                 >
-                  {isSending ? (
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <>
-                      <span>{isAr ? 'إرسال' : 'Send'}</span>
-                      <Send className="w-3.5 h-3.5 rtl:rotate-180" />
-                    </>
-                  )}
-                </button>
+                  <span>{isAr ? 'إرسال' : 'Send'}</span>
+                  <Send className="w-3.5 h-3.5 rtl:rotate-180" />
+                </SaveActionButton>
               </div>
             </form>
           </div>

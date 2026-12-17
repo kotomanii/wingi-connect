@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { WingiInlineLoader } from './WingiLoader';
 import {
   Printer,
   Globe,
@@ -219,7 +220,7 @@ export const ServiceMenuExporter: React.FC<ServiceMenuExporterProps> = ({
               >
                 {isPublishing ? (
                   <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <WingiInlineLoader className="w-5 h-5" />
                     <span>Publishing...</span>
                   </>
                 ) : (

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { WingiInlineLoader } from './WingiLoader';
 import {
   Archive,
   CheckCircle2,
@@ -1004,7 +1005,7 @@ export default function EmailBackupManager({
                     <div className="text-[11px] font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
                       {gmailAutoSyncEnabled ? (
                         <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
-                          <RefreshCw className={`w-3 h-3 ${batchState.active ? 'animate-spin' : ''}`} />
+                          {batchState.active ? <WingiInlineLoader className="w-4 h-4" /> : <RefreshCw className="w-3 h-3" />}
                           Auto-Sync Armed (While Tab Open)
                         </span>
                       ) : (
@@ -1154,7 +1155,7 @@ export default function EmailBackupManager({
           <div className="p-3.5 rounded-xl bg-slate-900 text-white space-y-2.5 border border-slate-700">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-bold">
-                {batchState.active && <RefreshCw className="w-3.5 h-3.5 animate-spin text-sky-400" />}
+                {batchState.active && <WingiInlineLoader className="w-5 h-5" />}
                 <span>{batchState.currentLabel}</span>
               </div>
               <div className="flex items-center gap-2 font-mono text-xs tabular-nums">
@@ -1670,7 +1671,7 @@ export default function EmailBackupManager({
 
                 {snapshotBusy && (
                   <div className="text-xs font-mono text-indigo-600 dark:text-indigo-400 flex items-center gap-2">
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin" /> {snapshotProgressText}
+                    <WingiInlineLoader className="w-5 h-5" /> {snapshotProgressText}
                   </div>
                 )}
 
@@ -1850,7 +1851,7 @@ export default function EmailBackupManager({
 
                     {restoreBusy && (
                       <div className="text-xs font-mono text-indigo-600 dark:text-indigo-400 flex items-center gap-2">
-                        <RefreshCw className="w-3.5 h-3.5 animate-spin" /> {restoreProgressText}
+                        <WingiInlineLoader className="w-5 h-5" /> {restoreProgressText}
                       </div>
                     )}
 

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import WingiLoader, { WingiInlineLoader } from './WingiLoader';
 import { 
   Radio, 
   X, 
@@ -31,7 +32,8 @@ import { deduplicateProfiles, shouldHideEmailForViewer } from '../utils/userPriv
 import { compressImage } from '../utils/imageUtils';
 import { dispatchPushForBroadcast } from '../utils/pushNotifications';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
-import { showAppToast } from '../utils/appToast';
+import { showAppToast, markSaveActionFailure } from '../utils/appToast';
+import SaveActionButton from './SaveActionButton';
 
 interface BroadcastModalProps {
   isOpen: boolean;
@@ -435,7 +437,9 @@ export default function BroadcastModal({
       // Play chime
       playBroadcastChime();
 
+      setIsSending(false);
       setSendSuccess(true);
+      showAppToast(isAr ? 'تم إرسال البث بنجاح!' : 'Broadcast transmitted successfully!', 'success');
       setBroadcastHistory((prev) => [savedRecord, ...prev.filter(b => b.id !== savedRecord.id)]);
 
       if (onBroadcastSent) {
@@ -449,19 +453,23 @@ export default function BroadcastModal({
         setAttachedImage(null);
         setSelectedContactIds(new Set());
         setActiveTab('history');
-      }, 900);
+      }, 1050);
 
     } catch (err) {
       console.error('Failed to send broadcast:', err);
-      setFormError(isAr ? 'حدث خطأ أثناء إرسال البث، تم حفظه محلياً' : 'Failed to send broadcast to cloud. Saved locally.');
-    } finally {
+      const errMsg = isAr ? 'حدث خطأ أثناء إرسال البث، تم حفظه محلياً' : 'Failed to send broadcast to cloud. Saved locally.';
+      setFormError(errMsg);
+      showAppToast(errMsg, 'error');
       setIsSending(false);
     }
   };
 
   // Delete broadcast record (Password Confirmed + Actions History Logged)
   const handleDeleteBroadcast = async (broadcastId?: string) => {
-    if (!broadcastId) return;
+    if (!broadcastId) {
+      markSaveActionFailure();
+      return false;
+    }
     const targetBroadcast = broadcastHistory.find((b) => b.id === broadcastId);
     const confirmed = await requestPasswordDeletion({
       currentUser,
@@ -472,7 +480,10 @@ export default function BroadcastModal({
       changeSummary: `Deleted broadcast announcement "${targetBroadcast?.title || broadcastId}"`,
       beforeSnapshot: targetBroadcast || { id: broadcastId }
     });
-    if (!confirmed) return;
+    if (!confirmed) {
+      markSaveActionFailure();
+      return false;
+    }
 
     try {
       await deleteDoc(doc(db, 'broadcasts', broadcastId));
@@ -486,8 +497,13 @@ export default function BroadcastModal({
         }
       } catch (_) {}
       window.dispatchEvent(new CustomEvent('wingi-new-broadcast'));
+      showAppToast(isAr ? 'تم حذف الإشعار بنجاح.' : 'Broadcast deleted.', 'success');
+      return true;
     } catch (err) {
       console.error('Delete broadcast error:', err);
+      markSaveActionFailure();
+      showAppToast(isAr ? 'تعذر حذف الإشعار.' : 'Failed to delete broadcast.', 'error');
+      return false;
     }
   };
 
@@ -605,8 +621,8 @@ export default function BroadcastModal({
               </div>
 
               {isLoadingHistory ? (
-                <div className="p-10 text-center text-slate-400 flex items-center justify-center gap-2">
-                  <RefreshCw className="w-4 h-4 animate-spin text-indigo-500" />
+                <div className="p-8 text-center text-slate-400 flex flex-col items-center justify-center gap-2">
+                  <WingiLoader fullScreen={false} size="xs" />
                   <span className="text-xs">{isAr ? 'جاري تحميل السجل...' : 'Loading history...'}</span>
                 </div>
               ) : broadcastHistory.length === 0 ? (
@@ -687,14 +703,14 @@ export default function BroadcastModal({
                           </div>
                         </div>
 
-                        <button
-                          type="button"
+                        <SaveActionButton
+                          compact
                           onClick={() => handleDeleteBroadcast(item.id)}
                           className="p-1.5 text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-xl transition cursor-pointer"
                           title={isAr ? 'حذف من السجل' : 'Delete'}
                         >
                           <Trash2 className="w-4 h-4" />
-                        </button>
+                        </SaveActionButton>
                       </div>
                     </div>
                   ))}
@@ -1161,33 +1177,20 @@ export default function BroadcastModal({
                 {isAr ? 'إلغاء' : 'Cancel'}
               </button>
 
-              <button
+              <SaveActionButton
                 type="button"
-                disabled={isSending || sendSuccess || !title.trim() || !message.trim()}
+                isLoading={isSending}
+                hasError={Boolean(formError)}
+                disabled={sendSuccess || !title.trim() || !message.trim()}
+                isAr={isAr}
+                savingText={isAr ? 'جاري البث الفوري...' : 'Transmitting Broadcast...'}
+                savedText={isAr ? 'تم البث بنجاح!' : 'Broadcast Sent'}
                 onClick={handleSendBroadcast}
-                className={`px-5 py-2.5 rounded-2xl text-xs font-black uppercase tracking-wider shadow-lg flex items-center gap-2 cursor-pointer transition active:scale-95 ${
-                  sendSuccess
-                    ? 'bg-emerald-600 text-white'
-                    : 'bg-gradient-to-r from-amber-500 via-rose-600 to-indigo-600 hover:from-amber-400 hover:to-indigo-500 text-white shadow-indigo-600/30'
-                } disabled:opacity-50 disabled:cursor-not-allowed`}
+                className="px-5 py-2.5 rounded-2xl text-xs font-black uppercase tracking-wider shadow-lg flex items-center gap-2 cursor-pointer transition active:scale-95 bg-gradient-to-r from-amber-500 via-rose-600 to-indigo-600 hover:from-amber-400 hover:to-indigo-500 text-white shadow-indigo-600/30"
               >
-                {sendSuccess ? (
-                  <>
-                    <CheckCircle2 className="w-4 h-4 text-emerald-200" />
-                    <span>{isAr ? 'تم البث بنجاح!' : 'Broadcast Transmitted!'}</span>
-                  </>
-                ) : isSending ? (
-                  <>
-                    <RefreshCw className="w-4 h-4 animate-spin text-white" />
-                    <span>{isAr ? 'جاري البث الفوري...' : 'Transmitting Broadcast...'}</span>
-                  </>
-                ) : (
-                  <>
-                    <Radio className="w-4 h-4 text-amber-200" />
-                    <span>{isAr ? 'إرسال البث الآن' : 'Broadcast Now'}</span>
-                  </>
-                )}
-              </button>
+                <Radio className="w-4 h-4 text-amber-200" />
+                <span>{isAr ? 'إرسال البث الآن' : 'Broadcast Now'}</span>
+              </SaveActionButton>
             </div>
           </div>
         )}

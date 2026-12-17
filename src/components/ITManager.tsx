@@ -40,7 +40,9 @@ import {
 } from 'lucide-react';
 import { runVapidPushHandshakeDiagnostic, testDeviceBackgroundPush, VapidHandshakeDiagnosticResult } from '../utils/pushNotifications';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
-import WingiLoader from './WingiLoader';
+import WingiLoader, { WingiInlineLoader } from './WingiLoader';
+import SaveActionButton, { AnimatedCheckmark } from './SaveActionButton';
+import { showAppToast } from '../utils/appToast';
 
 const ITQrScanTelemetry = lazyWithRetry(() => import('./ITQrScanTelemetry'));
 const ITClientActivityDesk = lazyWithRetry(() => import('./ITClientActivityDesk'));
@@ -572,7 +574,9 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
         } catch (err: any) {
           handleFirestoreError(err, OperationType.UPDATE, `user_profiles/${editingProfile.id}`);
         }
-        setFeedback({ type: 'success', message: `Profile for "${name}" successfully updated!` });
+        const okMsg = `Profile for "${name}" successfully updated!`;
+        setFeedback({ type: 'success', message: okMsg });
+        showAppToast(okMsg, 'success');
       } else {
         // Prevent duplicate accounts across local directory AND Firestore
         const existsLocally = uniqueProfiles.some(
@@ -602,15 +606,19 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
         } catch (err: any) {
           handleFirestoreError(err, OperationType.CREATE, 'user_profiles');
         }
-        setFeedback({ type: 'success', message: `New profile for "${name}" generated and verified successfully!` });
+        const okMsg = `New profile for "${name}" generated and verified successfully!`;
+        setFeedback({ type: 'success', message: okMsg });
+        showAppToast(okMsg, 'success');
       }
 
+      setSubmitting(false);
       setTimeout(() => {
         resetForm();
-      }, 1000);
+      }, 950);
     } catch (err: any) {
-      setFeedback({ type: 'error', message: err.message || 'Firestore update failed.' });
-    } finally {
+      const errMsg = err.message || 'Firestore update failed.';
+      setFeedback({ type: 'error', message: errMsg });
+      showAppToast(errMsg, 'error');
       setSubmitting(false);
     }
   };
@@ -743,7 +751,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
             title="Trigger VAPID Push Handshake Diagnostic"
           >
             {diagnosticRunning ? (
-              <RefreshCw className="w-3.5 h-3.5 animate-spin text-indigo-600 dark:text-indigo-400" />
+              <WingiInlineLoader className="w-5 h-5" />
             ) : (
               <Cpu className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
             )}
@@ -758,7 +766,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
             title="Dispatch immediate Push Notification test to all registered devices"
           >
             {testPushSending ? (
-              <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-600 dark:text-emerald-400" />
+              <WingiInlineLoader className="w-5 h-5" />
             ) : (
               <Bell className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
             )}
@@ -908,7 +916,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                 disabled={diagnosticRunning}
                 className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-[11px] font-extrabold rounded-xl transition cursor-pointer flex items-center gap-1.5"
               >
-                <RefreshCw className={`w-3 h-3 ${diagnosticRunning ? 'animate-spin' : ''}`} />
+                {diagnosticRunning ? <WingiInlineLoader className="w-4 h-4" /> : <RefreshCw className="w-3 h-3" />}
                 <span>{diagnosticRunning ? 'Verifying Handshake...' : 'Re-run Handshake'}</span>
               </button>
 
@@ -1461,7 +1469,11 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                   <div className={`p-4 rounded-xl text-xs flex items-center gap-2.5 ${
                     feedback.type === 'success' ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-rose-50 text-rose-800 border border-rose-200'
                   }`}>
-                    <Info className="w-4 h-4 shrink-0" />
+                    {feedback.type === 'success' ? (
+                      <AnimatedCheckmark size={18} strokeWidth={2.5} strokeColor="#059669" circleColor="#10b981" />
+                    ) : (
+                      <Info className="w-4 h-4 shrink-0" />
+                    )}
                     <span className="font-medium text-[11px] leading-relaxed">{feedback.message}</span>
                   </div>
                 )}
@@ -1562,13 +1574,16 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                 >
                   Cancel
                 </button>
-                <button
+                <SaveActionButton
                   type="submit"
-                  disabled={submitting}
-                  className="px-5 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-[10px] font-bold uppercase tracking-widest transition cursor-pointer disabled:opacity-50"
+                  isLoading={submitting}
+                  hasError={feedback?.type === 'error'}
+                  savingText="Updating database..."
+                  savedText={editingProfile ? 'Saved' : 'Activated'}
+                  className="px-5 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-[10px] font-bold uppercase tracking-widest transition cursor-pointer"
                 >
-                  {submitting ? 'Updating database...' : editingProfile ? 'Save Changes' : 'Generate & Activate'}
-                </button>
+                  {editingProfile ? 'Save Changes' : 'Generate & Activate'}
+                </SaveActionButton>
               </div>
             </form>
           )}
@@ -1586,8 +1601,8 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
             </div>
 
             {isLoading ? (
-              <div className="p-12 text-center text-slate-400 text-xs font-bold flex flex-col items-center justify-center gap-3">
-                <RefreshCw className="w-6 h-6 animate-spin text-purple-500" />
+              <div className="p-8 text-center text-slate-400 text-xs font-bold flex flex-col items-center justify-center gap-2">
+                <WingiLoader fullScreen={false} size="xs" />
                 Synchronizing team ledger with Firestore...
               </div>
             ) : uniqueProfiles.length === 0 ? (
@@ -1821,8 +1836,8 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
             </div>
 
             {pendingLoading ? (
-              <div className="p-12 text-center text-slate-400 text-xs font-bold flex flex-col items-center justify-center gap-3">
-                <RefreshCw className="w-6 h-6 animate-spin text-amber-500" />
+              <div className="p-8 text-center text-slate-400 text-xs font-bold flex flex-col items-center justify-center gap-2">
+                <WingiLoader fullScreen={false} size="xs" />
                 Querying verification queue from Firestore...
               </div>
             ) : pendingRequests.length === 0 ? (
@@ -2118,8 +2133,8 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
             </div>
 
             {pendingLoading ? (
-              <div className="py-20 flex flex-col items-center justify-center gap-3">
-                <RefreshCw className="w-8 h-8 text-indigo-500 animate-spin" />
+              <div className="py-12 flex flex-col items-center justify-center gap-2">
+                <WingiLoader fullScreen={false} size="sm" />
                 <span className="text-xs font-bold text-slate-400 uppercase tracking-widest font-mono">Retrieving Signup Database...</span>
               </div>
             ) : pendingRequests.length === 0 ? (
@@ -2385,8 +2400,8 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
             </div>
 
             {presenceLoading ? (
-              <div className="py-20 flex flex-col items-center justify-center gap-3">
-                <RefreshCw className="w-8 h-8 text-emerald-500 animate-spin" />
+              <div className="py-12 flex flex-col items-center justify-center gap-2">
+                <WingiLoader fullScreen={false} size="sm" />
                 <span className="text-xs font-bold text-slate-400 uppercase tracking-widest font-mono">Synchronizing connection states...</span>
               </div>
             ) : presenceList.length === 0 ? (
@@ -2840,7 +2855,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                   >
                     {broadcastSending ? (
                       <>
-                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <WingiInlineLoader className="w-5 h-5" />
                         <span>Broadcasting to lockscreens...</span>
                       </>
                     ) : (
@@ -2881,7 +2896,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                   >
                     {diagnosticRunning ? (
                       <>
-                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <WingiInlineLoader className="w-5 h-5" />
                         <span>Running Handshake...</span>
                       </>
                     ) : (
@@ -2900,7 +2915,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                     title="Send immediate native notification to all registered devices"
                   >
                     {testPushSending ? (
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      <WingiInlineLoader className="w-5 h-5" />
                     ) : (
                       <Bell className="w-3.5 h-3.5" />
                     )}

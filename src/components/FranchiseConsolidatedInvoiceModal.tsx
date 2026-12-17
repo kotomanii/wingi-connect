@@ -1,4 +1,5 @@
 import React, { useMemo, useState, useEffect } from 'react';
+import { WingiInlineLoader } from './WingiLoader';
 import {
   Building2,
   Check,
@@ -20,6 +21,8 @@ import { formatFrequencyLabel } from '../utils/scheduleEngine';
 import { getClientPaymentPeriodNumbers, formatPaymentPeriodDisplay } from '../utils/paymentScheduleUtils';
 import { logInvoiceCreated } from '../utils/invoiceHistoryLogger';
 import { useLanguage } from '../utils/LanguageContext';
+import SaveActionButton from './SaveActionButton';
+import { showAppToast } from '../utils/appToast';
 
 interface FranchiseConsolidatedInvoiceModalProps {
   clients: Client[];
@@ -392,21 +395,21 @@ export default function FranchiseConsolidatedInvoiceModal({
         `Issued Consolidated Franchise Tax Invoice for ${parentCompanyName.trim()} (${cleanBranches.length} branches, Total: ${totals.grandTotal.toFixed(2)} AED)`
       ).catch((err) => console.warn('History log create error:', err));
 
-      onSuccess(
-        isAr
-          ? `تم إصدار الفاتورة الضريبية المجمّعة لشركة ${parentCompanyName.trim()} (${cleanBranches.length} فروع) بنجاح.`
-          : `Consolidated Franchise Tax Invoice issued for ${parentCompanyName.trim()} (${cleanBranches.length} branches).`,
-        createdRecord
-      );
+      const successMsg = isAr
+        ? `تم إصدار الفاتورة الضريبية المجمّعة لشركة ${parentCompanyName.trim()} (${cleanBranches.length} فروع) بنجاح.`
+        : `Consolidated Franchise Tax Invoice issued for ${parentCompanyName.trim()} (${cleanBranches.length} branches).`;
+      showAppToast(successMsg, 'success');
+      setIsSubmitting(false);
+      await new Promise((r) => setTimeout(r, 700));
+      onSuccess(successMsg, createdRecord);
       onClose();
     } catch (err) {
       console.error('Failed to issue franchise invoice:', err);
-      onError(
-        isAr
-          ? 'تعذر إصدار فاتورة الفرنشايز المجمّعة.'
-          : 'Failed to issue consolidated franchise invoice.'
-      );
-    } finally {
+      const errMsg = isAr
+        ? 'تعذر إصدار فاتورة الفرنشايز المجمّعة.'
+        : 'Failed to issue consolidated franchise invoice.';
+      showAppToast(errMsg, 'error');
+      onError(errMsg);
       setIsSubmitting(false);
     }
   };
@@ -822,24 +825,22 @@ export default function FranchiseConsolidatedInvoiceModal({
               >
                 {isAr ? 'إلغاء' : 'Cancel'}
               </button>
-              <button
+              <SaveActionButton
                 type="submit"
-                disabled={isSubmitting || includedRows.length === 0}
-                className="min-h-[42px] px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer disabled:opacity-50 shadow-sm"
+                isLoading={isSubmitting}
+                disabled={includedRows.length === 0}
+                isAr={isAr}
+                savingText={isAr ? 'جاري الإصدار...' : 'Issuing Tax Invoice...'}
+                savedText={isAr ? 'تم الإصدار' : 'Invoice Issued'}
+                className="min-h-[42px] px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer shadow-sm"
               >
-                {isSubmitting ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Receipt className="w-4 h-4" />
-                )}
+                <Receipt className="w-4 h-4" />
                 <span>
-                  {isSubmitting
-                    ? isAr ? 'جاري الإصدار...' : 'Issuing Tax Invoice...'
-                    : isAr
-                      ? `إصدار فاتورة الفرنشايز (${includedRows.length} فروع)`
-                      : `Issue Franchise Tax Invoice (${includedRows.length} Branches)`}
+                  {isAr
+                    ? `إصدار فاتورة الفرنشايز (${includedRows.length} فروع)`
+                    : `Issue Franchise Tax Invoice (${includedRows.length} Branches)`}
                 </span>
-              </button>
+              </SaveActionButton>
             </div>
           </form>
         )}

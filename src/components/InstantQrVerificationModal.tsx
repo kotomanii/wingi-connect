@@ -22,6 +22,7 @@ import {
 import { Client, ServiceLog } from '../types';
 import { downloadElementAsPdf } from '../utils/pdfGenerator';
 import WingiLogo from './WingiLogo';
+import { WingiInlineLoader } from './WingiLoader';
 import OfficialComplianceCertificateSheet from './OfficialComplianceCertificateSheet';
 import { showAppToast } from '../utils/appToast';
 import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '../utils/dateFormat';
@@ -339,7 +340,7 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
                 >
                   {isDownloadingPdf ? (
                     <>
-                      <div className="w-4 h-4 rounded-full border-2 border-white border-t-transparent animate-spin" />
+                      <WingiInlineLoader className="w-5 h-5" />
                       <span>{isRtl ? 'جاري تجهيز وتحميل المستند...' : 'Generating Mobile PDF (iOS/Android)...'}</span>
                     </>
                   ) : (

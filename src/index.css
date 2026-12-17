@@ -204,4 +204,81 @@ main, .overflow-y-auto, .overflow-x-auto, div[class*="overflow"] {
   -webkit-overflow-scrolling: touch;
 }
 
+/* Wingi Save Button -> Progress Bar -> Checkmark Draw Transitions */
+@keyframes wingi-check-circle-draw {
+  0% {
+    stroke-dashoffset: 66;
+    opacity: 0.25;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
 
+@keyframes wingi-check-stroke-draw {
+  0% {
+    stroke-dashoffset: 32;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes wingi-check-pop {
+  0% {
+    transform: scale(0.76);
+    opacity: 0;
+  }
+  55% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes wingi-progress-sheen {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.wingi-check-circle {
+  stroke-dasharray: 66;
+  stroke-dashoffset: 66;
+  animation: wingi-check-circle-draw 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.wingi-check-path {
+  stroke-dasharray: 32;
+  stroke-dashoffset: 32;
+  animation: wingi-check-stroke-draw 0.42s cubic-bezier(0.22, 1, 0.36, 1) 0.14s forwards;
+}
+
+.wingi-check-pop {
+  animation: wingi-check-pop 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.wingi-progress-sheen {
+  animation: wingi-progress-sheen 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wingi-check-circle,
+  .wingi-check-path {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    stroke-dashoffset: 0 !important;
+    opacity: 1 !important;
+  }
+  .wingi-check-pop,
+  .wingi-progress-sheen {
+    animation: none !important;
+  }
+}

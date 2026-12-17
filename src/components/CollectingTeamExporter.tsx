@@ -1,6 +1,9 @@
 import React, { useState, useMemo, useRef } from 'react';
 import { db, doc, updateDoc } from '../firebase';
 import { Client, BillingRecord, BillingStatus } from '../types';
+import { WingiInlineLoader } from './WingiLoader';
+import SaveActionButton, { AnimatedCheckmark } from './SaveActionButton';
+import { showAppToast } from '../utils/appToast';
 import {
   Printer,
   Download,
@@ -131,6 +134,7 @@ export default function CollectingTeamExporter({
 
   const showAlert = (text: string, type: 'success' | 'info' | 'error' = 'success') => {
     setAlertNotice({ text, type });
+    showAppToast(text, type);
     setTimeout(() => setAlertNotice(null), 4000);
   };
 
@@ -347,6 +351,8 @@ export default function CollectingTeamExporter({
         }
       }
 
+      setIsDispatching(false);
+      await new Promise((r) => setTimeout(r, 700));
       setShowDispatchModal(false);
       showAlert(
         isAr
@@ -886,7 +892,12 @@ export default function CollectingTeamExporter({
             alertNotice.type === 'error' ? 'bg-rose-50 text-rose-800 border-b border-rose-200' :
             'bg-indigo-50 text-indigo-800 border-b border-indigo-200'
           }`}>
-            <span>{alertNotice.text}</span>
+            <span className="flex items-center gap-2">
+              {alertNotice.type === 'success' && (
+                <AnimatedCheckmark size={18} strokeWidth={2.5} strokeColor="#059669" circleColor="#10b981" />
+              )}
+              <span>{alertNotice.text}</span>
+            </span>
             <button type="button" onClick={() => setAlertNotice(null)} className="text-slate-500 hover:text-slate-800 cursor-pointer">&times;</button>
           </div>
         )}
@@ -1622,22 +1633,24 @@ export default function CollectingTeamExporter({
                     </p>
                   </div>
 
-                  <button
+                  <SaveActionButton
                     type="button"
-                    disabled={settlementSelectedIds.length === 0 || isSettling}
+                    isLoading={isSettling}
+                    disabled={settlementSelectedIds.length === 0}
+                    isAr={isAr}
+                    savingText={isAr ? 'جاري التسوية...' : 'Saving...'}
+                    savedText={isAr ? 'تمت التسوية' : 'Settled'}
                     onClick={() => {
                       const targetRecs = outstandingRecords.filter(r => r.id && settlementSelectedIds.includes(r.id));
                       handleSettlePaymentsInSystem(targetRecs);
                     }}
-                    className="min-h-[40px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold text-xs rounded-xl transition flex items-center gap-2 shadow-sm cursor-pointer"
+                    className="min-h-[40px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl transition flex items-center gap-2 shadow-sm cursor-pointer"
                   >
                     <CheckCircle2 className="w-4 h-4" />
                     <span>
-                      {isSettling
-                        ? (isAr ? 'جاري التسوية...' : 'Saving...')
-                        : (isAr ? `اعتماد السداد (${settlementSelectedIds.length})` : `Mark Selected Paid (${settlementSelectedIds.length})`)}
+                      {isAr ? `اعتماد السداد (${settlementSelectedIds.length})` : `Mark Selected Paid (${settlementSelectedIds.length})`}
                     </span>
-                  </button>
+                  </SaveActionButton>
                 </div>
 
                 {/* Settlement Controls Bar */}
@@ -1875,7 +1888,7 @@ export default function CollectingTeamExporter({
                       title={isAr ? 'مشاركة الإيصال (Web Share API / تنزيل PDF)' : 'Share Receipt (Web Share API / Download)'}
                     >
                       {isSharingSingleVoucher ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-white" />
+                        <WingiInlineLoader className="w-5 h-5" />
                       ) : (
                         <Share2 className="w-3.5 h-3.5" />
                       )}
@@ -2551,28 +2564,23 @@ export default function CollectingTeamExporter({
               >
                 {isAr ? 'إلغاء' : 'Cancel'}
               </button>
-              <button
+              <SaveActionButton
                 type="button"
+                isLoading={isDispatching}
+                isAr={isAr}
+                savingText={isAr ? 'جارِ التعيين...' : 'Dispatching...'}
+                savedText={isAr ? 'تم التعيين' : 'Dispatched'}
                 disabled={isDispatching || !dispatchCollectorInput.trim() || recordsToDispatch.length === 0}
                 onClick={handleConfirmDispatch}
                 className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold uppercase cursor-pointer flex items-center justify-center gap-2 shadow-sm"
               >
-                {isDispatching ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>{isAr ? 'جارِ التعيين...' : 'Saving...'}</span>
-                  </>
-                ) : (
-                  <>
-                    <Truck className="w-3.5 h-3.5" />
-                    <span>
-                      {isAr 
-                        ? `تأكيد إحالة ${recordsToDispatch.length} فاتورة` 
-                        : `Confirm Dispatch (${recordsToDispatch.length})`}
-                    </span>
-                  </>
-                )}
-              </button>
+                <Truck className="w-3.5 h-3.5" />
+                <span>
+                  {isAr 
+                    ? `تأكيد إحالة ${recordsToDispatch.length} فاتورة` 
+                    : `Confirm Dispatch (${recordsToDispatch.length})`}
+                </span>
+              </SaveActionButton>
             </div>
           </div>
         </div>

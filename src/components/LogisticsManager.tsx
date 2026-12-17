@@ -15,9 +15,10 @@ import {
   XCircle,
 } from 'lucide-react';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
-import { showAppToast } from '../utils/appToast';
+import { showAppToast, markSaveActionFailure } from '../utils/appToast';
 import { getClientCoordinates } from '../utils/locationUtils';
 import { formatDateDDMMYYYY } from '../utils/dateFormat';
+import SaveActionButton from './SaveActionButton';
 
 export { getClientCoordinates };
 
@@ -164,16 +165,23 @@ export default function LogisticsManager({
       changeSummary: `Deleted scheduled off-day / exemption (${offDay?.date || id}: ${offDay?.reason || 'Off day'})`,
       beforeSnapshot: offDay || { id },
     });
-    if (!confirmed) return;
+    if (!confirmed) {
+      markSaveActionFailure();
+      return false;
+    }
 
     try {
       await deleteDoc(doc(db, 'off_days', id));
-      if (deleteConfirmId === id) setDeleteConfirmId(null);
       if (editingOffDay?.id === id) handleCancelOffEdit();
       showAppToast('Off-day removed.', 'success');
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      if (deleteConfirmId === id) setDeleteConfirmId(null);
+      return true;
     } catch (err) {
       console.error('Error deleting off-day:', err);
       showAppToast('Failed to remove off-day.', 'error');
+      markSaveActionFailure();
+      return false;
     }
   };
 
@@ -278,16 +286,23 @@ export default function LogisticsManager({
       changeSummary: `Deleted fleet vehicle ${vehicle?.name || id} (${vehicle?.plateNumber || ''})`,
       beforeSnapshot: vehicle || { id },
     });
-    if (!confirmed) return;
+    if (!confirmed) {
+      markSaveActionFailure();
+      return false;
+    }
 
     try {
       await deleteDoc(doc(db, 'fleet_vehicles', id));
-      if (deleteVehicleConfirmId === id) setDeleteVehicleConfirmId(null);
       if (editingVehicle?.id === id) resetVehicleForm();
       showAppToast('Fleet vehicle removed.', 'success');
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      if (deleteVehicleConfirmId === id) setDeleteVehicleConfirmId(null);
+      return true;
     } catch (err) {
       console.error('Error deleting fleet vehicle:', err);
       showAppToast('Failed to delete fleet vehicle.', 'error');
+      markSaveActionFailure();
+      return false;
     }
   };
 
@@ -409,10 +424,12 @@ export default function LogisticsManager({
                     Cancel
                   </button>
                 )}
-                <button
+                <SaveActionButton
                   type="submit"
-                  disabled={isSubmittingOff}
-                  className={`flex-1 min-h-[44px] text-white text-xs font-bold py-2.5 px-4 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0 ${
+                  isLoading={isSubmittingOff}
+                  savingText={editingOffDay ? 'Saving...' : 'Adding...'}
+                  savedText="Saved"
+                  className={`flex-1 min-h-[44px] text-white text-xs font-bold py-2.5 px-4 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                     editingOffDay
                       ? 'bg-indigo-600 hover:bg-indigo-500'
                       : 'bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500'
@@ -421,15 +438,15 @@ export default function LogisticsManager({
                   {editingOffDay ? (
                     <>
                       <Edit2 className="w-4 h-4" />
-                      <span>{isSubmittingOff ? 'Saving...' : 'Save Changes'}</span>
+                      <span>Save Changes</span>
                     </>
                   ) : (
                     <>
                       <Plus className="w-4 h-4" />
-                      <span>{isSubmittingOff ? 'Adding...' : 'Add Off-Day'}</span>
+                      <span>Add Off-Day</span>
                     </>
                   )}
-                </button>
+                </SaveActionButton>
               </div>
             </form>
           </div>
@@ -490,13 +507,12 @@ export default function LogisticsManager({
 
                         {deleteConfirmId === day.id ? (
                           <div className="flex items-center gap-1">
-                            <button
-                              type="button"
+                            <SaveActionButton
                               onClick={() => day.id && handleDeleteOffDay(day.id)}
                               className="min-h-[34px] px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
                             >
                               Confirm
-                            </button>
+                            </SaveActionButton>
                             <button
                               type="button"
                               onClick={() => setDeleteConfirmId(null)}
@@ -694,20 +710,16 @@ export default function LogisticsManager({
                     Cancel
                   </button>
                 )}
-                <button
+                <SaveActionButton
                   type="submit"
-                  disabled={isSubmittingVehicle}
-                  className="flex-1 min-h-[44px] bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold py-2.5 px-4 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+                  isLoading={isSubmittingVehicle}
+                  savingText="Saving..."
+                  savedText="Saved"
+                  className="flex-1 min-h-[44px] bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold py-2.5 px-4 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                 >
                   {editingVehicle ? <Edit2 className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
-                  <span>
-                    {isSubmittingVehicle
-                      ? 'Saving...'
-                      : editingVehicle
-                      ? 'Save Vehicle'
-                      : 'Add Vehicle'}
-                  </span>
-                </button>
+                  <span>{editingVehicle ? 'Save Vehicle' : 'Add Vehicle'}</span>
+                </SaveActionButton>
               </div>
             </form>
           </div>
@@ -815,13 +827,12 @@ export default function LogisticsManager({
 
                       {deleteVehicleConfirmId === v.id ? (
                         <div className="flex items-center gap-1">
-                          <button
-                            type="button"
+                          <SaveActionButton
                             onClick={() => v.id && handleDeleteVehicle(v.id)}
                             className="min-h-[36px] px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
                           >
                             Confirm
-                          </button>
+                          </SaveActionButton>
                           <button
                             type="button"
                             onClick={() => setDeleteVehicleConfirmId(null)}

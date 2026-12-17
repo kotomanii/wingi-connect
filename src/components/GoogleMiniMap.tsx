@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import { Search, MapPin, X, Loader2 } from 'lucide-react';
 import { Map, Marker, useMapsLibrary } from '@vis.gl/react-google-maps';
 import MapRecenterControl from './MapRecenterControl';
+import { WingiInlineLoader } from './WingiLoader';
 
 interface GoogleMiniMapProps {
   latitude?: number;
@@ -202,7 +203,7 @@ export default function GoogleMiniMap({ latitude, longitude, onChange }: GoogleM
             className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 text-white rounded-lg text-[10px] font-bold transition flex items-center gap-1 shrink-0 shadow-sm"
           >
             {isSearching ? (
-              <Loader2 className="w-3 h-3 animate-spin" />
+              <WingiInlineLoader className="w-4 h-4" />
             ) : (
               'Find'
             )}
@@ -214,7 +215,7 @@ export default function GoogleMiniMap({ latitude, longitude, onChange }: GoogleM
           <div className="max-h-48 overflow-y-auto border-t border-slate-200 divide-y divide-slate-100 bg-white rounded-b-xl shadow-lg">
             {isSearching ? (
               <div className="p-3 text-center text-slate-400 text-[10px] font-medium flex items-center justify-center gap-1.5">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600" />
+                <WingiInlineLoader className="w-5 h-5" />
                 Searching Google Places...
               </div>
             ) : (

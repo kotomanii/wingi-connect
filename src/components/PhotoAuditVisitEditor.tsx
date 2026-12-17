@@ -28,6 +28,7 @@ import {
 } from '../utils/photoAuditUtils';
 import { getClientTrapCount, getTrapDisplayLabel } from '../utils/trapUtils';
 import SearchableClientSelect from './SearchableClientSelect';
+import SaveActionButton from './SaveActionButton';
 
 const ISSUE_TYPE_OPTIONS = [
   { key: 'BLOCKAGE ON MAIN DRAINAGE', en: 'Blockage on Main Drainage', ar: 'انسداد في الصرف الرئيسي' },
@@ -806,32 +807,38 @@ export default function PhotoAuditVisitEditor({
               )
             ) : (
               <>
-                <button
+                <SaveActionButton
                   type="button"
+                  isLoading={isSaving}
+                  isAr={isAr}
+                  savingText={isAr ? 'جاري الحفظ...' : 'Saving...'}
+                  savedText={isAr ? 'تم الحفظ' : 'Saved'}
                   disabled={isReadOnly || isSaving}
                   onClick={() => onSaveVisit(visit, false)}
                   className="px-4 py-2 bg-slate-900 hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white rounded-lg text-xs font-semibold transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <Save className="w-3.5 h-3.5" />
                   <span>
-                    {isSaving
-                      ? isAr ? 'جاري الحفظ...' : 'Saving...'
-                      : visit.existingScheduledLog
-                        ? isAr ? 'استبدال الموعد وحفظ كمنجز' : 'Overwrite Scheduled -> Save'
-                        : isAr ? 'حفظ الزيارة وإزالتها من التدقيق' : 'Save Visit'}
+                    {visit.existingScheduledLog
+                      ? isAr ? 'استبدال الموعد وحفظ كمنجز' : 'Overwrite Scheduled -> Save'
+                      : isAr ? 'حفظ الزيارة وإزالتها من التدقيق' : 'Save Visit'}
                   </span>
-                </button>
+                </SaveActionButton>
 
                 {hasNext && (
-                  <button
+                  <SaveActionButton
                     type="button"
+                    isLoading={isSaving}
+                    isAr={isAr}
+                    savingText={isAr ? 'جاري الحفظ...' : 'Saving...'}
+                    savedText={isAr ? 'تم الحفظ' : 'Saved'}
                     disabled={isReadOnly || isSaving}
                     onClick={() => onSaveVisit(visit, true)}
                     className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap"
                   >
                     <span>{isAr ? 'حفظ والانتقال للتالي' : 'Save & Next'}</span>
                     <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
+                  </SaveActionButton>
                 )}
               </>
             )}

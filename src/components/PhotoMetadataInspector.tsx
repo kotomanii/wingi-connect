@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useLanguage } from '../utils/LanguageContext';
 import { Client, ServiceLog, UserProfile } from '../types';
+import { WingiInlineLoader } from './WingiLoader';
+import SaveActionButton from './SaveActionButton';
 import {
   Camera,
   MapPin,
@@ -1485,7 +1487,7 @@ export default function PhotoMetadataInspector({
             <>
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
                 <span className="flex items-center gap-2 text-indigo-700 dark:text-indigo-300">
-                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  <WingiInlineLoader className="w-5 h-5" />
                   <span>
                     {isAr
                       ? `جاري فحص واستخراج بيانات الصور (${importProgress.done} / ${importProgress.total})...`
@@ -1507,7 +1509,7 @@ export default function PhotoMetadataInspector({
             <>
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
                 <span className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300">
-                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  <WingiInlineLoader className="w-5 h-5" />
                   <span>
                     {isAr
                       ? `جاري رفع وحفظ السجلات: ${bulkSaveProgress.label}`
@@ -1689,8 +1691,17 @@ export default function PhotoMetadataInspector({
                   </button>
 
                   {!isReadOnly && (
-                    <button
+                    <SaveActionButton
                       type="button"
+                      isLoading={Boolean(bulkSaveProgress?.running)}
+                      progress={
+                        bulkSaveProgress?.running && bulkSaveProgress.totalVisits > 0
+                          ? Math.round((bulkSaveProgress.doneVisits / bulkSaveProgress.totalVisits) * 100)
+                          : undefined
+                      }
+                      isAr={isAr}
+                      savingText={isAr ? 'جاري الحفظ...' : 'Saving Batch...'}
+                      savedText={isAr ? 'تم الحفظ' : 'Saved'}
                       disabled={selectedReadyVisits.length === 0 || !!bulkSaveProgress?.running}
                       onClick={() => runBatchSave(selectedReadyVisits, 'all_at_once')}
                       className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap"
@@ -1701,7 +1712,7 @@ export default function PhotoMetadataInspector({
                           ? `حفظ كل الزيارات الجاهزة (${selectedReadyVisits.length})`
                           : `Save All Ready Visits (${selectedReadyVisits.length})`}
                       </span>
-                    </button>
+                    </SaveActionButton>
                   )}
                 </div>
               </div>
@@ -1912,21 +1923,24 @@ export default function PhotoMetadataInspector({
                                         <span>{isAr ? 'مقارنة وتعديل القديم' : 'Compare & Edit Existing'}</span>
                                       </button>
                                     ) : (
-                                      <button
+                                      <SaveActionButton
                                         type="button"
+                                        isLoading={visit.saveState === 'saving'}
+                                        hasError={visit.saveState === 'error'}
+                                        isAr={isAr}
+                                        savingText={isAr ? 'حفظ...' : 'Saving...'}
+                                        savedText={isAr ? 'تم' : 'Saved'}
                                         disabled={visit.saveState === 'saving'}
                                         onClick={() => handleSaveSingleVisit(visit, false, 'all_at_once')}
                                         className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold cursor-pointer disabled:opacity-50 flex items-center gap-1 whitespace-nowrap"
                                       >
                                         <Save className="w-3 h-3" />
                                         <span>
-                                          {visit.saveState === 'saving'
-                                            ? '...'
-                                            : visit.existingScheduledLog
-                                              ? isAr ? 'استبدال وحفظ' : 'Overwrite -> Done'
-                                              : isAr ? 'حفظ' : 'Save'}
+                                          {visit.existingScheduledLog
+                                            ? isAr ? 'استبدال وحفظ' : 'Overwrite -> Done'
+                                            : isAr ? 'حفظ' : 'Save'}
                                         </span>
-                                      </button>
+                                      </SaveActionButton>
                                     )}
                                     <button
                                       type="button"
@@ -2364,8 +2378,17 @@ export default function PhotoMetadataInspector({
                         onClick={(e) => e.stopPropagation()}
                       >
                         {!isReadOnly && pendingForClient.length > 0 && (
-                          <button
+                          <SaveActionButton
                             type="button"
+                            isLoading={Boolean(bulkSaveProgress?.running)}
+                            progress={
+                              bulkSaveProgress?.running && bulkSaveProgress.totalVisits > 0
+                                ? Math.round((bulkSaveProgress.doneVisits / bulkSaveProgress.totalVisits) * 100)
+                                : undefined
+                            }
+                            isAr={isAr}
+                            savingText={isAr ? 'جاري الحفظ...' : 'Saving Client...'}
+                            savedText={isAr ? 'تم الحفظ' : 'Saved'}
                             disabled={!!bulkSaveProgress?.running}
                             onClick={() =>
                               runBatchSave(pendingForClient, 'per_client', group.clientName)
@@ -2378,7 +2401,7 @@ export default function PhotoMetadataInspector({
                                 ? `حفظ كل زيارات هذا العميل (${pendingForClient.length})`
                                 : `Save All for Client (${pendingForClient.length})`}
                             </span>
-                          </button>
+                          </SaveActionButton>
                         )}
                       </div>
                     </div>
@@ -2548,21 +2571,24 @@ export default function PhotoMetadataInspector({
                                       <span>{isAr ? 'مقارنة وتعديل السجل القديم فقط' : 'Compare & Edit Existing Log Only'}</span>
                                     </button>
                                   ) : (
-                                    <button
+                                    <SaveActionButton
                                       type="button"
+                                      isLoading={visit.saveState === 'saving'}
+                                      hasError={visit.saveState === 'error'}
+                                      isAr={isAr}
+                                      savingText={isAr ? 'جاري الحفظ...' : 'Saving...'}
+                                      savedText={isAr ? 'تم الحفظ' : 'Saved'}
                                       disabled={visit.saveState === 'saving'}
                                       onClick={() => handleSaveSingleVisit(visit, false, 'per_client')}
                                       className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold cursor-pointer disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap"
                                     >
                                       <Save className="w-3.5 h-3.5" />
                                       <span>
-                                        {visit.saveState === 'saving'
-                                          ? isAr ? 'جاري الحفظ...' : 'Saving...'
-                                          : visit.existingScheduledLog
-                                            ? isAr ? 'استبدال الموعد وحفظ كمنجز' : 'Overwrite Scheduled -> Save'
-                                            : isAr ? 'حفظ الزيارة وإزالتها من التدقيق' : 'Save Visit'}
+                                        {visit.existingScheduledLog
+                                          ? isAr ? 'استبدال الموعد وحفظ كمنجز' : 'Overwrite Scheduled -> Save'
+                                          : isAr ? 'حفظ الزيارة وإزالتها من التدقيق' : 'Save Visit'}
                                       </span>
-                                    </button>
+                                    </SaveActionButton>
                                   )}
                                 </div>
                               )}

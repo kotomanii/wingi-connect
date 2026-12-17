@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useMap } from '@vis.gl/react-google-maps';
 import { Compass } from 'lucide-react';
+import { WingiInlineLoader } from './WingiLoader';
 
 interface MapRecenterControlProps {
   onLocationFound?: (lat: number, lng: number) => void;
@@ -90,7 +91,7 @@ export default function MapRecenterControl({ onLocationFound, className = '' }: 
         className="w-10 h-10 bg-white hover:bg-slate-50 text-slate-700 hover:text-slate-900 border border-slate-200 rounded-xl shadow-md transition-all flex items-center justify-center cursor-pointer disabled:opacity-50 group"
       >
         {loading ? (
-          <span className="w-4 h-4 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin"></span>
+          <WingiInlineLoader className="w-5 h-5" />
         ) : (
           <Compass className="w-5 h-5 text-indigo-600 group-hover:rotate-12 transition-transform duration-200" />
         )}

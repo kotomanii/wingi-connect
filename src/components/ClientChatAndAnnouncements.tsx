@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { WingiInlineLoader } from './WingiLoader';
+import SaveActionButton from './SaveActionButton';
 import { 
   MessageSquare, 
   Send, 
@@ -582,20 +584,15 @@ export default function ClientChatAndAnnouncements({
                 className="flex-1 py-2.5 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-xs sm:text-sm placeholder:text-slate-400 focus:outline-none focus:border-indigo-600 transition font-medium"
               />
 
-              <button
+              <SaveActionButton
                 type="submit"
+                isLoading={isSending}
                 disabled={isSending || (!inputText.trim() && !attachedImage)}
                 className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-black text-xs uppercase tracking-wider flex items-center gap-1.5 shadow-md shadow-indigo-600/30 transition cursor-pointer shrink-0"
               >
-                {isSending ? (
-                  <RefreshCw className="w-4 h-4 animate-spin" />
-                ) : (
-                  <>
-                    <span>{isAr ? 'إرسال' : 'Send'}</span>
-                    <Send className="w-3.5 h-3.5" />
-                  </>
-                )}
-              </button>
+                <span>{isAr ? 'إرسال' : 'Send'}</span>
+                <Send className="w-3.5 h-3.5" />
+              </SaveActionButton>
             </div>
           </form>
         </div>

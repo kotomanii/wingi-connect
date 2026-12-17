@@ -20,6 +20,8 @@ import { db, collection, addDoc } from '../firebase';
 import { BillingRecord, BillingStatus } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
 import { logInvoiceCreated, logInvoicePayment } from '../utils/invoiceHistoryLogger';
+import SaveActionButton from './SaveActionButton';
+import { showAppToast } from '../utils/appToast';
 
 interface UnregisteredInvoiceModalProps {
   isOpen: boolean;
@@ -96,6 +98,7 @@ export default function UnregisteredInvoiceModal({
   const [notes, setNotes] = useState('');
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitMode, setSubmitMode] = useState<'paid' | 'standard' | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   if (!isOpen) return null;
@@ -143,6 +146,7 @@ export default function UnregisteredInvoiceModal({
       return;
     }
 
+    setSubmitMode(printAsPaidImmediately ? 'paid' : 'standard');
     setIsSubmitting(true);
     try {
       const recordsCol = collection(db, 'billing_records');
@@ -243,13 +247,22 @@ Status: ${shouldBePaid ? `Settled on-site via ${paymentMethod}` : 'Ready for Fie
         );
       }
 
+      showAppToast(
+        isAr ? 'تم إصدار الفاتورة بنجاح' : 'Ad-hoc invoice issued successfully!',
+        'success'
+      );
+      setIsSubmitting(false);
+      await new Promise((r) => setTimeout(r, 700));
+      setSubmitMode(null);
       onCreated(createdRecord, printAsPaidImmediately || shouldBePaid);
       onClose();
     } catch (err: any) {
       console.error('Error generating unregistered client invoice:', err);
-      setErrorMsg(isAr ? 'فشل حفظ وتوليد الفاتورة في النظام' : 'Failed to generate invoice record in database.');
-    } finally {
+      const errText = isAr ? 'فشل حفظ وتوليد الفاتورة في النظام' : 'Failed to generate invoice record in database.';
+      setErrorMsg(errText);
+      showAppToast(errText, 'error');
       setIsSubmitting(false);
+      setSubmitMode(null);
     }
   };
 
@@ -785,33 +798,39 @@ Status: ${shouldBePaid ? `Settled on-site via ${paymentMethod}` : 'Ready for Fie
 
           <div className="flex flex-wrap items-center gap-2.5">
             {/* Direct button: Create & Print as Paid */}
-            <button
+            <SaveActionButton
               type="button"
-              disabled={isSubmitting}
+              isLoading={isSubmitting && submitMode === 'paid'}
+              disabled={isSubmitting && submitMode !== 'paid'}
+              isAr={isAr}
+              savingText={isAr ? 'جاري الإصدار...' : 'Issuing...'}
+              savedText={isAr ? 'تم الإصدار' : 'Issued'}
               onClick={() => handleSubmit(true)}
-              className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer shadow-sm flex items-center gap-1.5 active:scale-95 disabled:opacity-50"
+              className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer shadow-sm flex items-center gap-1.5 active:scale-95"
               title={isAr ? 'توليد الفاتورة وفتحها مباشرة كـ مسددة بالكامل مع ختم السداد المعتمد' : 'Create and immediately open with certified PAID stamp voucher'}
             >
               <Printer className="w-3.5 h-3.5" />
               <span>{isAr ? 'إنشاء وطباعة كـ مسددة ✓' : 'Create & Print as Paid ✓'}</span>
-            </button>
+            </SaveActionButton>
 
             {/* Standard button: Create / Issue Invoice */}
-            <button
+            <SaveActionButton
               type="button"
-              disabled={isSubmitting}
+              isLoading={isSubmitting && submitMode !== 'paid'}
+              disabled={isSubmitting && submitMode === 'paid'}
+              isAr={isAr}
+              savingText={isAr ? 'جاري الإصدار...' : 'Issuing...'}
+              savedText={isAr ? 'تم الإصدار' : 'Issued'}
               onClick={() => handleSubmit(false)}
-              className="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer shadow-md flex items-center gap-1.5 active:scale-95 disabled:opacity-50"
+              className="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer shadow-md flex items-center gap-1.5 active:scale-95"
             >
               <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
               <span>
-                {isSubmitting
-                  ? (isAr ? 'جاري الإصدار...' : 'Issuing...')
-                  : (initialStatus === 'paid' 
-                      ? (isAr ? 'إصدار الفاتورة المسددة' : 'Issue Paid Invoice') 
-                      : (isAr ? 'إصدار الفاتورة (للتحصيل)' : 'Issue for Collection'))}
+                {initialStatus === 'paid'
+                  ? (isAr ? 'إصدار الفاتورة المسددة' : 'Issue Paid Invoice')
+                  : (isAr ? 'إصدار الفاتورة (للتحصيل)' : 'Issue for Collection')}
               </span>
-            </button>
+            </SaveActionButton>
           </div>
         </div>
       </div>

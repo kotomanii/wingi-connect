@@ -1,6 +1,9 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useLanguage } from '../utils/LanguageContext';
 import WingiLogo from './WingiLogo';
+import { WingiInlineLoader } from './WingiLoader';
+import SaveActionButton from './SaveActionButton';
+import { showAppToast } from '../utils/appToast';
 import FloatingScrollButton from './FloatingScrollButton';
 import { Client } from '../types';
 import gsap from 'gsap';
@@ -328,9 +331,16 @@ export default function HomePage({
         localStorage.setItem('wingi_recent_service_requests', JSON.stringify(updatedRecent));
       } catch {}
       playSuccessChime();
+      showAppToast(
+        isAr
+          ? `تم إرسال طلب الخدمة (${newReqNumber}) بنجاح!`
+          : `Service request (${newReqNumber}) submitted successfully!`,
+        'success'
+      );
+      setIsSubmittingServiceReq(false);
+      await new Promise((r) => setTimeout(r, 720));
       setSubmittedReqNumber(newReqNumber);
       setTrackReqNumberInput(newReqNumber);
-      setIsSubmittingServiceReq(false);
     }
   };
 
@@ -1161,23 +1171,19 @@ export default function HomePage({
                       <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                       <span>{isAr ? 'يتضمن شهادة امتثال رسمية لبلدية العين' : 'Includes Al Ain Municipality digital compliance certificate'}</span>
                     </div>
-                    <button
+                    <SaveActionButton
                       type="submit"
+                      isLoading={isSubmittingServiceReq}
+                      hasError={Boolean(reqFormError)}
+                      isAr={isAr}
+                      savingText={isAr ? 'جاري التسجيل...' : 'Submitting...'}
+                      savedText={isAr ? 'تم الإرسال' : 'Submitted'}
                       disabled={isSubmittingServiceReq}
                       className="w-full sm:w-auto min-h-[46px] px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm transition cursor-pointer shadow-sm flex items-center justify-center gap-2 disabled:opacity-50 whitespace-nowrap"
                     >
-                      {isSubmittingServiceReq ? (
-                        <>
-                          <Clock className="w-4 h-4 animate-spin" />
-                          <span>{isAr ? 'جاري التسجيل...' : 'Submitting...'}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Send className="w-4 h-4" />
-                          <span>{isAr ? 'إرسال الطلب وإصدار الرقم' : 'Submit Service Request'}</span>
-                        </>
-                      )}
-                    </button>
+                      <Send className="w-4 h-4" />
+                      <span>{isAr ? 'إرسال الطلب وإصدار الرقم' : 'Submit Service Request'}</span>
+                    </SaveActionButton>
                   </div>
                 </form>
               )}

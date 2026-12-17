@@ -19,6 +19,7 @@ import {
   updateDoc,
   type User,
 } from '../firebase';
+import { WingiInlineLoader } from './WingiLoader';
 import { 
   Shield, 
   KeyRound, 
@@ -1502,7 +1503,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                     disabled={loading || googleLoading || appleLoading}
                     className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs uppercase tracking-widest rounded-xl transition flex items-center justify-center gap-2 cursor-pointer shadow-md disabled:opacity-60"
                   >
-                    {loading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : 'Next'}
+                    {loading ? <WingiInlineLoader className="w-5 h-5" /> : 'Next'}
                     {!loading && <ArrowRight className="w-4 h-4 text-indigo-300" />}
                   </button>
 
@@ -1526,7 +1527,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                       }`}
                     >
                       {googleLoading ? (
-                        <RefreshCw className="w-4 h-4 animate-spin text-indigo-500" />
+                        <WingiInlineLoader className="w-5 h-5" />
                       ) : (
                         <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                           <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/>
@@ -1549,7 +1550,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                       }`}
                     >
                       {appleLoading ? (
-                        <RefreshCw className={`w-4 h-4 animate-spin ${theme === 'dark' ? 'text-slate-900' : 'text-white'}`} />
+                        <WingiInlineLoader className="w-5 h-5" />
                       ) : (
                         <svg className="w-4 h-4 shrink-0 fill-current" viewBox="0 0 24 24" aria-hidden="true">
                           <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09l.01-.01ZM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25Z"/>
@@ -1744,7 +1745,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                     }}
                     className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs uppercase tracking-widest rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    {loading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : 'Log In'}
+                    {loading ? <WingiInlineLoader className="w-5 h-5" /> : 'Log In'}
                     {!loading && <Unlock className="w-3.5 h-3.5 text-indigo-300" />}
                   </button>
                 </form>
@@ -1811,7 +1812,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                     disabled={loading}
                     className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs uppercase tracking-widest rounded-xl transition flex items-center justify-center gap-2 cursor-pointer shadow-md disabled:opacity-60"
                   >
-                    {loading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : null}
+                    {loading ? <WingiInlineLoader className="w-5 h-5" /> : null}
                     <span>{language === 'ar' ? 'ربط الحساب وتسجيل الدخول' : 'Link Account & Sign In'}</span>
                   </button>
 
@@ -1898,7 +1899,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                     disabled={loading}
                     className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs uppercase tracking-widest rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer shadow-md"
                   >
-                    {loading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <UserCheck className="w-4 h-4" />}
+                    {loading ? <WingiInlineLoader className="w-5 h-5" /> : <UserCheck className="w-4 h-4" />}
                     Submit Access Appeal
                   </button>
 
@@ -2094,7 +2095,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                     disabled={loading}
                     className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs uppercase tracking-widest rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer shadow-md"
                   >
-                    {loading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-4 h-4 text-emerald-400" />}
+                    {loading ? <WingiInlineLoader className="w-5 h-5" /> : <ShieldCheck className="w-4 h-4 text-emerald-400" />}
                     Finalize Identity Provisioning
                   </button>
                 </form>

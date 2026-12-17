@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { WingiInlineLoader } from './WingiLoader';
+import SaveActionButton, { AnimatedCheckmark } from './SaveActionButton';
 import { 
   Split, 
   DollarSign, 
@@ -344,13 +346,13 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
       for (const item of sampleAllocations) {
         await addDoc(collection(db, 'financial_allocations'), item);
       }
-      setFeedbackMessage({
-        text: isAr ? 'تم إنشاء أمثلة تخصيص النفقات بنجاح!' : 'Sample expense allocations generated successfully!',
-        type: 'success'
-      });
+      const seedMsg = isAr ? 'تم إنشاء أمثلة تخصيص النفقات بنجاح!' : 'Sample expense allocations generated successfully!';
+      setFeedbackMessage({ text: seedMsg, type: 'success' });
+      showAppToast(seedMsg, 'success');
       setTimeout(() => setFeedbackMessage(null), 4000);
     } catch (e) {
       console.error('Error seeding allocations:', e);
+      showAppToast(isAr ? 'حدث خطأ أثناء تحميل الأمثلة.' : 'Failed to load sample allocations.', 'error');
     } finally {
       setIsSubmitting(false);
     }
@@ -440,30 +442,28 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
 
       if (editingAllocation?.id) {
         await updateDoc(doc(db, 'financial_allocations', editingAllocation.id), payload);
-        setFeedbackMessage({
-          text: isAr ? 'تم تحديث مخصص المصروف بنجاح!' : 'Expense allocation updated successfully!',
-          type: 'success'
-        });
+        const msg = isAr ? 'تم تحديث مخصص المصروف بنجاح!' : 'Expense allocation updated successfully!';
+        setFeedbackMessage({ text: msg, type: 'success' });
+        showAppToast(msg, 'success');
       } else {
         await addDoc(collection(db, 'financial_allocations'), payload);
-        setFeedbackMessage({
-          text: isAr ? 'تم ربط مخصص دخل العميل بالمصروف بنجاح!' : "Client income split & expense allocation created successfully!",
-          type: 'success'
-        });
+        const msg = isAr ? 'تم ربط مخصص دخل العميل بالمصروف بنجاح!' : "Client income split & expense allocation created successfully!";
+        setFeedbackMessage({ text: msg, type: 'success' });
+        showAppToast(msg, 'success');
       }
 
+      setIsSubmitting(false);
+      await new Promise((r) => setTimeout(r, 700));
       setShowAddModal(false);
       setEditingAllocation(null);
       setTimeout(() => setFeedbackMessage(null), 4000);
     } catch (err) {
       console.error('Failed to save allocation:', err);
-      setFeedbackMessage({
-        text: isAr ? 'حدث خطأ أثناء الحفظ، يرجى المحاولة لاحقاً.' : 'Failed to save allocation record.',
-        type: 'error'
-      });
-      setTimeout(() => setFeedbackMessage(null), 4000);
-    } finally {
+      const errMsg = isAr ? 'حدث خطأ أثناء الحفظ، يرجى المحاولة لاحقاً.' : 'Failed to save allocation record.';
+      setFeedbackMessage({ text: errMsg, type: 'error' });
+      showAppToast(errMsg, 'error');
       setIsSubmitting(false);
+      setTimeout(() => setFeedbackMessage(null), 4000);
     }
   };
 
@@ -670,7 +670,11 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
             ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
             : 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
         }`}>
-          {feedbackMessage.type === 'success' ? <CheckCircle2 className="w-5 h-5 text-emerald-500" /> : <AlertTriangle className="w-5 h-5 text-rose-500" />}
+          {feedbackMessage.type === 'success' ? (
+            <AnimatedCheckmark size={20} strokeWidth={2.5} strokeColor="#10b981" circleColor="#10b981" />
+          ) : (
+            <AlertTriangle className="w-5 h-5 text-rose-500" />
+          )}
           <span className="text-xs font-bold">{feedbackMessage.text}</span>
         </div>
       )}
@@ -701,15 +705,18 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
             </button>
 
             {allocations.length === 0 && (
-              <button
+              <SaveActionButton
                 type="button"
                 onClick={handleSeedDefaults}
-                disabled={isSubmitting}
+                isLoading={isSubmitting && !showAddModal}
+                isAr={isAr}
+                savingText={isAr ? 'جاري التحميل...' : 'Loading...'}
+                savedText={isAr ? 'تم التحميل' : 'Loaded'}
                 className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 transition cursor-pointer"
               >
                 <Sparkles className="w-4 h-4" />
                 <span>{isAr ? 'تحميل أمثلة' : 'Load Examples'}</span>
-              </button>
+              </SaveActionButton>
             )}
 
             <button
@@ -1879,18 +1886,17 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
                 >
                   {isAr ? 'إلغاء' : 'Cancel'}
                 </button>
-                <button
+                <SaveActionButton
                   type="submit"
-                  disabled={isSubmitting}
+                  isLoading={isSubmitting}
+                  isAr={isAr}
+                  savingText={isAr ? 'جاري الحفظ...' : 'Saving...'}
+                  savedText={isAr ? 'تم الحفظ' : 'Saved'}
                   className="px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider bg-indigo-600 hover:bg-indigo-700 text-white shadow-md shadow-indigo-600/20 cursor-pointer flex items-center gap-2"
                 >
-                  {isSubmitting ? (
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Check className="w-4 h-4" />
-                  )}
+                  <Check className="w-4 h-4" />
                   <span>{editingAllocation ? (isAr ? 'حفظ التعديلات' : 'Update Allocation') : (isAr ? 'تأكيد التخصيص' : 'Confirm Split')}</span>
-                </button>
+                </SaveActionButton>
               </div>
             </form>
           </div>

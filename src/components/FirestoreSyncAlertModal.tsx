@@ -1,4 +1,5 @@
 import React from 'react';
+import { WingiInlineLoader } from './WingiLoader';
 import { AlertCircle, CloudOff, RefreshCw, ShieldAlert, X } from 'lucide-react';
 import { SyncDiagnosticDetail } from '../utils/firestoreSyncState';
 
@@ -179,7 +180,7 @@ export default function FirestoreSyncAlertModal({
               disabled={isRetrying}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition cursor-pointer whitespace-nowrap disabled:opacity-60"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isRetrying ? 'animate-spin' : ''}`} />
+              {isRetrying ? <WingiInlineLoader className="w-5 h-5" /> : <RefreshCw className="w-3.5 h-3.5" />}
               <span>{isAr ? 'إعادة المزامنة' : 'Retry Sync'}</span>
             </button>
           </div>
