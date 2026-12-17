@@ -132,7 +132,7 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
     try {
       const printAreaId = 'qr-certificate-preview-area';
       const serviceDateLabel = getEffectiveServiceLogDate(currentLog) || currentLog.originalDate || 'latest';
-      const filename = `Municipal_Cleaning_Certificate_${client.name.replace(/[^a-zA-Z0-9]/g, '_')}_${serviceDateLabel}.pdf`;
+      const filename = `Cleaning_Compliance_Certificate_${client.name.replace(/[^a-zA-Z0-9]/g, '_')}_${serviceDateLabel}.pdf`;
 
       // Small delay to ensure rendering is complete
       await new Promise(r => setTimeout(r, 200));
@@ -163,14 +163,14 @@ export const InstantQrVerificationModal: React.FC<InstantQrVerificationModalProp
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-sm font-black uppercase tracking-wider text-white">
-                  {isRtl ? 'التحقق الفوري عبر رمز QR والامتثال البلدي' : 'Instant QR Verification & Municipal Compliance'}
+                  {isRtl ? 'التحقق الفوري من شهادة امتثال التنظيف' : 'Instant QR Verification & Cleaning Compliance'}
                 </h3>
                 <span className="text-[9px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 px-2 py-0.5 rounded-full uppercase font-mono">
                   Official
                 </span>
               </div>
               <p className="text-[10px] text-slate-400 font-bold mt-0.5">
-                {isRtl ? 'امسح الرمز ضوئياً للتحقق المباشر من شهادة التنظيف الأخيرة وتحميلها' : 'Scan to instantly verify & download latest municipal cleaning certificate'}
+                {isRtl ? 'امسح الرمز ضوئياً للتحقق المباشر من شهادة امتثال التنظيف الأخيرة وتحميلها' : 'Scan to instantly verify & download latest cleaning compliance certificate'}
               </p>
             </div>
           </div>

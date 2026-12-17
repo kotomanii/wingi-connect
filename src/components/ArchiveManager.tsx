@@ -3,6 +3,7 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import { Client, ServiceLog, ServiceLogStatus, BillingRecord, BillingStatus } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
 import WingiLogo from './WingiLogo';
+import { WingiInlineLoader } from './WingiLoader';
 import OfficialComplianceCertificateSheet from './OfficialComplianceCertificateSheet';
 import PhotoInspectionGallery, { InspectionPhotoItem } from './PhotoInspectionGallery';
 import { resolveMediaTrapInfo, getTrapShortBadge } from '../utils/trapUtils';
@@ -39,14 +40,12 @@ import {
   CreditCard,
   Scale,
   MessageSquare,
-  Share2,
   RefreshCw,
   ShieldAlert
 } from 'lucide-react';
 import { downloadElementAsPdf, sendWhatsAppWithPdf } from '../utils/pdfGenerator';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import { canViewFinancials } from '../utils/roleUtils';
-import DocumentShareModal from './DocumentShareModal';
 
 // Safe date-only local parsing helper to prevent negative offset timezone shift bugs
 const parseLocalDate = (dateStr: string | null | undefined): Date => {
@@ -107,7 +106,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
         endDate: 'End Date',
         noRecords: 'No historical records found matching current filter criteria.',
         exportCsv: 'Export CSV Report',
-        printCertificate: 'Print Municipal Certificate',
+        printCertificate: 'Print Cleaning Certificate',
         viewDetails: 'Review Logs & Media',
         clientSignature: 'Client Signature',
         technicianNotes: 'Technician Notes',
@@ -116,7 +115,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
         notSigned: 'Unsigned / No Signature',
         signedBy: 'Signed by',
         monthlyTrend: '12-Month Visit Trend',
-        certificateHeader: 'MUNICIPAL CLEANING COMPLIANCE CERTIFICATE',
+        certificateHeader: 'CLEANING COMPLIANCE CERTIFICATE',
         certificateSub: 'Official Service History & Verification Log',
         dateOfIssue: 'Date of Issue',
         clientDetails: 'Client Information',
@@ -159,7 +158,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
         endDate: 'تاريخ الانتهاء',
         noRecords: 'لم يتم العثور على سجلات تاريخية تطابق معايير التصفية الحالية.',
         exportCsv: 'تصدير تقرير CSV',
-        printCertificate: 'طباعة الشهادة البلدية',
+        printCertificate: 'طباعة شهادة الامتثال',
         viewDetails: 'مراجعة السجل والصور',
         clientSignature: 'توقيع العميل',
         technicianNotes: 'ملاحظات الفني',
@@ -168,7 +167,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
         notSigned: 'غير موقع / لا يوجد توقيع',
         signedBy: 'وقع بواسطة',
         monthlyTrend: 'مؤشر الزيارات خلال 12 شهرًا',
-        certificateHeader: 'شهادة امتثال أعمال التنظيف والتعقيم الرسمية',
+        certificateHeader: 'شهادة امتثال التنظيف',
         certificateSub: 'سجل التحقق وإثبات تنفيذ الخدمة الفني للبلدية',
         dateOfIssue: 'تاريخ الإصدار',
         clientDetails: 'بيانات العميل المستفيد',
@@ -245,14 +244,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
   // Selected Record for Certificate/Details Modal
   const [selectedRecord, setSelectedRecord] = useState<ServiceLog | null>(null);
   const [showCertModal, setShowCertModal] = useState(false);
-  const [shareModalConfig, setShareModalConfig] = useState<{
-    isOpen: boolean;
-    title: string;
-    documentType: 'certificate' | 'invoice' | 'statement' | 'logbook' | 'contract' | 'manifest';
-    clientName?: string;
-    refCode?: string;
-    shareUrl?: string;
-  } | null>(null);
+  const [isDownloadingCertPdf, setIsDownloadingCertPdf] = useState(false);
 
   // High-Resolution Photo Inspection Gallery
   const [galleryOpen, setGalleryOpen] = useState(false);
@@ -1665,12 +1657,41 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
                 <div className="flex items-center gap-2">
                   <FileText className="w-4 h-4 text-indigo-400" />
                   <span className="text-[10px] font-extrabold uppercase tracking-widest font-mono text-slate-300">
-                    Compliance Document Inspection
+                    {language === 'ar' ? 'معاينة شهادة الامتثال' : 'Compliance Document Inspection'}
                   </span>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  {/* View Document in Browser */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowCertModal(false);
+                    setSelectedRecord(null);
+                  }}
+                  className="w-9 h-9 rounded-xl bg-slate-800 hover:bg-rose-600 text-slate-200 hover:text-white cursor-pointer transition flex items-center justify-center shrink-0"
+                  title={language === 'ar' ? 'إغلاق المستند' : 'Close Document'}
+                  aria-label={language === 'ar' ? 'إغلاق المستند' : 'Close Document'}
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Scrollable Print Zone */}
+              <div className="p-6 overflow-y-auto flex-1 space-y-4 print:p-0 print:space-y-3 print:overflow-visible print:block text-slate-900 bg-white" id="print-certificate-view">
+                <OfficialComplianceCertificateSheet
+                  log={selectedRecord}
+                  client={clientObj || null}
+                  clients={clients}
+                  lang={language === 'ar' ? 'ar' : 'en'}
+                  onPhotoClick={(imgSrc, title) => openPhotoGallery(selectedRecord, imgSrc, title)}
+                />
+              </div>
+
+              {/* Bottom Bar: View Icon & Download Icon */}
+              <div className="bg-slate-50 px-6 py-3.5 border-t border-slate-200 shrink-0 flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left text-[10px] text-slate-500 font-medium no-print">
+                <span>{t.printGuidance}</span>
+                <div className="flex items-center gap-2.5">
+                  {/* View Document Icon Button */}
                   <button
+                    type="button"
                     onClick={() => {
                       const printElem = document.getElementById('print-certificate-view');
                       if (!printElem) return;
@@ -1680,7 +1701,7 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
                           <!DOCTYPE html>
                           <html dir="${language === 'ar' ? 'rtl' : 'ltr'}">
                             <head>
-                              <title>Certificate - ${selectedRecord?.clientName || 'Document'}</title>
+                              <title>${language === 'ar' ? 'شهادة امتثال التنظيف' : 'Cleaning Compliance Certificate'} - ${selectedRecord?.clientName || 'Document'}</title>
                               <meta name="viewport" content="width=device-width, initial-scale=1.0">
                               <script src="https://cdn.tailwindcss.com"></script>
                               <style>
@@ -1697,69 +1718,17 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
                             <body class="bg-slate-100 text-slate-900 min-h-screen p-4 md:p-8">
                               <div class="max-w-4xl mx-auto bg-white text-slate-900 p-6 md:p-10 rounded-2xl shadow-xl border border-slate-200 mb-6 cert-container">
                                 <div class="flex flex-wrap items-center justify-between gap-3 mb-6 pb-4 border-b border-slate-200 no-print">
+                                  <h1 class="text-xs sm:text-sm font-extrabold text-slate-900">${language === 'ar' ? 'شهادة امتثال التنظيف' : 'Cleaning Compliance Certificate'}</h1>
                                   <div class="flex items-center gap-2">
-                                    <button onclick="if(window.history.length > 1){window.history.back();}else{window.close();}" class="px-3.5 py-2 bg-slate-700 hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
-                                      <span>←</span>
-                                      <span>${language === 'ar' ? 'رجوع' : 'Back'}</span>
-                                    </button>
-                                    <button onclick="window.close()" class="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
-                                      <span>✕</span>
-                                      <span>${language === 'ar' ? 'إغلاق المستند' : 'Close Document'}</span>
-                                    </button>
-                                  </div>
-                                  <h1 class="text-xs sm:text-sm font-extrabold text-slate-900 hidden md:block">🛡️ Official Municipal Certificate Document</h1>
-                                  <div class="flex items-center gap-2">
-                                    <!-- Share Button & Dropdown -->
-                                    <div class="relative inline-block text-left no-print">
-                                      <button type="button" onclick="document.getElementById('share-dropdown').classList.toggle('hidden')" class="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
-                                        <span>📤</span>
-                                        <span>${language === 'ar' ? 'مشاركة' : 'Share'}</span>
-                                      </button>
-                                      <div id="share-dropdown" class="hidden absolute ${language === 'ar' ? 'left-0' : 'right-0'} mt-2 w-72 bg-slate-900 border border-slate-700 text-white rounded-2xl shadow-2xl p-2.5 z-50 text-xs">
-                                        <div class="px-3 py-1.5 border-b border-slate-800 font-extrabold text-slate-300 flex items-center justify-between text-xs">
-                                          <span>${language === 'ar' ? 'حفظ ومشاركة ملف المستند (PDF):' : 'Save & Share Document (PDF):'}</span>
-                                          <button onclick="document.getElementById('share-dropdown').classList.add('hidden')" class="text-slate-400 hover:text-white cursor-pointer">&times;</button>
-                                        </div>
-                                        <button onclick="window.print();" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-emerald-600/20 text-slate-200 hover:text-emerald-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
-                                          <span class="text-base">💾</span>
-                                          <div>
-                                            <div class="font-bold text-xs">${language === 'ar' ? 'حفظ كملف PDF في جهازك' : 'Save as PDF File to Device'}</div>
-                                            <div class="text-[10px] text-slate-400">${language === 'ar' ? 'حفظ ملف المستند في المجلد أو الموقع المحدد' : 'Download and save PDF to your chosen folder'}</div>
-                                          </div>
-                                        </button>
-                                        <button onclick="window.print();" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-amber-600/20 text-slate-200 hover:text-amber-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
-                                          <span class="text-base">🖨️</span>
-                                          <div>
-                                            <div class="font-bold text-xs">${language === 'ar' ? 'تصدير للطباعة / حفظ كـ PDF' : 'Print / Save as PDF Copy'}</div>
-                                            <div class="text-[10px] text-slate-400">${language === 'ar' ? 'احفظ الملف كـ PDF ثم ارفعه يدوياً لأي خدمة سحابية' : 'Save PDF to your device for cloud or email sharing'}</div>
-                                          </div>
-                                        </button>
-                                        <button onclick="window.print(); setTimeout(() => window.open('https://api.whatsapp.com', '_blank'), 1000);" class="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-emerald-600/20 text-slate-200 hover:text-emerald-400 rounded-xl transition cursor-pointer text-left rtl:text-right">
-                                          <span class="text-base">💬</span>
-                                          <div>
-                                            <div class="font-bold text-xs">WhatsApp</div>
-                                            <div class="text-[10px] text-slate-400">${language === 'ar' ? 'حفظ كـ PDF وإرفاقه في محادثة واتساب' : 'Save as PDF to attach in WhatsApp'}</div>
-                                          </div>
-                                        </button>
-                                      </div>
-                                    </div>
                                     <button onclick="window.print()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
                                       <span>🖨️</span>
                                       <span>${language === 'ar' ? 'طباعة / حفظ PDF' : 'Print / Save as PDF'}</span>
                                     </button>
+                                    <button onclick="window.close()" class="w-9 h-9 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-sm rounded-xl cursor-pointer flex items-center justify-center transition" aria-label="${language === 'ar' ? 'إغلاق' : 'Close'}">✕</button>
                                   </div>
                                 </div>
                                 ${printElem.innerHTML}
                               </div>
-
-                              <!-- Floating Sticky Close Button -->
-                              <div class="no-print fixed bottom-6 right-6 z-50">
-                                <button onclick="window.close()" class="px-5 py-3 bg-slate-900/90 hover:bg-slate-950 text-white font-black text-xs rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-2 backdrop-blur-md cursor-pointer transition active:scale-95">
-                                  <span>✕</span>
-                                  <span>${language === 'ar' ? 'إغلاق المستند' : 'Close Document'}</span>
-                                </button>
-                              </div>
-
                               <script>
                                 window.addEventListener('keydown', function(e) {
                                   if (e.key === 'Escape') {
@@ -1773,94 +1742,33 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
                         docWin.document.close();
                       }
                     }}
-                    className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-sm"
+                    className="w-11 h-11 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white transition cursor-pointer flex items-center justify-center shadow-sm active:scale-95"
+                    title={language === 'ar' ? 'عرض المستند' : 'View Document'}
+                    aria-label={language === 'ar' ? 'عرض المستند' : 'View Document'}
                   >
-                    <FileText className="w-3.5 h-3.5 text-white" />
-                    <span>View Document</span>
+                    <Eye className="w-5 h-5" />
                   </button>
 
-                  {/* Share Document Button */}
+                  {/* Download Document Icon Button */}
                   <button
                     type="button"
-                    onClick={() => {
+                    disabled={isDownloadingCertPdf}
+                    onClick={async () => {
                       if (!selectedRecord) return;
-                      const certRef = `WT-DISP-${selectedRecord.id?.substring(0, 6).toUpperCase()}`;
-                      const certUrl = `${window.location.origin}/certificate/${selectedRecord.id}`;
-                      setShareModalConfig({
-                        isOpen: true,
-                        title: language === 'ar' ? 'شهادة إنجاز خدمة وتصريف مصائد الدهون' : 'Municipal Grease Trap Cleaning Certificate',
-                        documentType: 'certificate',
-                        clientName: selectedRecord.clientName,
-                        refCode: certRef,
-                        shareUrl: certUrl
-                      });
+                      try {
+                        setIsDownloadingCertPdf(true);
+                        const svcDate = getEffectiveServiceLogDate(selectedRecord) || selectedRecord.originalDate || 'clean';
+                        const safeName = (selectedRecord.clientName || 'Client').replace(/[^a-zA-Z0-9]/g, '_');
+                        await downloadElementAsPdf('print-certificate-view', `Cleaning_Compliance_Certificate_${safeName}_${svcDate}.pdf`);
+                      } finally {
+                        setIsDownloadingCertPdf(false);
+                      }
                     }}
-                    className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center gap-1.5 shadow-sm"
-                    title="Share Document"
+                    className="w-11 h-11 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white transition cursor-pointer flex items-center justify-center shadow-sm disabled:opacity-60 active:scale-95"
+                    title={language === 'ar' ? 'تحميل المستند PDF' : 'Download Document PDF'}
+                    aria-label={language === 'ar' ? 'تحميل المستند PDF' : 'Download Document PDF'}
                   >
-                    <Share2 className="w-3.5 h-3.5 text-white" />
-                    <span>{language === 'ar' ? 'مشاركة المستند' : 'Share Document'}</span>
-                  </button>
-
-                  <button
-                    onClick={() => {
-                      setShowCertModal(false);
-                      setSelectedRecord(null);
-                    }}
-                    className="px-3 py-1.5 bg-rose-900/60 hover:bg-rose-800 border border-rose-700/60 text-rose-200 hover:text-white rounded-lg cursor-pointer transition flex items-center gap-1.5 text-xs font-bold"
-                    title="Close Certificate Document"
-                  >
-                    <X className="w-4 h-4" />
-                    <span>{language === 'ar' ? 'إغلاق المستند' : 'Close Document'}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Scrollable Print Zone */}
-              <div className="p-6 overflow-y-auto flex-1 space-y-4 print:p-0 print:space-y-3 print:overflow-visible print:block text-slate-900 bg-white" id="print-certificate-view">
-                <OfficialComplianceCertificateSheet
-                  log={selectedRecord}
-                  client={clientObj || null}
-                  clients={clients}
-                  lang={language === 'ar' ? 'ar' : 'en'}
-                  onPhotoClick={(imgSrc, title) => openPhotoGallery(selectedRecord, imgSrc, title)}
-                />
-              </div>
-
-              {/* Print Guidance Footer & Action Bar */}
-              <div className="bg-slate-50 px-6 py-4 border-t border-slate-100 shrink-0 flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left text-[10px] text-slate-500 font-medium no-print">
-                <span>{t.printGuidance}</span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!selectedRecord) return;
-                      const certRef = `WT-DISP-${selectedRecord.id?.substring(0, 6).toUpperCase()}`;
-                      const certUrl = `${window.location.origin}/certificate/${selectedRecord.id}`;
-                      setShareModalConfig({
-                        isOpen: true,
-                        title: language === 'ar' ? 'شهادة إنجاز خدمة وتصريف مصائد الدهون' : 'Municipal Grease Trap Cleaning Certificate',
-                        documentType: 'certificate',
-                        clientName: selectedRecord.clientName,
-                        refCode: certRef,
-                        shareUrl: certUrl
-                      });
-                    }}
-                    className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-md active:scale-95"
-                  >
-                    <Share2 className="w-4 h-4" />
-                    <span>{language === 'ar' ? 'مشاركة المستند' : 'Share Document'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowCertModal(false);
-                      setSelectedRecord(null);
-                    }}
-                    className="px-5 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-2 shadow-lg active:scale-95 shrink-0"
-                  >
-                    <X className="w-4 h-4" />
-                    <span>{language === 'ar' ? '✕ إغلاق المستند والرجوع' : '✕ Close Document & Return'}</span>
+                    {isDownloadingCertPdf ? <WingiInlineLoader className="w-5 h-5" /> : <Download className="w-5 h-5" />}
                   </button>
                 </div>
               </div>
@@ -1877,21 +1785,6 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
         initialIndex={galleryInitialIndex}
         language={language}
       />
-
-      {/* Document Share Modal */}
-      {shareModalConfig && (
-        <DocumentShareModal
-          isOpen={shareModalConfig.isOpen}
-          onClose={() => setShareModalConfig(null)}
-          title={shareModalConfig.title}
-          documentType={shareModalConfig.documentType}
-          clientName={shareModalConfig.clientName}
-          refCode={shareModalConfig.refCode}
-          shareUrl={shareModalConfig.shareUrl}
-          language={language}
-          elementId="print-certificate-view"
-        />
-      )}
     </div>
   );
 }

@@ -389,7 +389,7 @@ export function buildInvoicePdfBuffer(
 }
 
 /**
- * Generates a Municipal Compliance & Service Certificate PDF with embedded Before/After/Issue photos.
+ * Generates a Cleaning Compliance Certificate PDF with large embedded Before/After/Issue photos (2 pages max).
  * Used for server/Node.js background SMTP automation when browser DOM is unavailable.
  */
 export function buildCertificatePdfBuffer(
@@ -408,53 +408,55 @@ export function buildCertificatePdfBuffer(
   const dispRef = `WT-DISP-${logShort}`;
 
   // Header matching OfficialComplianceCertificateSheet
-  const hasCertLogo = embedPhotoSafe(doc, logoDataUrl, margin, 11, 15, 15);
-  const certHdrX = hasCertLogo ? margin + 18 : margin;
+  const hasCertLogo = embedPhotoSafe(doc, logoDataUrl, margin, 10, 16, 16);
+  const certHdrX = hasCertLogo ? margin + 19 : margin;
 
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10.5);
-  doc.text('WINGI SOLUTIONS FOR GREASE TRAPS CLEANING', certHdrX, 16, { maxWidth: 112 });
-  doc.setFont('courier', 'bold');
-  doc.setFontSize(8);
+  doc.setFontSize(14);
+  doc.text('Wingi Solutions', certHdrX, 16, { maxWidth: 110 });
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
   doc.setTextColor(51, 65, 85);
-  doc.text('COMMERCIAL WASTEWATER SERVICES', certHdrX, 21.5);
+  doc.text('Wingi For Grease Traps & Wastes Removal L.L.C -S.P.C.', certHdrX, 21.5, { maxWidth: 112 });
+  doc.setFont('courier', 'bold');
+  doc.setFontSize(7.5);
   doc.text('Al Ain Division, UAE', certHdrX, 26);
 
   // Indigo Ref Badge
   doc.setFillColor(238, 242, 255);
   doc.setDrawColor(199, 210, 254);
-  doc.roundedRect(pageWidth - margin - 56, 10, 56, 18, 2, 2, 'FD');
+  doc.roundedRect(pageWidth - margin - 60, 10, 60, 18, 2, 2, 'FD');
   doc.setFont('courier', 'bold');
-  doc.setFontSize(7.5);
+  doc.setFontSize(6.5);
   doc.setTextColor(67, 56, 202);
-  doc.text('COMPLIANCE CERTIFICATE', pageWidth - margin - 4, 15, { align: 'right' });
+  doc.text('CLEANING COMPLIANCE CERTIFICATE', pageWidth - margin - 3, 15, { align: 'right' });
   doc.setFontSize(9.5);
   doc.setTextColor(15, 23, 42);
-  doc.text(dispRef, pageWidth - margin - 4, 20.5, { align: 'right' });
+  doc.text(dispRef, pageWidth - margin - 3, 20.5, { align: 'right' });
   doc.setFontSize(7);
-  doc.text(`Date: ${effDate}`, pageWidth - margin - 4, 25, { align: 'right' });
+  doc.text(`Date: ${effDate}`, pageWidth - margin - 3, 25, { align: 'right' });
 
   doc.setDrawColor(226, 232, 240);
-  doc.line(margin, 32, pageWidth - margin, 32);
+  doc.line(margin, 31, pageWidth - margin, 31);
 
   // Title
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10.5);
+  doc.setFontSize(11.5);
   doc.setTextColor(15, 23, 42);
-  doc.text('MUNICIPAL CLEANING COMPLIANCE CERTIFICATE', pageWidth / 2, 39, { align: 'center' });
+  doc.text('CLEANING COMPLIANCE CERTIFICATE', pageWidth / 2, 38, { align: 'center' });
   doc.setFont('courier', 'bold');
-  doc.setFontSize(8);
+  doc.setFontSize(7.8);
   doc.setTextColor(51, 65, 85);
-  doc.text('OFFICIAL SERVICE HISTORY & VERIFICATION LOG', pageWidth / 2, 44, { align: 'center' });
+  doc.text('OFFICIAL SERVICE HISTORY & VERIFICATION LOG', pageWidth / 2, 43, { align: 'center' });
 
   // Client Information + Service Parameters 2-col cards
-  const boxY = 49;
+  const boxY = 47;
   const halfW = (contentWidth - 6) / 2;
   doc.setFillColor(248, 250, 252);
   doc.setDrawColor(226, 232, 240);
-  doc.roundedRect(margin, boxY, halfW, 34, 2, 2, 'FD');
-  doc.roundedRect(margin + halfW + 6, boxY, halfW, 34, 2, 2, 'FD');
+  doc.roundedRect(margin, boxY, halfW, 33, 2, 2, 'FD');
+  doc.roundedRect(margin + halfW + 6, boxY, halfW, 33, 2, 2, 'FD');
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8);
@@ -465,24 +467,24 @@ export function buildCertificatePdfBuffer(
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
   doc.setTextColor(51, 65, 85);
-  doc.text(`Client Name: ${safeAscii(clientNameRaw)}`, margin + 3.5, boxY + 13, { maxWidth: halfW - 7 });
-  doc.text(`Client ID: ${safeAscii(client?.id || log.clientId)}`, margin + 3.5, boxY + 19.5);
-  doc.text(`Municipal Area: ${safeAscii(log.locationName || client?.location || 'Al Ain, UAE')}`, margin + 3.5, boxY + 26, { maxWidth: halfW - 7 });
+  doc.text(`Client Name: ${safeAscii(clientNameRaw)}`, margin + 3.5, boxY + 12.5, { maxWidth: halfW - 7 });
+  doc.text(`Client ID: ${safeAscii(client?.id || log.clientId)}`, margin + 3.5, boxY + 19);
+  doc.text(`Area: ${safeAscii(log.locationName || client?.location || 'Al Ain, UAE')}`, margin + 3.5, boxY + 25.5, { maxWidth: halfW - 7 });
 
   const rx = margin + halfW + 9.5;
-  doc.text(`Service Date: ${effDate}`, rx, boxY + 13);
-  doc.text(`Service Type: ${safeAscii(client?.serviceType || 'Grease Trap')}`, rx, boxY + 19.5);
-  doc.text(`Work Hours: ${safeAscii(log.timeIn || '09:00')} - ${safeAscii(log.timeOut || '09:45')}`, rx, boxY + 26);
+  doc.text(`Service Date: ${effDate}`, rx, boxY + 12.5);
+  doc.text(`Service Type: ${safeAscii(client?.serviceType || 'Grease Trap')}`, rx, boxY + 19);
+  doc.text(`Work Hours: ${safeAscii(log.timeIn || '09:00')} - ${safeAscii(log.timeOut || '09:45')}`, rx, boxY + 25.5);
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(5, 150, 105);
-  doc.text(`Compliance: ${log.status === 'done' ? 'VERIFIED DONE' : safeAscii(log.status).toUpperCase()}`, rx, boxY + 31.5);
+  doc.text(`Compliance: ${log.status === 'done' ? 'VERIFIED DONE' : safeAscii(log.status).toUpperCase()}`, rx, boxY + 30.8);
 
-  // Proof of Execution Media (Embed real Before/After photos!)
+  // Proof of Execution Media (Large Before/After photos, strictly capped at 2 pages max)
   const beforeImgs = Array.from(new Set([log.beforePicture, ...(log.beforeMedia || [])].filter(isRealImageDataUrl)));
   const afterImgs = Array.from(new Set([log.afterPicture, ...(log.afterMedia || [])].filter(isRealImageDataUrl)));
   const issueImgs = Array.from(new Set((log.damagePhotos || []).filter(isRealImageDataUrl)));
 
-  let cursorY = 89;
+  let cursorY = 86;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(30, 41, 59);
@@ -499,17 +501,24 @@ export function buildCertificatePdfBuffer(
     ...issueImgs.map((src, idx) => ({ src, tag: `ISSUE #${idx + 1}`, color: [225, 29, 72] as [number, number, number] })),
   ];
 
-  if (allLabeledPhotos.length > 0) {
-    const cols = 2;
-    const cellW = (contentWidth - 6) / cols;
-    const cellH = 38;
-    for (let i = 0; i < allLabeledPhotos.length; i += cols) {
-      if (cursorY + cellH > 235) {
+  // Keep maximum 2 pages by calculating grid & cell height based on photo count
+  const maxPhotosRender = Math.min(allLabeledPhotos.length, 10);
+  const displayPhotos = allLabeledPhotos.slice(0, maxPhotosRender);
+
+  if (displayPhotos.length > 0) {
+    const isSinglePair = displayPhotos.length <= 2;
+    const cols = isSinglePair ? 1 : 2;
+    const cellW = isSinglePair ? contentWidth : (contentWidth - 6) / 2;
+    const rows = Math.ceil(displayPhotos.length / cols);
+    const cellH = isSinglePair ? 58 : rows <= 2 ? 56 : rows === 3 ? 48 : 38;
+
+    for (let i = 0; i < displayPhotos.length; i += cols) {
+      if (cursorY + cellH > 268 && doc.getNumberOfPages() < 2) {
         doc.addPage();
-        cursorY = 16;
+        cursorY = 14;
       }
-      for (let c = 0; c < cols && i + c < allLabeledPhotos.length; c++) {
-        const photo = allLabeledPhotos[i + c];
+      for (let c = 0; c < cols && i + c < displayPhotos.length; c++) {
+        const photo = displayPhotos[i + c];
         const px = margin + c * (cellW + 6);
         doc.setFillColor(15, 23, 42);
         doc.setDrawColor(203, 213, 225);
@@ -521,7 +530,7 @@ export function buildCertificatePdfBuffer(
           doc.text('Photo attached separately', px + cellW / 2, cursorY + cellH / 2, { align: 'center' });
         }
         doc.setFillColor(...photo.color);
-        doc.rect(px + 2, cursorY + cellH - 6.5, 22, 4.5, 'F');
+        doc.rect(px + 2, cursorY + cellH - 6.5, 24, 4.5, 'F');
         doc.setTextColor(255, 255, 255);
         doc.setFont('courier', 'bold');
         doc.setFontSize(6.5);
@@ -539,69 +548,72 @@ export function buildCertificatePdfBuffer(
     cursorY += 20;
   }
 
-  if (cursorY > 218) {
+  // Ensure bottom summary + signatures never overflow page 2 (strict 2-page max)
+  if (cursorY > 195 && doc.getNumberOfPages() < 2) {
     doc.addPage();
     cursorY = 16;
+  } else if (cursorY > 195) {
+    cursorY = 195;
   }
 
   // Technician Notes & Declaration
   doc.setFillColor(248, 250, 252);
   doc.setDrawColor(226, 232, 240);
-  doc.roundedRect(margin, cursorY, contentWidth, 20, 2, 2, 'FD');
+  doc.roundedRect(margin, cursorY, contentWidth, 19, 2, 2, 'FD');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8);
   doc.setTextColor(30, 41, 59);
-  doc.text('TECHNICIAN NOTES', margin + 3.5, cursorY + 6);
+  doc.text('TECHNICIAN NOTES', margin + 3.5, cursorY + 5.5);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.8);
+  doc.setFontSize(7.6);
   doc.text(
     safeAscii(log.comments || 'Service verified compliant with local municipality standards.'),
     margin + 3.5,
-    cursorY + 12,
-    { maxWidth: contentWidth - 7 }
-  );
-  cursorY += 24;
-
-  // Declaration
-  doc.setFillColor(248, 250, 252);
-  doc.roundedRect(margin, cursorY, contentWidth, 18, 2, 2, 'FD');
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.text('VALIDATION & REGULATORY DECLARATION', pageWidth / 2, cursorY + 6, { align: 'center' });
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.5);
-  doc.text(
-    'We certify that the grease trap waste volume extracted on the specified date has been processed and disposed of in compliance with local environment regulations of Al Ain Municipality, United Arab Emirates.',
-    pageWidth / 2,
     cursorY + 11.5,
-    { align: 'center', maxWidth: contentWidth - 10 }
+    { maxWidth: contentWidth - 7 }
   );
   cursorY += 22;
 
+  // Declaration
+  doc.setFillColor(248, 250, 252);
+  doc.roundedRect(margin, cursorY, contentWidth, 17, 2, 2, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.text('VALIDATION & REGULATORY DECLARATION', pageWidth / 2, cursorY + 5.5, { align: 'center' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.4);
+  doc.text(
+    'We certify that the grease trap waste volume extracted on the specified date has been processed and disposed of in compliance with local environment regulations of Al Ain Municipality, United Arab Emirates.',
+    pageWidth / 2,
+    cursorY + 11,
+    { align: 'center', maxWidth: contentWidth - 10 }
+  );
+  cursorY += 20;
+
   // Signatures
   doc.setDrawColor(203, 213, 225);
-  doc.roundedRect(margin, cursorY, halfW, 30, 2, 2, 'S');
-  doc.roundedRect(margin + halfW + 6, cursorY, halfW, 30, 2, 2, 'S');
+  doc.roundedRect(margin, cursorY, halfW, 28, 2, 2, 'S');
+  doc.roundedRect(margin + halfW + 6, cursorY, halfW, 28, 2, 2, 'S');
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.5);
   doc.setTextColor(30, 41, 59);
-  doc.text('TECHNICAL REPRESENTATIVE SIGN-OFF', margin + 3.5, cursorY + 6);
-  doc.text('CLIENT SIGNATURE', margin + halfW + 9.5, cursorY + 6);
+  doc.text('TECHNICAL REPRESENTATIVE SIGN-OFF', margin + 3.5, cursorY + 5.5);
+  doc.text('CLIENT SIGNATURE', margin + halfW + 9.5, cursorY + 5.5);
 
   doc.setFont('times', 'italic');
   doc.setFontSize(11);
   doc.setTextColor(55, 48, 163);
-  doc.text('Wingi Tech Representative', margin + 6, cursorY + 18);
+  doc.text('Wingi Tech Representative', margin + 6, cursorY + 17);
   doc.setFont('courier', 'bold');
   doc.setFontSize(7);
   doc.setTextColor(71, 85, 105);
-  doc.text('DIGITALLY ISSUED', margin + 6, cursorY + 24);
+  doc.text('DIGITALLY ISSUED', margin + 6, cursorY + 23);
 
-  embedPhotoSafe(doc, log.clientSignature, margin + halfW + 10, cursorY + 8, 40, 14);
+  embedPhotoSafe(doc, log.clientSignature, margin + halfW + 10, cursorY + 7.5, 40, 14);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.8);
-  doc.text(safeAscii(log.clientSigneeName || clientNameRaw), margin + halfW + 9.5, cursorY + 26);
+  doc.text(safeAscii(log.clientSigneeName || clientNameRaw), margin + halfW + 9.5, cursorY + 25);
 
   // Blockchain Hash & Contact Footer
   doc.setFont('courier', 'bold');

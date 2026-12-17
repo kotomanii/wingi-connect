@@ -2198,6 +2198,13 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
 
   // Vite integration
   if (process.env.NODE_ENV !== "production") {
+    // Expose /sw.js in development so Web Push registration works identically to production
+    app.get("/sw.js", (_req, res) => {
+      res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+      res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+      res.send("importScripts('/push-sw.js');\n");
+    });
+
     process.env.DISABLE_HMR = "true";
     const disableHmr = true;
     const vite = await createViteServer({
@@ -2625,29 +2632,37 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
         }
       }
 
-      // 4. Completed Service Logs Watcher (service_logs -> notify client & auto-archive via SMTP if configured)
+      // 4. Completed Service Logs Watcher (service_logs -> notify client on added or transition to done & auto-archive via SMTP if configured)
       const logsColl = getClientCollection(dbClient, "service_logs");
       let isLogsInitial = true;
+      const lastLogStatuses = new Map<string, string>();
       getClientOnSnapshot(logsColl, (snapshot: any) => {
         if (isLogsInitial) {
           isLogsInitial = false;
+          snapshot.docs.forEach((d: any) => lastLogStatuses.set(d.id, d.data()?.status || ''));
           return;
         }
         snapshot.docChanges().forEach((change: any) => {
           const logData = change.doc.data();
-          if (change.type === "added") {
-            if (logData.status === 'done' && logData.clientId && !logData.isSynthesized) {
-              broadcastPushNotification({
-                title: `📜 Cleaning Completed & Certificate Ready`,
-                body: `Service visit for ${logData.clientName || 'your facility'} (${logData.originalDate || 'Today'}) is complete. Open Wingi Portal to view photos & download your certificate.`,
-                category: 'alert',
-                audience: 'client',
-                clientId: logData.clientId,
-                url: '/portal',
-                tag: `log-done-${change.doc.id}`,
-                allowWhatsAppFallback: true
-              }).catch(e => console.error('[Push Sync] Client service log push error:', e));
-            }
+          const prevStatus = lastLogStatuses.get(change.doc.id);
+          const nextStatus = logData.status || '';
+          lastLogStatuses.set(change.doc.id, nextStatus);
+
+          const transitionedToDone =
+            nextStatus === 'done' &&
+            (change.type === "added" || (change.type === "modified" && prevStatus !== 'done'));
+
+          if (transitionedToDone && logData.clientId && !logData.isSynthesized) {
+            broadcastPushNotification({
+              title: `📜 Cleaning Completed & Certificate Ready`,
+              body: `Service visit for ${logData.clientName || 'your facility'} (${logData.originalDate || 'Today'}) is complete. Open Wingi Portal to view photos & download your certificate.`,
+              category: 'alert',
+              audience: 'client',
+              clientId: logData.clientId,
+              url: '/portal',
+              tag: `log-done-${change.doc.id}`,
+              allowWhatsAppFallback: true
+            }).catch(e => console.error('[Push Sync] Client service log push error:', e));
           }
           if (change.type === "added" || change.type === "modified") {
             autoArchiveServiceLogSmtp(change.doc.id, logData).catch(() => {});
@@ -2687,13 +2702,19 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
       // 6. Billing Records Watcher (billing_records -> push notify + SMTP invoice archive on create or settlement update)
       const billColl = getClientCollection(dbClient, "billing_records");
       let isBillInitial = true;
+      const lastBillStatuses = new Map<string, string>();
       getClientOnSnapshot(billColl, (snapshot: any) => {
         if (isBillInitial) {
           isBillInitial = false;
+          snapshot.docs.forEach((d: any) => lastBillStatuses.set(d.id, d.data()?.status || ''));
           return;
         }
         snapshot.docChanges().forEach((change: any) => {
           const bill = change.doc.data();
+          const prevStatus = lastBillStatuses.get(change.doc.id);
+          const nextStatus = bill.status || '';
+          lastBillStatuses.set(change.doc.id, nextStatus);
+
           if (change.type === "added") {
             const billedAmount = bill.amountDue ?? bill.totalAmount ?? bill.amount ?? 0;
             console.log(`[Push Sync] New billing record detected: ${bill.clientName} (${billedAmount} AED)`);
@@ -2707,6 +2728,18 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
               tag: `bill-${change.doc.id}`,
               allowWhatsAppFallback: true
             }).catch(e => console.error('[Push Sync] Billing push error:', e));
+          } else if (change.type === "modified" && nextStatus === 'paid' && prevStatus !== 'paid' && bill.clientId) {
+            const paidAmount = bill.amountDue ?? bill.totalAmount ?? bill.amount ?? 0;
+            broadcastPushNotification({
+              title: `✅ Payment Confirmed & Receipt Ready`,
+              body: `Thank you! Payment of ${paidAmount} AED for ${bill.billingPeriod || 'your invoice'} has been confirmed.`,
+              category: 'billing',
+              audience: 'client',
+              clientId: bill.clientId,
+              url: '/portal',
+              tag: `bill-paid-${change.doc.id}`,
+              allowWhatsAppFallback: true
+            }).catch(e => console.error('[Push Sync] Billing paid push error:', e));
           }
           if (change.type === "added" || change.type === "modified") {
             autoArchiveBillingInvoiceSmtp(change.doc.id, bill).catch(() => {});

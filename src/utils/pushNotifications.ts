@@ -155,9 +155,23 @@ export function getNotificationPermission(): NotificationPermission | 'unsupport
 export async function getServiceWorkerRegistration(): Promise<ServiceWorkerRegistration | null> {
   if (!isPushSupported()) return null;
   try {
-    const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-    await navigator.serviceWorker.ready;
-    return registration;
+    let registration: ServiceWorkerRegistration | undefined =
+      await navigator.serviceWorker.getRegistration('/');
+    if (!registration) {
+      try {
+        registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      } catch (swErr) {
+        console.warn('[Push] /sw.js registration failed, falling back to /push-sw.js:', swErr);
+        registration = await navigator.serviceWorker.register('/push-sw.js', { scope: '/' });
+      }
+    }
+    const readyOrTimeout = await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise<ServiceWorkerRegistration>((resolve) =>
+        setTimeout(() => resolve(registration!), 6000)
+      ),
+    ]);
+    return readyOrTimeout || registration;
   } catch (error) {
     console.warn('[Push] Service Worker registration failed:', error);
     return null;
@@ -168,7 +182,10 @@ export async function getServiceWorkerRegistration(): Promise<ServiceWorkerRegis
 export async function checkDevicePushSubscription(): Promise<PushSubscription | null> {
   if (!isPushSupported()) return null;
   try {
-    const reg = await navigator.serviceWorker.ready;
+    const reg =
+      (await navigator.serviceWorker.getRegistration('/')) ||
+      (await navigator.serviceWorker.getRegistration());
+    if (!reg) return null;
     return await reg.pushManager.getSubscription();
   } catch (err) {
     console.warn('[Push] Error getting subscription:', err);

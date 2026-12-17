@@ -139,6 +139,7 @@ import {
 import AppTourModal, { isDeviceTourRemembered } from './AppTourModal';
 import ClientChatAndAnnouncements, { ClientFloatingChatBubble } from './ClientChatAndAnnouncements';
 import DevicePushModal from './DevicePushModal';
+import PWAInstallButton from './PWAInstallButton';
 import {
   isPushSupported,
   subscribeDeviceToPush,
@@ -203,7 +204,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
   const certT = React.useMemo(() => {
     return {
       en: {
-        certificateHeader: 'MUNICIPAL CLEANING COMPLIANCE CERTIFICATE',
+        certificateHeader: 'CLEANING COMPLIANCE CERTIFICATE',
         certificateSub: 'Official Service History & Verification Log',
         dateOfIssue: 'Date of Issue',
         clientDetails: 'Client Information',
@@ -217,7 +218,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
         printGuidance: 'Tip: For a gorgeous hardcopy, set your print layout to landscape.',
       },
       ar: {
-        certificateHeader: 'شهادة امتثال أعمال التنظيف والتعقيم الرسمية',
+        certificateHeader: 'شهادة امتثال التنظيف',
         certificateSub: 'سجل التحقق وإثبات تنفيذ الخدمة الفني للبلدية',
         dateOfIssue: 'تاريخ الإصدار',
         clientDetails: 'بيانات العميل المستفيد',
@@ -3653,6 +3654,7 @@ const contractChunkCache = new Map<string, string>();
           </a>
 
           <div className={`flex flex-wrap sm:flex-nowrap items-center justify-end gap-1.5 sm:gap-2.5 ${activeClient?.isFranchise ? 'w-full sm:w-auto' : 'shrink-0'}`}>
+            <PWAInstallButton language={language} />
             {/* Theme Toggle */}
             <button
               type="button"
@@ -7617,8 +7619,8 @@ const contractChunkCache = new Map<string, string>();
             `}</style>
 
             <div className="flex flex-col max-h-[95vh] w-full max-w-4xl bg-white border border-slate-200 rounded-3xl shadow-2xl overflow-hidden print:shadow-none print:border-none print:max-h-none print:bg-white">
-              {/* Top Bar (no-print) */}
-              <div className="px-4 sm:px-6 py-3.5 bg-slate-950 text-white flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-800 no-print shrink-0">
+              {/* Top Bar (no-print): EN | AR + Top-Corner Close Icon */}
+              <div className="px-4 sm:px-6 py-3.5 bg-slate-950 text-white flex items-center justify-between gap-2.5 border-b border-slate-800 no-print shrink-0">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <FileText className="w-5 h-5 text-indigo-400 shrink-0" />
                   <div className="min-w-0">
@@ -7631,7 +7633,7 @@ const contractChunkCache = new Map<string, string>();
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="flex items-center gap-2.5 shrink-0">
                   {/* Language Toggle */}
                   <div className="flex bg-slate-800 p-1 rounded-xl">
                     <button
@@ -7658,66 +7660,13 @@ const contractChunkCache = new Map<string, string>();
                     </button>
                   </div>
 
-                  {/* Download PDF */}
-                  <button
-                    type="button"
-                    disabled={isDownloadingInvoicePdf}
-                    onClick={async () => {
-                      try {
-                        setIsDownloadingInvoicePdf(true);
-                        const safeClient = (
-                          viewingInvoice.isFranchiseInvoice
-                            ? (viewingInvoice.franchiseName || viewingInvoice.clientName || 'Franchise')
-                            : (matchedInvClient?.name || 'Client')
-                        ).replace(/[^a-zA-Z0-9_-]/g, '_');
-                        const safePeriod = (viewingInvoice.billingPeriod || 'Invoice').replace(/[^a-zA-Z0-9_-]/g, '_');
-                        await downloadElementAsPdf('client-portal-invoice-print-area', `Wingi_Invoice_${safeClient}_${safePeriod}.pdf`);
-                      } finally {
-                        setIsDownloadingInvoicePdf(false);
-                      }
-                    }}
-                    className="min-h-[40px] px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl transition cursor-pointer flex items-center gap-1.5 disabled:opacity-60 whitespace-nowrap"
-                  >
-                    <Download className="w-4 h-4 shrink-0" />
-                    <span>
-                      {isDownloadingInvoicePdf
-                        ? (language === 'ar' ? 'جاري التحميل...' : 'Saving...')
-                        : (language === 'ar' ? 'تحميل PDF' : 'Download PDF')}
-                    </span>
-                  </button>
-
-                  {/* Print */}
-                  <button
-                    type="button"
-                    onClick={() => window.print()}
-                    className="min-h-[40px] px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
-                  >
-                    <Printer className="w-4 h-4 shrink-0" />
-                    <span>{language === 'ar' ? 'طباعة' : 'Print'}</span>
-                  </button>
-
-                  {/* Pay Now if Unpaid */}
-                  {viewingInvoice.status !== 'paid' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const inv = viewingInvoice;
-                        setViewingInvoice(null);
-                        setSelectedInvoice(inv);
-                        setPaymentSuccess(false);
-                      }}
-                      className="min-h-[40px] px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold rounded-xl transition cursor-pointer whitespace-nowrap"
-                    >
-                      {language === 'ar' ? 'ادفع الآن' : 'Pay Now'}
-                    </button>
-                  )}
-
-                  {/* Close */}
+                  {/* Top-Corner Close Icon Button */}
                   <button
                     type="button"
                     onClick={() => setViewingInvoice(null)}
-                    className="min-h-[40px] p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer transition"
-                    aria-label="Close"
+                    className="w-10 h-10 rounded-xl bg-slate-800 hover:bg-rose-600 text-slate-200 hover:text-white cursor-pointer transition flex items-center justify-center shrink-0"
+                    aria-label={language === 'ar' ? 'إغلاق الفاتورة' : 'Close Invoice'}
+                    title={language === 'ar' ? 'إغلاق' : 'Close'}
                   >
                     <X className="w-5 h-5" />
                   </button>
@@ -7737,6 +7686,59 @@ const contractChunkCache = new Map<string, string>();
                   viewMode="client"
                   lang={invoicePreviewLang}
                 />
+              </div>
+
+              {/* Bottom Bar (no-print): Pay Now (if unpaid) + Print + Download PDF Icon Button */}
+              <div className="px-4 sm:px-6 py-3.5 bg-slate-900 border-t border-slate-800 flex flex-wrap items-center justify-end gap-2.5 no-print shrink-0">
+                {viewingInvoice.status !== 'paid' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const inv = viewingInvoice;
+                      setViewingInvoice(null);
+                      setSelectedInvoice(inv);
+                      setPaymentSuccess(false);
+                    }}
+                    className="min-h-[44px] px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold rounded-xl transition cursor-pointer whitespace-nowrap"
+                  >
+                    {language === 'ar' ? 'ادفع الآن' : 'Pay Now'}
+                  </button>
+                )}
+
+                {/* Print */}
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="min-h-[44px] px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl transition cursor-pointer flex items-center gap-2 whitespace-nowrap active:scale-95"
+                >
+                  <Printer className="w-4 h-4 shrink-0" />
+                  <span>{language === 'ar' ? 'طباعة' : 'Print'}</span>
+                </button>
+
+                {/* Download PDF Icon Button */}
+                <button
+                  type="button"
+                  disabled={isDownloadingInvoicePdf}
+                  onClick={async () => {
+                    try {
+                      setIsDownloadingInvoicePdf(true);
+                      const safeClient = (
+                        viewingInvoice.isFranchiseInvoice
+                          ? (viewingInvoice.franchiseName || viewingInvoice.clientName || 'Franchise')
+                          : (matchedInvClient?.name || 'Client')
+                      ).replace(/[^a-zA-Z0-9_-]/g, '_');
+                      const safePeriod = (viewingInvoice.billingPeriod || 'Invoice').replace(/[^a-zA-Z0-9_-]/g, '_');
+                      await downloadElementAsPdf('client-portal-invoice-print-area', `Wingi_Invoice_${safeClient}_${safePeriod}.pdf`);
+                    } finally {
+                      setIsDownloadingInvoicePdf(false);
+                    }
+                  }}
+                  className="w-11 h-11 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white transition cursor-pointer flex items-center justify-center shadow-sm disabled:opacity-60 shrink-0 active:scale-95"
+                  title={language === 'ar' ? 'تحميل الفاتورة PDF' : 'Download PDF'}
+                  aria-label={language === 'ar' ? 'تحميل الفاتورة PDF' : 'Download PDF'}
+                >
+                  {isDownloadingInvoicePdf ? <WingiInlineLoader className="w-5 h-5" /> : <Download className="w-5 h-5" />}
+                </button>
               </div>
             </div>
           </div>
@@ -7759,7 +7761,7 @@ const contractChunkCache = new Map<string, string>();
               <div className="flex items-center gap-2.5 min-w-0">
                 <Award className="w-5 h-5 text-indigo-400 shrink-0" />
                 <span className="text-xs sm:text-sm font-bold tracking-wide text-white truncate">
-                  {isCertRtl ? 'شهادة الامتثال والتصريف' : 'Disposal Certificate'}
+                  {isCertRtl ? 'شهادة امتثال التنظيف' : 'Cleaning Compliance Certificate'}
                 </span>
               </div>
 
@@ -7858,7 +7860,7 @@ const contractChunkCache = new Map<string, string>();
                         <body class="bg-slate-100 text-slate-900 min-h-screen p-4 md:p-8">
                           <div class="max-w-4xl mx-auto bg-white text-slate-900 p-6 md:p-10 rounded-2xl shadow-xl border border-slate-200 mb-6 cert-container">
                             <div class="flex flex-wrap items-center justify-between gap-3 mb-6 pb-4 border-b border-slate-200 no-print">
-                              <h1 class="text-xs sm:text-sm font-extrabold text-slate-900">${isCertRtl ? 'شهادة امتثال أعمال التنظيف والتعقيم الرسمية' : 'Official Municipal Certificate Document'}</h1>
+                              <h1 class="text-xs sm:text-sm font-extrabold text-slate-900">${isCertRtl ? 'شهادة امتثال التنظيف' : 'Cleaning Compliance Certificate'}</h1>
                               <div class="flex items-center gap-2">
                                 <button onclick="window.print()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer flex items-center gap-1.5 transition active:scale-95">
                                   <span>${isCertRtl ? 'طباعة / حفظ PDF' : 'Print / Save as PDF'}</span>
@@ -7895,7 +7897,7 @@ const contractChunkCache = new Map<string, string>();
                   try {
                     setIsDownloadingCertPdf(true);
                     const svcDate = getEffectiveServiceLogDate(selectedCertificateLog) || selectedCertificateLog.originalDate || 'clean';
-                    const filename = `Municipal_Certificate_${certTargetClient.name.replace(/[^a-zA-Z0-9]/g, '_')}_${svcDate}.pdf`;
+                    const filename = `Cleaning_Compliance_Certificate_${certTargetClient.name.replace(/[^a-zA-Z0-9]/g, '_')}_${svcDate}.pdf`;
                     await downloadElementAsPdf('certificate-print-area', filename);
                   } finally {
                     setIsDownloadingCertPdf(false);

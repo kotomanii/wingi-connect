@@ -537,18 +537,21 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
                   <ShieldCheck className="w-3.5 h-3.5" />
                   {language === 'ar' ? 'معتمد من بلدية العين والرقابة الغذائية' : 'Al Ain Municipality Directives Compliant'}
                 </div>
-                <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white uppercase">
-                  {language === 'ar' ? 'شهادة إنجاز تفريغ وتنظيف مصيدة الدهون' : 'Grease Trap Cleaning & Compliance Certificate'}
+                <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
+                  Wingi Solutions
                 </h1>
-                <p className="text-xs text-amber-300 font-bold uppercase tracking-wider mt-0.5">
+                <p className="text-xs sm:text-sm text-amber-300 font-bold tracking-wide mt-0.5">
                   {language === 'ar' 
                     ? 'وينجي لتنظيف مصائد الدهون وإزالة النفايات ذ.م.م - ش.ش.و' 
-                    : 'WINGI For Grease Traps Cleaning & Wastes Removal L.L.C -S.P.C'}
+                    : 'Wingi For Grease Traps & Wastes Removal L.L.C -S.P.C.'}
                 </p>
-                <p className="text-xs text-slate-400 font-medium mt-0.5">
+                <p className="text-xs font-black uppercase tracking-wider text-emerald-300 mt-1">
+                  {language === 'ar' ? 'شهادة امتثال التنظيف' : 'Cleaning Compliance Certificate'}
+                </p>
+                <p className="text-[11px] text-slate-300 font-medium mt-0.5">
                   {language === 'ar' 
                     ? 'وثيقة رسمية تثبت الالتزام بالمعايير البيئية وتفريغ المخلفات العضوية' 
-                    : 'Official Environmental Hygiene & Wastewater Management Proof of Service'}
+                    : 'Official Service History & Verification Log'}
                 </p>
                 {/* Official Contact Info */}
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-300 font-mono mt-2">
@@ -705,9 +708,9 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
 
               return (
                 <div className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 gap-4">
                     {/* Before Photos */}
-                    <div className="bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden p-3 space-y-2">
+                    <div className="bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden p-3.5 space-y-2.5 cert-block-avoid-break">
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-0.5 rounded-md uppercase tracking-wider text-[10px]">
                           {language === 'ar' ? 'قبل المعالجة والتفريغ' : 'Before Service'} ({displayBefore.length})
@@ -718,14 +721,14 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
                       </div>
 
                       {displayBefore.length > 0 ? (
-                        <div className={`grid ${displayBefore.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2`}>
+                        <div className={`grid ${displayBefore.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-3`}>
                           {displayBefore.map((src, idx) => {
                             const trapInfo = beforeImages.length > 0 ? resolveMediaTrapInfo(effectiveLog, 'before', src, idx) : {};
                             const trapTitle = trapInfo.trapNumber ? ` • ${getTrapShortBadge(trapInfo.trapNumber, language === 'ar', trapInfo.trapLabel)}` : '';
                             return (
                               <div
                                 key={idx}
-                                className="relative aspect-video rounded-xl overflow-hidden bg-slate-200 group cursor-pointer border border-slate-300/60"
+                                className={`relative ${displayBefore.length === 1 ? 'h-60 sm:h-72' : 'h-48 sm:h-56'} rounded-xl overflow-hidden bg-slate-900 group cursor-pointer border border-slate-300/60 flex items-center justify-center p-1 cert-photo-card`}
                                 onClick={() => {
                                   setSelectedPhoto(src);
                                   setPhotoCaption((language === 'ar' ? 'صورة مصيدة الدهون قبل بدء التنظيف' : 'Grease trap state before specialized cleaning') + trapTitle);
@@ -734,7 +737,7 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
                                 <img
                                   src={src}
                                   alt={`Before Service ${idx + 1}`}
-                                  className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                                  className="w-full h-full object-contain group-hover:scale-[1.02] transition duration-300"
                                   referrerPolicy="no-referrer"
                                 />
                                 {trapInfo.trapNumber && (
@@ -751,7 +754,7 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
                           })}
                         </div>
                       ) : (
-                        <div className="aspect-video rounded-xl bg-slate-100 border border-dashed border-slate-300 flex flex-col items-center justify-center text-slate-500 text-xs font-semibold">
+                        <div className="h-28 rounded-xl bg-slate-100 border border-dashed border-slate-300 flex flex-col items-center justify-center text-slate-500 text-xs font-semibold">
                           <Camera className="w-5 h-5 text-slate-400 mb-1" />
                           <span>{language === 'ar' ? 'لم تُرفق صورة قبل التنظيف' : 'No "Before" photo recorded'}</span>
                         </div>
@@ -762,7 +765,7 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
                     </div>
 
                     {/* After Photos */}
-                    <div className="bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden p-3 space-y-2">
+                    <div className="bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden p-3.5 space-y-2.5 cert-block-avoid-break">
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-md uppercase tracking-wider text-[10px]">
                           {language === 'ar' ? 'بعد المعالجة والتطهير التام' : 'After Full Service'} ({displayAfter.length})
@@ -773,14 +776,14 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
                       </div>
 
                       {displayAfter.length > 0 ? (
-                        <div className={`grid ${displayAfter.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-2`}>
+                        <div className={`grid ${displayAfter.length === 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-3`}>
                           {displayAfter.map((src, idx) => {
                             const trapInfo = afterImages.length > 0 ? resolveMediaTrapInfo(effectiveLog, 'after', src, idx) : {};
                             const trapTitle = trapInfo.trapNumber ? ` • ${getTrapShortBadge(trapInfo.trapNumber, language === 'ar', trapInfo.trapLabel)}` : '';
                             return (
                               <div
                                 key={idx}
-                                className="relative aspect-video rounded-xl overflow-hidden bg-slate-200 group cursor-pointer border border-slate-300/60"
+                                className={`relative ${displayAfter.length === 1 ? 'h-60 sm:h-72' : 'h-48 sm:h-56'} rounded-xl overflow-hidden bg-slate-900 group cursor-pointer border border-slate-300/60 flex items-center justify-center p-1 cert-photo-card`}
                                 onClick={() => {
                                   setSelectedPhoto(src);
                                   setPhotoCaption((language === 'ar' ? 'صورة مصيدة الدهون بعد اكتمال التنظيف والمعالجة البيولوجية' : 'Grease trap state after extraction & bio-treatment') + trapTitle);
@@ -789,7 +792,7 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
                                 <img
                                   src={src}
                                   alt={`After Service ${idx + 1}`}
-                                  className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                                  className="w-full h-full object-contain group-hover:scale-[1.02] transition duration-300"
                                   referrerPolicy="no-referrer"
                                 />
                                 {trapInfo.trapNumber && (
@@ -806,7 +809,7 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
                           })}
                         </div>
                       ) : (
-                        <div className="aspect-video rounded-xl bg-slate-100 border border-dashed border-slate-300 flex flex-col items-center justify-center text-slate-500 text-xs font-semibold">
+                        <div className="h-28 rounded-xl bg-slate-100 border border-dashed border-slate-300 flex flex-col items-center justify-center text-slate-500 text-xs font-semibold">
                           <Camera className="w-5 h-5 text-slate-400 mb-1" />
                           <span>{language === 'ar' ? 'لم تُرفق صورة بعد التنظيف' : 'No "After" photo recorded'}</span>
                         </div>
@@ -1033,7 +1036,7 @@ export const PublicCertificateDocumentView: React.FC<PublicCertificateDocumentVi
       <DocumentShareModal
         isOpen={isShareModalOpen}
         onClose={() => setIsShareModalOpen(false)}
-        title={language === 'ar' ? 'شهادة إنجاز خدمة وتصريف مصائد الدهون' : 'Official Municipal Grease Trap Service Certificate'}
+        title={language === 'ar' ? 'شهادة امتثال التنظيف' : 'Cleaning Compliance Certificate'}
         documentType="certificate"
         clientName={effectiveClient.name}
         refCode={certificateRefNumber}

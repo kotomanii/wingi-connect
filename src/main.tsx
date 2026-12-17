@@ -34,11 +34,7 @@ if (import.meta.env.PROD) {
     },
   });
 } else if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-  navigator.serviceWorker.getRegistrations().then((regs) => {
-    regs.forEach((reg) => {
-      if (reg.active?.scriptURL?.endsWith('/sw.js') || reg.installing?.scriptURL?.endsWith('/sw.js')) {
-        reg.unregister().catch(() => {});
-      }
-    });
-  }).catch(() => {});
+  navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch((error) => {
+    console.warn('[PWA] Dev Push Service Worker registration note:', error);
+  });
 }
