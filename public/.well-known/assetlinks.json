@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.wingi.connect",
+      "sha256_cert_fingerprints": [
+        "BE:57:D1:5A:09:E3:9B:46:10:FF:A8:50:38:B7:35:78:80:C0:F6:F3:B3:13:17:ED:72:53:02:3A:9A:52:93:44"
+      ]
+    }
+  }
+]

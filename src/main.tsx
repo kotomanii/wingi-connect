@@ -28,7 +28,6 @@ createRoot(document.getElementById('root')!).render(
 
 if (import.meta.env.PROD) {
   registerSW({
-    immediate: true,
     onRegisterError(error) {
       console.warn('[PWA] Service Worker registration failed:', error);
     },

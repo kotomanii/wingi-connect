@@ -1,0 +1,29 @@
+{
+  "id": "/",
+  "name": "Wingi Connect",
+  "short_name": "Wingi",
+  "description": "Wingi Connect Client Portal",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#23bcc3",
+  "icons": [
+    {
+      "src": "/Pwa-193x192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/Pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/Pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
