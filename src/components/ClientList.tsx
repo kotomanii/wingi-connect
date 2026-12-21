@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
+import LiquidGlassSearch from './LiquidGlassSearch';
 import { Client, CleaningFrequency, ServiceType, ContractStatus, ServiceLog, BillingRecord, UserProfile } from '../types';
-import { Search, Phone, MapPin, Calendar, Clock, Edit3, Trash2, Filter, AlertCircle, Sparkles, Check, Info, FileText, MessageSquare, LayoutGrid, Grid, List, Building, Link as LinkIcon, Copy, ExternalLink, ShieldCheck, FolderOpen, Lock, Key, Download, FileSpreadsheet } from 'lucide-react';
+import { Search, Phone, MapPin, Calendar, Clock, Edit3, Trash2, Filter, AlertCircle, Sparkles, Check, Info, FileText, MessageSquare, LayoutGrid, Grid, List, Building, Link as LinkIcon, Copy, ExternalLink, ShieldCheck, FolderOpen, Lock, Key, FileSpreadsheet } from 'lucide-react';
 import { getActualMostRecentVisit } from '../utils/visitHistory';
 import { formatDateDDMMYYYY } from '../utils/dateFormat';
 import { useLanguage } from '../utils/LanguageContext';
@@ -313,29 +314,30 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
   return (
     <div id="client-list-section" className="space-y-6">
       {/* Search & Filter bar holding layout (Bento Controller Block) */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
-        {/* Top bar: View Mode Switcher + Client Count + Search */}
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center justify-between">
-          <div className="flex items-center justify-between sm:justify-start gap-3">
-            {/* Client count badge */}
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 font-mono">CLIENTS</span>
-              <span className="text-xs font-mono font-bold bg-indigo-50 text-indigo-700 px-2.5 py-0.5 rounded-lg border border-indigo-100">
-                {sortedClients.length} {sortedClients.length === 1 ? 'Record' : 'Records'}
-              </span>
-            </div>
+      <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 p-3.5 sm:p-5 space-y-3.5 sm:space-y-4 overflow-hidden">
+        {/* Top bar: Client Count + View Mode Switcher + Expandable Search */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+          {/* Client count badge */}
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500 font-mono">CLIENTS</span>
+            <span className="text-xs font-mono font-bold bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 px-2.5 py-0.5 rounded-lg border border-indigo-100 dark:border-indigo-900/50 whitespace-nowrap tabular-nums">
+              {sortedClients.length} {sortedClients.length === 1 ? 'Record' : 'Records'}
+            </span>
+          </div>
 
+          <div className="flex items-center gap-2 ml-auto max-w-full">
             {/* View Mode Toggle Switch */}
-            <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200/80 shrink-0">
+            <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200/80 dark:border-slate-700 shrink-0">
               <button
                 type="button"
                 onClick={() => setViewMode('detailed')}
                 className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer select-none ${
                   viewMode === 'detailed'
-                    ? 'bg-white text-indigo-700 shadow-xs border border-slate-200'
-                    : 'text-slate-500 hover:text-slate-800'
+                    ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs border border-slate-200 dark:border-slate-700'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
                 title="Detailed Cards View"
+                aria-label="Detailed Cards View"
               >
                 <LayoutGrid className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Detailed</span>
@@ -345,10 +347,11 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                 onClick={() => setViewMode('grid')}
                 className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer select-none ${
                   viewMode === 'grid'
-                    ? 'bg-white text-indigo-700 shadow-xs border border-slate-200'
-                    : 'text-slate-500 hover:text-slate-800'
+                    ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs border border-slate-200 dark:border-slate-700'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
                 title="Compact Grid View"
+                aria-label="Compact Grid View"
               >
                 <Grid className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Grid</span>
@@ -358,148 +361,121 @@ export default function ClientList({ clients, serviceLogs = [], billingRecords =
                 onClick={() => setViewMode('list')}
                 className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer select-none ${
                   viewMode === 'list'
-                    ? 'bg-white text-indigo-700 shadow-xs border border-slate-200'
-                    : 'text-slate-500 hover:text-slate-800'
+                    ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs border border-slate-200 dark:border-slate-700'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
                 title="Structured List Table View"
+                aria-label="Structured List Table View"
               >
                 <List className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">List Table</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('a7_cards')}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer select-none ${
-                  viewMode === 'a7_cards'
-                    ? 'bg-indigo-600 text-white shadow-xs'
-                    : 'text-indigo-600 hover:bg-indigo-50'
-                }`}
-                title="A7 Credential Cards A4 Sheet"
-              >
-                <Key className="w-3.5 h-3.5" />
-                <span>{isAr ? 'بطاقات A7' : 'A7 Cards'}</span>
-              </button>
-              {canExportReports && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'clients' } }));
-                  }}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition cursor-pointer select-none"
-                  title={isAr ? 'تصدير قائمة العملاء (Excel / PDF)' : 'Export Clients List (Excel / PDF)'}
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>{isAr ? 'تصدير (Excel / PDF)' : 'Export Clients'}</span>
-                </button>
-              )}
             </div>
-          </div>
 
-          {/* Search bar */}
-          <div className="relative flex-1 max-w-xl">
-            <span className="absolute inset-y-0 left-0 flex items-center pl-3.5 text-slate-400">
-              <Search className="w-4 h-4" />
-            </span>
-            <input
-              id="list-search-input"
-              type="text"
-              placeholder="Search clients by English name, Arabic name (اسم العميل), phone, address..."
-              className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/15 focus:border-indigo-600 transition text-sm text-slate-800 placeholder:text-slate-400 font-medium"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-            />
+            {/* Expandable Liquid Glass Search */}
+            <div className="flex items-center justify-end shrink-0 max-w-full">
+              <LiquidGlassSearch
+                inputId="list-search-input"
+                value={searchTerm}
+                onChange={setSearchTerm}
+                language={isAr ? 'ar' : 'en'}
+                expandedWidthClass="w-[min(320px,calc(100vw-3.5rem))] sm:w-[300px] md:w-[360px]"
+                align="end"
+                ariaLabel="Search clients"
+              />
+            </div>
           </div>
         </div>
 
-        {/* Grid of Dropdown filters */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 lg:flex lg:items-center pt-2 border-t border-slate-100">
+        {/* Grid of Dropdown filters (mobile-first, zero horizontal overflow) */}
+        <div className="grid grid-cols-1 min-[380px]:grid-cols-2 lg:grid-cols-5 gap-2 sm:gap-2.5 pt-2.5 border-t border-slate-100 dark:border-slate-800">
           {/* Filter Service Type */}
-          <div className="flex items-center bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 focus-within:ring-2 focus-within:ring-indigo-600/15 focus-within:border-indigo-600 transition">
-            <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mr-1.5 whitespace-nowrap hidden md:inline">Service:</span>
+          <div className="flex items-center min-w-0 w-full bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 sm:px-3 py-2 focus-within:ring-2 focus-within:ring-indigo-600/15 focus-within:border-indigo-600 transition">
+            <span className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-wider mr-1.5 whitespace-nowrap hidden xl:inline shrink-0">Service:</span>
             <select
               id="filter-service-select"
-              className="bg-transparent text-xs font-semibold text-slate-700 outline-none cursor-pointer pr-4"
+              className="w-full min-w-0 bg-transparent text-xs font-semibold text-slate-700 dark:text-slate-100 outline-none cursor-pointer truncate"
               value={filterService}
               onChange={(e) => setFilterService(e.target.value)}
             >
-              <option value="all">All Services</option>
-              <option value="GTC">GTC</option>
-              <option value="GTC & MAINTENANCE">GTC & Maintenance</option>
-              <option value="GTC & DRAINAIGE MAINTENANCE">GTC & Drainage Maintenance</option>
-              <option value="DRAINAIGE MAINTENANCE">Drainage Maintenance</option>
-              <option value="MAINTENANCE">Maintenance</option>
+              <option value="all" className="text-slate-900">All Services</option>
+              <option value="GTC" className="text-slate-900">GTC</option>
+              <option value="GTC & MAINTENANCE" className="text-slate-900">GTC & Maintenance</option>
+              <option value="GTC & DRAINAIGE MAINTENANCE" className="text-slate-900">GTC & Drainage Maintenance</option>
+              <option value="DRAINAIGE MAINTENANCE" className="text-slate-900">Drainage Maintenance</option>
+              <option value="MAINTENANCE" className="text-slate-900">Maintenance</option>
             </select>
           </div>
 
           {/* Filter Frequency */}
-          <div className="flex items-center bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 focus-within:ring-2 focus-within:ring-indigo-600/15 focus-within:border-indigo-600 transition">
-            <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mr-1.5 whitespace-nowrap hidden md:inline">Freq:</span>
+          <div className="flex items-center min-w-0 w-full bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 sm:px-3 py-2 focus-within:ring-2 focus-within:ring-indigo-600/15 focus-within:border-indigo-600 transition">
+            <span className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-wider mr-1.5 whitespace-nowrap hidden xl:inline shrink-0">Freq:</span>
             <select
               id="filter-frequency-select"
-              className="bg-transparent text-xs font-semibold text-slate-700 outline-none cursor-pointer pr-4"
+              className="w-full min-w-0 bg-transparent text-xs font-semibold text-slate-700 dark:text-slate-100 outline-none cursor-pointer truncate"
               value={filterFrequency}
               onChange={(e) => setFilterFrequency(e.target.value)}
             >
-              <option value="all">All Frequencies</option>
-              <option value="1">1 Clean/Month</option>
-              <option value="2">2 Cleans/Month</option>
-              <option value="3">3 Cleans/Month</option>
-              <option value="4">4 Cleans/Month</option>
-              <option value="5">5 Cleans/Month</option>
-              <option value="6">6 Cleans/Month</option>
-              <option value="7">7 Cleans/Month</option>
-              <option value="8">8 Cleans/Month</option>
-              <option value="9">9 Cleans/Month</option>
-              <option value="10">10 Cleans/Month</option>
+              <option value="all" className="text-slate-900">All Frequencies</option>
+              <option value="1" className="text-slate-900">1 Clean/Month</option>
+              <option value="2" className="text-slate-900">2 Cleans/Month</option>
+              <option value="3" className="text-slate-900">3 Cleans/Month</option>
+              <option value="4" className="text-slate-900">4 Cleans/Month</option>
+              <option value="5" className="text-slate-900">5 Cleans/Month</option>
+              <option value="6" className="text-slate-900">6 Cleans/Month</option>
+              <option value="7" className="text-slate-900">7 Cleans/Month</option>
+              <option value="8" className="text-slate-900">8 Cleans/Month</option>
+              <option value="9" className="text-slate-900">9 Cleans/Month</option>
+              <option value="10" className="text-slate-900">10 Cleans/Month</option>
             </select>
           </div>
 
           {/* Filter Status */}
-          <div className="flex items-center bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 focus-within:ring-2 focus-within:ring-indigo-600/15 focus-within:border-indigo-600 transition">
-            <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mr-1.5 whitespace-nowrap hidden md:inline">Status:</span>
+          <div className="flex items-center min-w-0 w-full bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 sm:px-3 py-2 focus-within:ring-2 focus-within:ring-indigo-600/15 focus-within:border-indigo-600 transition">
+            <span className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-wider mr-1.5 whitespace-nowrap hidden xl:inline shrink-0">Status:</span>
             <select
               id="filter-status-select"
-              className="bg-transparent text-xs font-semibold text-slate-700 outline-none cursor-pointer pr-4"
+              className="w-full min-w-0 bg-transparent text-xs font-semibold text-slate-700 dark:text-slate-100 outline-none cursor-pointer truncate"
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value)}
             >
-              <option value="all">All Statuses</option>
-              <option value="active">Active</option>
-              <option value="suspended">Suspended</option>
-              <option value="expired">Expired</option>
-              <option value="completed">Completed</option>
+              <option value="all" className="text-slate-900">All Statuses</option>
+              <option value="active" className="text-slate-900">Active</option>
+              <option value="suspended" className="text-slate-900">Suspended</option>
+              <option value="expired" className="text-slate-900">Expired</option>
+              <option value="completed" className="text-slate-900">Completed</option>
             </select>
           </div>
 
           {/* Filter Payment Timing (Prepaid vs Postpaid) */}
-          <div className="flex items-center bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 focus-within:ring-2 focus-within:ring-indigo-600/15 focus-within:border-indigo-600 transition">
-            <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mr-1.5 whitespace-nowrap hidden md:inline">Billing Mode:</span>
+          <div className="flex items-center min-w-0 w-full bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 sm:px-3 py-2 focus-within:ring-2 focus-within:ring-indigo-600/15 focus-within:border-indigo-600 transition">
+            <span className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-wider mr-1.5 whitespace-nowrap hidden xl:inline shrink-0">Mode:</span>
             <select
               id="filter-timing-select"
-              className="bg-transparent text-xs font-semibold text-slate-700 outline-none cursor-pointer pr-4"
+              className="w-full min-w-0 bg-transparent text-xs font-semibold text-slate-700 dark:text-slate-100 outline-none cursor-pointer truncate"
               value={filterTiming}
               onChange={(e) => setFilterTiming(e.target.value)}
             >
-              <option value="all">All Modes (مسبق + آجل)</option>
-              <option value="prepaid">Prepaid Only (دفع مسبق)</option>
-              <option value="postpaid">Postpaid Only (دفع آجل)</option>
+              <option value="all" className="text-slate-900">All Modes (مسبق + آجل)</option>
+              <option value="prepaid" className="text-slate-900">Prepaid Only (دفع مسبق)</option>
+              <option value="postpaid" className="text-slate-900">Postpaid Only (دفع آجل)</option>
             </select>
           </div>
 
           {/* Sort Order */}
-          <div className="flex items-center bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 focus-within:ring-2 focus-within:ring-indigo-600/15 focus-within:border-indigo-600 transition">
-            <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mr-1.5 whitespace-nowrap hidden md:inline">Sort:</span>
+          <div className="flex items-center min-w-0 w-full min-[380px]:col-span-2 lg:col-span-1 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 sm:px-3 py-2 focus-within:ring-2 focus-within:ring-indigo-600/15 focus-within:border-indigo-600 transition">
+            <span className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-wider mr-1.5 whitespace-nowrap hidden xl:inline shrink-0">Sort:</span>
             <select
               id="sort-by-select"
-              className="bg-transparent text-xs font-semibold text-slate-700 outline-none cursor-pointer pr-4"
+              className="w-full min-w-0 bg-transparent text-xs font-semibold text-slate-700 dark:text-slate-100 outline-none cursor-pointer truncate"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value)}
             >
-              <option value="name-asc">Name (A-Z)</option>
-              <option value="name-desc">Name (Z-A)</option>
-              <option value="start-newest">Start Date (Newest)</option>
-              <option value="end-soonest">Contract Expiry (Soonest)</option>
-              {canViewFinancials(userRole) && <option value="price-desc">Value (Highest)</option>}
+              <option value="name-asc" className="text-slate-900">Name (A-Z)</option>
+              <option value="name-desc" className="text-slate-900">Name (Z-A)</option>
+              <option value="start-newest" className="text-slate-900">Start Date (Newest)</option>
+              <option value="end-soonest" className="text-slate-900">Contract Expiry (Soonest)</option>
+              {canViewFinancials(userRole) && <option value="price-desc" className="text-slate-900">Value (Highest)</option>}
             </select>
           </div>
         </div>

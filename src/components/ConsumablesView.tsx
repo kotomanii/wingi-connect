@@ -3,6 +3,8 @@ import { encodeCanvasOptimized } from '../utils/imageUtils';
 import { isAppOnlineNow } from '../utils/networkConnectivity';
 import WingiLoader, { WingiInlineLoader } from './WingiLoader';
 import SaveActionButton, { AnimatedCheckmark } from './SaveActionButton';
+import OriginAwareMenu, { OriginAwareMenuItem } from './OriginAwareMenu';
+import LiquidGlassSearch from './LiquidGlassSearch';
 import { 
   Plus, 
   Search, 
@@ -1917,52 +1919,46 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
         </div>
       )}
 
-      {/* Clean 3-Tab Switcher */}
+      {/* Origin-Aware Sub-Tab Navigation */}
       {!showForm && (
-        <div className="bg-slate-100 dark:bg-slate-950 p-1 rounded-xl border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row gap-1">
-          <button
-            type="button"
-            onClick={() => setActiveTab('inventory')}
-            className={`flex-1 min-h-[40px] py-2 px-4 rounded-lg font-semibold text-xs transition flex items-center justify-center gap-2 cursor-pointer ${
-              activeTab === 'inventory'
-                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <Boxes className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-            <span>{language === 'ar' ? 'المخزون' : 'Stock'}</span>
-            <span className={`text-[11px] tabular-nums ${lowStockCount > 0 ? 'text-amber-600 dark:text-amber-400 font-bold' : 'text-slate-400'}`}>
-              ({inventoryItems.length})
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('purchases')}
-            className={`flex-1 min-h-[40px] py-2 px-4 rounded-lg font-semibold text-xs transition flex items-center justify-center gap-2 cursor-pointer ${
-              activeTab === 'purchases'
-                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <ShoppingCart className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-            <span>{language === 'ar' ? 'المشتريات' : 'Purchases'}</span>
-            <span className="text-[11px] text-slate-400 tabular-nums">({filteredExpenses.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('invoice_history')}
-            className={`flex-1 min-h-[40px] py-2 px-4 rounded-lg font-semibold text-xs transition flex items-center justify-center gap-2 cursor-pointer ${
-              activeTab === 'invoice_history'
-                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <History className="w-4 h-4 text-sky-600 dark:text-sky-400" />
-            <span>{language === 'ar' ? 'سجل الإيصالات' : 'Saved Receipts'}</span>
-            <span className="text-[11px] text-slate-400 tabular-nums">({filteredExpenses.length})</span>
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <OriginAwareMenu
+            items={[
+              {
+                id: 'inventory',
+                label: language === 'ar' ? 'المخزون' : 'Stock',
+                description: language === 'ar' ? 'المستلزمات والكميات المتاحة' : 'Available items & levels',
+                icon: Boxes,
+                iconColorClass: 'text-[#0d949b] dark:text-[#4ad6dc]',
+                badge: inventoryItems.length,
+                badgeTone: lowStockCount > 0 ? 'amber' : 'default',
+              },
+              {
+                id: 'purchases',
+                label: language === 'ar' ? 'المشتريات' : 'Purchases',
+                description: language === 'ar' ? 'تسجيل المصروفات الجديدة' : 'New purchase entries',
+                icon: ShoppingCart,
+                iconColorClass: 'text-emerald-600 dark:text-emerald-400',
+                badge: filteredExpenses.length,
+                badgeTone: 'default',
+              },
+              {
+                id: 'invoice_history',
+                label: language === 'ar' ? 'الإيصالات المحفوظة' : 'Receipts',
+                description: language === 'ar' ? 'أرشيف فواتير الموردين' : 'Saved vendor invoices',
+                icon: History,
+                iconColorClass: 'text-sky-600 dark:text-sky-400',
+                badge: filteredExpenses.length,
+                badgeTone: 'default',
+              },
+            ] as OriginAwareMenuItem[]}
+            activeId={activeTab}
+            onSelect={(id) => setActiveTab(id as any)}
+            language={language === 'ar' ? 'ar' : 'en'}
+            menuTitle={language === 'ar' ? 'المخزون والمشتريات' : 'Stock & Purchases'}
+            menuWidth={275}
+            ariaLabel={language === 'ar' ? 'قائمة أقسام المخزون' : 'Stock & Purchases Sub-Tabs'}
+          />
         </div>
       )}
 
@@ -2723,17 +2719,15 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
           )}
 
           {/* Inventory Filter Bar & Add Item Trigger */}
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div className="relative flex-1">
-              <Search className={`absolute ${isRtl ? 'right-3.5' : 'left-3.5'} top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400`} />
-              <input
-                type="text"
-                value={inventorySearch}
-                onChange={(e) => setInventorySearch(e.target.value)}
-                placeholder={language === 'ar' ? 'ابحث باسم المستلزم...' : 'Search stock item...'}
-                className={`w-full min-h-[40px] ${isRtl ? 'pr-10 pl-4' : 'pl-10 pr-4'} py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500`}
-              />
-            </div>
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <LiquidGlassSearch
+              value={inventorySearch}
+              onChange={setInventorySearch}
+              language={language === 'ar' ? 'ar' : 'en'}
+              align="start"
+              ariaLabel={language === 'ar' ? 'ابحث باسم المستلزم' : 'Search stock item'}
+              expandedWidthClass="w-[min(320px,calc(100vw-4rem))] sm:w-[290px]"
+            />
 
             <div className="flex flex-wrap items-center gap-2">
               <select
@@ -2973,18 +2967,16 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
 
           {/* Archive Search & Filter Bar */}
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5">
-            <div className="flex flex-col md:flex-row items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               {/* Search */}
-              <div className="relative flex-1 w-full">
-                <Search className={`absolute ${isRtl ? 'right-3.5' : 'left-3.5'} top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400`} />
-                <input
-                  type="text"
-                  value={historySearch}
-                  onChange={(e) => setHistorySearch(e.target.value)}
-                  placeholder={language === 'ar' ? 'بحث برقم الفاتورة، اسم المورد، الصنف، اسم المسجل، أو TRN...' : 'Search by Invoice #, Vendor, Item, Submitter, or TRN...'}
-                  className={`w-full ${isRtl ? 'pr-10 pl-4' : 'pl-10 pr-4'} py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:bg-white focus:border-indigo-500 transition-all`}
-                />
-              </div>
+              <LiquidGlassSearch
+                value={historySearch}
+                onChange={setHistorySearch}
+                language={language === 'ar' ? 'ar' : 'en'}
+                align="start"
+                ariaLabel={language === 'ar' ? 'بحث برقم الفاتورة أو المورد أو الصنف' : 'Search by Invoice #, Vendor, Item, Submitter, or TRN'}
+                expandedWidthClass="w-[min(320px,calc(100vw-4rem))] sm:w-[290px]"
+              />
 
               {/* Category Filter */}
               <div className="w-full md:w-52">
@@ -3296,14 +3288,14 @@ export default function ConsumablesView({ currentUser, hasExtraAccess = false, c
             <div className="grid grid-cols-1 md:grid-cols-4 gap-4 pt-4 border-t border-slate-100">
               
               {/* Product/Vendor search */}
-              <div className="relative">
-                <Search className={`absolute ${isRtl ? 'right-3.5' : 'left-3.5'} top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400`} />
-                <input
-                  type="text"
+              <div className="flex items-center">
+                <LiquidGlassSearch
                   value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder={language === 'ar' ? 'بحث باسم المنتج أو المورد...' : 'Search product, vendor, logger...'}
-                  className={`w-full ${isRtl ? 'pr-10 pl-4' : 'pl-10 pr-4'} py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:bg-white focus:border-indigo-500 transition-all`}
+                  onChange={setSearchTerm}
+                  language={language === 'ar' ? 'ar' : 'en'}
+                  align="start"
+                  ariaLabel={language === 'ar' ? 'بحث باسم المنتج أو المورد' : 'Search product, vendor, logger'}
+                  expandedWidthClass="w-[min(300px,calc(100vw-4rem))] sm:w-[260px]"
                 />
               </div>
 

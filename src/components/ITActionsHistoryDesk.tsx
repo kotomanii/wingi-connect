@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import LiquidGlassSearch from './LiquidGlassSearch';
 import WingiLoader from './WingiLoader';
 import {
   History,
@@ -138,16 +139,13 @@ export default function ITActionsHistoryDesk({ currentUser }: { currentUser?: Us
 
       {/* Control Bar: Search, Type Filter, Export CSV */}
       <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col md:flex-row items-center justify-between gap-3">
-        <div className="relative w-full md:w-80">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 rtl:left-auto rtl:right-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder={isAr ? 'بحث بالاسم، النوع، الموظف، أو التفاصيل...' : 'Search entity, staff name, action...'}
-            className="w-full pl-10 rtl:pl-3 rtl:pr-10 pr-3 py-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-medium focus:outline-none focus:border-purple-500"
-          />
-        </div>
+        <LiquidGlassSearch
+          value={searchTerm}
+          onChange={setSearchTerm}
+          language={isAr ? 'ar' : 'en'}
+          align="start"
+          expandedWidthClass="w-[min(320px,calc(100vw-3rem))] sm:w-[300px]"
+        />
 
         <div className="flex flex-wrap items-center gap-2 w-full md:w-auto justify-end">
           <div className="flex items-center p-1 bg-slate-100 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 text-[10px] font-bold uppercase tracking-wider">

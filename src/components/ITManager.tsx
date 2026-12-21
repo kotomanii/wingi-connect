@@ -42,6 +42,7 @@ import { runVapidPushHandshakeDiagnostic, testDeviceBackgroundPush, VapidHandsha
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 import WingiLoader, { WingiInlineLoader } from './WingiLoader';
 import SaveActionButton, { AnimatedCheckmark } from './SaveActionButton';
+import OriginAwareMenu, { OriginAwareMenuItem } from './OriginAwareMenu';
 import { showAppToast } from '../utils/appToast';
 
 const ITQrScanTelemetry = lazyWithRetry(() => import('./ITQrScanTelemetry'));
@@ -71,7 +72,8 @@ const AVATAR_COLORS = [
 type ITActiveTab = 'tab_access_grants' | 'actions_history' | 'qr_scans' | 'client_activity' | 'directory' | 'pending' | 'presence' | 'broadcast' | 'custom_roles' | 'overview_list';
 
 export default function ITManager({ profiles, currentUserId, currentUser, isLoading, onGrantChanged }: ITManagerProps) {
-  const { theme } = useLanguage();
+  const { theme, language } = useLanguage();
+  const isAr = language === 'ar';
   const [activeSubTab, setActiveSubTab] = useState<ITActiveTab>('tab_access_grants');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'approved' | 'declined'>('all');
 
@@ -741,154 +743,136 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
           </p>
         </div>
 
-        {/* Action Controls & Dropdown Menu for IT Security Console */}
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <button
-            type="button"
-            onClick={handleTriggerVapidDiagnostic}
-            disabled={diagnosticRunning}
-            className="px-3.5 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-2xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 shadow-xs active:scale-95 disabled:opacity-50"
-            title="Trigger VAPID Push Handshake Diagnostic"
-          >
-            {diagnosticRunning ? (
-              <WingiInlineLoader className="w-5 h-5" />
-            ) : (
-              <Cpu className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-            )}
-            <span>VAPID Handshake Test</span>
-          </button>
+        {/* Origin-Aware Menu + Secondary Test Tools */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <OriginAwareMenu
+            items={[
+              {
+                id: 'tab_access_grants',
+                label: isAr ? 'صلاحيات التبويبات' : 'Tab Permissions',
+                description: isAr ? 'فتح وقفل الأقسام للموظفين' : 'Unlock or lock tabs per staff',
+                icon: Key,
+                iconColorClass: 'text-amber-500',
+                group: isAr ? 'الوصول والأدوار' : 'Access & Roles',
+              },
+              {
+                id: 'pending',
+                label: isAr ? 'طلبات التسجيل' : 'Pending Signups',
+                description: isAr ? 'حسابات بانتظار الموافقة' : 'Awaiting approval',
+                icon: Clock,
+                iconColorClass: 'text-amber-500',
+                badge: pendingRequests.filter((r) => (r.status || 'pending') === 'pending').length || undefined,
+                badgeTone: 'amber',
+                group: isAr ? 'الوصول والأدوار' : 'Access & Roles',
+              },
+              {
+                id: 'custom_roles',
+                label: isAr ? 'الأدوار والقواعد' : 'Roles & Rules',
+                description: isAr ? 'قوالب الصلاحيات المخصصة' : 'Role templates & access',
+                icon: Shield,
+                iconColorClass: 'text-purple-600 dark:text-purple-400',
+                group: isAr ? 'الوصول والأدوار' : 'Access & Roles',
+              },
+              {
+                id: 'directory',
+                label: isAr ? 'دليل الفريق' : 'Team Directory',
+                description: isAr ? 'حسابات الموظفين النشطة' : 'Active staff accounts',
+                icon: UserCheck,
+                iconColorClass: 'text-slate-600 dark:text-slate-300',
+                group: isAr ? 'الفريق والأجهزة' : 'Team & Devices',
+              },
+              {
+                id: 'presence',
+                label: isAr ? 'المتصلون الآن' : 'Online Now',
+                description: isAr ? 'الأجهزة والجلسات الحية' : 'Live sessions & devices',
+                icon: Wifi,
+                iconColorClass: 'text-emerald-500',
+                group: isAr ? 'الفريق والأجهزة' : 'Team & Devices',
+              },
+              {
+                id: 'broadcast',
+                label: isAr ? 'إرسال إشعار' : 'Push Alerts',
+                description: isAr ? 'إرسال تنبيهات لجميع الأجهزة' : 'Broadcast device alerts',
+                icon: Radio,
+                iconColorClass: 'text-rose-500',
+                group: isAr ? 'الفريق والأجهزة' : 'Team & Devices',
+              },
+              {
+                id: 'overview_list',
+                label: isAr ? 'جميع الحسابات' : 'All Accounts',
+                description: isAr ? 'عرض شامل للحسابات' : 'Full account overview',
+                icon: Layers,
+                iconColorClass: 'text-indigo-600 dark:text-indigo-400',
+                group: isAr ? 'الفريق والأجهزة' : 'Team & Devices',
+              },
+              {
+                id: 'actions_history',
+                label: isAr ? 'سجل الإجراءات' : 'Action Audit',
+                description: isAr ? 'تعديلات وعمليات الحذف' : 'Security & passcode log',
+                icon: History,
+                iconColorClass: 'text-purple-500',
+                group: isAr ? 'السجلات والأمان' : 'Logs & Security',
+              },
+              {
+                id: 'client_activity',
+                label: isAr ? 'نشاط العملاء' : 'Client Activity',
+                description: isAr ? 'تسجيلات الدخول للبوابة' : 'Portal logins & sessions',
+                icon: Activity,
+                iconColorClass: 'text-emerald-500',
+                group: isAr ? 'السجلات والأمان' : 'Logs & Security',
+              },
+              {
+                id: 'qr_scans',
+                label: isAr ? 'عمليات مسح QR' : 'QR Scans',
+                description: isAr ? 'سجل التحقق من الشهادات' : 'Certificate scan checks',
+                icon: QrCode,
+                iconColorClass: 'text-indigo-600 dark:text-indigo-400',
+                group: isAr ? 'السجلات والأمان' : 'Logs & Security',
+              },
+            ] as OriginAwareMenuItem[]}
+            activeId={activeSubTab}
+            onSelect={(id) => {
+              setActiveSubTab(id as ITActiveTab);
+              setIsConsoleMenuOpen(false);
+            }}
+            language={isAr ? 'ar' : 'en'}
+            menuTitle={isAr ? 'الإدارة والصلاحيات' : 'Admin & Access'}
+            menuWidth={305}
+            align="end"
+            triggerVariant="glass"
+            ariaLabel={isAr ? 'قائمة أقسام الإدارة والصلاحيات' : 'Admin & Access Menu'}
+          />
 
           <button
             type="button"
             onClick={() => handleSendTestPush(0)}
             disabled={testPushSending}
-            className="px-3.5 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-2xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 shadow-xs active:scale-95 disabled:opacity-50"
-            title="Dispatch immediate Push Notification test to all registered devices"
+            className="min-h-[42px] px-3.5 py-2 bg-slate-50 hover:bg-slate-100 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 active:scale-[0.98] disabled:opacity-50"
+            title="Send a test push notification to registered devices"
           >
             {testPushSending ? (
-              <WingiInlineLoader className="w-5 h-5" />
+              <WingiInlineLoader className="w-4 h-4" />
             ) : (
               <Bell className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
             )}
-            <span>Send Push Test</span>
+            <span>{isAr ? 'اختبار الإشعار' : 'Push Test'}</span>
           </button>
 
-          <div className="relative inline-block text-left">
-            <button
-              ref={consoleTriggerRef}
-              type="button"
-              onClick={() => setIsConsoleMenuOpen((prev) => !prev)}
-              aria-expanded={isConsoleMenuOpen}
-              className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white dark:bg-purple-600 dark:hover:bg-purple-500 rounded-2xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2.5 border border-slate-700 shadow-md active:scale-95"
-              title="IT Admin Console Hub Menu"
-            >
-              <Shield className="w-4 h-4 text-purple-300" />
-              <span className="font-extrabold">IT Console Hub</span>
-              <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${isConsoleMenuOpen ? 'rotate-180' : ''}`} />
-            </button>
-
-            {/* Popover List Dropdown - Fixed & Viewport Clamped for 100% visibility */}
-            {isConsoleMenuOpen && (
-              <div
-                ref={consoleMenuRef}
-                id="it_admin_dropdown_popover"
-                style={{
-                  position: 'fixed',
-                  top: consoleMenuStyle.top !== undefined ? `${consoleMenuStyle.top}px` : undefined,
-                  bottom: consoleMenuStyle.bottom !== undefined ? `${consoleMenuStyle.bottom}px` : undefined,
-                  left: `${consoleMenuStyle.left}px`,
-                  width: `${consoleMenuStyle.width}px`,
-                  maxHeight: `${consoleMenuStyle.maxHeight}px`,
-                }}
-                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl z-[250] p-3 space-y-2 animate-fade-in text-left overflow-y-auto overscroll-contain"
-              >
-                <div className="px-2 pb-2 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between sticky top-0 bg-white dark:bg-slate-900 z-10">
-                  <span className="text-xs font-black uppercase tracking-widest text-slate-800 dark:text-slate-200 font-mono">
-                    IT Security Hub
-                  </span>
-                  <span className="bg-purple-50 dark:bg-purple-950 text-purple-600 dark:text-purple-400 text-[9px] font-mono font-black px-2 py-0.5 rounded-full border border-purple-200 dark:border-purple-800">
-                    Menu
-                  </span>
-                </div>
-                <div className="flex flex-col gap-1">
-                  {[
-                    { id: 'tab_access_grants', label: 'Operations Hub Access', icon: Key, color: 'text-amber-500' },
-                    { id: 'actions_history', label: 'Actions History (Passcode Audit)', icon: History, color: 'text-purple-500' },
-                    { id: 'qr_scans', label: 'QR Scans Telemetry', icon: QrCode, color: 'text-indigo-600' },
-                    { id: 'client_activity', label: 'Client Session & Audits', icon: Activity, color: 'text-emerald-500' },
-                    { id: 'directory', label: 'Active Team Directory', icon: UserCheck, color: 'text-slate-600' },
-                    { id: 'pending', label: `Pending Signups (${pendingRequests.filter(r => (r.status || 'pending') === 'pending').length})`, icon: Clock, color: 'text-amber-500' },
-                    { id: 'presence', label: 'Live Team Presence', icon: Wifi, color: 'text-emerald-500' },
-                    { id: 'overview_list', label: 'Master Overview List', icon: Layers, color: 'text-indigo-600' },
-                    { id: 'broadcast', label: 'Push Broadcaster', icon: Radio, color: 'text-rose-500' },
-                    { id: 'custom_roles', label: 'Custom Roles & Access', icon: Shield, color: 'text-purple-600' },
-                  ].map((item) => {
-                    const IconComponent = item.icon;
-                    return (
-                      <button
-                        type="button"
-                        key={item.id}
-                        onClick={() => {
-                          setActiveSubTab(item.id as ITActiveTab);
-                          setIsConsoleMenuOpen(false);
-                        }}
-                        className={`w-full px-3.5 py-2.5 rounded-2xl text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-between border ${
-                          activeSubTab === item.id
-                            ? 'bg-purple-600 text-white border-purple-500 shadow-md'
-                            : 'bg-slate-50 dark:bg-slate-950/40 border-slate-200 dark:border-slate-800 hover:bg-slate-100 text-slate-700 dark:text-slate-300'
-                        }`}
-                      >
-                        <span className="flex items-center gap-2 text-left">
-                          <IconComponent className={`w-3.5 h-3.5 shrink-0 ${activeSubTab === item.id ? 'text-white' : item.color}`} />
-                          <span>{item.label}</span>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+          <button
+            type="button"
+            onClick={handleTriggerVapidDiagnostic}
+            disabled={diagnosticRunning}
+            className="min-h-[42px] px-3.5 py-2 bg-slate-50 hover:bg-slate-100 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 active:scale-[0.98] disabled:opacity-50"
+            title="Check push notification connection handshake"
+          >
+            {diagnosticRunning ? (
+              <WingiInlineLoader className="w-4 h-4" />
+            ) : (
+              <Cpu className="w-3.5 h-3.5 text-[#0d949b] dark:text-[#4ad6dc]" />
             )}
-          </div>
+            <span>{isAr ? 'فحص الاتصال' : 'Check Connection'}</span>
+          </button>
         </div>
-      </div>
-
-      {/* Horizontal Sub-Navigation Tab Switcher for Quick Access */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
-        {[
-          { id: 'tab_access_grants', label: 'Operations Hub Access', icon: Key, badge: 'KEY' },
-          { id: 'actions_history', label: 'Actions History', icon: History, badge: 'PASSCODE' },
-          { id: 'qr_scans', label: 'QR Scans', icon: QrCode },
-          { id: 'client_activity', label: 'Client Activity', icon: Activity },
-          { id: 'directory', label: 'Team Directory', icon: UserCheck },
-          { id: 'pending', label: `Pending (${pendingRequests.filter(r => (r.status || 'pending') === 'pending').length})`, icon: Clock },
-          { id: 'presence', label: 'Live Presence', icon: Wifi },
-          { id: 'overview_list', label: 'Master Overview', icon: Layers },
-          { id: 'broadcast', label: 'Broadcast', icon: Radio },
-          { id: 'custom_roles', label: 'Custom Roles', icon: Shield },
-        ].map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeSubTab === tab.id;
-          return (
-            <button
-              type="button"
-              key={tab.id}
-              onClick={() => setActiveSubTab(tab.id as ITActiveTab)}
-              className={`px-3.5 py-2 rounded-2xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 shrink-0 border ${
-                isActive
-                  ? 'bg-indigo-600 text-white border-indigo-700 shadow-md'
-                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-50 hover:text-slate-900'
-              }`}
-            >
-              <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-amber-300' : 'text-indigo-600 dark:text-indigo-400'}`} />
-              <span>{tab.label}</span>
-              {tab.badge && (
-                <span className="px-1.5 py-0.2 bg-amber-400 text-slate-950 rounded text-[8px] font-mono font-black">
-                  {tab.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
       </div>
 
       {/* Persistent Diagnostic Visual Feedback Card (visible whenever diagnostic is running or result exists) */}

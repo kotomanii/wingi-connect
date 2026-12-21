@@ -21,7 +21,7 @@ export default function OfflineIndicator({
 
   return (
     <div
-      className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:w-auto max-w-md z-[120] bg-amber-950/95 text-amber-50 border border-amber-700/80 px-4 py-2.5 rounded-xl shadow-xl flex items-center gap-2.5 text-xs font-semibold no-print"
+      className="fixed bottom-[calc(5.75rem+env(safe-area-inset-bottom))] md:bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:w-auto max-w-md z-[120] bg-amber-950/95 text-amber-50 border border-amber-700/80 px-4 py-2.5 rounded-xl shadow-xl flex items-center gap-2.5 text-xs font-semibold no-print"
       dir={isAr ? 'rtl' : 'ltr'}
       role="status"
       aria-live="polite"

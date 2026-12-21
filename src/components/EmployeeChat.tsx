@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { WingiInlineLoader } from './WingiLoader';
 import SaveActionButton from './SaveActionButton';
+import LiquidGlassSearch from './LiquidGlassSearch';
 import { 
   MessageSquare, 
   Send, 
@@ -663,20 +664,20 @@ export default function EmployeeChat({
 
   return (
     <div
-      className={`flex flex-col bg-slate-100 dark:bg-slate-950 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xl overflow-hidden ${
+      className={`flex flex-col bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-xl overflow-hidden ${
         isFloating
-          ? `fixed bottom-4 right-4 z-50 shadow-2xl ${
+          ? `fixed inset-0 w-full h-[100dvh] rounded-none border-0 sm:border sm:rounded-2xl sm:inset-auto sm:bottom-4 ${isAr ? 'sm:left-4' : 'sm:right-4'} z-50 shadow-2xl pb-[env(safe-area-inset-bottom)] sm:pb-0 ${
               floatingWidth === 'full' 
-                ? 'w-[96vw] h-[92vh]' 
+                ? 'sm:w-[96vw] sm:h-[92vh]' 
                 : floatingWidth === 'wide' 
-                ? 'w-[90vw] sm:w-[750px] h-[85vh]' 
-                : 'w-[92vw] sm:w-[500px] md:w-[620px] h-[78vh]'
+                ? 'sm:w-[750px] sm:h-[85vh]' 
+                : 'sm:w-[500px] md:w-[620px] sm:h-[78vh]'
             }`
-          : 'w-full h-full'
+          : 'w-full h-full rounded-2xl'
       }`}
     >
       {/* TOP HEADER: 3 PRIMARY WORKSPACES (CHATS | ANNOUNCEMENTS | FULL CLIENTS LIST) */}
-      <div className="bg-slate-950 text-white px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2 border-b border-slate-800 shrink-0">
+      <div className={`bg-slate-950 text-white px-3 sm:px-4 ${isFloating ? 'pt-[calc(0.625rem+env(safe-area-inset-top))] sm:pt-2.5 pb-2.5' : 'py-2.5'} flex items-center justify-between gap-2 border-b border-slate-800 shrink-0`}>
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
           {/* TAB 1: 💬 CHATS & MESSAGES */}
           <button
@@ -1240,21 +1241,15 @@ export default function EmployeeChat({
                   </button>
                 )}
 
-                <div className="relative w-28 sm:w-40 shrink-0">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={inChatSearchQuery}
-                    onChange={(e) => setInChatSearchQuery(e.target.value)}
-                    placeholder={isAr ? 'بحث في الرسائل...' : 'Search chat...'}
-                    className="w-full pl-8 pr-6 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none"
-                  />
-                  {inChatSearchQuery && (
-                    <button onClick={() => setInChatSearchQuery('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
+                <LiquidGlassSearch
+                  value={inChatSearchQuery}
+                  onChange={setInChatSearchQuery}
+                  language={isAr ? 'ar' : 'en'}
+                  align="end"
+                  size="sm"
+                  ariaLabel={isAr ? 'بحث في الرسائل' : 'Search chat'}
+                  expandedWidthClass="w-[min(220px,calc(100vw-6rem))] sm:w-[220px]"
+                />
               </div>
             </div>
 
@@ -1553,21 +1548,15 @@ export default function EmployeeChat({
               )}
             </div>
 
-            <div className="relative w-full sm:w-56">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={inChatSearchQuery}
-                onChange={(e) => setInChatSearchQuery(e.target.value)}
-                placeholder={isAr ? 'بحث في التعاميم...' : 'Search announcements...'}
-                className="w-full pl-8 pr-7 py-1.5 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none"
-              />
-              {inChatSearchQuery && (
-                <button onClick={() => setInChatSearchQuery('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
-                  <X className="w-3 h-3" />
-                </button>
-              )}
-            </div>
+            <LiquidGlassSearch
+              value={inChatSearchQuery}
+              onChange={setInChatSearchQuery}
+              language={isAr ? 'ar' : 'en'}
+              align="end"
+              size="sm"
+              ariaLabel={isAr ? 'بحث في التعاميم' : 'Search announcements'}
+              expandedWidthClass="w-[min(260px,calc(100vw-4rem))] sm:w-[240px]"
+            />
           </div>
 
           {/* Announcements Cards Stream */}
@@ -1763,21 +1752,15 @@ export default function EmployeeChat({
             </div>
 
             <div className="flex items-center gap-2">
-              <div className="relative w-full sm:w-64">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={contractsSearchQuery}
-                  onChange={(e) => setContractsSearchQuery(e.target.value)}
-                  placeholder={isAr ? 'بحث بالاسم، الكود، الهاتف...' : 'Search name, code, phone...'}
-                  className="w-full pl-8 pr-7 py-1.5 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none"
-                />
-                {contractsSearchQuery && (
-                  <button onClick={() => setContractsSearchQuery('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
-                    <X className="w-3 h-3" />
-                  </button>
-                )}
-              </div>
+              <LiquidGlassSearch
+                value={contractsSearchQuery}
+                onChange={setContractsSearchQuery}
+                language={isAr ? 'ar' : 'en'}
+                align="end"
+                size="sm"
+                ariaLabel={isAr ? 'بحث بالاسم أو الكود أو الهاتف' : 'Search name, code, phone'}
+                expandedWidthClass="w-[min(260px,calc(100vw-5rem))] sm:w-[240px]"
+              />
 
               <select
                 value={contractsSortBy}

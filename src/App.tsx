@@ -22,6 +22,7 @@ import FloatingScrollButton from './components/FloatingScrollButton';
 import FirestoreSyncAlertModal from './components/FirestoreSyncAlertModal';
 import PWAInstallButton from './components/PWAInstallButton';
 import OfflineIndicator from './components/OfflineIndicator';
+import GlassyWorkspaceNav from './components/GlassyWorkspaceNav';
 import { cleanContractTerms } from './utils/contractUtils';
 import { useLanguage } from './utils/LanguageContext';
 import { APP_VERSION } from './version';
@@ -91,6 +92,7 @@ const ServiceRequestModal = lazyWithRetry(() => import('./components/ServiceRequ
 const DataExportCenterModal = lazyWithRetry(() => import('./components/DataExportCenterModal'));
 const PublicCertificateDocumentView = lazyWithRetry(() => import('./components/PublicCertificateDocumentView'));
 const EmployeeChat = lazyWithRetry(() => import('./components/EmployeeChat'));
+const MunicipalLogBookModal = lazyWithRetry(() => import('./components/MunicipalLogBookModal'));
 
 import { deduplicateProfiles, getCanonicalEmail, isOwnerEmail, PRIMARY_OWNER_EMAIL } from './utils/userPrivacy';
 import {
@@ -490,6 +492,7 @@ export default function App() {
   const [isOpsNavOpen, setIsOpsNavOpen] = useState<boolean>(false);
   const [isExportCenterOpen, setIsExportCenterOpen] = useState<boolean>(false);
   const [exportCenterInitialTab, setExportCenterInitialTab] = useState<ExportReportType>('clients');
+  const [showWorkspaceLogBookModal, setShowWorkspaceLogBookModal] = useState<boolean>(false);
 
   // Real-time unread messages listener across team channels & direct messages (employees only, bounded)
   useEffect(() => {
@@ -3061,7 +3064,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50/50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 font-sans antialiased transition-colors duration-200 flex flex-col items-center overflow-x-hidden w-full">
+    <div className="min-h-[100dvh] bg-slate-50/50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 font-sans antialiased transition-colors duration-200 flex flex-col items-center overflow-x-clip w-full">
       {isQuotaExceeded && (() => {
         const rawErrMsg = quotaErrorDetail?.message || '';
         const isFreeTierMsg = /free daily|free tier/i.test(rawErrMsg);
@@ -3118,8 +3121,8 @@ export default function App() {
       })()}
 
       {/* Upper Navigation banner */}
-      <header className="sm:sticky sm:top-0 z-40 bg-white/85 dark:bg-slate-950/85 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-2.5 sm:px-6 py-2.5 sm:py-4 w-full transition-colors">
-        <div className="max-w-7xl mx-auto w-full flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4">
+      <header className="sticky top-0 z-40 pt-[env(safe-area-inset-top)] bg-white/92 dark:bg-slate-950/92 sm:bg-white/85 sm:dark:bg-slate-950/85 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-2.5 sm:px-6 py-2 sm:py-3.5 w-full transition-colors">
+        <div className="max-w-7xl mx-auto w-full flex flex-row items-center justify-between gap-2 sm:gap-4">
           <a
             href="/"
             onClick={(e) => {
@@ -3136,82 +3139,44 @@ export default function App() {
                 } catch (_) {}
               }
             }}
-            className="flex items-center gap-2 sm:gap-3 group cursor-pointer no-underline select-none min-w-0"
+            className="flex items-center gap-2 sm:gap-2.5 group cursor-pointer no-underline select-none min-w-0 shrink"
             title={language === 'ar' ? 'العودة للصفحة الرئيسية' : 'Return to Home Page'}
           >
             <div className="flex items-center justify-center bg-transparent group-hover:scale-105 transition-transform shrink-0">
               <WingiLogo size="header" showTagline={false} isLink={false} />
             </div>
-            <div className="min-w-0 flex-1">
-              <h1 className="text-base sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight flex flex-wrap items-center gap-1.5 sm:gap-2 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
-                <span className="truncate">Wingi Connect</span>
-                <span className="text-[9px] font-bold bg-cyan-50 dark:bg-cyan-950/40 text-cyan-700 dark:text-cyan-400 px-2 py-0.5 rounded-full uppercase tracking-wider border border-cyan-100 dark:border-cyan-900/40 whitespace-nowrap">
-                  {language === 'ar' ? 'عمليات إدارة علاقات العملاء' : 'CRM Operations'}
-                </span>
-              </h1>
-              <p className="hidden sm:block text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-widest truncate">
-                {language === 'ar' ? 'نظام إدارة التدفق المهني وعلاقات العملاء' : 'Professional Flow & Client Relationship Manager'}
-              </p>
-            </div>
+            <h1 className="text-[16px] sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors leading-none truncate">
+              Wingi
+            </h1>
           </a>
 
-          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 w-full sm:w-auto">
-            <PWAInstallButton language={language} />
+          <div className="flex items-center justify-end gap-1 sm:gap-2 shrink-0">
+            {/* Refresh button */}
             <button
+              type="button"
               onClick={handleManualSync}
               disabled={isSyncing}
-              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition cursor-pointer shadow-xs whitespace-nowrap ${isSyncing ? 'ring-2 ring-indigo-400' : ''}`}
+              className={`inline-flex items-center justify-center gap-1.5 min-h-[38px] min-w-[38px] sm:min-h-0 sm:min-w-0 px-2 sm:px-3 py-1.5 bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition cursor-pointer shadow-xs whitespace-nowrap shrink-0 active:scale-95 ${isSyncing ? 'ring-2 ring-indigo-400' : ''}`}
               title={language === 'ar' ? 'تحديث ومزامنة البيانات من قاعدة البيانات' : 'Refresh and sync data from database'}
+              aria-label={language === 'ar' ? 'تحديث' : 'Refresh'}
             >
-              {isSyncing ? <WingiInlineLoader className="w-5 h-5" /> : <RefreshCw className="w-3.5 h-3.5" />}
+              {isSyncing ? <WingiInlineLoader className="w-4 h-4 sm:w-5 sm:h-5" /> : <RefreshCw className="w-3.5 h-3.5" />}
               <span className="hidden sm:inline">{language === 'ar' ? 'تحديث' : 'Refresh'}</span>
             </button>
 
-            {isOnline ? (
-              <div className="flex items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 px-2 md:px-2.5 py-1 rounded-full text-[9px] md:text-[10px] font-bold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap" title={language === 'ar' ? 'متصل بالشبكة' : 'Cloud Connected'}>
-                  <Check className="w-3 h-3 text-emerald-600" />
-                  <span className="hidden md:inline">{language === 'ar' ? 'متصل بالشبكة' : 'Cloud Connected'}</span>
-                </span>
-                {queuedCount > 0 && (
-                  <button
-                    onClick={handleManualSync}
-                    disabled={isSyncing}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-full text-[10px] font-extrabold uppercase tracking-wider transition-all cursor-pointer shrink-0 whitespace-nowrap tabular-nums"
-                    title={language === 'ar' ? 'انقر للمزامنة الفورية مع السحابة' : 'Click to sync offline records with cloud'}
-                  >
-                    {isSyncing ? <WingiInlineLoader className="w-4 h-4" /> : <Check className="w-3 h-3" />}
-                    {language === 'ar' ? `${queuedCount} معلق` : `${queuedCount} Pending`}
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div className="flex items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 px-2 md:px-2.5 py-1 rounded-full text-[9px] md:text-[10px] font-bold uppercase tracking-wider bg-amber-50 text-amber-700 border border-amber-200 whitespace-nowrap" title={language === 'ar' ? 'وضع غير متصل' : 'Offline Mode'}>
-                  <AlertCircle className="w-3 h-3" />
-                  <span className="hidden md:inline">{language === 'ar' ? 'وضع غير متصل' : 'Offline Mode'}</span>
-                </span>
-                {queuedCount > 0 && (
-                  <span className="inline-flex items-center gap-1 px-2 py-1 bg-amber-100 text-amber-800 rounded-full text-[9px] font-black uppercase tracking-wider whitespace-nowrap">
-                    {queuedCount}
-                  </span>
-                )}
-              </div>
-            )}
-
-            {/* Compact Single-Tap Theme Toggle */}
+            {/* Dark / Light view button */}
             <button
               type="button"
               onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-              className="p-2 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-amber-400 hover:bg-slate-200 dark:hover:bg-slate-800 transition cursor-pointer shadow-xs shrink-0"
+              className="min-h-[38px] min-w-[38px] sm:min-h-0 sm:min-w-0 flex items-center justify-center p-2 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-amber-400 hover:bg-slate-200 dark:hover:bg-slate-800 transition cursor-pointer shadow-xs shrink-0 active:scale-95"
               title={theme === 'dark' ? (language === 'ar' ? 'الوضع المضيء' : 'Switch to Light Mode') : (language === 'ar' ? 'الوضع الداكن' : 'Switch to Dark Mode')}
               aria-label="Toggle Theme"
             >
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
 
-            {/* Real-time Client Service Request & Team Messages Notification Bell */}
-            <div data-tour="emp-notification-bell">
+            {/* Notification button */}
+            <div data-tour="emp-notification-bell" className="shrink-0">
               <ServiceNotificationBell
                 onOpenRequestsTab={() => setActiveMainTab('route_schedule_ops')}
                 onOpenServiceRequestModal={() => setIsServiceRequestModalOpen(true)}
@@ -3230,70 +3195,44 @@ export default function App() {
               />
             </div>
 
-            {/* Single Unified Quick Messages Top Button */}
-            <button
-              type="button"
-              data-tour="emp-quick-chat"
-              onClick={() => setIsFloatingChatOpen(prev => !prev)}
-              className={`relative inline-flex items-center justify-center p-2 rounded-xl cursor-pointer transition border shadow-xs ${
-                isFloatingChatOpen || activeMainTab === 'messages' || activeMainTab === 'team_chat'
-                  ? 'bg-indigo-600 text-white border-indigo-700 shadow-md'
-                  : unreadChatCount > 0
-                  ? 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 ring-2 ring-indigo-400/30'
-                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-              }`}
-              title={language === 'ar' ? 'الرسائل' : 'Messages'}
-              aria-label={language === 'ar' ? 'الرسائل' : 'Messages'}
-            >
-              <div className="relative flex items-center justify-center">
-                <MessageSquare className={`w-4 h-4 ${
-                  isFloatingChatOpen || activeMainTab === 'messages' || activeMainTab === 'team_chat'
-                    ? 'text-white'
-                    : 'text-indigo-600 dark:text-indigo-400'
-                }`} />
-                {unreadChatCount > 0 && (
-                  <span className="absolute -top-2.5 -right-2.5 min-w-4 h-4 px-1 rounded-full bg-rose-500 text-[8px] font-mono font-black text-white flex items-center justify-center border-2 border-white dark:border-slate-900 shadow-xs tabular-nums">
-                    {unreadChatCount > 99 ? '99+' : unreadChatCount}
-                  </span>
-                )}
-              </div>
-            </button>
-
-            {/* Clickable User Profile & Settings Shortcut */}
+            {/* User button */}
             <button
               type="button"
               data-tour="emp-settings-btn"
               onClick={() => setActiveMainTab('profile_settings')}
-              className={`inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl transition cursor-pointer shadow-xs text-left border ${
+              className={`inline-flex items-center justify-center sm:justify-start gap-2 min-h-[38px] min-w-[38px] sm:min-h-0 sm:min-w-0 p-1.5 sm:px-2.5 sm:py-1.5 rounded-xl transition cursor-pointer shadow-xs text-left border shrink-0 active:scale-95 ${
                 activeMainTab === 'profile_settings'
                   ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
                   : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-white'
               }`}
               title={language === 'ar' ? 'الملف الشخصي وتفضيلات التطبيق' : 'Profile & Settings'}
+              aria-label={language === 'ar' ? 'الملف الشخصي والإعدادات' : 'Profile & Settings'}
             >
               {currentUser.photo ? (
                 <img
                   src={currentUser.photo}
                   alt={currentUser.name}
-                  className="w-5.5 h-5.5 rounded-lg object-cover shrink-0 border border-slate-200 dark:border-slate-700"
+                  className="w-6 h-6 sm:w-5.5 sm:h-5.5 rounded-lg object-cover shrink-0 border border-slate-200 dark:border-slate-700"
                 />
               ) : (
-                <div className={`w-5.5 h-5.5 rounded-lg flex items-center justify-center font-black text-[9px] text-white shrink-0 ${currentUser.avatarColor}`}>
+                <div className={`w-6 h-6 sm:w-5.5 sm:h-5.5 rounded-lg flex items-center justify-center font-black text-[9px] text-white shrink-0 ${currentUser.avatarColor}`}>
                   {currentUser.name.split(' ').map(n => n[0]).join('')}
                 </div>
               )}
-              <div className="min-w-0 max-w-[110px]">
+              <div className="hidden sm:block min-w-0 max-w-[110px]">
                 <span className="block text-[9.5px] font-extrabold tracking-tight leading-none truncate">{currentUser.name}</span>
                 <span className="block text-[8px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest leading-none mt-1 truncate">{currentUser.role}</span>
               </div>
-              <Settings className={`w-3.5 h-3.5 shrink-0 ${activeMainTab === 'profile_settings' ? 'text-emerald-600' : 'text-slate-400'}`} />
+              <Settings className={`hidden sm:block w-3.5 h-3.5 shrink-0 ${activeMainTab === 'profile_settings' ? 'text-emerald-600' : 'text-slate-400'}`} />
             </button>
 
-            {/* Direct Sign Out Button */}
+            {/* Exit / Log out button */}
             <button
+              type="button"
               onClick={handleSignOut}
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 transition rounded-xl cursor-pointer text-[10px] font-bold uppercase tracking-wider shadow-xs whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] min-w-[38px] sm:min-h-0 sm:min-w-0 px-2 sm:px-3 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 transition rounded-xl cursor-pointer text-[10px] font-bold uppercase tracking-wider shadow-xs whitespace-nowrap shrink-0 active:scale-95"
               title={language === 'ar' ? 'تسجيل الخروج' : 'Sign Out of Portal'}
+              aria-label={language === 'ar' ? 'خروج' : 'Sign Out'}
             >
               <LogOut className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
               <span className="hidden sm:inline">{language === 'ar' ? 'خروج' : 'Sign Out'}</span>
@@ -3302,9 +3241,35 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Employee Workspace Layout */}
-      <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 py-6 space-y-6 flex flex-col items-center">
-        <div className="w-full space-y-6">
+      {/* Main Employee Workspace Layout with Glassy Animated Sidebar & Mobile Floating Dock */}
+      <div className="w-full max-w-[1440px] mx-auto px-3 sm:px-6 pt-4 pb-6 md:py-6 flex flex-col md:flex-row items-stretch md:items-start gap-5">
+        <GlassyWorkspaceNav
+          language={language}
+          activeWorkspace={activeWorkspace}
+          activeMainTab={activeMainTab}
+          isTabAllowed={isTabAllowed}
+          onOpenWorkspace={openWorkspace}
+          onSelectCustomTab={(tabId) => setActiveMainTab(tabId as any)}
+          onOpenExportCenter={() => {
+            setExportCenterInitialTab('clients');
+            setIsExportCenterOpen(true);
+          }}
+          onOpenLogBook={
+            currentUser.role !== 'technician'
+              ? () => setShowWorkspaceLogBookModal(true)
+              : undefined
+          }
+          unreadChatCount={unreadChatCount}
+          currentUserActiveGrants={currentUserActiveGrants}
+          isPrivileged={isPrivileged}
+          getActiveTabGrant={getActiveTabGrant}
+          formatGrantRemaining={formatGrantRemaining}
+          isDrawerOpen={isOpsNavOpen}
+          setIsDrawerOpen={setIsOpsNavOpen}
+          hideMobileDock={isFloatingChatOpen}
+        />
+
+        <div ref={opsTabsBarRef} className="flex-1 min-w-0 w-full space-y-5 scroll-mt-24">
         {/* Local Cache -> Cloud Database Recovery Banner (shown when cloud DB has 0 clients while device has cached records) */}
         {cloudEmptyRecoverySummary && cloudEmptyRecoverySummary.clients > 0 && (
           <div className="no-print bg-amber-50 dark:bg-amber-950/35 border border-amber-300 dark:border-amber-800 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-xs">
@@ -3424,508 +3389,6 @@ export default function App() {
             </div>
           </div>
         )}
-
-        {/* Streamlined 7-Workspace Operations Navigation Bar */}
-        <div ref={opsTabsBarRef} data-tour="emp-nav-tabs" className="flex flex-col gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 sm:p-3.5 shadow-xs no-print scroll-mt-6">
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex flex-wrap items-center gap-2.5">
-              {/* Workspace Dropdown Launcher */}
-              <div className="relative inline-block text-left">
-                <button
-                  type="button"
-                  onClick={() => setIsOpsNavOpen(!isOpsNavOpen)}
-                  className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white dark:bg-indigo-600 dark:hover:bg-indigo-500 rounded-xl text-xs font-extrabold uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 border border-slate-700 dark:border-indigo-500 shadow-xs whitespace-nowrap active:scale-95"
-                  title={language === 'ar' ? 'قائمة مساحات العمل السبع' : '7 Unified Workspaces Menu'}
-                >
-                  <MoreVertical className="w-4 h-4 text-amber-300 shrink-0" />
-                  <span>{language === 'ar' ? 'مساحات العمل' : 'Workspaces'}</span>
-                  <ChevronDown className={`w-3.5 h-3.5 transition-transform shrink-0 ${isOpsNavOpen ? 'rotate-180' : ''}`} />
-                </button>
-
-                {isOpsNavOpen && (
-                  <>
-                    <div
-                      className="fixed inset-0 z-40 bg-black/20 backdrop-blur-[1px]"
-                      onClick={() => setIsOpsNavOpen(false)}
-                    />
-                    <div className={`absolute ${language === 'ar' ? 'right-0 text-right' : 'left-0 text-left'} mt-2 w-80 sm:w-96 max-w-[calc(100vw-1.5rem)] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl z-50 p-4 space-y-4 animate-fade-in`}>
-                      <div className="px-1 pb-2.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
-                        <h3 className="text-xs font-black uppercase tracking-widest text-slate-800 dark:text-slate-200 font-mono">
-                          {language === 'ar' ? 'مساحات عمل الموظفين' : 'Employee Workspaces'}
-                        </h3>
-                        <span className="bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 text-[10px] font-mono font-bold px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800 tabular-nums whitespace-nowrap">
-                          {language === 'ar' ? '٧ مساحات' : '7 Hubs'}
-                        </span>
-                      </div>
-
-                      <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-1 scrollbar-thin">
-                        {/* Group 1: Core Operations & Clients */}
-                        {(['contracts', 'route_schedule_ops', 'archive'] as WorkspaceId[]).some(w => isWorkspacePermitted(w, isTabAllowed)) && (
-                          <div className="space-y-1.5">
-                            <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 block font-mono px-1">
-                              {language === 'ar' ? 'العمليات والعملاء والامتثال' : 'Clients, Field Ops & Compliance'}
-                            </span>
-                            <div className="flex flex-col gap-1.5">
-                              {isWorkspacePermitted('contracts', isTabAllowed) && (() => {
-                                const grant =
-                                  (getActiveTabGrant('contracts') && isPrivileged ? getActiveTabGrant('contracts') : null) ||
-                                  (getActiveTabGrant('client_cards') && isPrivileged ? getActiveTabGrant('client_cards') : null) ||
-                                  (getActiveTabGrant('sales_desk') && isPrivileged ? getActiveTabGrant('sales_desk') : null);
-                                const remaining = grant ? formatGrantRemaining(grant) : null;
-                                return (
-                                  <button
-                                    type="button"
-                                    onClick={() => openWorkspace('contracts')}
-                                    className={`w-full px-3.5 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-between gap-2 border ${
-                                      activeWorkspace === 'contracts'
-                                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                                        : 'bg-slate-50 dark:bg-slate-950/40 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
-                                    }`}
-                                  >
-                                    <span className="flex items-center gap-2 truncate">
-                                      <ClipboardList className={`w-4 h-4 shrink-0 ${activeWorkspace === 'contracts' ? 'text-amber-300' : 'text-indigo-600 dark:text-indigo-400'}`} />
-                                      <span className="truncate">{language === 'ar' ? 'العملاء والعقود والمبيعات' : 'Clients, Contracts & Sales'}</span>
-                                    </span>
-                                    {remaining ? (
-                                      <span className="text-[9px] px-1.5 py-0.5 rounded-md font-black uppercase bg-amber-400 text-slate-950 font-mono shrink-0 flex items-center gap-1 border border-amber-500 tabular-nums">
-                                        <Key className="w-2.5 h-2.5" />
-                                        {remaining}
-                                      </span>
-                                    ) : (
-                                      <span className={`text-[9px] px-1.5 py-0.5 rounded-md font-bold font-mono border shrink-0 whitespace-nowrap ${
-                                        activeWorkspace === 'contracts'
-                                          ? 'bg-indigo-700 border-indigo-400 text-indigo-100'
-                                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
-                                      }`}>
-                                        CRM
-                                      </span>
-                                    )}
-                                  </button>
-                                );
-                              })()}
-
-                              {isWorkspacePermitted('route_schedule_ops', isTabAllowed) && (
-                                <button
-                                  type="button"
-                                  onClick={() => openWorkspace('route_schedule_ops')}
-                                  className={`w-full px-3.5 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-between gap-2 border ${
-                                    activeWorkspace === 'route_schedule_ops'
-                                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                                      : 'bg-slate-50 dark:bg-slate-950/40 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
-                                  }`}
-                                >
-                                  <span className="flex items-center gap-2 truncate">
-                                    <Route className={`w-4 h-4 shrink-0 ${activeWorkspace === 'route_schedule_ops' ? 'text-amber-300' : 'text-amber-600 dark:text-amber-400'}`} />
-                                    <span className="truncate">{language === 'ar' ? 'العمليات الميدانية والجدولة' : 'Field Ops & Schedule'}</span>
-                                  </span>
-                                  <span className={`text-[9px] px-1.5 py-0.5 rounded-md font-bold font-mono border shrink-0 whitespace-nowrap ${
-                                    activeWorkspace === 'route_schedule_ops'
-                                      ? 'bg-indigo-700 border-indigo-400 text-indigo-100'
-                                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
-                                  }`}>
-                                    OPS
-                                  </span>
-                                </button>
-                              )}
-
-                              {isWorkspacePermitted('archive', isTabAllowed) && (
-                                <button
-                                  type="button"
-                                  onClick={() => openWorkspace('archive')}
-                                  className={`w-full px-3.5 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-between gap-2 border ${
-                                    activeWorkspace === 'archive'
-                                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                                      : 'bg-slate-50 dark:bg-slate-950/40 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
-                                  }`}
-                                >
-                                  <span className="flex items-center gap-2 truncate">
-                                    <History className={`w-4 h-4 shrink-0 ${activeWorkspace === 'archive' ? 'text-amber-300' : 'text-indigo-600 dark:text-indigo-400'}`} />
-                                    <span className="truncate">{language === 'ar' ? 'الامتثال وتدقيق الصور' : 'Compliance & Photo Audit'}</span>
-                                  </span>
-                                  <span className={`text-[9px] px-1.5 py-0.5 rounded-md font-bold font-mono border shrink-0 whitespace-nowrap ${
-                                    activeWorkspace === 'archive'
-                                      ? 'bg-indigo-700 border-indigo-400 text-indigo-100'
-                                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
-                                  }`}>
-                                    CERT
-                                  </span>
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Group 2: Finance, Billing & Messaging */}
-                        {(['accounting', 'whatsapp'] as WorkspaceId[]).some(w => isWorkspacePermitted(w, isTabAllowed)) || isTabAllowed('reports_vat_export') ? (
-                          <div className="space-y-1.5">
-                            <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 block font-mono px-1">
-                              {language === 'ar' ? 'المالية والمخزون والتواصل' : 'Finance, Stock & Channels'}
-                            </span>
-                            <div className="flex flex-col gap-1.5">
-                              {isWorkspacePermitted('accounting', isTabAllowed) && (() => {
-                                const grant =
-                                  (getActiveTabGrant('accounting') && isPrivileged ? getActiveTabGrant('accounting') : null) ||
-                                  (getActiveTabGrant('income_split') && isPrivileged ? getActiveTabGrant('income_split') : null) ||
-                                  (getActiveTabGrant('expenses') && isPrivileged ? getActiveTabGrant('expenses') : null);
-                                const remaining = grant ? formatGrantRemaining(grant) : null;
-                                return (
-                                  <button
-                                    type="button"
-                                    onClick={() => openWorkspace('accounting')}
-                                    className={`w-full px-3.5 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-between gap-2 border ${
-                                      activeWorkspace === 'accounting'
-                                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                                        : 'bg-slate-50 dark:bg-slate-950/40 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
-                                    }`}
-                                  >
-                                    <span className="flex items-center gap-2 truncate">
-                                      <CreditCard className={`w-4 h-4 shrink-0 ${activeWorkspace === 'accounting' ? 'text-amber-300' : 'text-emerald-600 dark:text-emerald-400'}`} />
-                                      <span className="truncate">{language === 'ar' ? 'المالية والفواتير والمخزون' : 'Finance, Billing & Stock'}</span>
-                                    </span>
-                                    {remaining ? (
-                                      <span className="text-[9px] px-1.5 py-0.5 rounded-md font-black uppercase bg-amber-400 text-slate-950 font-mono shrink-0 flex items-center gap-1 border border-amber-500 tabular-nums">
-                                        <Key className="w-2.5 h-2.5" />
-                                        {remaining}
-                                      </span>
-                                    ) : (
-                                      <span className={`text-[9px] px-1.5 py-0.5 rounded-md font-bold font-mono border shrink-0 whitespace-nowrap ${
-                                        activeWorkspace === 'accounting'
-                                          ? 'bg-indigo-700 border-indigo-400 text-indigo-100'
-                                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
-                                      }`}>
-                                        AED
-                                      </span>
-                                    )}
-                                  </button>
-                                );
-                              })()}
-
-                              {isWorkspacePermitted('whatsapp', isTabAllowed) && (
-                                <button
-                                  type="button"
-                                  onClick={() => openWorkspace('whatsapp')}
-                                  className={`w-full px-3.5 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-between gap-2 border ${
-                                    activeWorkspace === 'whatsapp'
-                                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                                      : 'bg-slate-50 dark:bg-slate-950/40 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
-                                  }`}
-                                >
-                                  <span className="flex items-center gap-2 truncate">
-                                    <Sparkles className={`w-4 h-4 shrink-0 ${activeWorkspace === 'whatsapp' ? 'text-amber-300' : 'text-purple-600 dark:text-purple-400'}`} />
-                                    <span className="truncate">{language === 'ar' ? 'الواتساب وأستوديو القوالب' : 'WhatsApp & Templates'}</span>
-                                  </span>
-                                  <span className={`text-[9px] px-1.5 py-0.5 rounded-md font-bold font-mono border shrink-0 whitespace-nowrap ${
-                                    activeWorkspace === 'whatsapp'
-                                      ? 'bg-indigo-700 border-indigo-400 text-indigo-100'
-                                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
-                                  }`}>
-                                    WA
-                                  </span>
-                                </button>
-                              )}
-
-                              {isTabAllowed('reports_vat_export') && (
-                                <button
-                                  type="button"
-                                  onClick={() => { setExportCenterInitialTab('clients'); setIsExportCenterOpen(true); setIsOpsNavOpen(false); }}
-                                  className="w-full px-3.5 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-between gap-2 border bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100/70 dark:hover:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800"
-                                >
-                                  <span className="flex items-center gap-2 truncate">
-                                    <Download className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                                    <span className="truncate">{language === 'ar' ? 'مركز تصدير التقارير والضريبة' : 'Reports & VAT Export'}</span>
-                                  </span>
-                                  <span className="text-[9px] px-1.5 py-0.5 rounded-md font-black uppercase bg-emerald-600 text-white font-mono shrink-0 whitespace-nowrap">
-                                    FTA
-                                  </span>
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        ) : null}
-
-                        {/* Group 3: Team & Administration */}
-                        {(['messages', 'it_desk', 'profile_settings'] as WorkspaceId[]).some(w => isWorkspacePermitted(w, isTabAllowed)) && (
-                          <div className="space-y-1.5">
-                            <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 block font-mono px-1">
-                              {language === 'ar' ? 'الفريق والإدارة' : 'Team & Administration'}
-                            </span>
-                            <div className="flex flex-col gap-1.5">
-                              {isWorkspacePermitted('messages', isTabAllowed) && (
-                                <button
-                                  type="button"
-                                  onClick={() => openWorkspace('messages')}
-                                  className={`w-full px-3.5 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-between gap-2 border ${
-                                    activeWorkspace === 'messages'
-                                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                                      : 'bg-slate-50 dark:bg-slate-950/40 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
-                                  }`}
-                                >
-                                  <span className="flex items-center gap-2 truncate">
-                                    <MessageSquare className={`w-4 h-4 shrink-0 ${activeWorkspace === 'messages' ? 'text-amber-300' : 'text-indigo-600 dark:text-indigo-400'}`} />
-                                    <span className="truncate">{language === 'ar' ? 'محادثات الفريق' : 'Team Messages'}</span>
-                                  </span>
-                                  {unreadChatCount > 0 ? (
-                                    <span className="text-[9px] px-1.5 py-0.5 rounded-md font-black uppercase bg-rose-500 text-white font-mono shrink-0 tabular-nums whitespace-nowrap">
-                                      {unreadChatCount > 99 ? '99+' : unreadChatCount}
-                                    </span>
-                                  ) : (
-                                    <span className={`text-[9px] px-1.5 py-0.5 rounded-md font-bold font-mono border shrink-0 whitespace-nowrap ${
-                                      activeWorkspace === 'messages'
-                                        ? 'bg-indigo-700 border-indigo-400 text-indigo-100'
-                                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
-                                    }`}>
-                                      CHAT
-                                    </span>
-                                  )}
-                                </button>
-                              )}
-
-                              {isWorkspacePermitted('it_desk', isTabAllowed) && (
-                                <button
-                                  type="button"
-                                  onClick={() => openWorkspace('it_desk')}
-                                  className={`w-full px-3.5 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-between gap-2 border ${
-                                    activeWorkspace === 'it_desk'
-                                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                                      : 'bg-slate-50 dark:bg-slate-950/40 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
-                                  }`}
-                                >
-                                  <span className="flex items-center gap-2 truncate">
-                                    <Shield className={`w-4 h-4 shrink-0 ${activeWorkspace === 'it_desk' ? 'text-amber-300' : 'text-indigo-600 dark:text-indigo-400'}`} />
-                                    <span className="truncate">{language === 'ar' ? 'إدارة تقنية المعلومات' : 'IT Admin Desk'}</span>
-                                  </span>
-                                  <span className={`text-[9px] px-1.5 py-0.5 rounded-md font-bold font-mono border shrink-0 whitespace-nowrap ${
-                                    activeWorkspace === 'it_desk'
-                                      ? 'bg-indigo-700 border-indigo-400 text-indigo-100'
-                                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
-                                  }`}>
-                                    IT
-                                  </span>
-                                </button>
-                              )}
-
-                              {isWorkspacePermitted('profile_settings', isTabAllowed) && (
-                                <button
-                                  type="button"
-                                  onClick={() => openWorkspace('profile_settings')}
-                                  className={`w-full px-3.5 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-between gap-2 border ${
-                                    activeWorkspace === 'profile_settings'
-                                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                                      : 'bg-slate-50 dark:bg-slate-950/40 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
-                                  }`}
-                                >
-                                  <span className="flex items-center gap-2 truncate">
-                                    <User className={`w-4 h-4 shrink-0 ${activeWorkspace === 'profile_settings' ? 'text-amber-300' : 'text-purple-600 dark:text-purple-400'}`} />
-                                    <span className="truncate">{language === 'ar' ? 'الملف الشخصي والإعدادات' : 'Profile & Settings'}</span>
-                                  </span>
-                                  <span className={`text-[9px] px-1.5 py-0.5 rounded-md font-bold font-mono border shrink-0 whitespace-nowrap ${
-                                    activeWorkspace === 'profile_settings'
-                                      ? 'bg-indigo-700 border-indigo-400 text-indigo-100'
-                                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
-                                  }`}>
-                                    USER
-                                  </span>
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </>
-                )}
-              </div>
-
-              {/* Active Workspace Indicator */}
-              <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 px-3 py-1.5 rounded-xl text-xs font-black text-slate-800 dark:text-slate-100 whitespace-nowrap">
-                <span className="text-[10px] text-slate-400 dark:text-slate-500 font-mono uppercase tracking-wider hidden sm:inline">
-                  {language === 'ar' ? 'المساحة:' : 'Workspace:'}
-                </span>
-                {activeWorkspace === 'contracts' && (
-                  <span className="flex items-center gap-1.5 text-indigo-600 dark:text-indigo-400">
-                    <ClipboardList className="w-3.5 h-3.5 shrink-0" />
-                    {language === 'ar' ? 'العملاء والعقود والمبيعات' : 'Clients, Contracts & Sales'}
-                  </span>
-                )}
-                {activeWorkspace === 'route_schedule_ops' && (
-                  <span className="flex items-center gap-1.5 text-indigo-600 dark:text-indigo-400">
-                    <Route className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                    {language === 'ar' ? 'العمليات الميدانية والجدولة' : 'Field Ops & Schedule'}
-                  </span>
-                )}
-                {activeWorkspace === 'archive' && (
-                  <span className="flex items-center gap-1.5 text-indigo-600 dark:text-indigo-400">
-                    <History className="w-3.5 h-3.5 shrink-0" />
-                    {language === 'ar' ? 'الامتثال وتدقيق الصور' : 'Compliance & Photo Audit'}
-                  </span>
-                )}
-                {activeWorkspace === 'accounting' && (
-                  <span className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
-                    <CreditCard className="w-3.5 h-3.5 shrink-0" />
-                    {language === 'ar' ? 'المالية والفواتير والمخزون' : 'Finance, Billing & Stock'}
-                  </span>
-                )}
-                {activeWorkspace === 'whatsapp' && (
-                  <span className="flex items-center gap-1.5 text-purple-600 dark:text-purple-400">
-                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                    {language === 'ar' ? 'الواتساب والقوالب' : 'WhatsApp & Templates'}
-                  </span>
-                )}
-                {activeWorkspace === 'messages' && (
-                  <span className="flex items-center gap-1.5 text-indigo-600 dark:text-indigo-400">
-                    <MessageSquare className="w-3.5 h-3.5 shrink-0" />
-                    {language === 'ar' ? 'محادثات الفريق' : 'Team Messages'}
-                  </span>
-                )}
-                {activeWorkspace === 'it_desk' && (
-                  <span className="flex items-center gap-1.5 text-indigo-600 dark:text-indigo-400">
-                    <Shield className="w-3.5 h-3.5 shrink-0" />
-                    {language === 'ar' ? 'إدارة تقنية المعلومات' : 'IT Admin Desk'}
-                  </span>
-                )}
-                {activeWorkspace === 'profile_settings' && (
-                  <span className="flex items-center gap-1.5 text-purple-600 dark:text-purple-400">
-                    <User className="w-3.5 h-3.5 shrink-0" />
-                    {language === 'ar' ? 'الملف الشخصي والإعدادات' : 'Profile & Settings'}
-                  </span>
-                )}
-              </div>
-            </div>
-
-          </div>
-
-          {/* Unified 7-Workspace Tab Strip */}
-          <div className="flex items-center gap-1.5 overflow-x-auto w-full pt-1 border-t border-slate-100 dark:border-slate-800/80 scrollbar-none">
-            {isWorkspacePermitted('contracts', isTabAllowed) && (
-              <button
-                type="button"
-                onClick={() => openWorkspace('contracts')}
-                className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold uppercase tracking-wide transition cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap border ${
-                  activeWorkspace === 'contracts'
-                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                    : 'bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                <ClipboardList className="w-3.5 h-3.5 shrink-0" />
-                <span>{language === 'ar' ? 'العملاء والعقود' : 'Clients & Contracts'}</span>
-              </button>
-            )}
-
-            {isWorkspacePermitted('route_schedule_ops', isTabAllowed) && (
-              <button
-                type="button"
-                onClick={() => openWorkspace('route_schedule_ops')}
-                className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold uppercase tracking-wide transition cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap border ${
-                  activeWorkspace === 'route_schedule_ops'
-                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                    : 'bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                <Route className="w-3.5 h-3.5 shrink-0" />
-                <span>{language === 'ar' ? 'الميدان والجدولة' : 'Field Ops & Schedule'}</span>
-              </button>
-            )}
-
-            {isWorkspacePermitted('archive', isTabAllowed) && (
-              <button
-                type="button"
-                onClick={() => openWorkspace('archive')}
-                className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold uppercase tracking-wide transition cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap border ${
-                  activeWorkspace === 'archive'
-                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                    : 'bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                <History className="w-3.5 h-3.5 shrink-0" />
-                <span>{language === 'ar' ? 'الامتثال والصور' : 'Compliance & Audit'}</span>
-              </button>
-            )}
-
-            {isWorkspacePermitted('accounting', isTabAllowed) && (
-              <button
-                type="button"
-                onClick={() => openWorkspace('accounting')}
-                className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold uppercase tracking-wide transition cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap border ${
-                  activeWorkspace === 'accounting'
-                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                    : 'bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                <CreditCard className="w-3.5 h-3.5 shrink-0" />
-                <span>{language === 'ar' ? 'المالية والمخزون' : 'Finance & Stock'}</span>
-              </button>
-            )}
-
-            {isWorkspacePermitted('whatsapp', isTabAllowed) && (
-              <button
-                type="button"
-                onClick={() => openWorkspace('whatsapp')}
-                className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold uppercase tracking-wide transition cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap border ${
-                  activeWorkspace === 'whatsapp'
-                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                    : 'bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                <span>{language === 'ar' ? 'الواتساب والقوالب' : 'WhatsApp & Templates'}</span>
-              </button>
-            )}
-
-            {isWorkspacePermitted('messages', isTabAllowed) && (
-              <button
-                type="button"
-                onClick={() => openWorkspace('messages')}
-                className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold uppercase tracking-wide transition cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap border ${
-                  activeWorkspace === 'messages'
-                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                    : 'bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                <MessageSquare className="w-3.5 h-3.5 shrink-0" />
-                <span>{language === 'ar' ? 'الرسائل' : 'Messages'}</span>
-                {unreadChatCount > 0 && (
-                  <span className="min-w-4 h-4 px-1 rounded-full bg-rose-500 text-[9px] font-mono font-black text-white flex items-center justify-center tabular-nums">
-                    {unreadChatCount > 99 ? '99+' : unreadChatCount}
-                  </span>
-                )}
-              </button>
-            )}
-
-            {isWorkspacePermitted('it_desk', isTabAllowed) && (
-              <button
-                type="button"
-                onClick={() => openWorkspace('it_desk')}
-                className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold uppercase tracking-wide transition cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap border ${
-                  activeWorkspace === 'it_desk'
-                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                    : 'bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                <Shield className="w-3.5 h-3.5 shrink-0" />
-                <span>{language === 'ar' ? 'تقنية المعلومات' : 'IT Admin Desk'}</span>
-              </button>
-            )}
-
-            {/* Unmapped custom extra granted tabs (excludes all 19 consolidated workspace members) */}
-            {currentUserActiveGrants
-              .filter(g => isTabAllowed(g.tab) && !ALL_MAPPED_TAB_IDS.includes(g.tab))
-              .map(g => (
-                <button
-                  key={`custom_bar_${g.id || g.tab}`}
-                  type="button"
-                  onClick={() => setActiveMainTab(g.tab as any)}
-                  className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold uppercase tracking-wide transition cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap border ${
-                    activeMainTab === g.tab
-                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                      : 'bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  <Key className="w-3.5 h-3.5 shrink-0" />
-                  <span>{g.tabLabel || g.tab}</span>
-                </button>
-              ))}
-          </div>
-        </div>
 
         {/* Main Body workspace view */}
         <main className="w-full space-y-6">
@@ -4177,7 +3640,7 @@ export default function App() {
         </div>
       </div>
 
-      <footer className="w-full max-w-7xl mx-auto px-4 sm:px-6 py-6 border-t border-slate-200/70 dark:border-slate-800/70 text-center text-[11px] font-bold text-slate-400 dark:text-slate-500 no-print">
+      <footer className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 pt-6 pb-[calc(6.5rem+env(safe-area-inset-bottom))] md:pb-6 border-t border-slate-200/70 dark:border-slate-800/70 text-center text-[11px] font-bold text-slate-400 dark:text-slate-500 no-print">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
           <span>Wingi Connect · Operations & Compliance Hub</span>
           <div className="flex items-center gap-2.5">
@@ -4249,6 +3712,17 @@ export default function App() {
             serviceLogs={serviceLogs}
             billingRecords={billingRecords}
             currentUser={currentUser}
+          />
+        </Suspense>
+      )}
+
+      {/* Workspace-level Municipal Log Book Modal (triggered from sidebar "Other" section) */}
+      {showWorkspaceLogBookModal && (
+        <Suspense fallback={null}>
+          <MunicipalLogBookModal
+            clients={clients}
+            onClose={() => setShowWorkspaceLogBookModal(false)}
+            language={language}
           />
         </Suspense>
       )}

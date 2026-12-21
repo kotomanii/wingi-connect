@@ -4,6 +4,7 @@ import { BillingRecord, Client, ServiceLog, UserProfile, WhatsAppTemplateType } 
 import { useLanguage } from '../utils/LanguageContext';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import WingiLoader from './WingiLoader';
+import OriginAwareMenu, { OriginAwareMenuItem } from './OriginAwareMenu';
 
 const WhatsAppCenter = lazyWithRetry(() => import('./WhatsAppCenter'));
 const TemplateStudio = lazyWithRetry(() => import('./TemplateStudio'));
@@ -52,40 +53,41 @@ export default function CommunicationsHub({
     }
   }, [activeSubTab, allowedSubTabs.whatsapp, allowedSubTabs.templates]);
 
+  const subTabItems: OriginAwareMenuItem[] = (
+    [
+      allowedSubTabs.whatsapp
+        ? {
+            id: 'whatsapp',
+            label: isAr ? 'واتساب' : 'WhatsApp',
+            description: isAr ? 'إرسال الرسائل وسجل الإرسال' : 'Send messages & logs',
+            icon: MessageSquare,
+            iconColorClass: 'text-emerald-600 dark:text-emerald-400',
+          }
+        : null,
+      allowedSubTabs.templates
+        ? {
+            id: 'templates',
+            label: isAr ? 'القوالب' : 'Templates',
+            description: isAr ? 'تحرير الرسائل الجاهزة' : 'Edit reusable messages',
+            icon: Sparkles,
+            iconColorClass: 'text-[#0d949b] dark:text-[#4ad6dc]',
+          }
+        : null,
+    ] as (OriginAwareMenuItem | null)[]
+  ).filter((item): item is OriginAwareMenuItem => item !== null);
+
   return (
     <div className="space-y-5 animate-fade-in">
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-950 p-1 rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto scrollbar-none">
-          {allowedSubTabs.whatsapp && (
-            <button
-              type="button"
-              onClick={() => onSubTabChange('whatsapp')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center gap-2 whitespace-nowrap ${
-                activeSubTab === 'whatsapp'
-                  ? 'bg-slate-900 dark:bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800'
-              }`}
-            >
-              <MessageSquare className="w-3.5 h-3.5 shrink-0" />
-              <span>{isAr ? 'مركز الواتساب' : 'WhatsApp Desk'}</span>
-            </button>
-          )}
-
-          {allowedSubTabs.templates && (
-            <button
-              type="button"
-              onClick={() => onSubTabChange('templates')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center gap-2 whitespace-nowrap ${
-                activeSubTab === 'templates'
-                  ? 'bg-slate-900 dark:bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              <span>{isAr ? 'أستوديو القوالب' : 'Template Studio'}</span>
-            </button>
-          )}
-        </div>
+        <OriginAwareMenu
+          items={subTabItems}
+          activeId={activeSubTab}
+          onSelect={(id) => onSubTabChange(id as CommunicationsSubTab)}
+          language={isAr ? 'ar' : 'en'}
+          menuTitle={isAr ? 'واتساب والقوالب' : 'WhatsApp & Templates'}
+          menuWidth={270}
+          ariaLabel={isAr ? 'قائمة أقسام التواصل' : 'Communications Sub-Tabs'}
+        />
       </div>
 
       <Suspense fallback={<div className="min-h-[280px] flex items-center justify-center"><WingiLoader fullScreen={false} size="sm" /></div>}>

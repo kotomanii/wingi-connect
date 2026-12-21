@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { WingiInlineLoader } from './WingiLoader';
 import SaveActionButton, { AnimatedCheckmark } from './SaveActionButton';
+import LiquidGlassSearch from './LiquidGlassSearch';
 import { 
   Split, 
   DollarSign, 
@@ -1130,16 +1131,14 @@ export function IncomeSplitManager({ clients, billingRecords = [], currentUser }
             {/* Filter Bar */}
             <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
               {/* Search */}
-              <div className="relative flex-1 min-w-[200px]">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={isAr ? 'بحث في المصروفات أو العميل أو رقم الإيصال...' : 'Search expense, client name, code, receipt #...'}
-                  className="w-full pl-8 pr-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-medium text-slate-800 dark:text-slate-200 focus:outline-hidden focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
+              <LiquidGlassSearch
+                value={searchQuery}
+                onChange={setSearchQuery}
+                language={isAr ? 'ar' : 'en'}
+                align="start"
+                ariaLabel={isAr ? 'بحث في المصروفات أو العميل أو رقم الإيصال' : 'Search expense, client name, code, receipt'}
+                expandedWidthClass="w-[min(320px,calc(100vw-3.5rem))] sm:w-[290px]"
+              />
 
               {/* Client Filter */}
               <div className="flex items-center gap-1.5">

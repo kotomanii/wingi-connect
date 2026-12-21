@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import LiquidGlassSearch from './LiquidGlassSearch';
 import {
   Building2,
   MapPin,
@@ -866,25 +867,14 @@ export const FranchiseOverviewDashboard: React.FC<FranchiseOverviewDashboardProp
               </div>
             </div>
 
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 rtl:left-auto rtl:right-3.5" />
-              <input
-                type="text"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder={isAr ? 'ابحث باسم الفرع، كود العميل، أو المنطقة...' : 'Search branch name, ID, or location...'}
-                className={`w-full ${inputSurface} text-xs font-semibold pl-10 rtl:pl-3 rtl:pr-10 pr-9 py-2.5 rounded-xl focus:outline-none focus:border-indigo-600 transition`}
-              />
-              {searchTerm && (
-                <button
-                  type="button"
-                  onClick={() => setSearchTerm('')}
-                  className="absolute right-3 rtl:right-auto rtl:left-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
+            <LiquidGlassSearch
+              value={searchTerm}
+              onChange={setSearchTerm}
+              language={isAr ? 'ar' : 'en'}
+              align="end"
+              ariaLabel={isAr ? 'ابحث باسم الفرع أو كود العميل أو المنطقة' : 'Search branch name, ID, or location'}
+              expandedWidthClass="w-[min(320px,calc(100vw-4rem))] sm:w-[290px]"
+            />
           </div>
 
           {filteredBranches.length === 0 ? (
@@ -1095,16 +1085,14 @@ export const FranchiseOverviewDashboard: React.FC<FranchiseOverviewDashboardProp
                 </select>
               </div>
 
-              <div className="relative flex-1 min-w-[200px]">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 rtl:left-auto rtl:right-3" />
-                <input
-                  type="text"
-                  value={logSearchQuery}
-                  onChange={(e) => setLogSearchQuery(e.target.value)}
-                  placeholder={isAr ? 'بحث بالتاريخ، الفني، أو الملاحظات...' : 'Search date, technician, notes...'}
-                  className={`w-full ${inputSurface} text-xs font-semibold pl-9 rtl:pl-3 rtl:pr-9 pr-3 py-2 rounded-xl focus:outline-none focus:border-indigo-600`}
-                />
-              </div>
+              <LiquidGlassSearch
+                value={logSearchQuery}
+                onChange={setLogSearchQuery}
+                language={isAr ? 'ar' : 'en'}
+                align="start"
+                ariaLabel={isAr ? 'بحث بالتاريخ أو الفني أو الملاحظات' : 'Search date, technician, notes'}
+                expandedWidthClass="w-[min(300px,calc(100vw-4rem))] sm:w-[270px]"
+              />
 
               <input
                 type="date"

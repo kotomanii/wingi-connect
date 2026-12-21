@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import LiquidGlassSearch from './LiquidGlassSearch';
 import { db, doc, updateDoc } from '../firebase';
 import { Client, UserProfile } from '../types';
 import {
@@ -588,25 +589,13 @@ export default function OwnerPaymentScheduleDesk({
 
       {/* Search, Sort & Bulk Action Bar */}
       <div className="bg-white dark:bg-slate-900 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={e => setSearchTerm(e.target.value)}
-            placeholder={isAr ? 'ابحث باسم العميل، الكود (#101)، أو الهاتف...' : 'Search client name, code (#101), or phone...'}
-            className="w-full min-h-[40px] pl-10 pr-8 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
-          />
-          {searchTerm && (
-            <button
-              type="button"
-              onClick={() => setSearchTerm('')}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
-        </div>
+        <LiquidGlassSearch
+          value={searchTerm}
+          onChange={setSearchTerm}
+          language={isAr ? 'ar' : 'en'}
+          align="start"
+          expandedWidthClass="w-[min(340px,calc(100vw-3rem))] sm:w-[320px]"
+        />
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="text-slate-500 dark:text-slate-400 font-medium">

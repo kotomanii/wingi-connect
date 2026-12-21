@@ -4,6 +4,7 @@ import { BillingRecord, Client, ServiceLog, UserProfile } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import WingiLoader from './WingiLoader';
+import OriginAwareMenu, { OriginAwareMenuItem } from './OriginAwareMenu';
 
 const ArchiveManager = lazyWithRetry(() => import('./ArchiveManager'));
 const PhotoMetadataInspector = lazyWithRetry(() => import('./PhotoMetadataInspector'));
@@ -55,55 +56,50 @@ export default function ComplianceHub({
     }
   }, [activeSubTab, allowedSubTabs.archive, allowedSubTabs.photoAudit, isEmailBackupAllowed]);
 
+  const subTabItems: OriginAwareMenuItem[] = (
+    [
+      allowedSubTabs.archive
+        ? {
+            id: 'archive',
+            label: isAr ? 'الشهادات والأرشيف' : 'Certificates & Archive',
+            description: isAr ? 'سجلات الخدمة وشهادات النظافة' : 'Compliance certs & saved logs',
+            icon: History,
+            iconColorClass: 'text-[#0d949b] dark:text-[#4ad6dc]',
+          }
+        : null,
+      allowedSubTabs.photoAudit
+        ? {
+            id: 'photo_audit',
+            label: isAr ? 'تدقيق صور GPS' : 'Photo Audit (GPS)',
+            description: isAr ? 'مطابقة الصور والمواقع' : 'Verify timestamps & locations',
+            icon: Camera,
+            iconColorClass: 'text-amber-600 dark:text-amber-400',
+          }
+        : null,
+      isEmailBackupAllowed
+        ? {
+            id: 'email_backup',
+            label: isAr ? 'النسخ الاحتياطي' : 'Email Backup',
+            description: isAr ? 'حفظ واستعادة البيانات' : 'Backup & restore snapshots',
+            icon: Mail,
+            iconColorClass: 'text-indigo-600 dark:text-indigo-400',
+          }
+        : null,
+    ] as (OriginAwareMenuItem | null)[]
+  ).filter((item): item is OriginAwareMenuItem => item !== null);
+
   return (
     <div className="space-y-5 animate-fade-in">
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-950 p-1 rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto scrollbar-none">
-          {allowedSubTabs.archive && (
-            <button
-              type="button"
-              onClick={() => onSubTabChange('archive')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center gap-2 whitespace-nowrap ${
-                activeSubTab === 'archive'
-                  ? 'bg-slate-900 dark:bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800'
-              }`}
-            >
-              <History className="w-3.5 h-3.5 shrink-0" />
-              <span>{isAr ? 'أرشيف الامتثال والشهادات' : 'Compliance Archive'}</span>
-            </button>
-          )}
-
-          {allowedSubTabs.photoAudit && (
-            <button
-              type="button"
-              onClick={() => onSubTabChange('photo_audit')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center gap-2 whitespace-nowrap ${
-                activeSubTab === 'photo_audit'
-                  ? 'bg-slate-900 dark:bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Camera className="w-3.5 h-3.5 shrink-0" />
-              <span>{isAr ? 'تدقيق صور GPS' : 'GPS Photo Audit'}</span>
-            </button>
-          )}
-
-          {isEmailBackupAllowed && (
-            <button
-              type="button"
-              onClick={() => onSubTabChange('email_backup')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center gap-2 whitespace-nowrap ${
-                activeSubTab === 'email_backup'
-                  ? 'bg-slate-900 dark:bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Mail className="w-3.5 h-3.5 shrink-0" />
-              <span>{isAr ? 'النسخ الاحتياطي للبريد والاستعادة' : 'Email Backup & Recovery'}</span>
-            </button>
-          )}
-        </div>
+        <OriginAwareMenu
+          items={subTabItems}
+          activeId={activeSubTab}
+          onSelect={(id) => onSubTabChange(id as ComplianceSubTab)}
+          language={isAr ? 'ar' : 'en'}
+          menuTitle={isAr ? 'السجلات والتدقيق' : 'Records & Audit'}
+          menuWidth={295}
+          ariaLabel={isAr ? 'قائمة أقسام السجلات والتدقيق' : 'Records & Audit Sub-Tabs'}
+        />
       </div>
 
       <Suspense fallback={<div className="min-h-[280px] flex items-center justify-center"><WingiLoader fullScreen={false} size="sm" /></div>}>

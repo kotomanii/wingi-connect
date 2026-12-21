@@ -1,10 +1,11 @@
 import React, { useEffect, Suspense } from 'react';
-import { ClipboardList, Key, TrendingUp, Plus } from 'lucide-react';
+import { ClipboardList, Key, TrendingUp, Plus, Download } from 'lucide-react';
 import { BillingRecord, Client, ServiceLog, UserProfile } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import DashboardStats from './DashboardStats';
 import WingiLoader from './WingiLoader';
+import OriginAwareMenu, { OriginAwareMenuItem } from './OriginAwareMenu';
 
 const ClientForm = lazyWithRetry(() => import('./ClientForm'));
 const ClientList = lazyWithRetry(() => import('./ClientList'));
@@ -91,59 +92,71 @@ export default function ClientsWorkspace({
     currentUser.role === 'manager' ||
     currentUser.role === 'sales';
 
+  const subTabItems: OriginAwareMenuItem[] = (
+    [
+      allowedSubTabs.contracts
+        ? {
+            id: 'contracts',
+            label: isAr ? 'العملاء والعقود' : 'Clients & Contracts',
+            description: isAr ? 'القائمة الرئيسية والعقود النشطة' : 'Directory & active contracts',
+            icon: ClipboardList,
+            iconColorClass: 'text-[#0d949b] dark:text-[#4ad6dc]',
+            badge: clients.length,
+            badgeTone: 'cyan',
+          }
+        : null,
+      allowedSubTabs.cards
+        ? {
+            id: 'cards',
+            label: isAr ? 'بطاقات الدخول (A7)' : 'Client Cards (A7)',
+            description: isAr ? 'رموز البوابة للطباعة' : 'Printable portal PIN cards',
+            icon: Key,
+            iconColorClass: 'text-amber-600 dark:text-amber-400',
+          }
+        : null,
+      allowedSubTabs.sales
+        ? {
+            id: 'sales',
+            label: isAr ? 'المبيعات والفرص' : 'Sales Pipeline',
+            description: isAr ? 'العملاء المحتملون والربحية' : 'Leads, follow-ups & profit',
+            icon: TrendingUp,
+            iconColorClass: 'text-emerald-600 dark:text-emerald-400',
+          }
+        : null,
+      canExportReports
+        ? {
+            id: 'export_clients',
+            label: isAr ? 'تصدير العملاء' : 'Export Clients',
+            description: isAr ? 'تحميل القائمة بصيغة Excel / PDF' : 'Download list (Excel / PDF)',
+            icon: Download,
+            iconColorClass: 'text-emerald-600 dark:text-emerald-400',
+            group: isAr ? 'إجراءات' : 'Actions',
+          }
+        : null,
+    ] as (OriginAwareMenuItem | null)[]
+  ).filter((item): item is OriginAwareMenuItem => item !== null);
+
   return (
     <div className="space-y-5 animate-fade-in">
-      {/* Workspace Header & Segmented Sub-Tab Navigation */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-950 p-1 rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto scrollbar-none">
-          {allowedSubTabs.contracts && (
-            <button
-              type="button"
-              onClick={() => onSubTabChange('contracts')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center gap-2 whitespace-nowrap ${
-                activeSubTab === 'contracts'
-                  ? 'bg-slate-900 dark:bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800'
-              }`}
-            >
-              <ClipboardList className="w-3.5 h-3.5 shrink-0" />
-              <span>{isAr ? 'مكتب العقود والعملاء' : 'Contracts Registry'}</span>
-              <span className="font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10">
-                {clients.length}
-              </span>
-            </button>
-          )}
-
-          {allowedSubTabs.cards && (
-            <button
-              type="button"
-              onClick={() => onSubTabChange('cards')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center gap-2 whitespace-nowrap ${
-                activeSubTab === 'cards'
-                  ? 'bg-slate-900 dark:bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Key className="w-3.5 h-3.5 shrink-0" />
-              <span>{isAr ? 'بطاقات العملاء (A7)' : 'Client Cards (A7)'}</span>
-            </button>
-          )}
-
-          {allowedSubTabs.sales && (
-            <button
-              type="button"
-              onClick={() => onSubTabChange('sales')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-extrabold uppercase tracking-wider transition cursor-pointer flex items-center gap-2 whitespace-nowrap ${
-                activeSubTab === 'sales'
-                  ? 'bg-slate-900 dark:bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800'
-              }`}
-            >
-              <TrendingUp className="w-3.5 h-3.5 shrink-0" />
-              <span>{isAr ? 'المبيعات والعملاء' : 'Sales Pipeline'}</span>
-            </button>
-          )}
-        </div>
+      {/* Workspace Header & Origin-Aware Sub-Tab Navigation */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+        <OriginAwareMenu
+          items={subTabItems}
+          activeId={activeSubTab}
+          onSelect={(id) => {
+            if (id === 'export_clients') {
+              window.dispatchEvent(
+                new CustomEvent('wingi-open-export-center', { detail: { tab: 'clients' } })
+              );
+              return;
+            }
+            onSubTabChange(id as ClientsSubTab);
+          }}
+          language={isAr ? 'ar' : 'en'}
+          menuTitle={isAr ? 'العملاء والمبيعات' : 'Clients & Sales'}
+          menuWidth={290}
+          ariaLabel={isAr ? 'قائمة أقسام العملاء والمبيعات' : 'Clients & Sales Sub-Tabs'}
+        />
 
         {(activeSubTab === 'contracts' || activeSubTab === 'cards') &&
           !showForm &&
@@ -157,10 +170,10 @@ export default function ClientsWorkspace({
                 if (activeSubTab !== 'contracts') onSubTabChange('contracts');
                 onAddNewClick();
               }}
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold uppercase tracking-wider rounded-xl shadow-xs transition cursor-pointer whitespace-nowrap"
+              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-[#0d949b] hover:bg-[#0b7f85] text-white text-xs sm:text-[13px] font-semibold rounded-xl shadow-xs transition cursor-pointer whitespace-nowrap active:scale-[0.98]"
             >
               <Plus className="w-4 h-4" />
-              <span>{isAr ? 'تسجيل عميل جديد' : 'Register Client'}</span>
+              <span>{isAr ? 'عميل جديد' : 'New Client'}</span>
             </button>
           )}
       </div>

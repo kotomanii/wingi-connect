@@ -124,7 +124,7 @@ export default function FloatingScrollButton({ disabled = false }: FloatingScrol
   if (!isVisible || disabled) return null;
 
   return (
-    <div className="fixed bottom-20 md:bottom-6 right-4 md:right-6 z-40 pointer-events-auto no-print">
+    <div className="fixed bottom-[calc(5.75rem+env(safe-area-inset-bottom))] md:bottom-6 right-4 md:right-6 z-40 pointer-events-auto no-print">
       <button
         type="button"
         onClick={handleScrollToggle}

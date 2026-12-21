@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import WingiLoader, { WingiInlineLoader } from './WingiLoader';
 import SaveActionButton, { AnimatedCheckmark } from './SaveActionButton';
+import LiquidGlassSearch from './LiquidGlassSearch';
 import { showAppToast } from '../utils/appToast';
 import { 
   Shield, 
@@ -1166,30 +1167,30 @@ export default function TabAccessGrantsManager({
               isAr={language === 'ar'}
               savingText={language === 'ar' ? 'جاري التفعيل...' : 'Granting...'}
               savedText={language === 'ar' ? 'تم التفعيل' : 'Granted'}
-              className="px-4 py-3 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-black text-xs uppercase tracking-wider rounded-2xl shadow-lg hover:shadow-amber-500/20 transition-all cursor-pointer flex items-center justify-center gap-2 active:scale-95 shrink-0 border border-amber-300"
-              title="Execute instant 10-day unlock of Expenses Tab to a Sales Person"
+              className="px-4 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold text-xs rounded-xl shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5 active:scale-[0.98] shrink-0"
+              title="Unlock Expenses tab for Sales for 10 days"
             >
-              <Sparkles className="w-4 h-4 fill-slate-950" />
-              <span>{language === 'ar' ? '⚡ فتح سريع: المصروفات للمبيعات (10 أيام)' : '⚡ Quick Grant: Expenses to Sales (10 Days)'}</span>
+              <Sparkles className="w-4 h-4" />
+              <span>{language === 'ar' ? 'فتح المصروفات للمبيعات (10 أيام)' : 'Grant Expenses · 10d'}</span>
             </SaveActionButton>
           </div>
         </div>
 
         {/* Navigation Tabs Switcher */}
         <div className="pt-2 border-t border-indigo-800/40 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2 bg-indigo-900/60 p-1 rounded-2xl border border-indigo-700/60">
+          <div className="flex items-center gap-1 bg-indigo-900/60 p-1 rounded-xl border border-indigo-700/60">
             <button
               type="button"
               onClick={() => setActiveViewMode('matrix')}
-              className={`px-4 py-2 rounded-xl font-black uppercase tracking-wider transition-all flex items-center gap-2 cursor-pointer ${
+              className={`min-h-[38px] px-3.5 py-1.5 rounded-lg font-semibold transition flex items-center gap-2 cursor-pointer ${
                 activeViewMode === 'matrix'
-                  ? 'bg-amber-400 text-slate-950 shadow-md scale-102'
+                  ? 'bg-amber-400 text-slate-950 shadow-xs'
                   : 'text-indigo-200 hover:text-white hover:bg-white/5'
               }`}
             >
               <Sliders className="w-4 h-4" />
-              <span>{language === 'ar' ? 'مصفوفة القفل والفتح للموظف' : 'Tab Lock & Unlock Matrix'}</span>
-              <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-slate-950/20 font-mono font-bold">
+              <span>{language === 'ar' ? 'الصلاحيات' : 'Permissions'}</span>
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-950/20 font-mono font-bold tabular-nums">
                 {OPERATIONS_HUB_MODULES.length}
               </span>
             </button>
@@ -1197,15 +1198,15 @@ export default function TabAccessGrantsManager({
             <button
               type="button"
               onClick={() => setActiveViewMode('ledger')}
-              className={`px-4 py-2 rounded-xl font-black uppercase tracking-wider transition-all flex items-center gap-2 cursor-pointer ${
+              className={`min-h-[38px] px-3.5 py-1.5 rounded-lg font-semibold transition flex items-center gap-2 cursor-pointer ${
                 activeViewMode === 'ledger'
-                  ? 'bg-amber-400 text-slate-950 shadow-md scale-102'
+                  ? 'bg-amber-400 text-slate-950 shadow-xs'
                   : 'text-indigo-200 hover:text-white hover:bg-white/5'
               }`}
             >
               <Key className="w-4 h-4" />
-              <span>{language === 'ar' ? 'سجل التراخيص والأذونات' : 'Clearances Ledger & History'}</span>
-              <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-slate-950/20 font-mono font-bold">
+              <span>{language === 'ar' ? 'سجل التراخيص' : 'Access Log'}</span>
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-950/20 font-mono font-bold tabular-nums">
                 {grants.filter(g => g.status === 'active').length}
               </span>
             </button>
@@ -1409,17 +1410,15 @@ export default function TabAccessGrantsManager({
           {/* Search & 7-Workspace Filter Pills */}
           <div className="flex flex-col gap-3 bg-white dark:bg-slate-900 p-3.5 rounded-3xl border border-slate-200 dark:border-slate-800 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2 flex-1 min-w-[220px] max-w-sm">
-                <div className="relative w-full">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    placeholder="Filter sub-tabs by name or description..."
-                    value={matrixSearch}
-                    onChange={(e) => setMatrixSearch(e.target.value)}
-                    className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none"
-                  />
-                </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <LiquidGlassSearch
+                  value={matrixSearch}
+                  onChange={setMatrixSearch}
+                  align="start"
+                  size="sm"
+                  ariaLabel="Filter sub-tabs by name or description"
+                  expandedWidthClass="w-[min(280px,calc(100vw-4rem))] sm:w-[260px]"
+                />
               </div>
 
               <div className="flex items-center gap-1.5 flex-wrap">
@@ -1670,14 +1669,13 @@ export default function TabAccessGrantsManager({
           </div>
 
           {/* Search bar */}
-          <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              placeholder="Search grants by employee name, email, tab, or role..."
+          <div className="flex items-center justify-end">
+            <LiquidGlassSearch
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl text-xs outline-none focus:ring-2 focus:ring-indigo-500/20"
+              onChange={setSearchQuery}
+              align="end"
+              ariaLabel="Search grants by employee name, email, tab, or role"
+              expandedWidthClass="w-[min(340px,calc(100vw-3rem))] sm:w-[320px]"
             />
           </div>
 

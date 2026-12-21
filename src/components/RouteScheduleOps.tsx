@@ -28,6 +28,7 @@ import { showAppToast, markSaveActionFailure } from '../utils/appToast';
 import { canViewFinancials } from '../utils/roleUtils';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import WingiLoader from './WingiLoader';
+import OriginAwareMenu, { OriginAwareMenuItem } from './OriginAwareMenu';
 import SaveActionButton from './SaveActionButton';
 import QuickVisitLogModal from './QuickVisitLogModal';
 import { getLocalDateStr } from '../utils/locationUtils';
@@ -735,17 +736,17 @@ export default function RouteScheduleOps({
               <button
                 type="button"
                 onClick={() => openQuickVisitModal()}
-                className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer flex items-center justify-center gap-2 active:scale-[0.99] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                className="flex-1 sm:flex-initial min-h-[42px] px-4 py-2 bg-[#0d949b] hover:bg-[#0b7f85] text-white rounded-xl text-xs sm:text-[13px] font-semibold transition cursor-pointer flex items-center justify-center gap-2 active:scale-[0.98] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#23bcc3]/60"
               >
                 <Plus className="w-4 h-4 shrink-0" />
-                <span>{isAr ? 'تسجيل زيارة جديدة' : 'New Visit Log'}</span>
+                <span>{isAr ? 'تسجيل زيارة' : 'Log Visit'}</span>
               </button>
             )}
 
             <button
               type="button"
               onClick={onOpenServiceRequestModal}
-              className="min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              className="min-h-[42px] px-3.5 py-2 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#23bcc3]/60"
             >
               <Wrench className="w-3.5 h-3.5 text-amber-500" />
               <span>{isAr ? 'طلب خدمة' : 'New Request'}</span>
@@ -757,95 +758,74 @@ export default function RouteScheduleOps({
                 onClick={() => {
                   window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'schedule' } }));
                 }}
-                className="min-h-[44px] px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                className="min-h-[42px] px-3.5 py-2 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#23bcc3]/60"
                 title={isAr ? 'تصدير الجدول الشهري بالكامل (Excel / PDF)' : 'Export Full Monthly Schedule (Excel / PDF)'}
               >
-                <Download className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                <Download className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                 <span>{isAr ? 'تصدير' : 'Export'}</span>
               </button>
             )}
           </div>
         </div>
 
-        {/* Clean Segmented Sub-Tab Switcher — Easy Thumb Taps */}
-        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5">
-          {allowedSubTabs.schedule && (
-            <button
-              type="button"
-              onClick={() => handleSelectSubTab('schedule')}
-              className={`min-h-[44px] px-3.5 py-2 text-xs font-semibold transition rounded-xl cursor-pointer flex items-center justify-center sm:justify-start gap-2 whitespace-nowrap ${
-                activeSubTab === 'schedule'
-                  ? 'bg-slate-900 dark:bg-indigo-600 text-white'
-                  : 'bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <CalendarIcon className={`w-4 h-4 shrink-0 ${activeSubTab === 'schedule' ? 'text-indigo-300 dark:text-indigo-100' : 'text-slate-400'}`} />
-              <span>{isAr ? 'الجدول والزيارات' : 'Schedule & Visits'}</span>
-            </button>
-          )}
-
-          {allowedSubTabs.routes && (
-            <button
-              type="button"
-              onClick={() => handleSelectSubTab('routes')}
-              className={`min-h-[44px] px-3.5 py-2 text-xs font-semibold transition rounded-xl cursor-pointer flex items-center justify-center sm:justify-start gap-2 whitespace-nowrap ${
-                activeSubTab === 'routes'
-                  ? 'bg-slate-900 dark:bg-emerald-600 text-white'
-                  : 'bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Route className={`w-4 h-4 shrink-0 ${activeSubTab === 'routes' ? 'text-emerald-300 dark:text-white' : 'text-slate-400'}`} />
-              <span>{isAr ? 'مسارات السائق' : 'GPS Routes'}</span>
-            </button>
-          )}
-
-          {allowedSubTabs.requests && (
-            <button
-              type="button"
-              onClick={() => handleSelectSubTab('requests')}
-              className={`min-h-[44px] px-3.5 py-2 text-xs font-semibold transition rounded-xl cursor-pointer flex items-center justify-center sm:justify-start gap-2 whitespace-nowrap ${
-                activeSubTab === 'requests'
-                  ? 'bg-slate-900 dark:bg-indigo-600 text-white'
-                  : 'bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Wrench className={`w-4 h-4 shrink-0 ${activeSubTab === 'requests' ? 'text-amber-300' : 'text-slate-400'}`} />
-              <span>{isAr ? 'الطلبات' : 'Requests'}</span>
-              <span
-                className={`font-mono tabular-nums text-[11px] ${
-                  activeSubTab === 'requests'
-                    ? 'text-slate-300'
-                    : pendingCount > 0
-                      ? 'text-amber-600 dark:text-amber-400 font-bold'
-                      : 'text-slate-400'
-                }`}
-              >
-                {pendingCount > 0 ? pendingCount : serviceRequests.length}
-              </span>
-            </button>
-          )}
-
-          {canViewFleetOffDays && (
-            <button
-              type="button"
-              onClick={() => handleSelectSubTab('off-days')}
-              className={`min-h-[44px] px-3.5 py-2 text-xs font-semibold transition rounded-xl cursor-pointer flex items-center justify-center sm:justify-start gap-2 whitespace-nowrap ${
-                activeSubTab === 'off-days'
-                  ? 'bg-slate-900 dark:bg-indigo-600 text-white'
-                  : 'bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <CalendarOff className={`w-4 h-4 shrink-0 ${activeSubTab === 'off-days' ? 'text-amber-300' : 'text-slate-400'}`} />
-              <span>{isAr ? 'المركبات والإجازات' : 'Fleet & Off-Days'}</span>
-              <span
-                className={`font-mono tabular-nums text-[11px] ${
-                  activeSubTab === 'off-days' ? 'text-slate-300' : 'text-slate-400'
-                }`}
-              >
-                {offDays.length}
-              </span>
-            </button>
-          )}
+        {/* Origin-Aware Sub-Tab Navigation Menu */}
+        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+          <OriginAwareMenu
+            items={(
+              [
+                allowedSubTabs.schedule
+                  ? {
+                      id: 'schedule',
+                      label: isAr ? 'الجدول والزيارات' : 'Schedule & Visits',
+                      description: isAr ? 'المواعيد اليومية والشهرية' : 'Daily & monthly visits',
+                      icon: CalendarIcon,
+                      iconColorClass: 'text-[#0d949b] dark:text-[#4ad6dc]',
+                      group: isAr ? 'الميدان اليوم' : 'Today',
+                    }
+                  : null,
+                allowedSubTabs.routes
+                  ? {
+                      id: 'routes',
+                      label: isAr ? 'مسارات السائق' : 'Driver Routes',
+                      description: isAr ? 'خرائط وخطوط السير' : 'Daily dispatch & GPS map',
+                      icon: Route,
+                      iconColorClass: 'text-emerald-600 dark:text-emerald-400',
+                      group: isAr ? 'الميدان اليوم' : 'Today',
+                    }
+                  : null,
+                allowedSubTabs.requests
+                  ? {
+                      id: 'requests',
+                      label: isAr ? 'طلبات الخدمة' : 'Service Requests',
+                      description: isAr ? 'الطلبات الواردة من العملاء' : 'Incoming client requests',
+                      icon: Wrench,
+                      iconColorClass: 'text-amber-600 dark:text-amber-400',
+                      badge: pendingCount > 0 ? pendingCount : serviceRequests.length,
+                      badgeTone: pendingCount > 0 ? 'amber' : 'default',
+                      group: isAr ? 'الطلبات والفريق' : 'Queue & Team',
+                    }
+                  : null,
+                canViewFleetOffDays
+                  ? {
+                      id: 'off-days',
+                      label: isAr ? 'الفريق والإجازات' : 'Team & Off-Days',
+                      description: isAr ? 'الأسطول وأيام العطلات' : 'Fleet & staff off-days',
+                      icon: CalendarOff,
+                      iconColorClass: 'text-sky-600 dark:text-sky-400',
+                      badge: offDays.length,
+                      badgeTone: 'default',
+                      group: isAr ? 'الطلبات والفريق' : 'Queue & Team',
+                    }
+                  : null,
+              ] as (OriginAwareMenuItem | null)[]
+            ).filter((item): item is OriginAwareMenuItem => item !== null)}
+            activeId={activeSubTab}
+            onSelect={(id) => handleSelectSubTab(id as RouteOpsSubTab)}
+            language={isAr ? 'ar' : 'en'}
+            menuTitle={isAr ? 'الجدول والميدان' : 'Schedule & Field Ops'}
+            menuWidth={295}
+            ariaLabel={isAr ? 'قائمة أقسام الجدول والميدان' : 'Schedule & Field Ops Sub-Tabs'}
+          />
         </div>
       </div>
 

@@ -19,6 +19,8 @@ import { motion, AnimatePresence } from 'motion/react';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 import WingiLoader from './WingiLoader';
 import SaveActionButton from './SaveActionButton';
+import OriginAwareMenu, { OriginAwareMenuItem } from './OriginAwareMenu';
+import LiquidGlassSearch from './LiquidGlassSearch';
 import { showAppToast, markSaveActionFailure } from '../utils/appToast';
 
 const SalesCallCopilot = lazyWithRetry(() => import('./SalesCallCopilot'));
@@ -790,34 +792,74 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
         </div>
       )}
 
-      {/* Navigation Sub-Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
-        {[
-          { id: 'dashboard', label: 'Sales Dashboard', labelAr: 'لوحة قيادة المبيعات', icon: TrendingUp },
-          { id: 'call_copilot', label: 'AI Call Studio & Copilot', labelAr: 'مكالمات المبيعات وذكاء AI', icon: PhoneCall },
-          { id: 'kanban', label: 'Pipeline Board (Kanban)', labelAr: 'لوحة المتابعة البصرية', icon: Layers },
-          { id: 'database', label: 'Leads Directory', labelAr: 'قاعدة بيانات الفرص', icon: Users },
-          { id: 'activities', label: 'Follow-ups & Activity', labelAr: 'سجل المتابعات والمواعيد', icon: ActivityIcon },
-          { id: 'profitability', label: 'Profitability Analysis', labelAr: 'تحليل ربحية العملاء', icon: PieChart },
-          { id: 'calculator', label: 'Acquisition Calculator', labelAr: 'حاسبة المستهدفات المالي', icon: Calculator },
-        ].map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition duration-200 cursor-pointer border ${
-                isActive 
-                  ? 'bg-slate-900 dark:bg-slate-800 border-slate-950 dark:border-slate-700 text-white shadow-sm' 
-                  : 'bg-white dark:bg-slate-900 border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              <Icon className="w-4 h-4" />
-              <span>{isAr ? tab.labelAr : tab.label}</span>
-            </button>
-          );
-        })}
+      {/* Origin-Aware Sub-Tab Navigation */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+        <OriginAwareMenu
+          items={[
+            {
+              id: 'dashboard',
+              label: isAr ? 'نظرة عامة' : 'Overview',
+              description: isAr ? 'مؤشرات الأداء والأهداف' : 'KPIs & sales summary',
+              icon: TrendingUp,
+              iconColorClass: 'text-[#0d949b] dark:text-[#4ad6dc]',
+              group: isAr ? 'المبيعات والفرص' : 'Pipeline',
+            },
+            {
+              id: 'kanban',
+              label: isAr ? 'لوحة الصفقات' : 'Deals Board',
+              description: isAr ? 'مراحل البيع بالسحب والإفلات' : 'Visual pipeline stages',
+              icon: Layers,
+              iconColorClass: 'text-sky-600 dark:text-sky-400',
+              group: isAr ? 'المبيعات والفرص' : 'Pipeline',
+            },
+            {
+              id: 'database',
+              label: isAr ? 'جميع الفرص' : 'All Leads',
+              description: isAr ? 'البحث وجهات الاتصال' : 'Searchable leads list',
+              icon: Users,
+              iconColorClass: 'text-emerald-600 dark:text-emerald-400',
+              group: isAr ? 'المبيعات والفرص' : 'Pipeline',
+            },
+            {
+              id: 'activities',
+              label: isAr ? 'المتابعات' : 'Follow-ups',
+              description: isAr ? 'المكالمات والمهام القادمة' : 'Tasks & call timeline',
+              icon: ActivityIcon,
+              iconColorClass: 'text-amber-600 dark:text-amber-400',
+              group: isAr ? 'التواصل' : 'Outreach',
+            },
+            {
+              id: 'call_copilot',
+              label: isAr ? 'استوديو الاتصال الذكي' : 'AI Call Studio',
+              description: isAr ? 'نصوص ومساعد المكالمات' : 'Scripts & live copilot',
+              icon: PhoneCall,
+              iconColorClass: 'text-indigo-600 dark:text-indigo-400',
+              group: isAr ? 'التواصل' : 'Outreach',
+            },
+            {
+              id: 'profitability',
+              label: isAr ? 'الربحية' : 'Profitability',
+              description: isAr ? 'الهوامش وعائد العملاء' : 'Margins & account ROI',
+              icon: PieChart,
+              iconColorClass: 'text-purple-600 dark:text-purple-400',
+              group: isAr ? 'الأرقام والتخطيط' : 'Numbers',
+            },
+            {
+              id: 'calculator',
+              label: isAr ? 'حاسبة الأهداف' : 'Goal Calculator',
+              description: isAr ? 'تخطيط الإيرادات المستهدفة' : 'Revenue target planner',
+              icon: Calculator,
+              iconColorClass: 'text-slate-600 dark:text-slate-300',
+              group: isAr ? 'الأرقام والتخطيط' : 'Numbers',
+            },
+          ] as OriginAwareMenuItem[]}
+          activeId={activeTab}
+          onSelect={(id) => setActiveTab(id as any)}
+          language={isAr ? 'ar' : 'en'}
+          menuTitle={isAr ? 'أقسام المبيعات' : 'Sales Sections'}
+          menuWidth={295}
+          ariaLabel={isAr ? 'قائمة أقسام المبيعات' : 'Sales Sub-Tabs'}
+        />
       </div>
 
       {/* Main Container */}
@@ -1191,17 +1233,15 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
               className="space-y-4"
             >
               {/* Search & filters */}
-              <div className="p-4 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-2xl flex flex-col md:flex-row gap-3">
-                <div className="relative flex-1">
-                  <Search className="w-4.5 h-4.5 text-slate-400 absolute left-3 top-3" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder={isAr ? "البحث باسم المطعم، اسم جهة الاتصال، أو الهاتف..." : "Search restaurant, contact person, phone..."}
-                    className="w-full pl-10 pr-4 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl text-xs"
-                  />
-                </div>
+              <div className="p-4 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-2xl flex flex-wrap items-center justify-between gap-3">
+                <LiquidGlassSearch
+                  value={searchQuery}
+                  onChange={setSearchQuery}
+                  language={isAr ? 'ar' : 'en'}
+                  align="start"
+                  ariaLabel={isAr ? 'البحث باسم المطعم أو جهة الاتصال أو الهاتف' : 'Search restaurant, contact person, phone'}
+                  expandedWidthClass="w-[min(320px,calc(100vw-4rem))] sm:w-[290px]"
+                />
 
                 <div className="flex flex-wrap gap-2">
                   <select
@@ -1624,18 +1664,16 @@ export default function SalesManager({ currentUser, clients: propClients, canExp
               </div>
 
               {/* Search, Filter, and Sort Bar */}
-              <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 p-4 rounded-2xl shadow-sm flex flex-col lg:flex-row gap-3">
+              <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 p-4 rounded-2xl shadow-sm flex flex-wrap items-center justify-between gap-3">
                 {/* Search Bar */}
-                <div className="relative flex-1">
-                  <Search className="w-4.5 h-4.5 text-slate-400 absolute left-3 top-3" />
-                  <input
-                    type="text"
-                    value={profSearchQuery}
-                    onChange={(e) => setProfSearchQuery(e.target.value)}
-                    placeholder={isAr ? "البحث باسم العميل أو المنطقة..." : "Search client name or area..."}
-                    className="w-full pl-10 pr-4 py-2 bg-slate-50/70 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl text-xs focus:ring-1 focus:ring-indigo-500 transition-all font-medium"
-                  />
-                </div>
+                <LiquidGlassSearch
+                  value={profSearchQuery}
+                  onChange={setProfSearchQuery}
+                  language={isAr ? 'ar' : 'en'}
+                  align="start"
+                  ariaLabel={isAr ? 'البحث باسم العميل أو المنطقة' : 'Search client name or area'}
+                  expandedWidthClass="w-[min(320px,calc(100vw-4rem))] sm:w-[290px]"
+                />
 
                 {/* Filter Controls */}
                 <div className="flex flex-wrap gap-2.5">

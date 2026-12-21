@@ -40,8 +40,16 @@ import {
   Upload,
   Receipt,
   Link2,
-  Unlink
+  Unlink,
+  ScanFace
 } from 'lucide-react';
+import {
+  getEnrolledFaceIdForEmail,
+  registerFaceIdCredential,
+  removeFaceIdForEmail,
+  getBiometricLabel,
+  type FaceIdCredentialRecord,
+} from '../utils/biometricAuth';
 
 interface ProfileSettingsProps {
   currentUser: UserProfile;
@@ -101,6 +109,10 @@ export default function ProfileSettings({
   const [profileError, setProfileError] = useState<string | null>(null);
   const [linkingProvider, setLinkingProvider] = useState<'google' | 'apple' | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
+  const [faceIdRecord, setFaceIdRecord] = useState<FaceIdCredentialRecord | null>(() =>
+    getEnrolledFaceIdForEmail(currentUser.email)
+  );
+  const [isUpdatingFaceId, setIsUpdatingFaceId] = useState(false);
 
   // Drag and drop state
   const [isDragging, setIsDragging] = useState(false);
@@ -123,6 +135,7 @@ export default function ProfileSettings({
     setPasscode(currentUser.passcode || '');
     setAvatarColor(currentUser.avatarColor);
     setPhoto(currentUser.photo);
+    setFaceIdRecord(getEnrolledFaceIdForEmail(currentUser.email));
   }, [currentUser]);
 
 
@@ -737,12 +750,12 @@ export default function ProfileSettings({
             <div>
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-white flex items-center gap-2">
                 <Link2 className="w-4 h-4 text-indigo-500" />
-                {language === 'ar' ? 'حسابات تسجيل الدخول المرتبطة (Google و Apple)' : 'Connected Sign-In Methods (Google & Apple)'}
+                {language === 'ar' ? 'طرق تسجيل الدخول المرتبطة (Face ID و Google و Apple)' : 'Connected Sign-In Methods (Face ID, Google & Apple)'}
               </h3>
               <p className="text-[10px] text-slate-400 dark:text-slate-400 font-bold uppercase tracking-widest mt-0.5">
                 {language === 'ar'
-                  ? 'اربط بريدك في Google أو Apple ID لتسجيل الدخول بنقرة واحدة حتى لو اختلف البريد'
-                  : 'Link your Google or Apple ID for 1-tap login even if they use a different email'}
+                  ? 'فعّل Face ID على هذا الجهاز أو اربط حساب Google أو Apple للدخول بنقرة واحدة'
+                  : 'Enable Face ID on this device or link Google / Apple for 1-tap login'}
               </p>
             </div>
           </div>
@@ -878,6 +891,97 @@ export default function ProfileSettings({
                   </div>
                 );
               })()}
+
+              {/* Face ID / Device Biometrics Card */}
+              <div className={`sm:col-span-2 p-4 rounded-xl border transition ${
+                faceIdRecord
+                  ? 'bg-emerald-50/60 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/60'
+                  : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-800'
+              }`}>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-lg bg-[#0d949b]/15 dark:bg-[#23bcc3]/20 text-[#0d949b] dark:text-[#4ad6dc] flex items-center justify-center shrink-0">
+                      <ScanFace className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-slate-800 dark:text-white">
+                          {getBiometricLabel(language === 'ar' ? 'ar' : 'en')}
+                        </span>
+                        {faceIdRecord && (
+                          <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300">
+                            {language === 'ar' ? 'مفعّل' : 'Active'}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                        {faceIdRecord
+                          ? language === 'ar'
+                            ? `مربوط على ${faceIdRecord.deviceLabel} — دخول فوري بدون كلمة مرور`
+                            : `Enabled on ${faceIdRecord.deviceLabel} — passwordless sign-in ready`
+                          : language === 'ar'
+                            ? 'استخدم بصمة الوجه أو البصمة الحيوية لتسجيل الدخول بسرعة على هذا الجهاز'
+                            : 'Use Face ID or device biometrics to sign in quickly on this device'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={isUpdatingFaceId}
+                      onClick={async () => {
+                        setLinkError(null);
+                        setIsUpdatingFaceId(true);
+                        try {
+                          const res = await registerFaceIdCredential(currentUser, language === 'ar' ? 'ar' : 'en');
+                          if (res.ok && res.credential) {
+                            setFaceIdRecord(res.credential);
+                            onShowSuccessAlert(
+                              language === 'ar' ? 'تم تفعيل Face ID' : 'Face ID Enabled',
+                              language === 'ar'
+                                ? 'يمكنك الآن تسجيل الدخول على هذا الجهاز باستخدام Face ID مباشرة.'
+                                : 'You can now sign in to Wingi on this device using Face ID.'
+                            );
+                          } else {
+                            setLinkError(res.message || (language === 'ar' ? 'تعذر تفعيل Face ID.' : 'Could not enable Face ID.'));
+                          }
+                        } finally {
+                          setIsUpdatingFaceId(false);
+                        }
+                      }}
+                      className="px-3.5 py-2 rounded-lg bg-[#0d949b] hover:bg-[#0b7f85] text-white text-[10px] font-bold uppercase tracking-wider transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {isUpdatingFaceId
+                        ? (language === 'ar' ? 'جاري الإعداد...' : 'Setting up...')
+                        : faceIdRecord
+                        ? (language === 'ar' ? 'إعادة تسجيل Face ID' : 'Re-register Face ID')
+                        : (language === 'ar' ? 'تفعيل Face ID' : 'Enable Face ID')}
+                    </button>
+                    {faceIdRecord && (
+                      <button
+                        type="button"
+                        disabled={isUpdatingFaceId}
+                        onClick={() => {
+                          removeFaceIdForEmail(currentUser.email);
+                          setFaceIdRecord(null);
+                          showAppToast(
+                            language === 'ar'
+                              ? 'تم تعطيل Face ID لهذا الحساب على هذا الجهاز.'
+                              : 'Face ID disabled for this account on this device.',
+                            'info',
+                            language === 'ar' ? 'تم التعطيل' : 'Face ID Removed'
+                          );
+                        }}
+                        title={language === 'ar' ? 'إزالة Face ID' : 'Remove Face ID'}
+                        className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition cursor-pointer disabled:opacity-50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>

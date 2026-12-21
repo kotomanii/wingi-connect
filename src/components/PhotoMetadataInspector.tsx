@@ -3,6 +3,8 @@ import { useLanguage } from '../utils/LanguageContext';
 import { Client, ServiceLog, UserProfile } from '../types';
 import { WingiInlineLoader } from './WingiLoader';
 import SaveActionButton from './SaveActionButton';
+import LiquidGlassSearch from './LiquidGlassSearch';
+import OriginAwareMenu, { OriginAwareMenuItem } from './OriginAwareMenu';
 import {
   Camera,
   MapPin,
@@ -1568,60 +1570,64 @@ export default function PhotoMetadataInspector({
         </div>
       )}
 
-      {/* Workflow Mode Tabs */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-2 flex items-center gap-1.5 overflow-x-auto scrollbar-none no-print">
-        {(
-          [
+      {/* Grouped Origin-Aware Mode Switcher */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2 no-print">
+        <OriginAwareMenu
+          items={[
             {
               id: 'way1_all',
+              label: isAr ? 'كل الزيارات (دفعة واحدة)' : 'All Visits (Bulk)',
+              description: isAr ? 'فرز ورفع جميع الصور معاً' : 'Import & match all at once',
               icon: ListChecks,
-              en: `Way 1: All Visits (${totalVisits})`,
-              ar: `طريقة 1: كل الزيارات (${totalVisits})`,
-            },
-            {
-              id: 'way2_single',
-              icon: Camera,
-              en: 'Way 2: Single Visit / Image',
-              ar: 'طريقة 2: زيارة / صورة فردية',
+              iconColorClass: 'text-[#0d949b] dark:text-[#4ad6dc]',
+              badge: totalVisits,
+              badgeTone: 'cyan',
+              group: isAr ? 'الرفع والمطابقة' : 'Upload & Match',
             },
             {
               id: 'way3_client',
+              label: isAr ? 'حسب العميل' : 'By Client',
+              description: isAr ? 'تجميع الصور لكل موقع' : 'Grouped per client site',
               icon: Users,
-              en: `Way 3: Per Client (${clientGroups.length})`,
-              ar: `طريقة 3: حسب العميل (${clientGroups.length})`,
+              iconColorClass: 'text-emerald-600 dark:text-emerald-400',
+              badge: clientGroups.length,
+              badgeTone: 'emerald',
+              group: isAr ? 'الرفع والمطابقة' : 'Upload & Match',
+            },
+            {
+              id: 'way2_single',
+              label: isAr ? 'صورة بصورة' : 'One by One',
+              description: isAr ? 'مراجعة وتعيين فردي' : 'Single visit or image check',
+              icon: Camera,
+              iconColorClass: 'text-indigo-600 dark:text-indigo-400',
+              group: isAr ? 'الرفع والمطابقة' : 'Upload & Match',
             },
             {
               id: 'error_analyzer',
+              label: isAr ? 'إصلاح الأخطاء' : 'Fix Errors',
+              description: isAr ? 'الصور غير المطابقة أو الناقصة' : 'Unmatched or flagged photos',
               icon: ShieldAlert,
-              en: `Error Analyzer (${errorCount + warningCount})`,
-              ar: `محلل الأخطاء (${errorCount + warningCount})`,
+              iconColorClass: 'text-amber-600 dark:text-amber-400',
+              badge: errorCount + warningCount > 0 ? errorCount + warningCount : undefined,
+              badgeTone: errorCount > 0 ? 'rose' : 'amber',
+              group: isAr ? 'المراجعة' : 'Review',
             },
             {
               id: 'audit_history',
+              label: isAr ? 'السجل المحفوظ' : 'Saved History',
+              description: isAr ? 'مراجعة وتعديل السجلات' : 'Inspect logged visits',
               icon: History,
-              en: 'Log History Audit',
-              ar: 'سجل التدقيق والمراجعة',
+              iconColorClass: 'text-slate-600 dark:text-slate-300',
+              group: isAr ? 'المراجعة' : 'Review',
             },
-          ] as const
-        ).map((tab) => {
-          const Icon = tab.icon;
-          const active = activeMode === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveMode(tab.id)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-2 whitespace-nowrap shrink-0 ${
-                active
-                  ? 'bg-slate-900 dark:bg-indigo-600 text-white'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5 shrink-0" />
-              <span>{isAr ? tab.ar : tab.en}</span>
-            </button>
-          );
-        })}
+          ] as OriginAwareMenuItem[]}
+          activeId={activeMode}
+          onSelect={(id) => setActiveMode(id as AuditWorkspaceMode)}
+          language={isAr ? 'ar' : 'en'}
+          menuTitle={isAr ? 'طريقة التدقيق' : 'Audit Mode'}
+          menuWidth={295}
+          ariaLabel={isAr ? 'قائمة أوضاع تدقيق الصور' : 'Photo Audit Mode Menu'}
+        />
       </div>
 
       {/* ===================================================================== */}
@@ -2311,16 +2317,14 @@ export default function PhotoMetadataInspector({
       {activeMode === 'way3_client' && (
         <div className="space-y-4 no-print">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="relative flex-1 min-w-[220px] max-w-md">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={clientSearchTerm}
-                onChange={(e) => setClientSearchTerm(e.target.value)}
-                placeholder={isAr ? 'بحث باسم العميل أو الكود...' : 'Filter grouped clients by name or code...'}
-                className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
-              />
-            </div>
+            <LiquidGlassSearch
+              value={clientSearchTerm}
+              onChange={setClientSearchTerm}
+              language={isAr ? 'ar' : 'en'}
+              align="start"
+              ariaLabel={isAr ? 'بحث باسم العميل أو الكود' : 'Filter grouped clients by name or code'}
+              expandedWidthClass="w-[min(320px,calc(100vw-4rem))] sm:w-[290px]"
+            />
             <div className="text-xs text-slate-500 dark:text-slate-400">
               {isAr
                 ? 'مرتبة تحت كل عميل حسب التاريخ والوقت (الأحدث أولاً)'
@@ -2889,16 +2893,14 @@ export default function PhotoMetadataInspector({
                     : 'Inspect or edit saved service logs. Any delete action requires user password confirmation & audit logging.'}
                 </p>
               </div>
-              <div className="relative w-full sm:w-72">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={savedLogSearch}
-                  onChange={(e) => setSavedLogSearch(e.target.value)}
-                  placeholder={isAr ? 'بحث باسم العميل أو التاريخ...' : 'Search client or date...'}
-                  className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
-                />
-              </div>
+              <LiquidGlassSearch
+                value={savedLogSearch}
+                onChange={setSavedLogSearch}
+                language={isAr ? 'ar' : 'en'}
+                align="end"
+                ariaLabel={isAr ? 'بحث باسم العميل أو التاريخ' : 'Search client or date'}
+                expandedWidthClass="w-[min(300px,calc(100vw-4rem))] sm:w-[270px]"
+              />
             </div>
 
             <div className="overflow-x-auto">

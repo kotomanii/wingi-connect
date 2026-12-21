@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import LiquidGlassSearch from './LiquidGlassSearch';
 import { db, collection, addDoc, updateDoc, doc, deleteDoc, getDocs, onSnapshot } from '../firebase';
 import { DocumentTemplate, TemplateType, Client, UserProfile } from '../types';
 import { 
@@ -904,13 +905,16 @@ export default function TemplateStudio({ isOpenInWindow, onCloseWindow, currentU
               ))}
             </div>
 
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder={isAr ? 'بحث في القوالب...' : 'Search templates...'}
-              className="w-full px-3 py-2 text-xs bg-slate-950 border border-slate-800 rounded-xl text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500/50"
-            />
+            <div className="flex items-center justify-start">
+              <LiquidGlassSearch
+                value={searchTerm}
+                onChange={setSearchTerm}
+                language={isAr ? 'ar' : 'en'}
+                align="start"
+                size="sm"
+                expandedWidthClass="w-[min(260px,calc(100vw-4rem))] sm:w-[240px]"
+              />
+            </div>
           </div>
 
           {/* CREATE & IMPORT BUTTONS */}

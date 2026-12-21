@@ -76,7 +76,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          importScripts: ['/Push-sw.js'],
+          importScripts: ['/push-sw.js'],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//, /^\/__\//],

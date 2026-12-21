@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import LiquidGlassSearch from './LiquidGlassSearch';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { Client, ServiceLog, ServiceLogStatus, BillingRecord, BillingStatus } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
@@ -829,50 +830,53 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
       )}
 
       {/* Tab Switcher & Compliance Filter Controls */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-4 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
-        <div className="flex items-center gap-1 bg-white dark:bg-slate-950 p-1 border border-slate-200 dark:border-slate-800 rounded-xl w-full sm:w-auto">
+      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 sm:p-4">
+        <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800/80 p-1 border border-slate-200/80 dark:border-slate-700/80 rounded-xl w-full sm:w-auto">
           <button
+            type="button"
             onClick={() => {
               setArchiveTab('logs');
               if (statusFilter === 'rescheduled') setStatusFilter('all');
             }}
-            className={`flex-1 sm:flex-initial px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 ${
+            className={`flex-1 sm:flex-initial min-h-[40px] px-4 py-2 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center justify-center gap-2 ${
               archiveTab === 'logs'
-                ? 'bg-slate-900 dark:bg-indigo-600 text-white shadow-sm'
-                : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                ? 'bg-white dark:bg-slate-900 text-[#0d949b] dark:text-[#4ad6dc] shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <History className="w-4 h-4" />
-            <span>{isRtl ? 'أرشيف الخدمات' : 'Service Archive'}</span>
+            <span>{isRtl ? 'الخدمات' : 'Services'}</span>
           </button>
           {canViewFinancials(userRole) && (
             <button
+              type="button"
               onClick={() => setArchiveTab('bills')}
-              className={`flex-1 sm:flex-initial px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-wider transition cursor-pointer flex items-center justify-center gap-2 ${
+              className={`flex-1 sm:flex-initial min-h-[40px] px-4 py-2 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center justify-center gap-2 ${
                 archiveTab === 'bills'
-                  ? 'bg-slate-900 dark:bg-indigo-600 text-white shadow-sm'
-                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                  ? 'bg-white dark:bg-slate-900 text-[#0d949b] dark:text-[#4ad6dc] shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               <CreditCard className="w-4 h-4" />
-              <span>{isRtl ? 'أرشيف الفواتير' : 'Billing Archive'}</span>
+              <span>{isRtl ? 'الفواتير' : 'Invoices'}</span>
             </button>
           )}
         </div>
 
         <button
+          type="button"
           onClick={() => setComplianceOnly(!complianceOnly)}
-          className={`px-4 py-2.5 rounded-xl border text-[10px] font-black uppercase tracking-wider transition cursor-pointer flex items-center gap-2 w-full sm:w-auto justify-center ${
+          className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer flex items-center gap-2 w-full sm:w-auto justify-center ${
             complianceOnly
-              ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800 ring-2 ring-rose-500/10'
-              : 'bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
+              ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+              : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
           }`}
         >
           <ShieldCheck className={`w-4 h-4 ${complianceOnly ? 'text-rose-600 dark:text-rose-400' : 'text-slate-400'}`} />
           <span>
             {complianceOnly
-              ? (isRtl ? '🛡️ عرض الأرشيف التنظيمي (> 30 يوم)' : '🛡️ Compliance View Active (> 30 Days)')
-              : (isRtl ? 'تصفية: الأرشيف التنظيمي فقط (> 30 يوم)' : 'Filter: Passed 30-Day Span Only')}
+              ? (isRtl ? 'الأقدم من 30 يوماً (مفعّل)' : 'Over 30 Days Only (On)')
+              : (isRtl ? 'الأقدم من 30 يوماً' : 'Over 30 Days Only')}
           </span>
         </button>
       </div>
@@ -1134,21 +1138,18 @@ export default function ArchiveManager({ clients, serviceLogs, billingRecords = 
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
-          {/* Text Search */}
-          <div className={`${archiveTab === 'logs' ? 'md:col-span-1' : 'md:col-span-2'} space-y-1.5`}>
+          {/* Expandable Liquid Glass Search */}
+          <div className={`${archiveTab === 'logs' ? 'md:col-span-1' : 'md:col-span-2'} flex flex-col justify-end space-y-1.5`}>
             <label className="block text-[9px] font-extrabold text-slate-400 uppercase tracking-wider">
-              Search Keyword
+              {isRtl ? 'بحث' : 'Search'}
             </label>
-            <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 focus-within:border-indigo-500 focus-within:ring-1 focus-within:ring-indigo-500 transition">
-              <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <input
-                type="text"
-                placeholder={archiveTab === 'logs' ? t.searchPlaceholder : (isRtl ? 'البحث باسم العميل أو فترة الفاتورة...' : 'Search by client name or billing period...')}
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="bg-transparent border-none text-[11px] font-bold text-slate-700 placeholder:text-slate-400 focus:outline-none w-full"
-              />
-            </div>
+            <LiquidGlassSearch
+              value={searchQuery}
+              onChange={setSearchQuery}
+              language={isRtl ? 'ar' : 'en'}
+              align="start"
+              expandedWidthClass="w-[min(320px,calc(100vw-3rem))] sm:w-[280px] md:w-[320px]"
+            />
           </div>
 
           {archiveTab === 'logs' ? (

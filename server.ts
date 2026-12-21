@@ -12,6 +12,8 @@ import {
   collection as getClientCollection,
   query as getClientQuery,
   where as getClientWhere,
+  orderBy as getClientOrderBy,
+  limit as getClientLimit,
   getDocs as getClientDocs,
   getDoc as getClientGetDoc,
   setDoc as getClientSetDoc,
@@ -2632,14 +2634,22 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
         }
       }
 
-      // 4. Completed Service Logs Watcher (service_logs -> notify client on added or transition to done & auto-archive via SMTP if configured)
+      // 4. Completed Service Logs Watcher (bounded to recently updated docs so query never approaches Firestore's 128 MiB limit)
       const logsColl = getClientCollection(dbClient, "service_logs");
+      const logsSyncStartIso = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+      const logsQuery = getClientQuery(
+        logsColl,
+        getClientWhere("updatedAt", ">=", logsSyncStartIso),
+        getClientOrderBy("updatedAt", "desc"),
+        getClientLimit(30)
+      );
       let isLogsInitial = true;
       const lastLogStatuses = new Map<string, string>();
-      getClientOnSnapshot(logsColl, (snapshot: any) => {
+      getClientOnSnapshot(logsQuery, (snapshot: any) => {
         if (isLogsInitial) {
           isLogsInitial = false;
           snapshot.docs.forEach((d: any) => lastLogStatuses.set(d.id, d.data()?.status || ''));
+          console.log(`[Push Sync] service_logs bounded watcher active (${snapshot.size} recent docs).`);
           return;
         }
         snapshot.docChanges().forEach((change: any) => {
@@ -2655,7 +2665,7 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
           if (transitionedToDone && logData.clientId && !logData.isSynthesized) {
             broadcastPushNotification({
               title: `📜 Cleaning Completed & Certificate Ready`,
-              body: `Service visit for ${logData.clientName || 'your facility'} (${logData.originalDate || 'Today'}) is complete. Open Wingi Portal to view photos & download your certificate.`,
+              body: `Service visit for ${logData.clientName || 'your facility'} (${logData.originalDate || 'Today'}) is complete. Open Wingi to view photos & download your certificate.`,
               category: 'alert',
               audience: 'client',
               clientId: logData.clientId,

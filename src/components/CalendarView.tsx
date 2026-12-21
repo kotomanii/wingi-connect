@@ -7,6 +7,7 @@ import { Calendar, User, Clock, CheckCircle, XCircle, RefreshCw, X, AlertTriangl
 import WingiLogo from './WingiLogo';
 import { WingiInlineLoader } from './WingiLoader';
 import SaveActionButton from './SaveActionButton';
+import LiquidGlassSearch from './LiquidGlassSearch';
 import OfficialComplianceCertificateSheet from './OfficialComplianceCertificateSheet';
 import { downloadElementAsPdf, sendWhatsAppWithPdf } from '../utils/pdfGenerator';
 import { canViewFinancials } from '../utils/roleUtils';
@@ -1717,46 +1718,46 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
     <div id="calendar-schedule-card" className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-6">
       {/* Inner View Navigation */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4 mb-5 gap-3">
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5">
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80">
           <button
             type="button"
             onClick={() => setActiveTab('schedule')}
-            className={`min-h-[44px] flex items-center justify-center sm:justify-start gap-2 px-3.5 py-2 text-xs font-semibold rounded-xl transition cursor-pointer ${
+            className={`min-h-[40px] flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition cursor-pointer whitespace-nowrap ${
               activeTab === 'schedule'
-                ? 'bg-indigo-600 text-white'
-                : 'text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/60 sm:bg-transparent hover:bg-slate-100 dark:hover:bg-slate-800'
+                ? 'bg-white dark:bg-slate-900 text-[#0d949b] dark:text-[#4ad6dc] shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <Calendar className="w-4 h-4 shrink-0" />
-            <span>{language === 'ar' ? 'الجدول اليومي' : 'Daily Schedule'}</span>
+            <span>{language === 'ar' ? 'اليومي' : 'Schedule'}</span>
           </button>
           {!isTechnician && (
             <button
               type="button"
               onClick={() => setActiveTab('editor')}
-              className={`min-h-[44px] flex items-center justify-center sm:justify-start gap-2 px-3.5 py-2 text-xs font-semibold rounded-xl transition cursor-pointer ${
+              className={`min-h-[40px] flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition cursor-pointer whitespace-nowrap ${
                 activeTab === 'editor'
-                  ? 'bg-indigo-600 text-white'
-                  : 'text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/60 sm:bg-transparent hover:bg-slate-100 dark:hover:bg-slate-800'
+                  ? 'bg-white dark:bg-slate-900 text-[#0d949b] dark:text-[#4ad6dc] shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               <Grid className="w-4 h-4 shrink-0" />
-              <span>{language === 'ar' ? 'التقويم الشهري' : 'Monthly Calendar'}</span>
+              <span>{language === 'ar' ? 'الشهري' : 'Month'}</span>
             </button>
           )}
           <button
             type="button"
             onClick={() => setActiveTab('logs')}
-            className={`min-h-[44px] flex items-center justify-center sm:justify-start gap-2 px-3.5 py-2 text-xs font-semibold rounded-xl transition cursor-pointer col-span-2 sm:col-span-1 ${
+            className={`min-h-[40px] flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition cursor-pointer whitespace-nowrap ${
               activeTab === 'logs'
-                ? 'bg-indigo-600 text-white'
-                : 'text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/60 sm:bg-transparent hover:bg-slate-100 dark:hover:bg-slate-800'
+                ? 'bg-white dark:bg-slate-900 text-[#0d949b] dark:text-[#4ad6dc] shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <ClipboardList className="w-4 h-4 shrink-0" />
-            <span>{language === 'ar' ? 'سجل الزيارات' : 'Visit History'}</span>
+            <span>{language === 'ar' ? 'السجل' : 'History'}</span>
             {loggedServiceLogs.length > 0 && (
-              <span className={`text-xs font-mono tabular-nums ${activeTab === 'logs' ? 'text-indigo-100' : 'text-slate-400'}`}>
+              <span className="text-[11px] font-mono tabular-nums text-slate-400">
                 {loggedServiceLogs.length}
               </span>
             )}
@@ -1765,25 +1766,14 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
         {userRole !== 'accountant' && (!isTechnician || !onOpenQuickVisitLog) && (
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {!isTechnician && (
-              <button
-                type="button"
-                onClick={() => setShowMunicipalLogBookModal(true)}
-                className="min-h-[44px] flex items-center gap-1.5 px-3.5 py-2 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold transition cursor-pointer border border-slate-200 dark:border-slate-700 whitespace-nowrap shrink-0"
-                title={language === 'ar' ? 'طباعة سجل صيانة مصائد الدهون المعتمد لدى بلدية مدينة العين' : 'Print Al Ain Municipality Grease Trap Log Book'}
-              >
-                <FileText className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                <span>{language === 'ar' ? 'سجل البلدية' : 'Municipal Log Book'}</span>
-              </button>
-            )}
             {!onOpenQuickVisitLog && (
               <button
                 type="button"
                 onClick={handleAddNewLogClick}
-                className="min-h-[44px] flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
+                className="min-h-[40px] flex items-center gap-1.5 px-4 py-2 bg-[#0d949b] hover:bg-[#0b7f85] text-white rounded-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 active:scale-[0.98]"
               >
                 <Plus className="w-4 h-4" />
-                <span>{language === 'ar' ? 'تسجيل زيارة' : 'Add Visit Log'}</span>
+                <span>{language === 'ar' ? 'تسجيل زيارة' : 'Log Visit'}</span>
               </button>
             )}
           </div>
@@ -1807,26 +1797,14 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
                 </p>
               </div>
 
-              <div className="relative w-full sm:w-64">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={scheduleSearchQuery}
-                  onChange={(e) => setScheduleSearchQuery(e.target.value)}
-                  placeholder={language === 'ar' ? 'ابحث باسم العميل أو المنطقة...' : 'Search client or area...'}
-                  className="w-full min-h-[44px] pl-9 pr-8 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-                {scheduleSearchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setScheduleSearchQuery('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer p-1"
-                    aria-label="Clear filter"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
+              <LiquidGlassSearch
+                value={scheduleSearchQuery}
+                onChange={setScheduleSearchQuery}
+                language={language === 'ar' ? 'ar' : 'en'}
+                align="end"
+                ariaLabel={language === 'ar' ? 'ابحث باسم العميل أو المنطقة' : 'Search client or area'}
+                expandedWidthClass="w-[min(300px,calc(100vw-4rem))] sm:w-[270px]"
+              />
             </div>
 
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
@@ -2270,24 +2248,15 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
               placeholder={language === 'ar' ? 'اختر عميلاً أو عرض الكل...' : 'Filter by client...'}
               inputClassName="w-full min-h-[42px] pl-9 pr-14 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-800 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
-              <input
-                type="text"
-                placeholder={language === 'ar' ? 'بحث بالاسم أو الفرع...' : 'Search by client name or branch...'}
+            <div className="flex items-center justify-end">
+              <LiquidGlassSearch
                 value={customizerSearch}
-                onChange={(e) => setCustomizerSearch(e.target.value)}
-                className="w-full min-h-[42px] pl-9 pr-8 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                onChange={setCustomizerSearch}
+                language={language === 'ar' ? 'ar' : 'en'}
+                align="end"
+                ariaLabel={language === 'ar' ? 'بحث بالاسم أو الفرع' : 'Search by client name or branch'}
+                expandedWidthClass="w-[min(300px,calc(100vw-4rem))] sm:w-[270px]"
               />
-              {customizerSearch && (
-                <button
-                  type="button"
-                  onClick={() => setCustomizerSearch('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer p-1"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
             </div>
           </div>
 
@@ -3103,26 +3072,15 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
               </div>
             </div>
 
-            <div className="flex flex-col sm:flex-row gap-2">
-              <div className="relative flex-1">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  placeholder={language === 'ar' ? 'ابحث باسم العميل أو الفرع...' : 'Search client or branch...'}
-                  value={logSearchQuery}
-                  onChange={(e) => setLogSearchQuery(e.target.value)}
-                  className="w-full min-h-[42px] pl-9 pr-8 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-                {logSearchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setLogSearchQuery('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-rose-500 cursor-pointer p-1"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <LiquidGlassSearch
+                value={logSearchQuery}
+                onChange={setLogSearchQuery}
+                language={language === 'ar' ? 'ar' : 'en'}
+                align="start"
+                ariaLabel={language === 'ar' ? 'ابحث باسم العميل أو الفرع' : 'Search client or branch'}
+                expandedWidthClass="w-[min(300px,calc(100vw-4rem))] sm:w-[270px]"
+              />
 
               <select
                 value={showCustomHistoryDates ? 'custom' : logDateRange}
@@ -4175,17 +4133,15 @@ export default function CalendarView({ clients, offDays, serviceLogs, userRole =
 
                     {/* Unified Search, Filter & Bulk Actions Bar */}
                     <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3.5 sm:p-4 rounded-2xl space-y-3 shadow-xs">
-                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
-                        <div className="relative flex-1 max-w-md">
-                          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                          <input
-                            type="text"
-                            placeholder={language === 'ar' ? 'ابحث باسم العميل أو المنطقة...' : 'Search client, branch, or area...'}
-                            value={daySearchQuery}
-                            onChange={(e) => setDaySearchQuery(e.target.value)}
-                            className="w-full min-h-[44px] pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                          />
-                        </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2.5">
+                        <LiquidGlassSearch
+                          value={daySearchQuery}
+                          onChange={setDaySearchQuery}
+                          language={language === 'ar' ? 'ar' : 'en'}
+                          align="start"
+                          ariaLabel={language === 'ar' ? 'ابحث باسم العميل أو المنطقة' : 'Search client, branch, or area'}
+                          expandedWidthClass="w-[min(320px,calc(100vw-4rem))] sm:w-[290px]"
+                        />
 
                         <div className="flex flex-wrap items-center gap-2">
                           <select

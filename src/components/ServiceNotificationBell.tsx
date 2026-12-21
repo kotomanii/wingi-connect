@@ -276,7 +276,7 @@ export default function ServiceNotificationBell({
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className={`relative p-2 rounded-xl transition cursor-pointer flex items-center justify-center border shadow-xs ${
+        className={`relative min-h-[38px] min-w-[38px] sm:min-h-0 sm:min-w-0 p-2 rounded-xl transition cursor-pointer flex items-center justify-center border shadow-xs active:scale-95 ${
           isOpen
             ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-300'
             : totalUrgentCount > 0

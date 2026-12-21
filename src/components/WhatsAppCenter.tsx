@@ -3,6 +3,7 @@ import { db, handleFirestoreError, OperationType, collection, addDoc, onSnapshot
 import { Client, ServiceLog, BillingRecord, WhatsAppLog, WhatsAppTemplateType } from '../types';
 import WingiLoader, { WingiInlineLoader } from './WingiLoader';
 import SaveActionButton from './SaveActionButton';
+import LiquidGlassSearch from './LiquidGlassSearch';
 import { markSaveActionFailure } from '../utils/appToast';
 import {
   MessageSquare,
@@ -1142,16 +1143,14 @@ Please ensure our team has safe and unobstructed access to the grease trap unit.
             </div>
 
             {/* Search filter in ledger */}
-            <div className="relative">
-              <span className="absolute inset-y-0 left-0 flex items-center pl-3 text-slate-400">
-                <Search className="w-3.5 h-3.5" />
-              </span>
-              <input
-                type="text"
-                placeholder="Search logs by client, phone, content..."
+            <div className="flex items-center justify-end">
+              <LiquidGlassSearch
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/15 focus:border-indigo-600 text-xs text-slate-800"
+                onChange={setSearchQuery}
+                align="end"
+                size="sm"
+                ariaLabel="Search logs by client, phone, content"
+                expandedWidthClass="w-[min(300px,calc(100vw-4rem))] sm:w-[270px]"
               />
             </div>
 

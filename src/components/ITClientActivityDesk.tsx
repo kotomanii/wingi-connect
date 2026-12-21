@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import LiquidGlassSearch from './LiquidGlassSearch';
 import WingiLoader from './WingiLoader';
 import { 
   User, 
@@ -266,16 +267,12 @@ export const ITClientActivityDesk: React.FC = () => {
 
           <div className="flex flex-wrap items-center gap-3">
             {/* Search Input */}
-            <div className="relative flex-1 min-w-[240px]">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-              <input
-                type="text"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search by client name, branch, ID, location, or phone..."
-                className="w-full pl-9 pr-4 py-2 bg-white border border-slate-200 focus:border-indigo-500 rounded-xl text-xs font-semibold text-slate-800 transition outline-none"
-              />
-            </div>
+            <LiquidGlassSearch
+              value={searchTerm}
+              onChange={setSearchTerm}
+              align="start"
+              expandedWidthClass="w-[min(320px,calc(100vw-3rem))] sm:w-[300px]"
+            />
 
             {/* Status Filter */}
             <div className="flex bg-slate-200/60 p-0.5 rounded-xl border border-slate-300 text-[10px] font-bold select-none">

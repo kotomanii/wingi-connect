@@ -44,7 +44,8 @@ import {
   KeyRound,
   Droplets,
   CalendarCheck,
-  FileCheck2
+  FileCheck2,
+  ScanFace
 } from 'lucide-react';
 import { UserProfile, UserRole, PendingSignup } from '../types';
 import WingiLogo from './WingiLogo';
@@ -59,6 +60,14 @@ import {
   BOOTSTRAP_STAFF_PASSWORD_HASH,
   BOOTSTRAP_STAFF_PIN_HASH,
 } from '../utils/security';
+import {
+  authenticateWithFaceId,
+  getBiometricLabel,
+  getEnrolledFaceIdCredentials,
+  isPlatformAuthenticatorAvailable,
+  registerFaceIdCredential,
+  type FaceIdCredentialRecord,
+} from '../utils/biometricAuth';
 
 interface SignInGateProps {
   availableProfiles: UserProfile[];
@@ -99,6 +108,13 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
   const [forgotFirebaseSent, setForgotFirebaseSent] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [appleLoading, setAppleLoading] = useState(false);
+  const [faceIdLoading, setFaceIdLoading] = useState(false);
+  const [faceIdAvailable, setFaceIdAvailable] = useState(false);
+  const [enrolledFaceIds, setEnrolledFaceIds] = useState<FaceIdCredentialRecord[]>(() =>
+    getEnrolledFaceIdCredentials()
+  );
+  const [enableFaceIdAfterLogin, setEnableFaceIdAfterLogin] = useState(false);
+  const [showFaceIdEnrollHint, setShowFaceIdEnrollHint] = useState(false);
   const [popupBlockedUrl, setPopupBlockedUrl] = useState<string | null>(null);
   const [pendingFederatedLink, setPendingFederatedLink] = useState<{
     uid: string;
@@ -149,6 +165,16 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
       setClientIdentifierInput(rememberedClient);
       if (rememberedClientPass) setClientPasscodeInput(rememberedClientPass);
     }
+    let mounted = true;
+    isPlatformAuthenticatorAvailable()
+      .then((avail) => {
+        if (mounted) setFaceIdAvailable(avail);
+      })
+      .catch(() => {});
+    setEnrolledFaceIds(getEnrolledFaceIdCredentials());
+    return () => {
+      mounted = false;
+    };
   }, []);
   const [otpSent, setOtpSent] = useState<string>('');
   const [otpInput, setOtpInput] = useState('');
@@ -647,6 +673,115 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
     } finally {
       setGoogleLoading(false);
       setAppleLoading(false);
+    }
+  };
+
+  // --- WEBAUTHN FACE ID / BIOMETRIC SIGN IN ---
+  const handleFaceIdSignIn = async () => {
+    if (loading || googleLoading || appleLoading || faceIdLoading || loginSuccess) return;
+    setErrorMsg(null);
+    setInfoMsg(null);
+    setPopupBlockedUrl(null);
+
+    const currentEnrolled = getEnrolledFaceIdCredentials();
+    setEnrolledFaceIds(currentEnrolled);
+
+    if (currentEnrolled.length === 0) {
+      setShowFaceIdEnrollHint(true);
+      setEnableFaceIdAfterLogin(true);
+      setInfoMsg(
+        language === 'ar'
+          ? 'لم يتم تفعيل Face ID على هذا الجهاز بعد. أدخل بريدك وكلمة المرور أدناه لتسجيل الدخول وتفعيل Face ID فوراً للمرات القادمة.'
+          : 'Face ID is not enabled on this device yet. Sign in once with your email and password below to activate Face ID for next time.'
+      );
+      return;
+    }
+
+    setFaceIdLoading(true);
+    try {
+      const preferred = email.trim().includes('@') ? email.trim().toLowerCase() : undefined;
+      const result = await authenticateWithFaceId(preferred, language);
+
+      if (!result.ok || !result.credential) {
+        if (result.errorCode === 'iframe_blocked' && typeof window !== 'undefined') {
+          setPopupBlockedUrl(window.location.href);
+        }
+        if (result.errorCode === 'no_enrollment') {
+          setShowFaceIdEnrollHint(true);
+          setEnableFaceIdAfterLogin(true);
+          setInfoMsg(result.message || null);
+        } else {
+          setErrorMsg(
+            result.message ||
+              (language === 'ar' ? 'تعذر التحقق عبر Face ID.' : 'Face ID verification failed.')
+          );
+        }
+        return;
+      }
+
+      const enrolled = result.credential;
+      const normEmail = enrolled.email.trim().toLowerCase();
+      const canonicalNorm = getCanonicalEmail(normEmail);
+
+      // Always resolve the latest authoritative profile from Firestore so role changes apply immediately
+      let finalProfile: UserProfile | null = null;
+      try {
+        const q = query(collection(db, 'user_profiles'), where('email', '==', canonicalNorm || normEmail));
+        const snap = await getDocs(q);
+        if (!snap.empty) {
+          const d = snap.docs[0];
+          finalProfile = { id: d.id, ...(d.data() as Omit<UserProfile, 'id'>) } as UserProfile;
+        }
+      } catch (lookupErr) {
+        console.warn('Face ID profile refresh fallback:', lookupErr);
+      }
+
+      if (!finalProfile) {
+        finalProfile =
+          availableProfiles?.find(
+            (p) =>
+              p.email &&
+              (p.email.trim().toLowerCase() === normEmail || getCanonicalEmail(p.email) === canonicalNorm)
+          ) || null;
+      }
+
+      if (!finalProfile) {
+        const seedMatch = DEFAULT_SEED_ACCOUNTS.find(
+          (s) => s.email.toLowerCase() === normEmail || getCanonicalEmail(s.email) === canonicalNorm
+        );
+        if (seedMatch) {
+          finalProfile = {
+            id: 'seed_' + seedMatch.role,
+            name: seedMatch.name,
+            role: seedMatch.role as UserRole,
+            email: canonicalNorm || seedMatch.email,
+            avatarColor: 'bg-[#138d93]',
+            passcode: seedMatch.passcodeHash,
+            password: seedMatch.passwordHash,
+          };
+        }
+      }
+
+      if (!finalProfile) {
+        setErrorMsg(
+          language === 'ar'
+            ? 'تم التحقق من Face ID لكن لم يعد لهذا الحساب ملف موظف نشط في الدليل.'
+            : 'Face ID verified, but this account is no longer active in the Wingi staff directory.'
+        );
+        return;
+      }
+
+      setLoginSuccess(true);
+      setInfoMsg(
+        language === 'ar'
+          ? `تم التحقق عبر Face ID. مرحباً ${finalProfile.name}!`
+          : `Face ID verified. Welcome back, ${finalProfile.name}!`
+      );
+      window.setTimeout(() => {
+        onSignInSuccess(finalProfile!);
+      }, 320);
+    } finally {
+      setFaceIdLoading(false);
     }
   };
 
@@ -1361,6 +1496,22 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
         photo: storedData?.photo || resolvedProfile.photo,
       };
 
+      if (enableFaceIdAfterLogin) {
+        try {
+          const enrollRes = await registerFaceIdCredential(finalProfile, language);
+          if (enrollRes.ok) {
+            setEnrolledFaceIds(getEnrolledFaceIdCredentials());
+            setInfoMsg(
+              language === 'ar'
+                ? `تم تفعيل Face ID ومرحباً ${storedName}!`
+                : `Face ID enabled! Welcome back, ${storedName}.`
+            );
+          }
+        } catch {
+          // Non-fatal: still let the user finish signing in with verified password
+        }
+      }
+
       window.setTimeout(() => {
         onSignInSuccess(finalProfile);
       }, 360);
@@ -1559,7 +1710,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
 
   return (
     <div
-      className={`min-h-screen flex flex-col lg:flex-row font-sans overflow-x-hidden ${
+      className={`min-h-[100dvh] flex flex-col lg:flex-row font-sans overflow-x-clip ${
         isDark ? 'bg-[#0e1418] text-slate-100' : 'bg-[#f4f7f8] text-[#11181c]'
       }`}
       dir={isRtl ? 'rtl' : 'ltr'}
@@ -1654,9 +1805,9 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
       </aside>
 
       {/* ==================== RIGHT / MOBILE AUTH WORKSPACE ==================== */}
-      <div className="flex-1 flex flex-col min-h-screen relative">
+      <div className="flex-1 flex flex-col min-h-[100dvh] relative">
         {/* Mobile Signature Curved Brand Header (Flutter-inspired) */}
-        <div className="lg:hidden relative bg-[#0d161a] text-white px-5 pt-5 pb-12 overflow-hidden shrink-0">
+        <div className="lg:hidden relative bg-[#0d161a] text-white px-5 pt-[calc(1.25rem+env(safe-area-inset-top))] pb-12 overflow-hidden shrink-0">
           <div
             aria-hidden="true"
             className="wingi-orb-a pointer-events-none absolute -top-16 -end-16 w-60 h-60 rounded-full"
@@ -1815,7 +1966,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
         />
 
         {/* ==================== FORM CARD CONTAINER ==================== */}
-        <main className="relative z-10 flex-1 flex flex-col justify-start lg:justify-center items-center px-4 sm:px-8 pb-8 -mt-6 lg:mt-0 lg:py-6">
+        <main className="relative z-10 flex-1 flex flex-col justify-start lg:justify-center items-center px-4 sm:px-8 pb-[calc(2rem+env(safe-area-inset-bottom))] -mt-6 lg:mt-0 lg:py-6">
           <div
             className={`wingi-auth-card-rise w-full max-w-[460px] rounded-[28px] overflow-hidden border transition-colors ${
               isDark
@@ -1825,10 +1976,10 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
           >
             {/* Slim top turquoise brand accent bar (indeterminate sheen while loading) */}
             <div className="relative h-[3px] w-full bg-[#23bcc3]/15 overflow-hidden">
-              {(loading || googleLoading || appleLoading) && (
+              {(loading || googleLoading || appleLoading || faceIdLoading) && (
                 <div className="wingi-progress-sheen absolute inset-y-0 start-0 w-1/2 bg-gradient-to-r from-transparent via-[#23bcc3] to-transparent" />
               )}
-              {!loading && !googleLoading && !appleLoading && (
+              {!loading && !googleLoading && !appleLoading && !faceIdLoading && (
                 <div className="h-full w-full bg-gradient-to-r from-[#23bcc3]/70 via-[#23bcc3] to-[#0f7e84]/80" />
               )}
             </div>
@@ -2047,11 +2198,44 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                       </button>
                     </div>
 
+                    {/* Optional one-step Face ID enrollment toggle when not yet registered on this device */}
+                    {(faceIdAvailable || showFaceIdEnrollHint) &&
+                      !enrolledFaceIds.some(
+                        (r) => r.email.toLowerCase() === email.trim().toLowerCase()
+                      ) && (
+                        <label
+                          htmlFor="enableFaceIdStaff"
+                          className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl border cursor-pointer select-none transition-colors ${
+                            enableFaceIdAfterLogin
+                              ? isDark
+                                ? 'bg-[#23bcc3]/12 border-[#23bcc3]/40 text-[#9becef]'
+                                : 'bg-[#effbfc] border-[#9be3e7] text-[#0c686d]'
+                              : isDark
+                                ? 'bg-[#10171b] border-[#26333b] text-slate-300'
+                                : 'bg-[#f4f7f8] border-[#e2e8ec] text-slate-600'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            id="enableFaceIdStaff"
+                            checked={enableFaceIdAfterLogin}
+                            onChange={(e) => setEnableFaceIdAfterLogin(e.target.checked)}
+                            className="w-4 h-4 accent-[#138d93] rounded cursor-pointer shrink-0"
+                          />
+                          <ScanFace className="w-4 h-4 shrink-0 text-[#138d93] dark:text-[#4ad6dc]" />
+                          <span className="text-[12.5px] font-medium leading-tight">
+                            {language === 'ar'
+                              ? 'تفعيل Face ID على هذا الجهاز بعد تسجيل الدخول'
+                              : 'Enable Face ID on this device after signing in'}
+                          </span>
+                        </label>
+                      )}
+
                     <div className="pt-1">
                       <AuthPrimaryButton
                         loading={loading}
                         success={loginSuccess}
-                        disabled={googleLoading || appleLoading}
+                        disabled={googleLoading || appleLoading || faceIdLoading}
                       >
                         {loginSuccess
                           ? language === 'ar'
@@ -2079,12 +2263,54 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                       <div className={`flex-grow border-t ${isDark ? 'border-[#253139]' : 'border-[#e6ecef]'}`} />
                     </div>
 
+                    {/* Face ID / Biometric Sign-In Button */}
+                    <button
+                      type="button"
+                      onClick={() => void handleFaceIdSignIn()}
+                      disabled={faceIdLoading || loading || googleLoading || appleLoading || loginSuccess}
+                      className={`w-full min-h-[48px] px-4 rounded-2xl border text-[13.5px] font-semibold transition-all duration-150 active:scale-[0.985] flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60 ${
+                        enrolledFaceIds.length > 0
+                          ? isDark
+                            ? 'bg-[#23bcc3]/14 hover:bg-[#23bcc3]/22 border-[#23bcc3]/45 text-[#9becef]'
+                            : 'bg-[#effbfc] hover:bg-[#def5f7] border-[#98e0e4] text-[#0c686d]'
+                          : isDark
+                            ? 'bg-[#10171b] hover:bg-[#1a242a] border-[#293740] text-slate-100'
+                            : 'bg-white hover:bg-[#f6f9fa] border-[#d6dfe4] text-[#11181c]'
+                      }`}
+                    >
+                      {faceIdLoading ? (
+                        <WingiInlineLoader className="w-5 h-5" />
+                      ) : (
+                        <ScanFace className="w-[19px] h-[19px] shrink-0 text-[#138d93] dark:text-[#4ad6dc]" />
+                      )}
+                      <span>
+                        {faceIdLoading
+                          ? language === 'ar'
+                            ? 'جاري التحقق من الوجه...'
+                            : 'Scanning Face ID...'
+                          : language === 'ar'
+                            ? `تسجيل الدخول عبر ${getBiometricLabel('ar')}`
+                            : `Sign in with ${getBiometricLabel('en')}`}
+                      </span>
+                    </button>
+                    {enrolledFaceIds.length > 0 && (
+                      <p className={`text-center text-[11px] -mt-2 truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                        {enrolledFaceIds.length === 1
+                          ? language === 'ar'
+                            ? `مفعّل لحساب ${enrolledFaceIds[0].email}`
+                            : `Ready for ${enrolledFaceIds[0].email}`
+                          : language === 'ar'
+                            ? `${enrolledFaceIds.length} حسابات مفعّلة على هذا الجهاز`
+                            : `${enrolledFaceIds.length} accounts ready on this device`}
+                      </p>
+                    )}
+
                     {/* Federated OAuth Providers (Side-by-side compact on sm+) */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <button
                         type="button"
                         onClick={() => handleFederatedSignIn('google')}
-                        disabled={googleLoading || appleLoading || loading || loginSuccess}
+                        disabled={googleLoading || appleLoading || faceIdLoading || loading || loginSuccess}
                         className={`min-h-[46px] px-4 rounded-2xl border text-[13.5px] font-semibold transition-all duration-150 active:scale-[0.985] flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60 ${
                           isDark
                             ? 'bg-[#10171b] hover:bg-[#1a242a] border-[#293740] text-slate-100'
@@ -2107,7 +2333,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                       <button
                         type="button"
                         onClick={() => handleFederatedSignIn('apple')}
-                        disabled={appleLoading || googleLoading || loading || loginSuccess}
+                        disabled={appleLoading || googleLoading || faceIdLoading || loading || loginSuccess}
                         className={`min-h-[46px] px-4 rounded-2xl border text-[13.5px] font-semibold transition-all duration-150 active:scale-[0.985] flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60 ${
                           isDark
                             ? 'bg-white hover:bg-slate-100 border-white text-[#11181c]'
