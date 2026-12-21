@@ -374,18 +374,21 @@ export async function authenticateWithFaceId(
   crypto.getRandomValues(challenge);
 
   try {
+    const publicKeyOptions: PublicKeyCredentialRequestOptions & { hints?: string[] } = {
+      challenge: challenge.buffer as ArrayBuffer,
+      rpId,
+      allowCredentials: candidates.map((rec) => ({
+        type: 'public-key' as const,
+        id: base64UrlToBytes(rec.credentialId).buffer as ArrayBuffer,
+        transports: ['internal'],
+      })),
+      userVerification: 'required',
+      hints: ['client-device'],
+      timeout: 30000,
+    };
+
     const assertion = (await navigator.credentials.get({
-      publicKey: {
-        challenge: challenge.buffer as ArrayBuffer,
-        rpId,
-        allowCredentials: candidates.map((rec) => ({
-          type: 'public-key' as const,
-          id: base64UrlToBytes(rec.credentialId).buffer as ArrayBuffer,
-          transports: ['internal'],
-        })),
-        userVerification: 'required',
-        timeout: 60000,
-      },
+      publicKey: publicKeyOptions,
     })) as PublicKeyCredential | null;
 
     if (!assertion) {

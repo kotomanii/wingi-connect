@@ -4333,8 +4333,8 @@ const contractChunkCache = new Map<string, string>();
             <div className="flex items-center justify-center bg-transparent shrink-0">
               <WingiLogo size="header" showTagline={false} isLink={false} />
             </div>
-            <h1 className="text-[13px] sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-white truncate">
-              {language === 'ar' ? 'وينجي كونكت' : 'Wingi Connect'}
+            <h1 className="text-[13.5px] sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-white truncate">
+              Wingi Connect
             </h1>
           </a>
 

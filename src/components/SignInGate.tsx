@@ -723,28 +723,32 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
       const normEmail = enrolled.email.trim().toLowerCase();
       const canonicalNorm = getCanonicalEmail(normEmail);
 
-      // Always resolve the latest authoritative profile from Firestore so role changes apply immediately
-      let finalProfile: UserProfile | null = null;
-      try {
-        const q = query(collection(db, 'user_profiles'), where('email', '==', canonicalNorm || normEmail));
-        const snap = await getDocs(q);
-        if (!snap.empty) {
-          const d = snap.docs[0];
-          finalProfile = { id: d.id, ...(d.data() as Omit<UserProfile, 'id'>) } as UserProfile;
-        }
-      } catch (lookupErr) {
-        console.warn('Face ID profile refresh fallback:', lookupErr);
-      }
+      // 1. Resolve instantly from live in-memory profiles (avoids slow cold Firestore round-trips)
+      let finalProfile: UserProfile | null =
+        availableProfiles?.find(
+          (p) =>
+            p.email &&
+            (p.email.trim().toLowerCase() === normEmail || getCanonicalEmail(p.email) === canonicalNorm)
+        ) || null;
 
+      // 2. Only hit Firestore if not already loaded in memory, with a fast 1.8s timeout so login never hangs
       if (!finalProfile) {
-        finalProfile =
-          availableProfiles?.find(
-            (p) =>
-              p.email &&
-              (p.email.trim().toLowerCase() === normEmail || getCanonicalEmail(p.email) === canonicalNorm)
-          ) || null;
+        try {
+          const q = query(collection(db, 'user_profiles'), where('email', '==', canonicalNorm || normEmail));
+          const snap = await Promise.race([
+            getDocs(q),
+            new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 1800)),
+          ]);
+          if (snap && !snap.empty) {
+            const d = snap.docs[0];
+            finalProfile = { id: d.id, ...(d.data() as Omit<UserProfile, 'id'>) } as UserProfile;
+          }
+        } catch (lookupErr) {
+          console.warn('Face ID profile refresh fallback:', lookupErr);
+        }
       }
 
+      // 3. Fallback to bootstrap seed descriptors if matching
       if (!finalProfile) {
         const seedMatch = DEFAULT_SEED_ACCOUNTS.find(
           (s) => s.email.toLowerCase() === normEmail || getCanonicalEmail(s.email) === canonicalNorm
@@ -772,14 +776,7 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
       }
 
       setLoginSuccess(true);
-      setInfoMsg(
-        language === 'ar'
-          ? `تم التحقق عبر Face ID. مرحباً ${finalProfile.name}!`
-          : `Face ID verified. Welcome back, ${finalProfile.name}!`
-      );
-      window.setTimeout(() => {
-        onSignInSuccess(finalProfile!);
-      }, 320);
+      onSignInSuccess(finalProfile);
     } finally {
       setFaceIdLoading(false);
     }

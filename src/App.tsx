@@ -3145,8 +3145,8 @@ export default function App() {
             <div className="flex items-center justify-center bg-transparent group-hover:scale-105 transition-transform shrink-0">
               <WingiLogo size="header" showTagline={false} isLink={false} />
             </div>
-            <h1 className="text-[16px] sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors leading-none truncate">
-              Wingi
+            <h1 className="text-[13.5px] min-[400px]:text-[15px] sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors leading-none truncate">
+              Wingi Connect
             </h1>
           </a>
 
