@@ -9,6 +9,7 @@ import {
   browserLocalPersistence,
   setPersistence,
   signOut as firebaseSignOut,
+  sendPasswordResetEmail,
   onAuthStateChanged,
   type AuthProvider,
   type User,
@@ -46,6 +47,11 @@ import {
   ensureConnectivityListeners,
   markCloudReachable,
 } from './utils/networkConnectivity';
+import {
+  enqueuePendingCloudMutation,
+  generateQueuedDocId,
+  isEphemeralTelemetryPath,
+} from './utils/pendingCloudQueue';
 
 // Suppress transient connection retry warnings in console
 try {
@@ -89,6 +95,7 @@ export {
   signInWithRedirect,
   getRedirectResult,
   firebaseSignOut,
+  sendPasswordResetEmail,
   onAuthStateChanged,
   OAuthProvider,
   type AuthProvider,
@@ -270,10 +277,41 @@ export async function reconnectFirestoreNetwork(force = false): Promise<void> {
 if (typeof window !== 'undefined' && window.localStorage) {
   try {
     localStorage.removeItem('wingi_quota_exceeded');
+    localStorage.removeItem('wingi_quota_exceeded_at');
     localStorage.removeItem('wingi_offline_fallback');
   } catch (e) {
     console.error('Failed to clear offline flags:', e);
   }
+}
+
+export function clearCloudFallbackFlags(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const hadQuota = localStorage.getItem('wingi_quota_exceeded') === 'true';
+    localStorage.removeItem('wingi_quota_exceeded');
+    localStorage.removeItem('wingi_quota_exceeded_at');
+    localStorage.removeItem('wingi_offline_fallback');
+    if (hadQuota) {
+      dispatchSafeEvent('wingi_quota_cleared_event');
+    }
+  } catch (_) {}
+}
+
+function markQuotaFallbackActive(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    localStorage.setItem('wingi_quota_exceeded', 'true');
+    localStorage.setItem('wingi_quota_exceeded_at', String(Date.now()));
+  } catch (_) {}
+  dispatchSafeEvent('wingi_quota_exceeded_event');
+}
+
+function markOfflineFallbackActive(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    localStorage.setItem('wingi_offline_fallback', 'true');
+  } catch (_) {}
+  dispatchSafeEvent('wingi_offline_event');
 }
 
 export enum OperationType {
@@ -395,9 +433,24 @@ export function isFirestoreOfflineOrUnavailableError(err: any): boolean {
   return classifyFirestoreError(err).category === 'network';
 }
 
+const QUOTA_FALLBACK_TTL_MS = 60_000;
+
 export function isFallbackActive(): boolean {
   if (typeof window === 'undefined' || !window.localStorage) return false;
-  return localStorage.getItem('wingi_quota_exceeded') === 'true';
+  if (localStorage.getItem('wingi_quota_exceeded') !== 'true') return false;
+  const setAtRaw = localStorage.getItem('wingi_quota_exceeded_at');
+  const setAt = setAtRaw ? Number(setAtRaw) : 0;
+  // Auto-expire temporary quota/rate-limit fallback after 60s so a brief burst
+  // never permanently traps a device in local-only mode for the rest of the session.
+  if (setAt > 0 && Date.now() - setAt > QUOTA_FALLBACK_TTL_MS) {
+    try {
+      localStorage.removeItem('wingi_quota_exceeded');
+      localStorage.removeItem('wingi_quota_exceeded_at');
+    } catch (_) {}
+    dispatchSafeEvent('wingi_quota_cleared_event');
+    return false;
+  }
+  return true;
 }
 
 export function dispatchSafeEvent(eventName: string): void {
@@ -727,11 +780,9 @@ export async function getDoc(docRef: any) {
     const path = docRef.path || docRef._path?.segments?.join('/') || String(docRef);
     const diag = recordFirestoreSyncError(err, OperationType.GET, path);
     if (diag.category === 'quota') {
-      localStorage.setItem('wingi_quota_exceeded', 'true');
-      dispatchSafeEvent('wingi_quota_exceeded_event');
+      markQuotaFallbackActive();
     } else if (diag.category === 'network') {
-      localStorage.setItem('wingi_offline_fallback', 'true');
-      dispatchSafeEvent('wingi_offline_event');
+      markOfflineFallbackActive();
     }
     return {
       exists: () => false,
@@ -756,11 +807,9 @@ export async function getDocFromServer(docRef: any) {
     const path = docRef.path || docRef._path?.segments?.join('/') || String(docRef);
     const diag = recordFirestoreSyncError(err, OperationType.GET, path);
     if (diag.category === 'quota') {
-      localStorage.setItem('wingi_quota_exceeded', 'true');
-      dispatchSafeEvent('wingi_quota_exceeded_event');
+      markQuotaFallbackActive();
     } else if (diag.category === 'network') {
-      localStorage.setItem('wingi_offline_fallback', 'true');
-      dispatchSafeEvent('wingi_offline_event');
+      markOfflineFallbackActive();
     }
     return {
       exists: () => false,
@@ -771,16 +820,26 @@ export async function getDocFromServer(docRef: any) {
 }
 
 export async function addDoc(collectionRef: any, data: any) {
-  const path = collectionRef.path || collectionRef._path?.segments?.[0] || String(collectionRef);
+  const path = collectionRef.path || collectionRef._path?.segments?.join('/') || String(collectionRef);
   const safeData = stripUndefinedDeep(data);
-  if (isFallbackActive()) {
-    const collectionName = path;
-    const items = getLocalCollection(collectionName);
-    const newId = `${collectionName.replace(/s$/, '') || 'doc'}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  const queueAndStoreLocally = (lastError?: string) => {
+    const newId = generateQueuedDocId(path);
+    const items = getLocalCollection(path);
     const newItem = { id: newId, ...safeData };
     items.push(newItem);
-    saveLocalCollection(collectionName, items);
-    return { id: newId, path: `${collectionName}/${newId}` };
+    saveLocalCollection(path, items);
+    enqueuePendingCloudMutation({
+      op: 'set',
+      path,
+      docId: newId,
+      data: safeData,
+      lastError,
+    });
+    return { id: newId, path: `${path}/${newId}` };
+  };
+
+  if (isFallbackActive()) {
+    return queueAndStoreLocally('quota-fallback-active');
   }
 
   try {
@@ -790,19 +849,22 @@ export async function addDoc(collectionRef: any, data: any) {
   } catch (err: any) {
     const diag = recordFirestoreSyncError(err, OperationType.CREATE, path);
     if (diag.category === 'quota') {
-      localStorage.setItem('wingi_quota_exceeded', 'true');
-      dispatchSafeEvent('wingi_quota_exceeded_event');
-    } else if (diag.category === 'network') {
-      localStorage.setItem('wingi_offline_fallback', 'true');
-      dispatchSafeEvent('wingi_offline_event');
+      markQuotaFallbackActive();
+      return queueAndStoreLocally(diag.message);
     }
-    const collectionName = path;
-    const items = getLocalCollection(collectionName);
-    const newId = `${collectionName.replace(/s$/, '') || 'doc'}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-    const newItem = { id: newId, ...safeData };
-    items.push(newItem);
-    saveLocalCollection(collectionName, items);
-    return { id: newId, path: `${collectionName}/${newId}` };
+    if (diag.category === 'network') {
+      markOfflineFallbackActive();
+      return queueAndStoreLocally(diag.message);
+    }
+    if (isEphemeralTelemetryPath(path)) {
+      const items = getLocalCollection(path);
+      const newId = generateQueuedDocId(path);
+      items.push({ id: newId, ...safeData });
+      saveLocalCollection(path, items);
+      return { id: newId, path: `${path}/${newId}` };
+    }
+    // Never pretend a rejected business write succeeded locally!
+    throw err;
   }
 }
 
@@ -810,17 +872,25 @@ export async function updateDoc(docRef: any, data: any) {
   const docId = docRef.id || docRef._key?.path?.segments?.slice(-1)[0] || '';
   const path = docRef.parent?.path || docRef._key?.path?.segments?.slice(0, -1).join('/') || '';
   const safeData = stripUndefinedDeep(data);
-  
-  if (isFallbackActive()) {
-    const collectionName = path;
-    const items = getLocalCollection(collectionName);
-    const updatedItems = items.map(item => {
-      if (item.id === docId) {
-        return { ...item, ...safeData };
-      }
-      return item;
+
+  const queueAndStoreLocally = (lastError?: string) => {
+    const items = getLocalCollection(path);
+    const exists = items.some((item: any) => item.id === docId);
+    const updatedItems = exists
+      ? items.map((item: any) => (item.id === docId ? { ...item, ...safeData } : item))
+      : [...items, { id: docId, ...safeData }];
+    saveLocalCollection(path, updatedItems);
+    enqueuePendingCloudMutation({
+      op: 'update',
+      path,
+      docId,
+      data: safeData,
+      lastError,
     });
-    saveLocalCollection(collectionName, updatedItems);
+  };
+
+  if (isFallbackActive()) {
+    queueAndStoreLocally('quota-fallback-active');
     return;
   }
 
@@ -831,22 +901,24 @@ export async function updateDoc(docRef: any, data: any) {
   } catch (err: any) {
     const diag = recordFirestoreSyncError(err, OperationType.UPDATE, `${path}/${docId}`);
     if (diag.category === 'quota') {
-      localStorage.setItem('wingi_quota_exceeded', 'true');
-      dispatchSafeEvent('wingi_quota_exceeded_event');
-    } else if (diag.category === 'network') {
-      localStorage.setItem('wingi_offline_fallback', 'true');
-      dispatchSafeEvent('wingi_offline_event');
+      markQuotaFallbackActive();
+      queueAndStoreLocally(diag.message);
+      return;
     }
-    const collectionName = path;
-    const items = getLocalCollection(collectionName);
-    const updatedItems = items.map(item => {
-      if (item.id === docId) {
-        return { ...item, ...safeData };
-      }
-      return item;
-    });
-    saveLocalCollection(collectionName, updatedItems);
-    return;
+    if (diag.category === 'network') {
+      markOfflineFallbackActive();
+      queueAndStoreLocally(diag.message);
+      return;
+    }
+    if (isEphemeralTelemetryPath(path)) {
+      const items = getLocalCollection(path);
+      const updatedItems = items.map((item: any) =>
+        item.id === docId ? { ...item, ...safeData } : item
+      );
+      saveLocalCollection(path, updatedItems);
+      return;
+    }
+    throw err;
   }
 }
 
@@ -854,30 +926,45 @@ export async function deleteDoc(docRef: any) {
   const docId = docRef.id || docRef._key?.path?.segments?.slice(-1)[0] || '';
   const path = docRef.parent?.path || docRef._key?.path?.segments?.slice(0, -1).join('/') || '';
 
+  const queueAndDeleteLocally = (lastError?: string) => {
+    const items = getLocalCollection(path);
+    const updatedItems = items.filter((item: any) => item.id !== docId);
+    saveLocalCollection(path, updatedItems);
+    enqueuePendingCloudMutation({
+      op: 'delete',
+      path,
+      docId,
+      lastError,
+    });
+  };
+
   if (isFallbackActive()) {
-    const collectionName = path;
-    const items = getLocalCollection(collectionName);
-    const updatedItems = items.filter(item => item.id !== docId);
-    saveLocalCollection(collectionName, updatedItems);
+    queueAndDeleteLocally('quota-fallback-active');
     return;
   }
 
   try {
-    return await originalDeleteDoc(docRef);
+    const res = await originalDeleteDoc(docRef);
+    markCloudReachable();
+    return res;
   } catch (err: any) {
     const diag = recordFirestoreSyncError(err, OperationType.DELETE, `${path}/${docId}`);
     if (diag.category === 'quota') {
-      localStorage.setItem('wingi_quota_exceeded', 'true');
-      dispatchSafeEvent('wingi_quota_exceeded_event');
-    } else if (diag.category === 'network') {
-      localStorage.setItem('wingi_offline_fallback', 'true');
-      dispatchSafeEvent('wingi_offline_event');
+      markQuotaFallbackActive();
+      queueAndDeleteLocally(diag.message);
+      return;
     }
-    const collectionName = path;
-    const items = getLocalCollection(collectionName);
-    const updatedItems = items.filter(item => item.id !== docId);
-    saveLocalCollection(collectionName, updatedItems);
-    return;
+    if (diag.category === 'network') {
+      markOfflineFallbackActive();
+      queueAndDeleteLocally(diag.message);
+      return;
+    }
+    if (isEphemeralTelemetryPath(path)) {
+      const items = getLocalCollection(path);
+      saveLocalCollection(path, items.filter((item: any) => item.id !== docId));
+      return;
+    }
+    throw err;
   }
 }
 
@@ -886,25 +973,30 @@ export async function setDoc(docRef: any, data: any, options?: any) {
   const path = docRef.parent?.path || docRef._key?.path?.segments?.slice(0, -1).join('/') || '';
   const safeData = stripUndefinedDeep(data);
 
-  if (isFallbackActive()) {
-    const collectionName = path;
-    const items = getLocalCollection(collectionName);
-    let updatedItems;
-    const exists = items.some(item => item.id === docId);
-    if (exists) {
-      updatedItems = items.map(item => {
-        if (item.id === docId) {
-          if (options?.merge) {
-            return { ...item, ...safeData };
+  const queueAndStoreLocally = (lastError?: string) => {
+    const items = getLocalCollection(path);
+    const exists = items.some((item: any) => item.id === docId);
+    const updatedItems = exists
+      ? items.map((item: any) => {
+          if (item.id === docId) {
+            return options?.merge ? { ...item, ...safeData } : { id: docId, ...safeData };
           }
-          return { id: docId, ...safeData };
-        }
-        return item;
-      });
-    } else {
-      updatedItems = [...items, { id: docId, ...safeData }];
-    }
-    saveLocalCollection(collectionName, updatedItems);
+          return item;
+        })
+      : [...items, { id: docId, ...safeData }];
+    saveLocalCollection(path, updatedItems);
+    enqueuePendingCloudMutation({
+      op: 'set',
+      path,
+      docId,
+      data: safeData,
+      ...(options?.merge ? { merge: true } : {}),
+      lastError,
+    });
+  };
+
+  if (isFallbackActive()) {
+    queueAndStoreLocally('quota-fallback-active');
     return;
   }
 
@@ -915,31 +1007,31 @@ export async function setDoc(docRef: any, data: any, options?: any) {
   } catch (err: any) {
     const diag = recordFirestoreSyncError(err, OperationType.WRITE, `${path}/${docId}`);
     if (diag.category === 'quota') {
-      localStorage.setItem('wingi_quota_exceeded', 'true');
-      dispatchSafeEvent('wingi_quota_exceeded_event');
-    } else if (diag.category === 'network') {
-      localStorage.setItem('wingi_offline_fallback', 'true');
-      dispatchSafeEvent('wingi_offline_event');
+      markQuotaFallbackActive();
+      queueAndStoreLocally(diag.message);
+      return;
     }
-    const collectionName = path;
-    const items = getLocalCollection(collectionName);
-    let updatedItems;
-    const exists = items.some(item => item.id === docId);
-    if (exists) {
-      updatedItems = items.map(item => {
-        if (item.id === docId) {
-          if (options?.merge) {
-            return { ...item, ...safeData };
-          }
-          return { id: docId, ...safeData };
-        }
-        return item;
-      });
-    } else {
-      updatedItems = [...items, { id: docId, ...safeData }];
+    if (diag.category === 'network') {
+      markOfflineFallbackActive();
+      queueAndStoreLocally(diag.message);
+      return;
     }
-    saveLocalCollection(collectionName, updatedItems);
-    return;
+    if (isEphemeralTelemetryPath(path)) {
+      const items = getLocalCollection(path);
+      const exists = items.some((item: any) => item.id === docId);
+      const updatedItems = exists
+        ? items.map((item: any) =>
+            item.id === docId
+              ? options?.merge
+                ? { ...item, ...safeData }
+                : { id: docId, ...safeData }
+              : item
+          )
+        : [...items, { id: docId, ...safeData }];
+      saveLocalCollection(path, updatedItems);
+      return;
+    }
+    throw err;
   }
 }
 
@@ -982,6 +1074,18 @@ export async function strictUpdateDocToCloud(docRef: any, data: any): Promise<vo
   }
 }
 
+export async function strictDeleteDocToCloud(docRef: any): Promise<void> {
+  const docId = docRef.id || docRef._key?.path?.segments?.slice(-1)[0] || '';
+  const path = docRef.parent?.path || docRef._key?.path?.segments?.slice(0, -1).join('/') || '';
+  try {
+    await originalDeleteDoc(docRef);
+    markCloudReachable();
+  } catch (err: any) {
+    recordFirestoreSyncError(err, OperationType.DELETE, `${path}/${docId}`);
+    throw err;
+  }
+}
+
 export async function getDocs(queryRef: any) {
   const path = queryRef.path || queryRef.parent?.path || queryRef._query?.path?.segments?.[0] || String(queryRef);
 
@@ -1019,11 +1123,9 @@ export async function getDocs(queryRef: any) {
   } catch (err: any) {
     const diag = recordFirestoreSyncError(err, OperationType.LIST, path);
     if (diag.category === 'quota') {
-      localStorage.setItem('wingi_quota_exceeded', 'true');
-      dispatchSafeEvent('wingi_quota_exceeded_event');
+      markQuotaFallbackActive();
     } else if (diag.category === 'network') {
-      localStorage.setItem('wingi_offline_fallback', 'true');
-      dispatchSafeEvent('wingi_offline_event');
+      markOfflineFallbackActive();
     }
     const collectionName = path;
     const currentData = applyLocalQueryFilters(getLocalCollection(collectionName), queryRef);
@@ -1049,9 +1151,6 @@ export async function getDocs(queryRef: any) {
 
 export async function getDocsFromServer(queryRef: any) {
   const path = queryRef.path || queryRef.parent?.path || queryRef._query?.path?.segments?.[0] || String(queryRef);
-  if (isFallbackActive()) {
-    return getDocs(queryRef);
-  }
   try {
     const snap = await originalGetDocsFromServer(queryRef);
     recordCollectionSyncSuccess(path, snap.size ?? snap.docs?.length ?? 0, false);
@@ -1179,11 +1278,9 @@ export function onSnapshot(ref: any, callback: any, errorCallback?: any) {
         const isTargetCollision = isTargetIdCollisionError(error);
 
         if (isQuotaErr) {
-          localStorage.setItem('wingi_quota_exceeded', 'true');
-          dispatchSafeEvent('wingi_quota_exceeded_event');
+          markQuotaFallbackActive();
         } else if (isOfflineErr) {
-          localStorage.setItem('wingi_offline_fallback', 'true');
-          dispatchSafeEvent('wingi_offline_event');
+          markOfflineFallbackActive();
         }
 
         // Trigger local listener so UI stays populated seamlessly without erroring out

@@ -116,10 +116,11 @@ service cloud.firestore {
     function isValidOffDay(data) {
       return data is map
         && data.keys().hasAll(['date', 'reason'])
-        && data.keys().hasOnly(['date', 'reason', 'createdAt'])
+        && data.keys().hasOnly(['date', 'reason', 'createdAt', 'updatedAt'])
         && isReqStr(data, 'date', 4, 40)
         && isReqStr(data, 'reason', 1, 500)
-        && isOptStr(data, 'createdAt', 64);
+        && isOptStr(data, 'createdAt', 64)
+        && isOptStr(data, 'updatedAt', 64);
     }
 
     function isValidServiceLog(data) {
@@ -259,8 +260,8 @@ service cloud.firestore {
         && data.keys().hasAll(['name', 'email', 'status'])
         && isReqStr(data, 'name', 1, 200)
         && isReqStr(data, 'email', 3, 254)
-        && (!('role' in data) || isValidRole(data.role))
-        && (!('requestedRole' in data) || isValidRole(data.requestedRole))
+        && (!('role' in data) || data.role == null || (data.role is string && data.role.size() >= 1 && data.role.size() <= 80))
+        && (!('requestedRole' in data) || data.requestedRole == null || (data.requestedRole is string && data.requestedRole.size() >= 1 && data.requestedRole.size() <= 80))
         && data.status in ['pending', 'approved', 'declined', 'completed']
         && isOptStr(data, 'passcode', 150)
         && isOptStr(data, 'password', 150)

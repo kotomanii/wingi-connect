@@ -1,8 +1,16 @@
 import { useState, useEffect, useCallback } from 'react';
-import { db, collection, doc, getDoc, query, where, getDocs, strictAddDocToCloud, strictSetDocToCloud, strictUpdateDocToCloud } from '../firebase';
+import { db, collection, doc, getDoc, query, where, getDocs, strictAddDocToCloud, strictSetDocToCloud, strictUpdateDocToCloud, strictDeleteDocToCloud } from '../firebase';
 import { ConsumableExpense, ServiceLog } from '../types';
 import { isAppOnlineNow, subscribeConnectivity } from './networkConnectivity';
 import { getFastOfflineQueue, saveFastOfflineQueue } from './portalFastStorage';
+import { classifyFirestoreError } from './firestoreSyncState';
+import {
+  getPendingCloudMutations,
+  getPendingCloudMutationsCount,
+  hydratePendingCloudMutations,
+  replacePendingCloudMutations,
+  PendingCloudMutation,
+} from './pendingCloudQueue';
 
 function stripUndefinedDeep<T>(value: T): T {
   if (Array.isArray(value)) {
@@ -182,7 +190,8 @@ export function removeQueuedVisit(localId: string) {
 }
 
 let visitsSyncMutex: Promise<{ syncedCount: number; errors: any[] }> | null = null;
-let unifiedSyncMutex: Promise<{ consumablesSynced: number; logsSynced: number; errors: string[] }> | null = null;
+let cloudMutationsMutex: Promise<{ syncedCount: number; errors: string[] }> | null = null;
+let unifiedSyncMutex: Promise<{ consumablesSynced: number; logsSynced: number; cloudMutationsSynced: number; errors: string[] }> | null = null;
 
 async function hydrateQueueFromIndexedDb<T>(storageKey: string, memList: T[], setter: (items: T[]) => void): Promise<T[]> {
   if (memList.length > 0) return memList;
@@ -247,10 +256,82 @@ export async function syncOfflineQueueToFirestore(): Promise<{ syncedCount: numb
   }
 }
 
-// Main function to sync queued service logs and consumables to Firestore (single-flight mutex prevents overlapping write races)
+/**
+ * Replays queued business-collection mutations (clients, billing_records, off_days,
+ * extra_services, leads, fleet_vehicles, daily_trip_routes, etc.) to Cloud Firestore in FIFO order.
+ */
+export async function flushPendingCloudMutations(): Promise<{ syncedCount: number; errors: string[] }> {
+  if (cloudMutationsMutex) return cloudMutationsMutex;
+
+  cloudMutationsMutex = (async () => {
+    const queue = await hydratePendingCloudMutations();
+    if (queue.length === 0) return { syncedCount: 0, errors: [] };
+
+    if (!isAppOnlineNow()) {
+      return { syncedCount: 0, errors: [] };
+    }
+
+    let syncedCount = 0;
+    const errors: string[] = [];
+    const remaining: PendingCloudMutation[] = [];
+
+    for (let i = 0; i < queue.length; i++) {
+      const item = queue[i];
+      try {
+        const docRef = doc(db, item.path, item.docId);
+        if (item.op === 'delete') {
+          await strictDeleteDocToCloud(docRef);
+        } else if (item.op === 'update') {
+          await strictUpdateDocToCloud(docRef, stripUndefinedDeep(item.data || {}));
+        } else {
+          await strictSetDocToCloud(
+            docRef,
+            stripUndefinedDeep(item.data || {}),
+            item.merge ? { merge: true } : undefined
+          );
+        }
+        syncedCount++;
+      } catch (err: any) {
+        const classified = classifyFirestoreError(err);
+        const label = `${item.path}/${item.docId} (${item.op})`;
+        errors.push(`${label}: ${classified.message}`);
+
+        if (classified.category === 'network' || classified.category === 'quota') {
+          // Preserve this mutation and all subsequent FIFO mutations until cloud is reachable again
+          remaining.push({
+            ...item,
+            attempts: (item.attempts || 0) + 1,
+            lastError: classified.message,
+          });
+          for (let j = i + 1; j < queue.length; j++) {
+            remaining.push(queue[j]);
+          }
+          break;
+        }
+        // Non-retryable error (e.g. permission-denied / invalid-argument): surface error instead of looping forever
+        console.error('Dropped permanently rejected cloud mutation:', label, err);
+      }
+    }
+
+    replacePendingCloudMutations(remaining);
+    if (syncedCount > 0 && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('wingi_cloud_mutations_synced', { detail: { syncedCount } }));
+      window.dispatchEvent(new Event('wingi_force_refresh'));
+    }
+    return { syncedCount, errors };
+  })();
+
+  try {
+    return await cloudMutationsMutex;
+  } finally {
+    cloudMutationsMutex = null;
+  }
+}
+
+// Main function to sync queued service logs, consumables, and general cloud mutations to Firestore
 export const syncQueuedData = async (
   onProgress?: (type: 'consumables' | 'service_logs', count: number) => void
-): Promise<{ consumablesSynced: number; logsSynced: number; errors: string[] }> => {
+): Promise<{ consumablesSynced: number; logsSynced: number; cloudMutationsSynced: number; errors: string[] }> => {
   if (unifiedSyncMutex) {
     return unifiedSyncMutex;
   }
@@ -259,11 +340,19 @@ export const syncQueuedData = async (
     const result = {
       consumablesSynced: 0,
       logsSynced: 0,
+      cloudMutationsSynced: 0,
       errors: [] as string[]
     };
 
     if (!isAppOnlineNow()) {
       return result;
+    }
+
+    // 0. Flush general queued mutations for all collections (clients, invoices, off_days, etc.)
+    const mutationsRes = await flushPendingCloudMutations();
+    result.cloudMutationsSynced = mutationsRes.syncedCount;
+    if (mutationsRes.errors.length > 0) {
+      result.errors.push(...mutationsRes.errors);
     }
 
     // 1. Sync Consumables
@@ -362,9 +451,15 @@ export const syncQueuedData = async (
   }
 
   // Also sync any visit queue items
-  await syncOfflineQueueToFirestore();
+  const visitQueueRes = await syncOfflineQueueToFirestore();
+  result.logsSynced += visitQueueRes.syncedCount;
+  if (visitQueueRes.errors.length > 0) {
+    result.errors.push(
+      ...visitQueueRes.errors.map((e: any) => (e instanceof Error ? e.message : String(e)))
+    );
+  }
 
-    if ((result.consumablesSynced > 0 || result.logsSynced > 0) && typeof window !== 'undefined') {
+    if ((result.consumablesSynced > 0 || result.logsSynced > 0 || result.cloudMutationsSynced > 0) && typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('wingi_queue_updated', { detail: result }));
       window.dispatchEvent(new CustomEvent('wingi_force_refresh'));
     }
@@ -383,7 +478,8 @@ export function getTotalPendingOfflineCount(): number {
   return (
     getQueuedServiceLogs().length +
     getQueuedConsumables().length +
-    getOfflineQueuedVisits().length
+    getOfflineQueuedVisits().length +
+    getPendingCloudMutationsCount()
   );
 }
 
@@ -404,8 +500,7 @@ export function useOfflineSync() {
     setIsSyncing(true);
     try {
       const resData = await syncQueuedData();
-      const resVisits = await syncOfflineQueueToFirestore();
-      const totalSynced = resData.logsSynced + resData.consumablesSynced + resVisits.syncedCount;
+      const totalSynced = resData.logsSynced + resData.consumablesSynced + resData.cloudMutationsSynced;
       if (totalSynced > 0) {
         setLastSyncNotice(`Successfully synchronized ${totalSynced} offline record${totalSynced > 1 ? 's' : ''} to Cloud!`);
         setTimeout(() => setLastSyncNotice(null), 5000);
@@ -489,8 +584,12 @@ if (typeof window !== 'undefined') {
     hydrateQueueFromIndexedDb(STORAGE_KEY_PENDING_LOGS, getQueuedServiceLogs(), saveQueuedServiceLogs),
     hydrateQueueFromIndexedDb(STORAGE_KEY_PENDING_CONSUMABLES, getQueuedConsumables(), saveQueuedConsumables),
     hydrateQueueFromIndexedDb(STORAGE_KEY_OFFLINE_VISITS, getOfflineQueuedVisits(), saveOfflineQueue),
+    hydratePendingCloudMutations(),
   ]).then(() => {
     window.dispatchEvent(new CustomEvent('wingi_queue_updated'));
+    if (isAppOnlineNow() && getTotalPendingOfflineCount() > 0) {
+      void syncQueuedData();
+    }
   });
 
   subscribeConnectivity((onlineNow) => {

@@ -634,7 +634,7 @@ export default function HomePage({
                   onSelectClientPortal();
                 }
               }}
-              className="inline-flex items-center gap-1 sm:gap-1.5 min-h-[36px] sm:min-h-[40px] px-2 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition cursor-pointer shadow-sm whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 sm:gap-1.5 min-h-[36px] sm:min-h-[40px] px-2 sm:px-4 py-1.5 sm:py-2 text-[11px] sm:text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition cursor-pointer shadow-sm whitespace-nowrap shrink-0"
             >
               <Building2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
               <span className="sm:hidden">{isAr ? 'العملاء' : 'Portal'}</span>
@@ -726,14 +726,14 @@ export default function HomePage({
                     onSelectClientPortal();
                   }
                 }}
-                className="w-full flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 sm:gap-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl p-4 sm:px-5 sm:py-4 transition cursor-pointer shadow-sm active:scale-[0.99] min-h-[68px] text-start"
+                className="w-full flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 sm:gap-4 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl p-4 sm:px-5 sm:py-4 transition cursor-pointer shadow-sm active:scale-[0.99] min-h-[68px] text-start"
               >
                 <div className="flex items-start sm:items-center gap-3 sm:gap-3.5 min-w-0 flex-1">
                   <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
                     <CheckCircle2 className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="text-[11px] sm:text-xs font-semibold text-emerald-100 leading-snug">
+                    <div className="text-[11px] sm:text-xs font-semibold text-blue-100 leading-snug">
                       {isAr ? 'مرحباً بعودتك · دخول بضغطة واحدة' : 'Welcome back · 1-Tap Access'}
                     </div>
                     <div className="text-[clamp(0.95rem,4.2vw,1.125rem)] font-extrabold leading-snug break-words [overflow-wrap:anywhere] mt-0.5">
@@ -741,7 +741,7 @@ export default function HomePage({
                     </div>
                   </div>
                 </div>
-                <span className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 rounded-xl bg-white text-emerald-700 text-xs font-extrabold whitespace-nowrap shrink-0">
+                <span className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 rounded-xl bg-white text-blue-700 text-xs font-extrabold whitespace-nowrap shrink-0">
                   <span>{isAr ? 'فتح البوابة' : 'Open Portal'}</span>
                   <ArrowRight className={`w-4 h-4 ${isRtl ? 'rotate-180' : ''}`} />
                 </span>
@@ -754,15 +754,15 @@ export default function HomePage({
               onClick={onSelectClientPortal}
               className={`w-full flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 sm:gap-4 rounded-2xl p-4 sm:px-5 sm:py-4 transition cursor-pointer active:scale-[0.99] min-h-[68px] text-start ${
                 rememberedClient
-                  ? 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-emerald-500 shadow-xs'
-                  : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm'
+                  ? 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-blue-500 shadow-xs'
+                  : 'bg-blue-600 hover:bg-blue-700 text-white shadow-sm'
               }`}
             >
               <div className="flex items-start sm:items-center gap-3 sm:gap-3.5 min-w-0 flex-1">
                 <div
                   className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center shrink-0 ${
                     rememberedClient
-                      ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'
+                      ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400'
                       : 'bg-white/15 text-white'
                   }`}
                 >
@@ -784,7 +784,7 @@ export default function HomePage({
                   </div>
                   <div
                     className={`text-xs mt-0.5 leading-relaxed ${
-                      rememberedClient ? 'text-slate-600 dark:text-slate-400' : 'text-emerald-50'
+                      rememberedClient ? 'text-slate-600 dark:text-slate-400' : 'text-blue-50'
                     }`}
                   >
                     {isAr
@@ -796,8 +796,8 @@ export default function HomePage({
               <span
                 className={`w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 ${
                   rememberedClient
-                    ? 'bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-white text-emerald-700'
+                    ? 'bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300'
+                    : 'bg-white text-blue-700'
                 }`}
               >
                 <span>{isAr ? 'دخول العملاء' : 'Sign In'}</span>

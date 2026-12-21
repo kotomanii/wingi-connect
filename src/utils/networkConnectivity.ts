@@ -74,6 +74,17 @@ export function isAppOnlineNow(): boolean {
 export function markCloudReachable(): void {
   consecutiveProbeFailures = 0;
   clearStaleOfflineFallbackFlag();
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      const hadQuotaFlag = window.localStorage.getItem('wingi_quota_exceeded') === 'true';
+      if (hadQuotaFlag) {
+        window.localStorage.removeItem('wingi_quota_exceeded');
+        window.dispatchEvent(new Event('wingi_quota_cleared_event'));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
   const changed = !verifiedOnline;
   verifiedOnline = true;
   if (changed) {

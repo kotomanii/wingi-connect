@@ -283,3 +283,108 @@ main, .overflow-y-auto, .overflow-x-auto, div[class*="overflow"] {
     animation: none !important;
   }
 }
+
+/* Wingi Connect Authentication Micro-Interactions (GPU compositor-only) */
+@keyframes wingi-auth-enter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.992);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes wingi-auth-card-rise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 20px, 0) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes wingi-auth-shake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  18% { transform: translate3d(-6px, 0, 0); }
+  36% { transform: translate3d(5px, 0, 0); }
+  54% { transform: translate3d(-4px, 0, 0); }
+  72% { transform: translate3d(3px, 0, 0); }
+}
+
+@keyframes wingi-water-orb-a {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(18px, -16px, 0) scale(1.06); }
+}
+
+@keyframes wingi-water-orb-b {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(-20px, 14px, 0) scale(1.08); }
+}
+
+@keyframes wingi-ripple-ring {
+  0% {
+    transform: scale(0.72);
+    opacity: 0.38;
+  }
+  70% {
+    opacity: 0.12;
+  }
+  100% {
+    transform: scale(1.55);
+    opacity: 0;
+  }
+}
+
+@keyframes wingi-droplet-bob {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(0, -6px, 0); }
+}
+
+.wingi-auth-enter {
+  animation: wingi-auth-enter 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.wingi-auth-card-rise {
+  animation: wingi-auth-card-rise 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-shake {
+  animation: wingi-auth-shake 0.38s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+.wingi-orb-a {
+  animation: wingi-water-orb-a 16s ease-in-out infinite;
+  will-change: transform;
+}
+
+.wingi-orb-b {
+  animation: wingi-water-orb-b 20s ease-in-out infinite;
+  will-change: transform;
+}
+
+.wingi-ripple-ring {
+  animation: wingi-ripple-ring 5.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.wingi-droplet-bob {
+  animation: wingi-droplet-bob 4.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wingi-auth-enter,
+  .wingi-auth-card-rise,
+  .animate-shake,
+  .wingi-orb-a,
+  .wingi-orb-b,
+  .wingi-ripple-ring,
+  .wingi-droplet-bob {
+    animation: none !important;
+  }
+}
+

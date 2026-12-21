@@ -7,6 +7,7 @@ import {
   signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
+  sendPasswordResetEmail,
   ACTIVE_FIREBASE_PROJECT_ID,
   FIREBASE_AUTH_DOMAIN,
   collection,
@@ -20,19 +21,13 @@ import {
   type User,
 } from '../firebase';
 import { WingiInlineLoader } from './WingiLoader';
-import { 
-  Shield, 
-  KeyRound, 
-  Lock, 
-  Unlock, 
-  Sparkles, 
-  AlertCircle, 
-  Eye, 
-  EyeOff, 
-  Mail, 
-  Send, 
-  CheckCircle2, 
-  RefreshCw,
+import { AuthFloatingField, AuthPrimaryButton } from './AuthFloatingField';
+import {
+  Lock,
+  Unlock,
+  AlertCircle,
+  Mail,
+  CheckCircle2,
   UserCheck,
   ArrowRight,
   ArrowLeft,
@@ -40,7 +35,16 @@ import {
   Smartphone,
   Sun,
   Moon,
-  Globe
+  Globe,
+  User as UserIcon,
+  Briefcase,
+  Home,
+  Copy,
+  Check,
+  KeyRound,
+  Droplets,
+  CalendarCheck,
+  FileCheck2
 } from 'lucide-react';
 import { UserProfile, UserRole, PendingSignup } from '../types';
 import WingiLogo from './WingiLogo';
@@ -78,8 +82,8 @@ const DEFAULT_SEED_ACCOUNTS = [
 
 export default function SignInGate({ availableProfiles, onSignInSuccess, onAccessClientPortal, onNavigateHome }: SignInGateProps) {
   const { language, setLanguage, t, isRtl, theme, setTheme } = useLanguage();
-  // Navigation states: 'signin_email' | 'signin_password' | 'link_account' | 'signup' | 'pending_auth' | 'verify_otp' | 'reset_password'
-  const [authState, setAuthState] = useState<'signin_email' | 'signin_password' | 'link_account' | 'signup' | 'pending_auth' | 'verify_otp' | 'reset_password'>('signin_email');
+  // Navigation states: 'signin_email' | 'signin_password' | 'forgot_password' | 'link_account' | 'signup' | 'pending_auth' | 'verify_otp' | 'reset_password'
+  const [authState, setAuthState] = useState<'signin_email' | 'signin_password' | 'forgot_password' | 'link_account' | 'signup' | 'pending_auth' | 'verify_otp' | 'reset_password'>('signin_email');
   const [loginPortalMode, setLoginPortalMode] = useState<'staff' | 'client'>('staff');
 
   // Input states
@@ -89,6 +93,10 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loginSuccess, setLoginSuccess] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotSubmitted, setForgotSubmitted] = useState(false);
+  const [forgotFirebaseSent, setForgotFirebaseSent] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [appleLoading, setAppleLoading] = useState(false);
   const [popupBlockedUrl, setPopupBlockedUrl] = useState<string | null>(null);
@@ -159,7 +167,9 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
   const handleBack = () => {
     setErrorMsg(null);
     setInfoMsg(null);
-    if (authState === 'signin_password') {
+    if (authState === 'signin_password' || authState === 'forgot_password') {
+      setForgotSubmitted(false);
+      setForgotFirebaseSent(false);
       setAuthState('signin_email');
     } else if (authState === 'link_account') {
       setPendingFederatedLink(null);
@@ -1172,90 +1182,607 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
     }
   };
 
-  const gateInputClass = theme === 'dark'
-    ? 'w-full px-4 py-3.5 bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-xl text-xs font-semibold text-white outline-none transition'
-    : 'w-full px-4 py-3.5 bg-white border border-slate-200 focus:border-indigo-600 rounded-xl text-xs font-semibold text-slate-800 outline-none transition';
+  // --- UNIFIED SIGN IN (EMAIL OR USERNAME + PASSWORD, PRESERVING ALL EXISTING AUTH LOGIC) ---
+  const handleUnifiedSignIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (loading || loginSuccess) return;
+    setErrorMsg(null);
+    setInfoMsg(null);
 
-  const gateInputPasswordClass = theme === 'dark'
-    ? 'w-full pl-4 pr-10 py-3.5 bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-xl text-xs font-semibold text-white outline-none transition'
-    : 'w-full pl-4 pr-10 py-3.5 bg-white border border-slate-200 focus:border-indigo-600 rounded-xl text-xs font-semibold text-slate-800 outline-none transition';
+    const rawIdentifier = email.trim().toLowerCase();
+    if (!rawIdentifier) {
+      setErrorMsg(
+        language === 'ar'
+          ? 'يرجى إدخال البريد الإلكتروني أو اسم المستخدم.'
+          : 'Please enter your email address or username.'
+      );
+      return;
+    }
+
+    if (!password) {
+      setErrorMsg(
+        language === 'ar'
+          ? 'يرجى إدخال كلمة المرور أو رمز الدخول.'
+          : 'Please enter your password or passcode.'
+      );
+      return;
+    }
+
+    setLoading(true);
+
+    try {
+      const canonicalNorm = rawIdentifier.includes('@') ? getCanonicalEmail(rawIdentifier) : '';
+
+      const matchesIdentifier = (candidateEmail?: string, candidateName?: string) => {
+        const cEmail = (candidateEmail || '').trim().toLowerCase();
+        const cName = (candidateName || '').trim().toLowerCase();
+        const cPrefix = cEmail.split('@')[0] || '';
+        if (rawIdentifier.includes('@')) {
+          return cEmail === rawIdentifier || (canonicalNorm !== '' && getCanonicalEmail(cEmail) === canonicalNorm);
+        }
+        return (
+          cEmail === rawIdentifier ||
+          cPrefix === rawIdentifier ||
+          cName === rawIdentifier
+        );
+      };
+
+      // 1. Check availableProfiles prop
+      let resolvedProfile: UserProfile | null = null;
+      const propMatch = availableProfiles?.find((p) => matchesIdentifier(p.email, p.name));
+      if (propMatch) {
+        resolvedProfile = { ...propMatch };
+      }
+
+      // 2. Check DEFAULT_SEED_ACCOUNTS (digest-backed)
+      const seedMatch = DEFAULT_SEED_ACCOUNTS.find((s) => matchesIdentifier(s.email, s.name));
+      if (!resolvedProfile && seedMatch) {
+        resolvedProfile = {
+          id: 'seed_' + seedMatch.role,
+          name: seedMatch.name,
+          role: seedMatch.role as UserRole,
+          email: seedMatch.email,
+          avatarColor: 'bg-[#138d93]',
+          passcode: seedMatch.passcodeHash,
+          password: seedMatch.passwordHash,
+        };
+      }
+
+      // 3. Query Firestore user_profiles
+      let matchedDocId = resolvedProfile?.id || '';
+      let storedData: Record<string, any> | null = null;
+      try {
+        if (rawIdentifier.includes('@')) {
+          const q = query(collection(db, 'user_profiles'), where('email', '==', canonicalNorm || rawIdentifier));
+          const querySnapshot = await getDocs(q);
+          if (!querySnapshot.empty) {
+            const docSnap = querySnapshot.docs[0];
+            storedData = (docSnap.data() || {}) as Record<string, any>;
+            matchedDocId = docSnap.id;
+            resolvedProfile = {
+              id: docSnap.id,
+              ...(storedData as Omit<UserProfile, 'id'>),
+            } as UserProfile;
+          }
+        }
+        if (!resolvedProfile) {
+          const allSnap = await getDocs(collection(db, 'user_profiles'));
+          allSnap.forEach((docSnap: any) => {
+            if (resolvedProfile) return;
+            const d = (docSnap.data() || {}) as Record<string, any>;
+            if (matchesIdentifier(d.email, d.name)) {
+              storedData = d;
+              matchedDocId = docSnap.id;
+              resolvedProfile = {
+                id: docSnap.id,
+                ...(d as Omit<UserProfile, 'id'>),
+              } as UserProfile;
+            }
+          });
+        }
+      } catch (lookupErr) {
+        console.warn('Directory lookup fallback:', lookupErr);
+      }
+
+      if (!resolvedProfile) {
+        setErrorMsg(
+          language === 'ar'
+            ? 'تعذر العثور على هذا الحساب في دليل الموظفين. يرجى التحقق من البيانات أو طلب حساب جديد.'
+            : 'Account not found in the Wingi directory. Check your email/username or request access.'
+        );
+        return;
+      }
+
+      const normEmail = (resolvedProfile.email || '').trim().toLowerCase();
+      const canonicalFinal = getCanonicalEmail(normEmail);
+      const isOwner = isOwnerEmail(normEmail);
+      const finalSeedMatch = DEFAULT_SEED_ACCOUNTS.find(
+        (s) => s.email.toLowerCase() === normEmail || getCanonicalEmail(s.email) === canonicalFinal
+      );
+
+      // Re-fetch authoritative stored password/passcode if resolved from propMatch
+      if (!storedData && normEmail) {
+        const verifySnap = await getDocs(
+          query(collection(db, 'user_profiles'), where('email', '==', canonicalFinal || normEmail))
+        ).catch(() => ({ empty: true, docs: [] } as any));
+        if (verifySnap && !verifySnap.empty) {
+          storedData = (verifySnap.docs[0].data() || {}) as Record<string, any>;
+          matchedDocId = verifySnap.docs[0].id;
+        }
+      }
+
+      const storedPassword =
+        storedData?.password || finalSeedMatch?.passwordHash || resolvedProfile.password || BOOTSTRAP_STAFF_PASSWORD_HASH;
+      const storedPasscode =
+        storedData?.passcode || finalSeedMatch?.passcodeHash || resolvedProfile.passcode || '';
+      const storedRole = (storedData?.role || resolvedProfile.role) as UserRole;
+      const storedName = storedData?.name || resolvedProfile.name;
+
+      const isValidPassword =
+        verifySecret(password, storedPassword) ||
+        verifySecret(password, storedPasscode) ||
+        (isOwner && (verifySecret(password, BOOTSTRAP_OWNER_PASSWORD_HASH) || verifySecret(password, BOOTSTRAP_OWNER_PIN_HASH)));
+
+      if (!isValidPassword) {
+        setErrorMsg(
+          language === 'ar'
+            ? 'كلمة المرور أو رمز الدخول غير صحيح. يرجى المحاولة مرة أخرى.'
+            : 'Incorrect password or passcode. Please try again or reset your password.'
+        );
+        return;
+      }
+
+      if (rememberMe) {
+        localStorage.setItem('wingi_remembered_email', email.trim());
+        localStorage.setItem('wingi_remembered_pass', password);
+      } else {
+        localStorage.removeItem('wingi_remembered_email');
+        localStorage.removeItem('wingi_remembered_pass');
+      }
+
+      setMatchingProfile(resolvedProfile);
+      setLoginSuccess(true);
+      setInfoMsg(
+        language === 'ar'
+          ? `مرحباً ${storedName}، جاري تسجيل الدخول...`
+          : `Welcome back, ${storedName}. Signing you in...`
+      );
+
+      const finalProfile: UserProfile = {
+        ...resolvedProfile,
+        ...(storedData || {}),
+        id: matchedDocId || resolvedProfile.id,
+        name: storedName,
+        email: canonicalFinal || normEmail,
+        role: storedRole,
+        avatarColor: storedData?.avatarColor || resolvedProfile.avatarColor || 'bg-[#138d93]',
+        passcode: storedPasscode,
+        password: storedPassword,
+        photo: storedData?.photo || resolvedProfile.photo,
+      };
+
+      window.setTimeout(() => {
+        onSignInSuccess(finalProfile);
+      }, 360);
+    } catch (err: any) {
+      console.error('Unified sign-in error:', err);
+      setErrorMsg(
+        language === 'ar'
+          ? 'حدث خطأ أثناء التحقق من بيانات الدخول. يرجى المحاولة مرة أخرى.'
+          : 'Unable to verify credentials right now. Please check your connection and try again.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // --- REAL PASSWORD RECOVERY FLOW (Firebase Reset Email + IT Administrator Dispatch) ---
+  const handleForgotPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (loading) return;
+    setErrorMsg(null);
+    setInfoMsg(null);
+
+    const targetEmail = forgotEmail.trim().toLowerCase();
+    if (!targetEmail || !targetEmail.includes('@')) {
+      setErrorMsg(
+        language === 'ar'
+          ? 'يرجى إدخال بريد إلكتروني صالح لإعادة تعيين كلمة المرور.'
+          : 'Please enter a valid corporate email address.'
+      );
+      return;
+    }
+
+    setLoading(true);
+    let firebaseResetDispatched = false;
+
+    try {
+      await sendPasswordResetEmail(auth, targetEmail);
+      firebaseResetDispatched = true;
+    } catch (fbErr: any) {
+      const code = String(fbErr?.code || '');
+      // auth/user-not-found or missing email-password provider is expected for directory-only staff accounts
+      if (code === 'auth/too-many-requests') {
+        setErrorMsg(
+          language === 'ar'
+            ? 'محاولات كثيرة متتالية. يرجى الانتظار قليلاً ثم المحاولة مرة أخرى.'
+            : 'Too many reset attempts. Please wait a moment and try again.'
+        );
+        setLoading(false);
+        return;
+      }
+    }
+
+    // Best-effort push alert to Owner / IT devices so directory-managed accounts get fast help
+    fetch('/api/send-push', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        audience: 'employees',
+        title: 'Password Reset Request',
+        body: `Account ${targetEmail} requested a password reset on Wingi Connect.`
+      })
+    }).catch(() => {});
+
+    setForgotFirebaseSent(firebaseResetDispatched);
+    setForgotSubmitted(true);
+    setInfoMsg(
+      firebaseResetDispatched
+        ? language === 'ar'
+          ? `تم إرسال رابط إعادة التعيين إلى ${targetEmail}. تحقق من بريدك الوارد أو مجلد الرسائل غير المرغوب فيها.`
+          : `If ${targetEmail} uses email sign-in, a password reset link has been sent. You can also notify IT below for directory passwords.`
+        : language === 'ar'
+          ? `تم تسجيل طلب إعادة التعيين للحساب ${targetEmail}. أرسل رسالة الدعم أدناه إلى مسؤول تقنية المعلومات لإعادة تعيين رمز الدخول المؤسسي.`
+          : `Reset request prepared for ${targetEmail}. Use the IT support button below to receive a new corporate password or passcode.`
+    );
+    setLoading(false);
+  };
+
+  const generateResetMailtoLink = () => {
+    const targetEmail = forgotEmail.trim().toLowerCase() || email.trim().toLowerCase();
+    const subject = `[Wingi Connect] Password Reset Request - ${targetEmail}`;
+    const body =
+      `Hello IT Administrator,\n\n` +
+      `I am requesting a password/passcode reset for my Wingi Connect account:\n\n` +
+      `• Account Email: ${targetEmail}\n` +
+      `• Requested At: ${new Date().toISOString()}\n\n` +
+      `Thank you.`;
+    return `mailto:${IT_ADMIN_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  };
+
+  const isDark = theme === 'dark';
+
+  const brandFeatures = [
+    {
+      icon: <Droplets className="w-[18px] h-[18px]" />,
+      title: language === 'ar' ? 'عمليات الصيانة والامتثال' : 'Field Operations & Compliance',
+      desc: language === 'ar' ? 'إدارة السجلات والشهادات الرقمية بدقة.' : 'Digital logs, media, and municipal certificates.',
+    },
+    {
+      icon: <CalendarCheck className="w-[18px] h-[18px]" />,
+      title: language === 'ar' ? 'جدولة الفرق والمسارات' : 'Smart Crew Scheduling',
+      desc: language === 'ar' ? 'تنسيق الزيارات اليومية والمتابعة الفورية.' : 'Coordinate routes, dispatches, and client updates.',
+    },
+    {
+      icon: <FileCheck2 className="w-[18px] h-[18px]" />,
+      title: language === 'ar' ? 'الفوترة وبوابة العملاء' : 'Unified Billing & Client Portal',
+      desc: language === 'ar' ? 'وصول فوري للفواتير وسجلات الخدمة.' : 'Instant invoice visibility and service history.',
+    },
+  ];
+
+  const backButton = authState !== 'signin_email' && (
+    <button
+      type="button"
+      onClick={handleBack}
+      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12.5px] font-medium transition-colors cursor-pointer select-none ${
+        isDark
+          ? 'text-slate-300 hover:text-white hover:bg-white/5'
+          : 'text-slate-600 hover:text-[#11181c] hover:bg-slate-100'
+      }`}
+    >
+      <ArrowLeft className={`w-4 h-4 text-[#23bcc3] ${isRtl ? 'rotate-180' : ''}`} />
+      <span>{language === 'ar' ? 'رجوع' : 'Back'}</span>
+    </button>
+  );
+
+  const authHeader = (() => {
+    switch (authState) {
+      case 'signin_email':
+        return {
+          title: language === 'ar' ? 'مرحباً بعودتك' : 'Welcome back',
+          subtitle:
+            language === 'ar'
+              ? 'سجّل الدخول إلى حساب Wingi Connect للمتابعة'
+              : 'Sign in to your Wingi Connect workspace to continue',
+        };
+      case 'signin_password':
+        return {
+          title: language === 'ar' ? 'أدخل كلمة المرور' : 'Enter your password',
+          subtitle:
+            language === 'ar'
+              ? 'أكمل التحقق للوصول إلى لوحة العمليات'
+              : 'Verify your credentials to access your workspace',
+        };
+      case 'forgot_password':
+        return {
+          title: language === 'ar' ? 'استعادة كلمة المرور' : 'Reset password',
+          subtitle:
+            language === 'ar'
+              ? 'أدخل بريدك المؤسسي وسنساعدك في استعادة الوصول'
+              : 'Enter your registered email to restore account access',
+        };
+      case 'link_account':
+        return {
+          title:
+            language === 'ar'
+              ? `ربط حساب ${pendingFederatedLink?.provider === 'apple' ? 'Apple' : 'Google'}`
+              : `Link ${pendingFederatedLink?.provider === 'apple' ? 'Apple' : 'Google'} account`,
+          subtitle:
+            language === 'ar'
+              ? 'أدخل بيانات Wingi مرة واحدة لتفعيل الدخول السريع'
+              : 'Verify your Wingi credentials once to enable one-tap sign-in',
+        };
+      case 'signup':
+        return {
+          title: language === 'ar' ? 'طلب حساب جديد' : 'Request an account',
+          subtitle:
+            language === 'ar'
+              ? 'أرسل طلبك لمراجعة واعتماد مسؤول تقنية المعلومات'
+              : 'Submit your details for administrator approval',
+        };
+      case 'pending_auth':
+        return {
+          title: language === 'ar' ? 'بانتظار الاعتماد' : 'Approval pending',
+          subtitle:
+            language === 'ar'
+              ? 'تم حفظ طلبك بنجاح وبانتظار موافقة الإدارة'
+              : 'Your request is saved and awaiting administrator review',
+        };
+      case 'verify_otp':
+        return {
+          title: language === 'ar' ? 'التحقق من الرمز' : 'Verify access code',
+          subtitle:
+            language === 'ar'
+              ? 'أدخل رمز التحقق المكون من 6 أرقام للمتابعة'
+              : 'Enter your 6-digit one-time verification code',
+        };
+      case 'reset_password':
+        return {
+          title: language === 'ar' ? 'إنشاء كلمة مرور جديدة' : 'Set your password',
+          subtitle:
+            language === 'ar'
+              ? 'اختر كلمة مرور قوية لتأمين حسابك'
+              : 'Choose a secure password to finish activating your account',
+        };
+    }
+  })();
 
   return (
-    <div className={`min-h-screen ${theme === 'dark' ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-800'} flex flex-col justify-between p-4 md:p-8 relative overflow-hidden font-sans select-none`} dir={isRtl ? 'rtl' : 'ltr'}>
-      
-      {/* Visual surrounding background grids and glowing atmospheric points */}
-      <div className="absolute top-[-10%] left-[-10%] w-[55%] h-[55%] bg-indigo-500/5 rounded-full blur-[140px] pointer-events-none"></div>
-      <div className="absolute bottom-[-15%] right-[-10%] w-[55%] h-[55%] bg-purple-500/5 rounded-full blur-[140px] pointer-events-none"></div>
+    <div
+      className={`min-h-screen flex flex-col lg:flex-row font-sans overflow-x-hidden ${
+        isDark ? 'bg-[#0e1418] text-slate-100' : 'bg-[#f4f7f8] text-[#11181c]'
+      }`}
+      dir={isRtl ? 'rtl' : 'ltr'}
+    >
+      {/* ==================== DESKTOP BRAND PANEL ==================== */}
+      <aside className="hidden lg:flex lg:w-[46%] xl:w-[44%] relative flex-col justify-between p-10 xl:p-14 bg-[#0d161a] text-white overflow-hidden shrink-0">
+        {/* Subtle GPU-animated turquoise atmospheric orbs */}
+        <div
+          aria-hidden="true"
+          className="wingi-orb-a pointer-events-none absolute -top-24 -start-24 w-[420px] h-[420px] rounded-full"
+          style={{
+            background: 'radial-gradient(circle, rgba(35,188,195,0.28) 0%, rgba(35,188,195,0.06) 48%, transparent 72%)',
+          }}
+        />
+        <div
+          aria-hidden="true"
+          className="wingi-orb-b pointer-events-none absolute -bottom-32 -end-20 w-[460px] h-[460px] rounded-full"
+          style={{
+            background: 'radial-gradient(circle, rgba(35,188,195,0.18) 0%, rgba(16,96,102,0.08) 46%, transparent 72%)',
+          }}
+        />
 
-      {/* Top Banner Navigation bar */}
-      <div className={`max-w-6xl mx-auto w-full z-10 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-3 py-2.5 sm:py-4 border-b ${theme === 'dark' ? 'border-slate-800' : 'border-slate-200'}`}>
-        <div className="flex items-center gap-2 min-w-0 shrink">
-          <div className="flex items-center justify-center bg-transparent shrink-0">
-            <WingiLogo size="header" showTagline={false} />
-          </div>
-          <div className="text-left min-w-0">
-            <h1 className={`text-[13px] sm:text-base font-black tracking-tight flex flex-wrap items-center gap-1.5 ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
-              <span className="truncate">Wingi Connect</span>
-              <span className={`hidden sm:inline-block text-[8px] font-black border px-2 py-0.5 rounded-full uppercase tracking-widest font-mono whitespace-nowrap ${theme === 'dark' ? 'bg-cyan-950 text-cyan-400 border-cyan-900' : 'bg-cyan-50 text-cyan-700 border-cyan-200'}`}>
-                RBAC ACCESS CONTROL
+        {/* Delicate concentric water-drop ripple rings */}
+        <div aria-hidden="true" className="pointer-events-none absolute top-[34%] start-[50%] -translate-x-1/2 -translate-y-1/2 w-[380px] h-[380px]">
+          <div className="wingi-ripple-ring absolute inset-0 rounded-full border border-[#23bcc3]/20" />
+          <div
+            className="wingi-ripple-ring absolute inset-10 rounded-full border border-[#23bcc3]/15"
+            style={{ animationDelay: '1.8s' }}
+          />
+          <div
+            className="wingi-ripple-ring absolute inset-20 rounded-full border border-[#23bcc3]/10"
+            style={{ animationDelay: '3.6s' }}
+          />
+        </div>
+
+        {/* Subtle geometric top hairline */}
+        <div className="relative z-10 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-white/10 border border-white/10 flex items-center justify-center p-1.5">
+              <WingiLogo size="xs" isLink={false} />
+            </div>
+            <div className="text-start">
+              <span className="block text-[17px] font-bold tracking-tight text-white leading-none">
+                Wingi Connect
               </span>
-            </h1>
-            <p className={`hidden sm:block text-[9px] font-bold uppercase tracking-widest leading-none mt-1 truncate ${theme === 'dark' ? 'text-slate-500' : 'text-slate-400'}`}>Enterprise Dual-Authorization Infrastructure</p>
+              <span className="block text-[12px] text-[#7fe0e4]/85 mt-1">
+                {language === 'ar' ? 'منصة إدارة العمليات' : 'Operations Suite'}
+              </span>
+            </div>
           </div>
         </div>
 
-        {/* Global actions & Language Switcher */}
-        <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-3 shrink-0">
+        {/* Center Identity Showcase */}
+        <div className="relative z-10 my-auto py-10 space-y-8 max-w-md">
+          <div className="space-y-4">
+            <div className="inline-flex items-center justify-center wingi-droplet-bob">
+              <div className="relative w-24 h-24 rounded-3xl bg-white/[0.06] border border-[#23bcc3]/25 flex items-center justify-center p-3 shadow-[0_24px_60px_-20px_rgba(35,188,195,0.45)]">
+                <WingiLogo size="md" isLink={false} />
+              </div>
+            </div>
+
+            <h2 className="text-[32px] xl:text-[38px] font-bold tracking-[-0.025em] leading-[1.15] text-white">
+              {language === 'ar' ? 'عملياتك المؤسسية، في مكان واحد.' : 'Clean operations, effortlessly connected.'}
+            </h2>
+            <p className="text-[14.5px] leading-relaxed text-slate-300/90 max-w-[38ch]">
+              {language === 'ar'
+                ? 'أدِر الجداول اليومية، وسجلات الامتثال، والعملاء، والفواتير من بوابة موحدة وسريعة.'
+                : 'Manage schedules, compliance certificates, client accounts, and billing from one unified enterprise workspace.'}
+            </p>
+          </div>
+
+          <div className="space-y-4 pt-2 border-t border-white/10">
+            {brandFeatures.map((item, idx) => (
+              <div key={idx} className="flex items-start gap-3.5">
+                <span className="w-9 h-9 rounded-xl bg-[#23bcc3]/15 text-[#4ad6dc] flex items-center justify-center shrink-0 mt-0.5">
+                  {item.icon}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[13.5px] font-semibold text-white leading-snug">{item.title}</p>
+                  <p className="text-[12.5px] text-slate-400 leading-snug mt-0.5">{item.desc}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Footer metadata */}
+        <div className="relative z-10 flex items-center justify-between text-[12px] text-slate-400/80 border-t border-white/10 pt-5">
+          <span>Wingi Solutions</span>
+          <span className="tabular-nums font-mono text-[11.5px] text-slate-400">{APP_VERSION}</span>
+        </div>
+      </aside>
+
+      {/* ==================== RIGHT / MOBILE AUTH WORKSPACE ==================== */}
+      <div className="flex-1 flex flex-col min-h-screen relative">
+        {/* Mobile Signature Curved Brand Header (Flutter-inspired) */}
+        <div className="lg:hidden relative bg-[#0d161a] text-white px-5 pt-5 pb-12 overflow-hidden shrink-0">
+          <div
+            aria-hidden="true"
+            className="wingi-orb-a pointer-events-none absolute -top-16 -end-16 w-60 h-60 rounded-full"
+            style={{
+              background: 'radial-gradient(circle, rgba(35,188,195,0.34) 0%, transparent 70%)',
+            }}
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-2 start-[-40px] w-48 h-48 rounded-full"
+            style={{
+              background: 'radial-gradient(circle, rgba(35,188,195,0.16) 0%, transparent 70%)',
+            }}
+          />
+
+          {/* Mobile top controls */}
+          <div className="relative z-10 flex items-center justify-between gap-2 mb-6">
+            {onNavigateHome ? (
+              <button
+                type="button"
+                onClick={onNavigateHome}
+                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-xl bg-white/10 hover:bg-white/15 text-white text-[12.5px] font-medium transition cursor-pointer whitespace-nowrap"
+              >
+                <Home className="w-3.5 h-3.5 text-[#4ad6dc]" />
+                <span>{language === 'ar' ? 'الرئيسية' : 'Home'}</span>
+              </button>
+            ) : (
+              <span />
+            )}
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setTheme(isDark ? 'light' : 'dark')}
+                aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+                className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/15 text-white flex items-center justify-center transition cursor-pointer"
+              >
+                {isDark ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-[#4ad6dc]" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setLanguage(language === 'ar' ? 'en' : 'ar')}
+                className="min-h-[36px] px-3 rounded-xl bg-white/10 hover:bg-white/15 text-white text-[12px] font-semibold transition cursor-pointer whitespace-nowrap"
+              >
+                {language === 'ar' ? 'EN' : 'عربي'}
+              </button>
+            </div>
+          </div>
+
+          {/* Mobile Centered Logo */}
+          <div className="relative z-10 flex flex-col items-center text-center gap-2.5">
+            <div className="w-16 h-16 rounded-2xl bg-white/10 border border-[#23bcc3]/30 flex items-center justify-center p-2 shadow-[0_14px_34px_-12px_rgba(35,188,195,0.5)]">
+              <WingiLogo size="sm" isLink={false} />
+            </div>
+            <div>
+              <h1 className="text-[20px] font-bold tracking-tight text-white leading-tight">Wingi Connect</h1>
+              <p className="text-[12.5px] text-slate-300/85 mt-0.5">
+                {language === 'ar' ? 'بوابة العمليات المؤسسية' : 'Enterprise Operations Portal'}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Desktop Minimal Top Controls */}
+        <header className="hidden lg:flex items-center justify-end gap-2.5 px-8 pt-6 pb-2 shrink-0">
           {onNavigateHome && (
             <button
               type="button"
               onClick={onNavigateHome}
-              className={`min-h-[36px] px-3 py-1.5 text-[10px] font-black uppercase tracking-wider rounded-xl transition cursor-pointer flex items-center gap-1.5 border whitespace-nowrap ${
-                theme === 'dark'
-                  ? 'bg-slate-900 border-slate-800 text-slate-300 hover:text-white hover:bg-slate-800'
-                  : 'bg-white border-slate-200 text-slate-700 hover:text-slate-950 hover:bg-slate-100 shadow-xs'
+              className={`min-h-[38px] px-3.5 rounded-xl text-[13px] font-medium transition cursor-pointer inline-flex items-center gap-1.5 border whitespace-nowrap ${
+                isDark
+                  ? 'bg-[#151d22] border-[#243037] text-slate-300 hover:text-white hover:border-[#34464f]'
+                  : 'bg-white border-[#dde4e8] text-slate-700 hover:text-[#11181c] hover:bg-slate-50 shadow-[0_1px_2px_rgba(15,23,42,0.04)]'
               }`}
             >
+              <Home className="w-4 h-4 text-[#23bcc3]" />
               <span>{language === 'ar' ? 'الرئيسية' : 'Home'}</span>
             </button>
           )}
 
-          {/* Theme Selector */}
-          <div className="flex items-center gap-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-2xl p-1 shrink-0">
+          <div
+            className={`inline-flex items-center p-1 rounded-xl border ${
+              isDark ? 'bg-[#151d22] border-[#243037]' : 'bg-white border-[#dde4e8] shadow-[0_1px_2px_rgba(15,23,42,0.04)]'
+            }`}
+          >
             <button
               type="button"
               onClick={() => setTheme('light')}
-              className={`p-1.5 rounded-lg transition cursor-pointer flex items-center justify-center ${
-                theme === 'light'
-                  ? 'bg-amber-50 text-amber-500 shadow-xs border border-amber-100'
-                  : 'text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300'
+              aria-label={language === 'ar' ? 'الوضع المضيء' : 'Light Mode'}
+              className={`p-1.5 rounded-lg transition cursor-pointer ${
+                !isDark
+                  ? 'bg-[#eaf8f9] text-[#0e7c82]'
+                  : 'text-slate-400 hover:text-slate-200'
               }`}
-              title={language === 'ar' ? 'الوضع المضيء' : 'Light Mode'}
             >
-              <Sun className="w-3.5 h-3.5" />
+              <Sun className="w-4 h-4" />
             </button>
             <button
               type="button"
               onClick={() => setTheme('dark')}
-              className={`p-1.5 rounded-lg transition cursor-pointer flex items-center justify-center ${
-                theme === 'dark'
-                  ? 'bg-slate-800 text-indigo-400 shadow-xs border border-slate-700'
-                  : 'text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300'
+              aria-label={language === 'ar' ? 'الوضع الداكن' : 'Dark Mode'}
+              className={`p-1.5 rounded-lg transition cursor-pointer ${
+                isDark
+                  ? 'bg-[#23bcc3]/18 text-[#4ad6dc]'
+                  : 'text-slate-400 hover:text-slate-700'
               }`}
-              title={language === 'ar' ? 'الوضع الداكن' : 'Dark Mode'}
             >
-              <Moon className="w-3.5 h-3.5" />
+              <Moon className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="flex items-center gap-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm rounded-2xl p-1 shrink-0">
+          <div
+            className={`inline-flex items-center p-1 rounded-xl border ${
+              isDark ? 'bg-[#151d22] border-[#243037]' : 'bg-white border-[#dde4e8] shadow-[0_1px_2px_rgba(15,23,42,0.04)]'
+            }`}
+          >
             <button
               type="button"
               onClick={() => setLanguage('en')}
-              className={`px-2.5 sm:px-3 py-1 text-[10px] font-black uppercase tracking-wider rounded-xl transition cursor-pointer whitespace-nowrap ${
+              className={`px-3 py-1 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap ${
                 language === 'en'
-                  ? 'bg-indigo-600 text-white shadow-md'
-                  : 'text-slate-500 hover:text-slate-700'
+                  ? 'bg-[#138d93] text-white'
+                  : isDark
+                    ? 'text-slate-400 hover:text-slate-200'
+                    : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               EN
@@ -1263,397 +1790,410 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
             <button
               type="button"
               onClick={() => setLanguage('ar')}
-              className={`px-2.5 sm:px-3 py-1 text-[10px] font-black uppercase tracking-wider rounded-xl transition cursor-pointer whitespace-nowrap ${
+              className={`px-3 py-1 rounded-lg text-[12px] font-semibold transition cursor-pointer whitespace-nowrap ${
                 language === 'ar'
-                  ? 'bg-indigo-600 text-white shadow-md'
-                  : 'text-slate-500 hover:text-slate-700'
+                  ? 'bg-[#138d93] text-white'
+                  : isDark
+                    ? 'text-slate-400 hover:text-slate-200'
+                    : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               عربي
             </button>
           </div>
-          <span className="hidden sm:inline-block text-[9.5px] font-extrabold text-slate-500 dark:text-slate-400 uppercase tracking-widest bg-white dark:bg-slate-900 px-3.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 shadow-sm whitespace-nowrap">
-            Status: <strong className="text-emerald-600">● Live Gateway</strong>
-          </span>
-        </div>
-      </div>
+        </header>
 
-      {/* Main Authentication Card Grid */}
-      <div className="max-w-6xl mx-auto w-full grid grid-cols-1 lg:grid-cols-12 gap-8 items-center my-auto z-10 py-8">
-        
-        {/* Left Side: Custom branding centered artwork and subtitle */}
-        <div className="lg:col-span-6 flex flex-col items-center lg:items-start text-center lg:text-left space-y-6">
-          <WingiLogo size="xl" showTagline={true} />
-          <div className="space-y-2 max-w-md">
-            <h3 className="text-sm font-black tracking-wider text-indigo-600 uppercase font-mono">Operations Portal</h3>
-            <p className={`text-xs leading-relaxed ${theme === 'dark' ? 'text-slate-300' : 'text-slate-600'}`}>
-              Manage operations calendars, corporate logistics, clients, accounting ledger, and facilities schedules safely. New accounts require central clearance from the designated Owner / IT administrator workspace.
-            </p>
-          </div>
-        </div>
+        {/* Subtle desktop background ambient sheen */}
+        <div
+          aria-hidden="true"
+          className="hidden lg:block pointer-events-none absolute top-0 end-0 w-[420px] h-[420px] opacity-60"
+          style={{
+            background: isDark
+              ? 'radial-gradient(circle at 80% 15%, rgba(35,188,195,0.09) 0%, transparent 65%)'
+              : 'radial-gradient(circle at 80% 15%, rgba(35,188,195,0.08) 0%, transparent 65%)',
+          }}
+        />
 
-        {/* Right Side: The Authentication Container (Styled cleanly like Google Material cards) */}
-        <div className="lg:col-span-6 flex justify-center font-sans">
-          <div className={`rounded-3xl p-7 md:p-8 w-full max-w-md shadow-xl relative overflow-hidden flex flex-col justify-between border ${theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-            
-            {/* Top Google-style status header */}
-            <div className="space-y-4 mb-6">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Authorization Portal</span>
-                </div>
-                {authState !== 'signin_email' && (
-                  <button
-                    type="button"
-                    onClick={handleBack}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 border rounded-lg text-[9px] font-bold uppercase tracking-widest transition cursor-pointer select-none active:scale-95 ${
-                      theme === 'dark' 
-                        ? 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300 hover:text-white' 
-                        : 'bg-slate-50 hover:bg-slate-100 border-slate-200 hover:border-slate-300 text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <ArrowLeft className="w-3 h-3 text-indigo-500" />
-                    <span>Back</span>
-                  </button>
-                )}
-              </div>
-              
-              {/* Context Header Switcher */}
-              <div className="text-left space-y-1">
-                {authState === 'signin_email' && (
-                  <>
-                    <h3 className={`text-xl font-black ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>Sign In</h3>
-                    <p className={`text-xs leading-relaxed ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>Enter your registered institutional corporate email identifier to continue</p>
-                  </>
-                )}
-                {authState === 'signin_password' && (
-                  <>
-                    <div className={`flex items-center gap-2 mb-2 p-1 rounded-xl border w-fit ${theme === 'dark' ? 'bg-slate-950 border-slate-800' : 'bg-slate-100 border-slate-200'}`}>
-                      <div className="w-6 h-6 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-[10px] text-white">
-                        {matchingProfile?.name ? matchingProfile.name.split(' ').map(n=>n[0]).join('') : 'U'}
-                      </div>
-                      <span className={`text-[10.5px] font-bold pr-2 ${theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>{matchingProfile?.email}</span>
-                    </div>
-                    <h3 className={`text-xl font-black ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>Input Password</h3>
-                    <p className={`text-xs ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>Complete gateway clearance with your password keys</p>
-                  </>
-                )}
-                {authState === 'link_account' && (
-                  <>
-                    <h3 className={`text-xl font-black ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
-                      {language === 'ar'
-                        ? `ربط حساب ${pendingFederatedLink?.provider === 'apple' ? 'Apple' : 'Google'} بحساب Wingi`
-                        : `Link ${pendingFederatedLink?.provider === 'apple' ? 'Apple' : 'Google'} to Wingi`}
-                    </h3>
-                    <p className={`text-xs ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>
-                      {language === 'ar'
-                        ? 'اربط هذا الحساب بحسابك المؤسسي الحالي لتسجيل الدخول بضغطة واحدة لاحقاً.'
-                        : 'Verify your existing Wingi corporate credentials once to connect 1-tap login.'}
-                    </p>
-                  </>
-                )}
-                {authState === 'signup' && (
-                  <>
-                    <h3 className={`text-xl font-black font-sans ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>Create Corporate Profile</h3>
-                    <p className={`text-xs ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'} font-medium`}>Verify credentials for a brand new account authorization request</p>
-                  </>
-                )}
-                {authState === 'pending_auth' && (
-                  <>
-                    <h3 className="text-xl font-black text-indigo-600">Clearance Pending...</h3>
-                    <p className={`text-xs leading-relaxed font-semibold ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>Your dynamic request is dispatched. A designated Approver (Owner/IT) must review and authorize your account.</p>
-                  </>
-                )}
-                {authState === 'verify_otp' && (
-                  <>
-                    <h3 className={`text-xl font-black flex items-center gap-2 ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
-                      <Smartphone className="w-5 h-5 text-indigo-500" />
-                      Two-Factor Passcode Authorized
-                    </h3>
-                    <p className={`text-xs ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>Input the institutional 6-digit One-Time OTP confirmation code</p>
-                  </>
-                )}
-                {authState === 'reset_password' && (
-                  <>
-                    <h3 className={`text-xl font-black ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>Set Dynamic Credentials</h3>
-                    <p className={`text-xs ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>Establish your secure permanent corporate password</p>
-                  </>
-                )}
-              </div>
+        {/* ==================== FORM CARD CONTAINER ==================== */}
+        <main className="relative z-10 flex-1 flex flex-col justify-start lg:justify-center items-center px-4 sm:px-8 pb-8 -mt-6 lg:mt-0 lg:py-6">
+          <div
+            className={`wingi-auth-card-rise w-full max-w-[460px] rounded-[28px] overflow-hidden border transition-colors ${
+              isDark
+                ? 'bg-[#141c21] border-[#232f37] shadow-[0_28px_70px_-30px_rgba(0,0,0,0.8)]'
+                : 'bg-white border-[#e4eaee] shadow-[0_24px_64px_-32px_rgba(15,35,42,0.18)]'
+            }`}
+          >
+            {/* Slim top turquoise brand accent bar (indeterminate sheen while loading) */}
+            <div className="relative h-[3px] w-full bg-[#23bcc3]/15 overflow-hidden">
+              {(loading || googleLoading || appleLoading) && (
+                <div className="wingi-progress-sheen absolute inset-y-0 start-0 w-1/2 bg-gradient-to-r from-transparent via-[#23bcc3] to-transparent" />
+              )}
+              {!loading && !googleLoading && !appleLoading && (
+                <div className="h-full w-full bg-gradient-to-r from-[#23bcc3]/70 via-[#23bcc3] to-[#0f7e84]/80" />
+              )}
             </div>
 
-            {/* Error alerts */}
-            {errorMsg && (
-              <div className={`mb-4 p-3.5 border text-[11px] font-extrabold rounded-xl flex flex-col gap-2 text-left animate-shake ${
-                theme === 'dark'
-                  ? 'bg-rose-500/15 border-rose-500/30 text-rose-200'
-                  : 'bg-rose-50 border-rose-200 text-rose-700'
-              }`}>
-                <div className="flex items-start gap-2">
-                  <AlertCircle className={`w-4 h-4 shrink-0 mt-0.5 ${theme === 'dark' ? 'text-rose-400' : 'text-rose-600'}`} />
-                  <span className="leading-normal select-text">{errorMsg}</span>
+            <div className="p-6 sm:p-8 lg:p-9 space-y-6">
+              {/* Top Back Control (sub-steps only) + Context Title */}
+              <div className="space-y-4">
+                {backButton && <div className="-ms-2">{backButton}</div>}
+
+                <div className="space-y-1.5">
+                  {authState === 'signin_password' && matchingProfile && (
+                    <div
+                      className={`inline-flex items-center gap-2.5 px-2.5 py-1.5 mb-2 rounded-xl border ${
+                        isDark ? 'bg-[#10171b] border-[#26333b]' : 'bg-[#f4f7f8] border-[#e2e8ec]'
+                      }`}
+                    >
+                      <span className="w-6 h-6 rounded-lg bg-[#138d93] text-white text-[11px] font-bold flex items-center justify-center shrink-0">
+                        {matchingProfile.name
+                          ? matchingProfile.name
+                              .split(' ')
+                              .map((n) => n[0])
+                              .slice(0, 2)
+                              .join('')
+                              .toUpperCase()
+                          : 'U'}
+                      </span>
+                      <span className={`text-[12.5px] font-medium truncate max-w-[260px] ${isDark ? 'text-slate-200' : 'text-slate-700'}`}>
+                        {matchingProfile.email}
+                      </span>
+                    </div>
+                  )}
+
+                  <h2
+                    className={`text-[24px] sm:text-[26px] font-bold tracking-[-0.02em] leading-tight ${
+                      isDark ? 'text-white' : 'text-[#11181c]'
+                    }`}
+                  >
+                    {authHeader.title}
+                  </h2>
+                  <p className={`text-[13.5px] leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                    {authHeader.subtitle}
+                  </p>
                 </div>
-                {popupBlockedUrl && (
-                  <a
-                    href={popupBlockedUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className={`self-start inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition ${
-                      theme === 'dark'
-                        ? 'bg-rose-500/25 hover:bg-rose-500/40 text-white'
-                        : 'bg-rose-600 hover:bg-rose-700 text-white'
-                    }`}
-                  >
-                    <span>{language === 'ar' ? 'فتح في علامة تبويب جديدة' : 'Open in New Tab to Sign In'}</span>
-                    <ArrowRight className="w-3 h-3" />
-                  </a>
-                )}
               </div>
-            )}
 
-            {/* Info Alerts */}
-            {infoMsg && (
-              <div className={`mb-4 p-3 border text-[11px] font-bold rounded-xl flex items-start gap-2 text-left ${
-                theme === 'dark'
-                  ? 'bg-indigo-500/15 border-indigo-500/30 text-indigo-200'
-                  : 'bg-indigo-50 border-indigo-200 text-indigo-700'
-              }`}>
-                <CheckCircle2 className={`w-4 h-4 shrink-0 mt-0.5 ${theme === 'dark' ? 'text-indigo-400' : 'text-indigo-600'}`} />
-                <span className="leading-normal">{infoMsg}</span>
-              </div>
-            )}
-
-            {/* --- SEQUENCE VIEWS FOR FORM ACTIONS --- */}
-            <div className="flex-1">
-
-              {/* Portal Mode Switcher */}
-              {authState === 'signin_email' && (
-                <div className="grid grid-cols-2 gap-1.5 bg-slate-100 dark:bg-slate-950 p-1.5 rounded-2xl mb-5 border border-slate-200 dark:border-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => setLoginPortalMode('staff')}
-                    className={`py-2 px-3 text-[10px] font-black uppercase tracking-wider rounded-xl transition cursor-pointer flex items-center justify-center gap-1.5 ${
-                      loginPortalMode === 'staff'
-                        ? 'bg-indigo-600 text-white shadow-md'
-                        : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
-                    }`}
-                  >
-                    <UserCheck className="w-3.5 h-3.5" />
-                    <span>Staff Portal</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLoginPortalMode('client');
-                      if (onAccessClientPortal) onAccessClientPortal();
-                    }}
-                    className={`py-2 px-3 text-[10px] font-black uppercase tracking-wider rounded-xl transition cursor-pointer flex items-center justify-center gap-1.5 ${
-                      loginPortalMode === 'client'
-                        ? 'bg-emerald-600 text-white shadow-md'
-                        : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
-                    }`}
-                  >
-                    <Globe className="w-3.5 h-3.5" />
-                    <span>Client Portal</span>
-                  </button>
+              {/* Error Feedback Banner */}
+              {errorMsg && (
+                <div
+                  role="alert"
+                  className={`animate-shake p-3.5 rounded-2xl border text-[13px] leading-snug flex flex-col gap-2.5 ${
+                    isDark
+                      ? 'bg-rose-500/12 border-rose-500/30 text-rose-200'
+                      : 'bg-rose-50 border-rose-200 text-rose-700'
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5">
+                    <AlertCircle className={`w-[18px] h-[18px] shrink-0 mt-0.5 ${isDark ? 'text-rose-400' : 'text-rose-600'}`} />
+                    <span className="select-text">{errorMsg}</span>
+                  </div>
+                  {popupBlockedUrl && (
+                    <a
+                      href={popupBlockedUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="self-start inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[12px] font-semibold transition"
+                    >
+                      <span>{language === 'ar' ? 'فتح في علامة تبويب جديدة' : 'Open in new tab'}</span>
+                      <ArrowRight className={`w-3.5 h-3.5 ${isRtl ? 'rotate-180' : ''}`} />
+                    </a>
+                  )}
                 </div>
               )}
 
-              {/* 1. SIGNIN STEP ONE: EMAIL */}
-              {authState === 'signin_email' && loginPortalMode === 'staff' && (
-                <form onSubmit={handleEmailNext} className="space-y-4 text-left animate-fade-in">
-                  
+              {/* Success / Info Feedback Banner */}
+              {infoMsg && (
+                <div
+                  role="status"
+                  className={`p-3.5 rounded-2xl border text-[13px] leading-snug flex items-start gap-2.5 ${
+                    isDark
+                      ? 'bg-[#23bcc3]/12 border-[#23bcc3]/30 text-[#9becef]'
+                      : 'bg-[#effbfc] border-[#b7e9ec] text-[#0c686d]'
+                  }`}
+                >
+                  <CheckCircle2 className={`w-[18px] h-[18px] shrink-0 mt-0.5 ${isDark ? 'text-[#39d0d6]' : 'text-[#128d93]'}`} />
+                  <span>{infoMsg}</span>
+                </div>
+              )}
 
-
-                  <div className="space-y-1.5">
-                    <label className="block text-[8.5px] font-black uppercase tracking-widest text-slate-400 font-sans">Institutional Corporate Email</label>
-                    <input
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="e.g. ahsan.a@pristineflow.com"
-                      className={gateInputClass}
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-2 pt-1">
-                    <input
-                      type="checkbox"
-                      id="rememberMeStaff"
-                      checked={rememberMe}
-                      onChange={(e) => {
-                        const val = e.target.checked;
-                        setRememberMe(val);
-                        localStorage.setItem('wingi_remember_me', val ? 'true' : 'false');
-                        if (!val) {
-                          localStorage.removeItem('wingi_remembered_email');
-                          localStorage.removeItem('wingi_remembered_pass');
-                        }
-                      }}
-                      className="w-3.5 h-3.5 accent-indigo-600 rounded cursor-pointer"
-                    />
-                    <label htmlFor="rememberMeStaff" className="text-[11px] font-medium text-slate-600 dark:text-slate-400 cursor-pointer select-none">
-                      Remember username & passcode
-                    </label>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={loading || googleLoading || appleLoading}
-                    className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs uppercase tracking-widest rounded-xl transition flex items-center justify-center gap-2 cursor-pointer shadow-md disabled:opacity-60"
+              {/* Animated View Container */}
+              <div key={`${authState}-${loginPortalMode}`} className="wingi-auth-enter">
+                {/* Staff / Client Portal Segmented Switcher */}
+                {authState === 'signin_email' && (
+                  <div
+                    className={`grid grid-cols-2 p-1 rounded-2xl mb-6 border ${
+                      isDark ? 'bg-[#0f161a] border-[#222e36]' : 'bg-[#f1f5f7] border-[#e2e8ec]'
+                    }`}
                   >
-                    {loading ? <WingiInlineLoader className="w-5 h-5" /> : 'Next'}
-                    {!loading && <ArrowRight className="w-4 h-4 text-indigo-300" />}
-                  </button>
-
-                  <div className="relative flex items-center py-1">
-                    <div className={`flex-grow border-t ${theme === 'dark' ? 'border-slate-800' : 'border-slate-200'}`}></div>
-                    <span className={`px-3 text-[10px] font-bold uppercase tracking-widest ${theme === 'dark' ? 'text-slate-500' : 'text-slate-400'}`}>
-                      {language === 'ar' ? 'أو' : 'OR'}
-                    </span>
-                    <div className={`flex-grow border-t ${theme === 'dark' ? 'border-slate-800' : 'border-slate-200'}`}></div>
-                  </div>
-
-                  <div className="space-y-2.5">
                     <button
                       type="button"
-                      onClick={() => handleFederatedSignIn('google')}
-                      disabled={googleLoading || appleLoading || loading}
-                      className={`w-full py-3 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60 ${
-                        theme === 'dark'
-                          ? 'bg-slate-950 hover:bg-slate-800 border-slate-700 text-slate-100'
-                          : 'bg-white hover:bg-slate-50 border-slate-300 text-slate-800 shadow-xs'
+                      onClick={() => setLoginPortalMode('staff')}
+                      className={`min-h-[40px] px-3 rounded-xl text-[13px] font-semibold transition-all duration-200 cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap ${
+                        loginPortalMode === 'staff'
+                          ? isDark
+                            ? 'bg-[#1c2830] text-[#4ad6dc] shadow-sm'
+                            : 'bg-white text-[#0e7c82] shadow-[0_2px_8px_-2px_rgba(15,23,42,0.1)]'
+                          : isDark
+                            ? 'text-slate-400 hover:text-slate-200'
+                            : 'text-slate-600 hover:text-[#11181c]'
                       }`}
                     >
-                      {googleLoading ? (
-                        <WingiInlineLoader className="w-5 h-5" />
-                      ) : (
-                        <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                          <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/>
-                          <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"/>
-                          <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"/>
-                          <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"/>
-                        </svg>
-                      )}
-                      <span>{language === 'ar' ? 'تسجيل الدخول بحساب Google' : 'Continue with Google'}</span>
+                      <UserCheck className="w-4 h-4" />
+                      <span>{language === 'ar' ? 'الموظفين' : 'Staff Portal'}</span>
                     </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleFederatedSignIn('apple')}
-                      disabled={appleLoading || googleLoading || loading}
-                      className={`w-full py-3 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60 ${
-                        theme === 'dark'
-                          ? 'bg-white hover:bg-slate-100 border-white text-slate-950 shadow-xs'
-                          : 'bg-slate-950 hover:bg-slate-900 border-slate-950 text-white shadow-xs'
-                      }`}
-                    >
-                      {appleLoading ? (
-                        <WingiInlineLoader className="w-5 h-5" />
-                      ) : (
-                        <svg className="w-4 h-4 shrink-0 fill-current" viewBox="0 0 24 24" aria-hidden="true">
-                          <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09l.01-.01ZM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25Z"/>
-                        </svg>
-                      )}
-                      <span>{language === 'ar' ? 'تسجيل الدخول بحساب Apple' : 'Continue with Apple'}</span>
-                    </button>
-                  </div>
-
-                  <div className={`pt-4 border-t flex justify-between items-center text-xs ${theme === 'dark' ? 'border-slate-800' : 'border-slate-100'}`}>
-                    <span className={`font-bold ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>New user?</span>
                     <button
                       type="button"
                       onClick={() => {
-                        setAuthState('signup');
-                        setErrorMsg(null);
-                        setInfoMsg(null);
+                        setLoginPortalMode('client');
+                        if (onAccessClientPortal) onAccessClientPortal();
                       }}
-                      className="text-indigo-400 hover:text-indigo-300 font-black hover:underline cursor-pointer"
+                      className={`min-h-[40px] px-3 rounded-xl text-[13px] font-semibold transition-all duration-200 cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap ${
+                        loginPortalMode === 'client'
+                          ? isDark
+                            ? 'bg-[#1c2830] text-[#4ad6dc] shadow-sm'
+                            : 'bg-white text-[#0e7c82] shadow-[0_2px_8px_-2px_rgba(15,23,42,0.1)]'
+                          : isDark
+                            ? 'text-slate-400 hover:text-slate-200'
+                            : 'text-slate-600 hover:text-[#11181c]'
+                      }`}
                     >
-                      Create Account
+                      <Globe className="w-4 h-4" />
+                      <span>{language === 'ar' ? 'العملاء' : 'Client Portal'}</span>
                     </button>
                   </div>
+                )}
 
-                  {onAccessClientPortal && (
-                    <div className={`mt-4 p-3 rounded-2xl flex flex-col gap-2 text-center border ${
-                      theme === 'dark' ? 'bg-indigo-950/20 border-indigo-900/40' : 'bg-indigo-50/50 border-indigo-100'
-                    }`}>
-                      <div className="space-y-0.5">
-                        <span className={`text-[10px] font-black uppercase tracking-widest font-mono block ${theme === 'dark' ? 'text-indigo-400' : 'text-indigo-600'}`}>
-                          {t('accessClientPortal')}
+                {/* 1. PRIMARY WELCOME BACK LOGIN (EMAIL/USERNAME + PASSWORD + REMEMBER + FORGOT) */}
+                {authState === 'signin_email' && loginPortalMode === 'staff' && (
+                  <form onSubmit={handleUnifiedSignIn} className="space-y-4">
+                    <AuthFloatingField
+                      label={language === 'ar' ? 'البريد الإلكتروني أو اسم المستخدم' : 'Email or username'}
+                      type="text"
+                      inputMode="email"
+                      autoComplete="username"
+                      required
+                      value={email}
+                      onChange={setEmail}
+                      dark={isDark}
+                      isRtl={isRtl}
+                      icon={<Mail className="w-[18px] h-[18px]" />}
+                      disabled={loading || googleLoading || appleLoading || loginSuccess}
+                    />
+
+                    <AuthFloatingField
+                      label={language === 'ar' ? 'كلمة المرور' : 'Password'}
+                      type="password"
+                      autoComplete="current-password"
+                      required
+                      value={password}
+                      onChange={setPassword}
+                      showPasswordToggle
+                      passwordToggleLabel={{
+                        show: language === 'ar' ? 'إظهار كلمة المرور' : 'Show password',
+                        hide: language === 'ar' ? 'إخفاء كلمة المرور' : 'Hide password',
+                      }}
+                      dark={isDark}
+                      isRtl={isRtl}
+                      icon={<Lock className="w-[18px] h-[18px]" />}
+                      disabled={loading || googleLoading || appleLoading || loginSuccess}
+                    />
+
+                    {/* Remember me + Forgot password row */}
+                    <div className="flex items-center justify-between gap-3 pt-0.5">
+                      <label
+                        htmlFor="rememberMeStaff"
+                        className="inline-flex items-center gap-2.5 cursor-pointer select-none group"
+                      >
+                        <input
+                          type="checkbox"
+                          id="rememberMeStaff"
+                          checked={rememberMe}
+                          onChange={(e) => {
+                            const val = e.target.checked;
+                            setRememberMe(val);
+                            localStorage.setItem('wingi_remember_me', val ? 'true' : 'false');
+                            if (!val) {
+                              localStorage.removeItem('wingi_remembered_email');
+                              localStorage.removeItem('wingi_remembered_pass');
+                            }
+                          }}
+                          className="w-4 h-4 accent-[#138d93] rounded cursor-pointer"
+                        />
+                        <span
+                          className={`text-[13px] font-medium transition-colors ${
+                            isDark ? 'text-slate-300 group-hover:text-white' : 'text-slate-600 group-hover:text-[#11181c]'
+                          }`}
+                        >
+                          {language === 'ar' ? 'تذكرني' : 'Remember me'}
                         </span>
-                        <p className={`text-[10px] font-medium ${theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}`}>
-                          {t('clientPortalSub')}
-                        </p>
-                      </div>
+                      </label>
+
                       <button
                         type="button"
-                        onClick={onAccessClientPortal}
-                        className="w-full py-2 bg-indigo-600/70 hover:bg-indigo-600 hover:text-white text-indigo-200 hover:text-indigo-100 text-[10px] font-extrabold uppercase tracking-widest rounded-xl transition cursor-pointer select-none"
+                        onClick={() => {
+                          setErrorMsg(null);
+                          setInfoMsg(null);
+                          setForgotSubmitted(false);
+                          setForgotFirebaseSent(false);
+                          setForgotEmail(email.includes('@') ? email : '');
+                          setAuthState('forgot_password');
+                        }}
+                        className={`text-[13px] font-semibold transition-colors cursor-pointer whitespace-nowrap hover:underline ${
+                          isDark ? 'text-[#4ad6dc] hover:text-[#7ee7ec]' : 'text-[#0e7c82] hover:text-[#0a5e63]'
+                        }`}
                       >
-                        {t('accessClientPortal')}
+                        {language === 'ar' ? 'نسيت كلمة المرور؟' : 'Forgot password?'}
                       </button>
                     </div>
-                  )}
-                </form>
-              )}
 
-               {/* CLIENT PORTAL INSTANT ACCESS VIEW */}
-              {authState === 'signin_email' && loginPortalMode === 'client' && (
-                <form onSubmit={(e) => {
-                  e.preventDefault();
-                  const identifier = clientIdentifierInput.trim() || 'demo_client';
-                  // Store verified client id in session so ClientPortal logs in instantly in 1 step
-                  sessionStorage.setItem('wingi_portal_verified_client_id', identifier);
-                  localStorage.setItem('wingi_view_preference', 'client');
-                  if (onAccessClientPortal) onAccessClientPortal();
-                }} className="space-y-4 text-left py-2 animate-fade-in">
-                  <div className="flex items-center gap-3 p-4 bg-emerald-500/10 border border-emerald-500/20 rounded-2xl">
-                    <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-600 shrink-0">
-                      <Globe className="w-6 h-6" />
-                    </div>
-                    <div>
-                      <h4 className={`text-xs font-black uppercase tracking-wide ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
-                        {language === 'ar' ? 'بوابة العملاء - تسجيل دخول موحد' : 'Client Portal - Single Sign In'}
-                      </h4>
-                      <p className={`text-[11px] ${theme === 'dark' ? 'text-slate-400' : 'text-slate-600'}`}>
-                        {language === 'ar' ? 'أدخل اسم المنشأة أو رقم الهاتف ورمز المرور للدخول المباشر.' : 'Enter your company name or phone and passcode for direct single sign-in.'}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="space-y-3">
-                    <div className="space-y-1.5">
-                      <label className="block text-[9px] font-black uppercase tracking-widest text-slate-400">
-                        {language === 'ar' ? 'اسم المنشأة أو رقم الهاتف' : 'Company Name / Phone / Account ID'}
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={clientIdentifierInput}
-                        onChange={(e) => setClientIdentifierInput(e.target.value)}
-                        placeholder="e.g. Al Ain Palace Hotel or +971..."
-                        className="w-full px-4 py-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-semibold text-slate-800 dark:text-slate-200 outline-none focus:border-emerald-500"
-                      />
+                    <div className="pt-1">
+                      <AuthPrimaryButton
+                        loading={loading}
+                        success={loginSuccess}
+                        disabled={googleLoading || appleLoading}
+                      >
+                        {loginSuccess
+                          ? language === 'ar'
+                            ? 'تم تسجيل الدخول'
+                            : 'Signed in'
+                          : loading
+                            ? language === 'ar'
+                              ? 'جاري تسجيل الدخول...'
+                              : 'Signing in...'
+                            : (
+                              <>
+                                <span>{language === 'ar' ? 'تسجيل الدخول' : 'Sign In'}</span>
+                                <ArrowRight className={`w-4 h-4 transition-transform group-hover:translate-x-0.5 ${isRtl ? 'rotate-180 group-hover:-translate-x-0.5' : ''}`} />
+                              </>
+                            )}
+                      </AuthPrimaryButton>
                     </div>
 
-                    <div className="space-y-1.5">
-                      <div className="flex justify-between items-center">
-                        <label className="block text-[9px] font-black uppercase tracking-widest text-slate-400">
-                          {language === 'ar' ? 'رمز المرور (Passcode)' : 'Security Passcode'}
-                        </label>
-                      </div>
-                      <input
-                        type="password"
-                        value={clientPasscodeInput}
-                        onChange={(e) => setClientPasscodeInput(e.target.value)}
-                        placeholder="••••"
-                        className="w-full px-4 py-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-semibold text-slate-800 dark:text-slate-200 outline-none focus:border-emerald-500 font-mono tracking-widest"
-                      />
+                    {/* Divider */}
+                    <div className="relative flex items-center py-1.5">
+                      <div className={`flex-grow border-t ${isDark ? 'border-[#253139]' : 'border-[#e6ecef]'}`} />
+                      <span className={`px-3 text-[12px] font-medium ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>
+                        {language === 'ar' ? 'أو المتابعة باستخدام' : 'or continue with'}
+                      </span>
+                      <div className={`flex-grow border-t ${isDark ? 'border-[#253139]' : 'border-[#e6ecef]'}`} />
                     </div>
 
-                    <div className="flex items-center gap-2 pt-1">
+                    {/* Federated OAuth Providers (Side-by-side compact on sm+) */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => handleFederatedSignIn('google')}
+                        disabled={googleLoading || appleLoading || loading || loginSuccess}
+                        className={`min-h-[46px] px-4 rounded-2xl border text-[13.5px] font-semibold transition-all duration-150 active:scale-[0.985] flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60 ${
+                          isDark
+                            ? 'bg-[#10171b] hover:bg-[#1a242a] border-[#293740] text-slate-100'
+                            : 'bg-white hover:bg-[#f6f9fa] border-[#d6dfe4] text-[#11181c]'
+                        }`}
+                      >
+                        {googleLoading ? (
+                          <WingiInlineLoader className="w-5 h-5" />
+                        ) : (
+                          <svg className="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                            <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
+                            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
+                            <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
+                            <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
+                          </svg>
+                        )}
+                        <span>Google</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleFederatedSignIn('apple')}
+                        disabled={appleLoading || googleLoading || loading || loginSuccess}
+                        className={`min-h-[46px] px-4 rounded-2xl border text-[13.5px] font-semibold transition-all duration-150 active:scale-[0.985] flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60 ${
+                          isDark
+                            ? 'bg-white hover:bg-slate-100 border-white text-[#11181c]'
+                            : 'bg-[#11181c] hover:bg-[#1e292f] border-[#11181c] text-white'
+                        }`}
+                      >
+                        {appleLoading ? (
+                          <WingiInlineLoader className="w-5 h-5" />
+                        ) : (
+                          <svg className="w-[18px] h-[18px] shrink-0 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09l.01-.01ZM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25Z" />
+                          </svg>
+                        )}
+                        <span>Apple</span>
+                      </button>
+                    </div>
+
+                    {/* Footer Sign Up prompt */}
+                    <div
+                      className={`pt-4 border-t flex items-center justify-center gap-1.5 text-[13.5px] ${
+                        isDark ? 'border-[#232f37]' : 'border-[#edf1f3]'
+                      }`}
+                    >
+                      <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>
+                        {language === 'ar' ? 'موظف جديد؟' : 'New to Wingi Connect?'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAuthState('signup');
+                          setErrorMsg(null);
+                          setInfoMsg(null);
+                        }}
+                        className={`font-semibold cursor-pointer hover:underline ${
+                          isDark ? 'text-[#4ad6dc] hover:text-[#7ee7ec]' : 'text-[#0e7c82] hover:text-[#0a5e63]'
+                        }`}
+                      >
+                        {language === 'ar' ? 'طلب حساب' : 'Request access'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {/* CLIENT PORTAL INSTANT ACCESS VIEW */}
+                {authState === 'signin_email' && loginPortalMode === 'client' && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const identifier = clientIdentifierInput.trim() || 'demo_client';
+                      sessionStorage.setItem('wingi_portal_verified_client_id', identifier);
+                      localStorage.setItem('wingi_view_preference', 'client');
+                      if (rememberClient) {
+                        localStorage.setItem('wingi_remembered_client_id', clientIdentifierInput);
+                        localStorage.setItem('wingi_remembered_client_pass', clientPasscodeInput);
+                      }
+                      if (onAccessClientPortal) onAccessClientPortal();
+                    }}
+                    className="space-y-4"
+                  >
+                    <AuthFloatingField
+                      label={language === 'ar' ? 'اسم المنشأة أو رقم الهاتف' : 'Company name, phone, or ID'}
+                      type="text"
+                      required
+                      value={clientIdentifierInput}
+                      onChange={setClientIdentifierInput}
+                      dark={isDark}
+                      isRtl={isRtl}
+                      icon={<UserIcon className="w-[18px] h-[18px]" />}
+                    />
+
+                    <AuthFloatingField
+                      label={language === 'ar' ? 'رمز المرور' : 'Access passcode'}
+                      type="password"
+                      value={clientPasscodeInput}
+                      onChange={setClientPasscodeInput}
+                      showPasswordToggle
+                      mono
+                      dark={isDark}
+                      isRtl={isRtl}
+                      icon={<KeyRound className="w-[18px] h-[18px]" />}
+                    />
+
+                    <label
+                      htmlFor="rememberMeClient"
+                      className="inline-flex items-center gap-2.5 cursor-pointer select-none"
+                    >
                       <input
                         type="checkbox"
                         id="rememberMeClient"
@@ -1667,453 +2207,500 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                             localStorage.removeItem('wingi_remembered_client_pass');
                           }
                         }}
-                        className="w-3.5 h-3.5 accent-emerald-600 rounded cursor-pointer"
+                        className="w-4 h-4 accent-[#138d93] rounded cursor-pointer"
                       />
-                      <label htmlFor="rememberMeClient" className="text-[11px] font-medium text-slate-600 dark:text-slate-400 cursor-pointer select-none">
-                        Remember username & passcode
-                      </label>
+                      <span className={`text-[13px] font-medium ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                        {language === 'ar' ? 'تذكر بيانات الدخول' : 'Remember me'}
+                      </span>
+                    </label>
+
+                    <AuthPrimaryButton>
+                      <span>{language === 'ar' ? 'دخول بوابة العملاء' : 'Open Client Portal'}</span>
+                      <ArrowRight className={`w-4 h-4 ${isRtl ? 'rotate-180' : ''}`} />
+                    </AuthPrimaryButton>
+                  </form>
+                )}
+
+                {/* 1B. FORGOT PASSWORD RECOVERY VIEW */}
+                {authState === 'forgot_password' && (
+                  <div className="space-y-4">
+                    {!forgotSubmitted ? (
+                      <form onSubmit={handleForgotPasswordSubmit} className="space-y-4">
+                        <AuthFloatingField
+                          label={language === 'ar' ? 'البريد الإلكتروني المؤسسي' : 'Corporate email address'}
+                          type="email"
+                          autoComplete="email"
+                          required
+                          autoFocus
+                          value={forgotEmail}
+                          onChange={setForgotEmail}
+                          dark={isDark}
+                          isRtl={isRtl}
+                          icon={<Mail className="w-[18px] h-[18px]" />}
+                          disabled={loading}
+                        />
+
+                        <AuthPrimaryButton loading={loading}>
+                          {loading
+                            ? language === 'ar'
+                              ? 'جاري المعالجة...'
+                              : 'Sending instructions...'
+                            : language === 'ar'
+                              ? 'إرسال تعليمات الاستعادة'
+                              : 'Send reset instructions'}
+                        </AuthPrimaryButton>
+                      </form>
+                    ) : (
+                      <div className="space-y-3">
+                        {forgotFirebaseSent && (
+                          <p className={`text-[13px] leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                            {language === 'ar'
+                              ? 'تم إرسال رسالة إلكترونية تلقائية إذا كان الحساب مفعلاً عبر البريد.'
+                              : 'Check your inbox for a password reset link if your account uses email authentication.'}
+                          </p>
+                        )}
+                        <a
+                          href={generateResetMailtoLink()}
+                          className={`w-full min-h-[50px] px-4 rounded-2xl border text-[13.5px] font-semibold flex items-center justify-center gap-2 transition-colors ${
+                            isDark
+                              ? 'bg-[#10171b] hover:bg-[#1a242a] border-[#293740] text-[#4ad6dc]'
+                              : 'bg-[#effbfc] hover:bg-[#e1f5f7] border-[#b7e9ec] text-[#0e7c82]'
+                          }`}
+                        >
+                          <Mail className="w-4 h-4" />
+                          <span>
+                            {language === 'ar'
+                              ? `مراسلة تقنية المعلومات (${IT_ADMIN_EMAIL})`
+                              : `Contact IT Support (${IT_ADMIN_EMAIL})`}
+                          </span>
+                        </a>
+                      </div>
+                    )}
+
+                    <div className="pt-2 text-center">
+                      <button
+                        type="button"
+                        onClick={handleBack}
+                        className={`text-[13px] font-semibold cursor-pointer hover:underline ${
+                          isDark ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-[#11181c]'
+                        }`}
+                      >
+                        {language === 'ar' ? 'العودة لتسجيل الدخول' : 'Return to sign in'}
+                      </button>
                     </div>
-
-                    <button
-                      type="submit"
-                      onClick={() => {
-                        if (rememberClient) {
-                          localStorage.setItem('wingi_remembered_client_id', clientIdentifierInput);
-                          localStorage.setItem('wingi_remembered_client_pass', clientPasscodeInput);
-                        }
-                      }}
-                      className="w-full py-4 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-xs uppercase tracking-widest rounded-2xl transition shadow-xl cursor-pointer flex items-center justify-center gap-2 mt-2"
-                    >
-                      <span>{language === 'ar' ? 'تسجيل الدخول الفوري للبوابة' : 'Sign In to Client Portal Now'}</span>
-                      <ArrowRight className="w-4 h-4 text-emerald-200" />
-                    </button>
                   </div>
+                )}
 
-                  <div className="text-center pt-2">
-                    <span className="text-[10px] text-slate-400 font-mono">
-                      {language === 'ar' ? 'تسجيل دخول لمرة واحدة لجميع سجلات الفواتير والبلدية' : 'Single Sign-In for all municipal compliance & invoices'}
-                    </span>
-                  </div>
-                </form>
-              )}
+                {/* 2. SIGNIN STEP TWO: PASSWORD (preserved fallback path) */}
+                {authState === 'signin_password' && (
+                  <form onSubmit={handlePasswordSignIn} className="space-y-4">
+                    <AuthFloatingField
+                      label={language === 'ar' ? 'كلمة المرور' : 'Password'}
+                      type="password"
+                      autoComplete="current-password"
+                      required
+                      autoFocus
+                      value={password}
+                      onChange={setPassword}
+                      showPasswordToggle
+                      dark={isDark}
+                      isRtl={isRtl}
+                      icon={<Lock className="w-[18px] h-[18px]" />}
+                      disabled={loading}
+                    />
 
-              {/* 2. SIGNIN STEP TWO: PASSWORD */}
-              {authState === 'signin_password' && (
-                <form onSubmit={handlePasswordSignIn} className="space-y-4 text-left">
-                  <div className="space-y-1.5">
-                    <div className="flex justify-between items-center">
-                      <label className="block text-[8.5px] font-black uppercase tracking-widest text-slate-400">Security Password Code</label>
-                      <button 
+                    <div className="flex items-center justify-between text-[13px]">
+                      <button
                         type="button"
                         onClick={() => {
                           setAuthState('signin_email');
                           setErrorMsg(null);
                         }}
-                        className="text-[9px] text-indigo-400 hover:underline font-bold"
+                        className={`font-medium cursor-pointer hover:underline ${
+                          isDark ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-[#11181c]'
+                        }`}
                       >
-                        Change Email?
+                        {language === 'ar' ? 'تغيير الحساب' : 'Change account'}
                       </button>
-                    </div>
 
-                    <div className="relative">
-                      <input
-                        type={showPassword ? 'text' : 'password'}
-                        required
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="••••••••"
-                        className={gateInputPasswordClass}
-                      />
                       <button
                         type="button"
-                        onClick={() => setShowPassword(!showPassword)}
-                        className={`absolute right-3 top-3.5 transition ${theme === 'dark' ? 'text-slate-500 hover:text-white' : 'text-slate-400 hover:text-slate-700'}`}
+                        onClick={() => {
+                          setErrorMsg(null);
+                          setInfoMsg(null);
+                          setForgotSubmitted(false);
+                          setForgotEmail(matchingProfile?.email || email);
+                          setAuthState('forgot_password');
+                        }}
+                        className={`font-semibold cursor-pointer hover:underline ${
+                          isDark ? 'text-[#4ad6dc]' : 'text-[#0e7c82]'
+                        }`}
                       >
-                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        {language === 'ar' ? 'نسيت كلمة المرور؟' : 'Forgot password?'}
                       </button>
                     </div>
-                  </div>
 
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    onClick={() => {
-                      if (rememberMe) {
-                        localStorage.setItem('wingi_remembered_email', email);
-                        localStorage.setItem('wingi_remembered_pass', password);
-                      }
-                    }}
-                    className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs uppercase tracking-widest rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    {loading ? <WingiInlineLoader className="w-5 h-5" /> : 'Log In'}
-                    {!loading && <Unlock className="w-3.5 h-3.5 text-indigo-300" />}
-                  </button>
-                </form>
-              )}
+                    <AuthPrimaryButton
+                      loading={loading}
+                      onClick={() => {
+                        if (rememberMe) {
+                          localStorage.setItem('wingi_remembered_email', email);
+                          localStorage.setItem('wingi_remembered_pass', password);
+                        }
+                      }}
+                    >
+                      {loading ? (language === 'ar' ? 'جاري التحقق...' : 'Signing in...') : (
+                        <>
+                          <span>{language === 'ar' ? 'دخول' : 'Sign In'}</span>
+                          <Unlock className="w-4 h-4" />
+                        </>
+                      )}
+                    </AuthPrimaryButton>
+                  </form>
+                )}
 
-              {/* 2B. LINK GOOGLE / APPLE ACCOUNT TO EXISTING WINGI ACCOUNT */}
-              {authState === 'link_account' && pendingFederatedLink && (
-                <form onSubmit={handleLinkExistingAccount} className="space-y-4 text-left animate-fade-in">
-                  <div className={`p-3 rounded-xl border text-xs flex items-center gap-2.5 ${
-                    theme === 'dark'
-                      ? 'bg-slate-950 border-slate-800 text-slate-200'
-                      : 'bg-slate-50 border-slate-200 text-slate-800'
-                  }`}>
-                    <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
-                    <div className="min-w-0">
-                      <span className="block font-bold truncate">
-                        {pendingFederatedLink.provider === 'apple' ? 'Apple ID Verified' : 'Google Account Verified'}
-                      </span>
-                      <span className="block text-[10px] text-slate-500 truncate">
-                        {pendingFederatedLink.email || `ID: ${pendingFederatedLink.uid.slice(0, 12)}...`}
-                      </span>
+                {/* 2B. LINK GOOGLE / APPLE ACCOUNT TO EXISTING WINGI ACCOUNT */}
+                {authState === 'link_account' && pendingFederatedLink && (
+                  <form onSubmit={handleLinkExistingAccount} className="space-y-4">
+                    <div
+                      className={`p-3.5 rounded-2xl border flex items-center gap-3 ${
+                        isDark ? 'bg-[#10171b] border-[#253139]' : 'bg-[#f4f7f8] border-[#e2e8ec]'
+                      }`}
+                    >
+                      <ShieldCheck className="w-5 h-5 text-[#23bcc3] shrink-0" />
+                      <div className="min-w-0">
+                        <span className={`block text-[13px] font-semibold truncate ${isDark ? 'text-white' : 'text-[#11181c]'}`}>
+                          {pendingFederatedLink.provider === 'apple' ? 'Apple ID Verified' : 'Google Account Verified'}
+                        </span>
+                        <span className="block text-[12px] text-slate-500 truncate">
+                          {pendingFederatedLink.email || `ID: ${pendingFederatedLink.uid.slice(0, 12)}...`}
+                        </span>
+                      </div>
                     </div>
-                  </div>
 
-                  <div className="space-y-1.5">
-                    <label className="block text-[8.5px] font-black uppercase tracking-widest text-slate-400">
-                      {language === 'ar' ? 'البريد الإلكتروني لحساب Wingi الحالي' : 'Existing Wingi Corporate Email'}
-                    </label>
-                    <input
+                    <AuthFloatingField
+                      label={language === 'ar' ? 'البريد الإلكتروني لحساب Wingi' : 'Existing Wingi email'}
                       type="email"
                       required
                       value={linkEmail}
-                      onChange={(e) => setLinkEmail(e.target.value)}
-                      placeholder="e.g. itzjustahmed@gmail.com or employee@wingico.com"
-                      className={gateInputClass}
+                      onChange={setLinkEmail}
+                      dark={isDark}
+                      isRtl={isRtl}
+                      icon={<Mail className="w-[18px] h-[18px]" />}
                     />
-                  </div>
 
-                  <div className="space-y-1.5">
-                    <label className="block text-[8.5px] font-black uppercase tracking-widest text-slate-400">
-                      {language === 'ar' ? 'كلمة مرور Wingi أو رمز PIN' : 'Wingi Password or 4-Digit PIN'}
-                    </label>
-                    <div className="relative">
-                      <input
-                        type={showLinkPassword ? 'text' : 'password'}
-                        required
-                        value={linkPassword}
-                        onChange={(e) => setLinkPassword(e.target.value)}
-                        placeholder="••••••••"
-                        className={gateInputPasswordClass}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowLinkPassword(!showLinkPassword)}
-                        className={`absolute right-3 top-3.5 transition ${theme === 'dark' ? 'text-slate-500 hover:text-white' : 'text-slate-400 hover:text-slate-700'}`}
-                      >
-                        {showLinkPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                      </button>
-                    </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs uppercase tracking-widest rounded-xl transition flex items-center justify-center gap-2 cursor-pointer shadow-md disabled:opacity-60"
-                  >
-                    {loading ? <WingiInlineLoader className="w-5 h-5" /> : null}
-                    <span>{language === 'ar' ? 'ربط الحساب وتسجيل الدخول' : 'Link Account & Sign In'}</span>
-                  </button>
-
-                  <div className={`pt-3 border-t flex items-center justify-between text-xs ${theme === 'dark' ? 'border-slate-800' : 'border-slate-100'}`}>
-                    <span className={theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}>
-                      {language === 'ar' ? 'ليس لديك حساب موظف بعد؟' : 'No Wingi account yet?'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setErrorMsg(null);
-                        setAuthState('signup');
-                      }}
-                      className="text-indigo-500 hover:underline font-bold cursor-pointer"
-                    >
-                      {language === 'ar' ? 'طلب حساب جديد' : 'Request New Account'}
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              {/* 3. SIGNUP PETITION */}
-              {authState === 'signup' && (
-                <form onSubmit={handleSignUpSubmit} className="space-y-3.5 text-left">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {/* First Name */}
-                    <div className="space-y-1">
-                      <label className="block text-[8px] font-black uppercase tracking-widest text-slate-400">First Name</label>
-                      <input
-                        type="text"
-                        required
-                        maxLength={20}
-                        value={signupFirstName}
-                        onChange={(e) => setSignupFirstName(e.target.value)}
-                        placeholder="e.g. Ahmed"
-                        className={gateInputClass}
-                      />
-                    </div>
-
-                    {/* Last Name */}
-                    <div className="space-y-1">
-                      <label className="block text-[8px] font-black uppercase tracking-widest text-slate-400">Last Name</label>
-                      <input
-                        type="text"
-                        required
-                        maxLength={20}
-                        value={signupLastName}
-                        onChange={(e) => setSignupLastName(e.target.value)}
-                        placeholder="e.g. Hussein"
-                        className={gateInputClass}
-                      />
-                    </div>
-                  </div>
-
-                  {/* Inst email */}
-                  <div className="space-y-1">
-                    <label className="block text-[8px] font-black uppercase tracking-widest text-slate-400">Email Address</label>
-                    <input
-                      type="email"
+                    <AuthFloatingField
+                      label={language === 'ar' ? 'كلمة مرور Wingi أو رمز PIN' : 'Wingi password or PIN'}
+                      type="password"
                       required
-                      value={signupEmail}
-                      onChange={(e) => setSignupEmail(e.target.value)}
-                      placeholder="e.g. ahmed.h@yourdomain.com"
-                      className={gateInputClass}
+                      value={linkPassword}
+                      onChange={setLinkPassword}
+                      showPasswordToggle
+                      dark={isDark}
+                      isRtl={isRtl}
+                      icon={<Lock className="w-[18px] h-[18px]" />}
                     />
-                  </div>
 
-                  {/* Role requested */}
-                  <div className="space-y-1">
-                    <label className="block text-[8px] font-black uppercase tracking-widest text-slate-400">Aspirant Corporate Role (RBAC Target)</label>
-                    <input
-                      type="text"
-                      required
-                      maxLength={50}
-                      value={signupRole}
-                      onChange={(e) => setSignupRole(e.target.value)}
-                      placeholder="Type your role (e.g. Technician, Sales Executive, Accountant)"
-                      className={gateInputClass}
-                    />
-                  </div>
+                    <AuthPrimaryButton loading={loading}>
+                      {language === 'ar' ? 'ربط الحساب والدخول' : 'Link account & sign in'}
+                    </AuthPrimaryButton>
 
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs uppercase tracking-widest rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer shadow-md"
-                  >
-                    {loading ? <WingiInlineLoader className="w-5 h-5" /> : <UserCheck className="w-4 h-4" />}
-                    Submit Access Appeal
-                  </button>
-
-                  <div className={`pt-2 border-t text-center ${theme === 'dark' ? 'border-slate-800' : 'border-slate-100'}`}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuthState('signin_email');
-                        setErrorMsg(null);
-                        setInfoMsg(null);
-                      }}
-                      className="text-xs text-indigo-400 hover:text-indigo-300 font-bold hover:underline"
+                    <div
+                      className={`pt-3.5 border-t flex items-center justify-center gap-1.5 text-[13px] ${
+                        isDark ? 'border-[#232f37]' : 'border-[#edf1f3]'
+                      }`}
                     >
-                      Already registered? Sign In
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              {/* 4. PENDING ADMINISTRATIVE SECURITY COGNIZANCE */}
-              {authState === 'pending_auth' && (
-                <div className="space-y-5 text-left pt-2 animate-fade-in">
-                  <div className="p-4 bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 text-xs font-semibold rounded-2xl space-y-2.5 leading-relaxed">
-                    <div className="flex items-center gap-1.5 font-black text-indigo-400">
-                      <ShieldCheck className="w-5 h-5 shrink-0 text-indigo-400" />
-                      <span>Forward-Dispatch Pending</span>
-                    </div>
-                    <p>
-                      Your registration request has been successfully recorded in the Cloud database.
-                    </p>
-                    <p>
-                      To obtain authorized clearance, please send the pre-composed approval email to the IT Administrator ({IT_ADMIN_EMAIL}).
-                    </p>
-                    <div className="pt-2">
-                      <a
-                        href={generateMailtoLink()}
-                        className="w-full py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs uppercase tracking-wider rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer shadow-lg active:scale-95 text-center block"
-                      >
-                        <Mail className="w-4 h-4" />
-                        Send Request to IT ({IT_ADMIN_EMAIL})
-                      </a>
-                    </div>
-                  </div>
-
-                  {/* Manual copy payload detailed panel */}
-                  <div className={`border p-4.5 rounded-2xl space-y-3 ${
-                    theme === 'dark' ? 'border-slate-800 bg-slate-950' : 'border-slate-200 bg-slate-100/50'
-                  }`}>
-                    <div className="flex justify-between items-center">
-                      <span className="block text-[8px] uppercase tracking-widest text-slate-400 font-extrabold">
-                        Manual Email Copy Template
+                      <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>
+                        {language === 'ar' ? 'ليس لديك حساب؟' : 'No Wingi account yet?'}
                       </span>
                       <button
                         type="button"
                         onClick={() => {
-                          const origin = window.location.origin;
-                          const approveUrl = `${origin}/?approve_id=${activePendingSignupId}`;
-                          const rejectUrl = `${origin}/?reject_id=${activePendingSignupId}`;
-                          const fullName = `${signupFirstName.trim()} ${signupLastName.trim()}`;
-                          const textToCopy = `Hello IT Administrator,\n\n` +
-                            `A new candidate is requesting authorized access clearance for the Wingi Connect operations desk:\n\n` +
-                            `• Candidate Name: ${fullName}\n` +
-                            `• Requested Role: ${(signupRole.trim() || 'STAFF').toUpperCase()}\n` +
-                            `• Registered Email: ${signupEmail.trim().toLowerCase()}\n\n` +
-                            `Please review this action and click one of the secure links below to approve or decline the request:\n\n` +
-                            `👉 APPROVE REGISTRATION & DISPATCH OTP:\n${approveUrl}\n\n` +
-                            `❌ REJECT/DECLINE REGISTRATION:\n${rejectUrl}\n\n` +
-                            `Sincerely,\n` +
-                            `Wingi Connect Security Dispatcher`;
-
-                          navigator.clipboard.writeText(textToCopy);
-                          setCopiedPayload(true);
-                          setTimeout(() => setCopiedPayload(false), 2000);
+                          setErrorMsg(null);
+                          setAuthState('signup');
                         }}
-                        className="text-[9px] text-indigo-400 font-extrabold uppercase hover:underline flex items-center gap-1 cursor-pointer"
+                        className={`font-semibold cursor-pointer hover:underline ${
+                          isDark ? 'text-[#4ad6dc]' : 'text-[#0e7c82]'
+                        }`}
                       >
-                        {copiedPayload ? (
-                          <span className="text-emerald-400">✓ Copied!</span>
-                        ) : (
-                          <span>Copy Template Text</span>
-                        )}
+                        {language === 'ar' ? 'طلب حساب' : 'Request access'}
                       </button>
                     </div>
+                  </form>
+                )}
 
-                    <div className="space-y-1 text-[9.5px]">
-                      <div className="flex gap-2">
-                        <span className="text-slate-500 select-none">To:</span>
-                        <span className={`font-mono font-bold select-all ${theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>{IT_ADMIN_EMAIL}</span>
+                {/* 3. SIGNUP REQUEST */}
+                {authState === 'signup' && (
+                  <form onSubmit={handleSignUpSubmit} className="space-y-3.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <AuthFloatingField
+                        label={language === 'ar' ? 'الاسم الأول' : 'First name'}
+                        type="text"
+                        required
+                        maxLength={20}
+                        value={signupFirstName}
+                        onChange={setSignupFirstName}
+                        dark={isDark}
+                        isRtl={isRtl}
+                        icon={<UserIcon className="w-[18px] h-[18px]" />}
+                      />
+
+                      <AuthFloatingField
+                        label={language === 'ar' ? 'الاسم الأخير' : 'Last name'}
+                        type="text"
+                        required
+                        maxLength={20}
+                        value={signupLastName}
+                        onChange={setSignupLastName}
+                        dark={isDark}
+                        isRtl={isRtl}
+                      />
+                    </div>
+
+                    <AuthFloatingField
+                      label={language === 'ar' ? 'البريد الإلكتروني' : 'Email address'}
+                      type="email"
+                      autoComplete="email"
+                      required
+                      value={signupEmail}
+                      onChange={setSignupEmail}
+                      dark={isDark}
+                      isRtl={isRtl}
+                      icon={<Mail className="w-[18px] h-[18px]" />}
+                    />
+
+                    <AuthFloatingField
+                      label={language === 'ar' ? 'المسمى الوظيفي المطلوب' : 'Requested role'}
+                      type="text"
+                      required
+                      maxLength={50}
+                      value={signupRole}
+                      onChange={setSignupRole}
+                      dark={isDark}
+                      isRtl={isRtl}
+                      icon={<Briefcase className="w-[18px] h-[18px]" />}
+                      helperText={language === 'ar' ? 'مثال: فني عمليات، مبيعات، محاسب' : 'e.g. Technician, Sales Executive, Accountant'}
+                    />
+
+                    <div className="pt-1">
+                      <AuthPrimaryButton loading={loading}>
+                        <UserCheck className="w-4 h-4" />
+                        <span>{language === 'ar' ? 'إرسال طلب الصلاحية' : 'Submit access request'}</span>
+                      </AuthPrimaryButton>
+                    </div>
+
+                    <div
+                      className={`pt-3.5 border-t text-center text-[13.5px] ${
+                        isDark ? 'border-[#232f37]' : 'border-[#edf1f3]'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAuthState('signin_email');
+                          setErrorMsg(null);
+                          setInfoMsg(null);
+                        }}
+                        className={`font-semibold cursor-pointer hover:underline ${
+                          isDark ? 'text-[#4ad6dc]' : 'text-[#0e7c82]'
+                        }`}
+                      >
+                        {language === 'ar' ? 'لديك حساب بالفعل؟ تسجيل الدخول' : 'Already have an account? Sign in'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {/* 4. PENDING APPROVAL */}
+                {authState === 'pending_auth' && (
+                  <div className="space-y-4">
+                    <div
+                      className={`p-4 rounded-2xl border space-y-2.5 text-[13px] leading-relaxed ${
+                        isDark
+                          ? 'bg-[#23bcc3]/10 border-[#23bcc3]/25 text-slate-200'
+                          : 'bg-[#effbfc] border-[#b7e9ec] text-[#0c565b]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 font-semibold">
+                        <ShieldCheck className="w-5 h-5 shrink-0 text-[#23bcc3]" />
+                        <span>{language === 'ar' ? 'تم تسجيل طلبك بنجاح' : 'Request recorded in cloud'}</span>
                       </div>
-                      <div className="flex gap-2">
-                        <span className="text-slate-500 select-none">Subject:</span>
-                        <span className={`font-medium select-all ${theme === 'dark' ? 'text-slate-300' : 'text-slate-700'}`}>[Wingi Connect] Access Authorization Request - {signupFirstName} {signupLastName}</span>
+                      <p className={isDark ? 'text-slate-300' : 'text-slate-700'}>
+                        {language === 'ar'
+                          ? `للحصول على رمز التفعيل، أرسل طلب الموافقة إلى مسؤول تقنية المعلومات (${IT_ADMIN_EMAIL}).`
+                          : `To receive clearance, send the pre-composed approval email to the IT administrator (${IT_ADMIN_EMAIL}).`}
+                      </p>
+                      <a
+                        href={generateMailtoLink()}
+                        className="mt-2 w-full min-h-[46px] px-4 rounded-xl bg-gradient-to-r from-[#138d93] to-[#0f7e84] hover:from-[#169ca2] hover:to-[#118b92] text-white font-semibold text-[13.5px] transition flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <Mail className="w-4 h-4" />
+                        <span>{language === 'ar' ? 'إرسال الطلب عبر البريد' : 'Email IT Administrator'}</span>
+                      </a>
+                    </div>
+
+                    <div
+                      className={`rounded-2xl border p-4 space-y-2.5 ${
+                        isDark ? 'bg-[#10171b] border-[#253139]' : 'bg-[#f6f9fa] border-[#e2e8ec]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`text-[12px] font-semibold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                          {language === 'ar' ? 'نموذج البريد اليدوي' : 'Manual email template'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const origin = window.location.origin;
+                            const approveUrl = `${origin}/?approve_id=${activePendingSignupId}`;
+                            const rejectUrl = `${origin}/?reject_id=${activePendingSignupId}`;
+                            const fullName = `${signupFirstName.trim()} ${signupLastName.trim()}`;
+                            const textToCopy =
+                              `Hello IT Administrator,\n\n` +
+                              `A new candidate is requesting authorized access clearance for Wingi Connect:\n\n` +
+                              `• Candidate Name: ${fullName}\n` +
+                              `• Requested Role: ${(signupRole.trim() || 'STAFF').toUpperCase()}\n` +
+                              `• Registered Email: ${signupEmail.trim().toLowerCase()}\n\n` +
+                              `APPROVE REGISTRATION & DISPATCH OTP:\n${approveUrl}\n\n` +
+                              `REJECT REGISTRATION:\n${rejectUrl}\n\n` +
+                              `Sincerely,\nWingi Connect Security Dispatcher`;
+                            navigator.clipboard.writeText(textToCopy);
+                            setCopiedPayload(true);
+                            setTimeout(() => setCopiedPayload(false), 2000);
+                          }}
+                          className={`inline-flex items-center gap-1 text-[12px] font-semibold cursor-pointer ${
+                            isDark ? 'text-[#4ad6dc]' : 'text-[#0e7c82]'
+                          }`}
+                        >
+                          {copiedPayload ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                          <span>{copiedPayload ? (language === 'ar' ? 'تم النسخ' : 'Copied') : (language === 'ar' ? 'نسخ' : 'Copy')}</span>
+                        </button>
+                      </div>
+                      <div className="space-y-1 text-[12px]">
+                        <p className="text-slate-500">
+                          To: <span className={`font-mono select-all ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>{IT_ADMIN_EMAIL}</span>
+                        </p>
+                        <p className="text-slate-500 truncate">
+                          Subject: <span className={isDark ? 'text-slate-300' : 'text-slate-700'}>[Wingi Connect] Access Request - {signupFirstName} {signupLastName}</span>
+                        </p>
                       </div>
                     </div>
 
-                    <p className="text-[9.5px] text-slate-500 leading-normal">
-                      *Simply click the copy link above and email it manually if your system does not automatically configure mailto: links. Once approved by IT Administration or the Owner, this terminal will instantly unlock and route you to OTP validation.
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      localStorage.removeItem('wingi_pending_signup_id');
-                      setActivePendingSignupId(null);
-                      setAuthState('signin_email');
-                      setErrorMsg(null);
-                      setInfoMsg(null);
-                    }}
-                    className={`w-full py-2.5 border rounded-xl text-[10px] font-bold uppercase tracking-widest transition cursor-pointer ${
-                      theme === 'dark' 
-                        ? 'bg-slate-950 hover:bg-slate-900 border-slate-900 text-slate-500 hover:text-slate-300' 
-                        : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-950'
-                    }`}
-                  >
-                    Cancel Petition & Quit
-                  </button>
-                </div>
-              )}
-
-              {/* 5. VERIFY OTP CODE */}
-              {authState === 'verify_otp' && (
-                <form onSubmit={handleVerifyOtpSubmit} className="space-y-4 text-left">
-                  <div className="space-y-1.5">
-                    <label className="block text-[8.5px] font-black uppercase tracking-widest text-slate-400">Institutional verification key (6 digits)</label>
-                    <input
-                      type="text"
-                      required
-                      maxLength={6}
-                      value={otpInput}
-                      onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, ''))}
-                      placeholder="e.g. 582491"
-                      className={`w-full px-4 py-3.5 border rounded-xl text-center text-lg font-black tracking-widest font-mono outline-none ${
-                        theme === 'dark' ? 'bg-slate-950 border-slate-800 text-white focus:border-indigo-500' : 'bg-white border-slate-200 text-slate-900 focus:border-indigo-600'
+                    <button
+                      type="button"
+                      onClick={() => {
+                        localStorage.removeItem('wingi_pending_signup_id');
+                        setActivePendingSignupId(null);
+                        setAuthState('signin_email');
+                        setErrorMsg(null);
+                        setInfoMsg(null);
+                      }}
+                      className={`w-full min-h-[44px] rounded-xl border text-[13px] font-semibold transition cursor-pointer ${
+                        isDark
+                          ? 'bg-transparent border-[#26333b] text-slate-300 hover:bg-white/5'
+                          : 'bg-white border-[#dbe2e6] text-slate-600 hover:bg-slate-50'
                       }`}
-                    />
-                    
+                    >
+                      {language === 'ar' ? 'إلغاء الطلب والعودة' : 'Cancel request & return'}
+                    </button>
+                  </div>
+                )}
+
+                {/* 5. VERIFY OTP CODE */}
+                {authState === 'verify_otp' && (
+                  <form onSubmit={handleVerifyOtpSubmit} className="space-y-4">
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[#0e7c82] dark:text-[#4ad6dc]">
+                        <Smartphone className="w-4 h-4" />
+                        <span>{language === 'ar' ? 'رمز التحقق (6 أرقام)' : '6-digit verification code'}</span>
+                      </div>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        required
+                        maxLength={6}
+                        value={otpInput}
+                        onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, ''))}
+                        placeholder="000000"
+                        className={`w-full min-h-[58px] px-4 rounded-2xl border text-center text-[24px] font-bold tracking-[0.38em] font-mono outline-none transition ${
+                          isDark
+                            ? 'bg-[#10171b] border-[#28333a] text-white focus:border-[#23bcc3] focus:shadow-[0_0_0_3px_rgba(35,188,195,0.14)]'
+                            : 'bg-[#f6f8f9] border-[#dde3e7] text-[#11181c] focus:bg-white focus:border-[#23bcc3] focus:shadow-[0_0_0_3px_rgba(35,188,195,0.12)]'
+                        }`}
+                      />
+                    </div>
+
                     {otpSent && (
-                      <div className="bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 p-4 rounded-xl text-center font-mono space-y-2.5 mt-2">
-                        <span className="block text-[8px] uppercase tracking-widest font-extrabold text-emerald-500">Secure OTP Transferred from Live DB</span>
-                        <span className="text-2xl font-black tracking-widest select-all">{otpSent}</span>
-                        <span className="block text-[8.5px] text-slate-400 font-medium">Click on the verification code above to copy, paste it in the field, and finalize.</span>
+                      <div
+                        className={`p-4 rounded-2xl border text-center font-mono space-y-1.5 ${
+                          isDark
+                            ? 'bg-[#23bcc3]/10 border-[#23bcc3]/30 text-[#4ad6dc]'
+                            : 'bg-[#effbfc] border-[#b7e9ec] text-[#0e7c82]'
+                        }`}
+                      >
+                        <span className="block text-[11.5px] font-sans font-medium opacity-80">
+                          {language === 'ar' ? 'رمز التحقق المعتمد' : 'Issued verification code'}
+                        </span>
+                        <span className="block text-[28px] font-bold tracking-[0.22em] select-all">{otpSent}</span>
                       </div>
                     )}
 
-                    <span className="block text-[9.5px] text-slate-500 leading-relaxed text-center">
-                      *Verify your dynamic identity verification signature. Once matched, you can set your private authorized master password.
-                    </span>
-                  </div>
+                    <AuthPrimaryButton disabled={otpInput.length !== 6}>
+                      <Unlock className="w-4 h-4" />
+                      <span>{language === 'ar' ? 'تأكيد الرمز' : 'Verify code'}</span>
+                    </AuthPrimaryButton>
+                  </form>
+                )}
 
-                  <button
-                    type="submit"
-                    disabled={otpInput.length !== 6}
-                    className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs uppercase tracking-widest rounded-xl transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40"
-                  >
-                    <Unlock className="w-4 h-4" />
-                    Verify Signature Code
-                  </button>
-                </form>
-              )}
+                {/* 6. SET NEW PASSWORD */}
+                {authState === 'reset_password' && (
+                  <form onSubmit={handleResetPasswordSubmit} className="space-y-4">
+                    <AuthFloatingField
+                      label={language === 'ar' ? 'كلمة المرور الجديدة' : 'New password'}
+                      type="password"
+                      autoComplete="new-password"
+                      required
+                      value={newPassword}
+                      onChange={setNewPassword}
+                      showPasswordToggle
+                      dark={isDark}
+                      isRtl={isRtl}
+                      icon={<Lock className="w-[18px] h-[18px]" />}
+                      helperText={
+                        language === 'ar'
+                          ? '8 أحرف على الأقل، حرف كبير واحد ورقم واحد'
+                          : 'At least 8 characters, 1 uppercase letter, and 1 number'
+                      }
+                    />
 
-              {/* 6. RESET PASSWORD OVERRIDE */}
-              {authState === 'reset_password' && (
-                <form onSubmit={handleResetPasswordSubmit} className="space-y-4 text-left">
-                  <div className="space-y-3">
-                    <div className="space-y-1">
-                      <label className="block text-[8.5px] font-black uppercase tracking-widest text-slate-400 font-sans">Establish Master Password</label>
-                      <input
-                        type="password"
-                        required
-                        value={newPassword}
-                        onChange={(e) => setNewPassword(e.target.value)}
-                        placeholder="At least 8 chars, 1 upper, 1 number"
-                        className={gateInputClass}
-                      />
-                    </div>
+                    <AuthFloatingField
+                      label={language === 'ar' ? 'تأكيد كلمة المرور' : 'Confirm password'}
+                      type="password"
+                      autoComplete="new-password"
+                      required
+                      value={confirmNewPassword}
+                      onChange={setConfirmNewPassword}
+                      showPasswordToggle
+                      dark={isDark}
+                      isRtl={isRtl}
+                      icon={<Lock className="w-[18px] h-[18px]" />}
+                    />
 
-                    <div className="space-y-1">
-                      <label className="block text-[8.5px] font-black uppercase tracking-widest text-slate-400 font-sans">Confirm Master Password</label>
-                      <input
-                        type="password"
-                        required
-                        value={confirmNewPassword}
-                        onChange={(e) => setConfirmNewPassword(e.target.value)}
-                        placeholder="Confirm secure passcode"
-                        className={gateInputClass}
-                      />
-                    </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs uppercase tracking-widest rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer shadow-md"
-                  >
-                    {loading ? <WingiInlineLoader className="w-5 h-5" /> : <ShieldCheck className="w-4 h-4 text-emerald-400" />}
-                    Finalize Identity Provisioning
-                  </button>
-                </form>
-              )}
-
+                    <AuthPrimaryButton loading={loading}>
+                      <ShieldCheck className="w-4 h-4" />
+                      <span>{language === 'ar' ? 'حفظ وتفعيل الحساب' : 'Save & activate account'}</span>
+                    </AuthPrimaryButton>
+                  </form>
+                )}
+              </div>
             </div>
-
           </div>
-        </div>
 
-      </div>
-
-      {/* Footer system indicators */}
-      <div className={`max-w-6xl mx-auto w-full z-10 py-6 border-t flex flex-col md:flex-row justify-between items-center gap-4 text-[10px] font-bold text-slate-500 uppercase tracking-widest ${
-        theme === 'dark' ? 'border-slate-900' : 'border-slate-200'
-      }`}>
-        <span>Wingi Connect Dual-Auth Gateway · {APP_VERSION}</span>
-        <span>Secure Local Sandboxing Access Enabled</span>
+          {/* Minimal Footer */}
+          <p className={`mt-6 text-[12px] text-center ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>
+            Wingi Connect · <span className="tabular-nums">{APP_VERSION}</span>
+          </p>
+        </main>
       </div>
     </div>
   );

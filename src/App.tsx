@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useRef, useMemo, Suspense } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback, Suspense } from 'react';
 import { lazyWithRetry } from './utils/lazyWithRetry';
-import { db, auth, onAuthStateChanged, firebaseSignOut, testFirestoreConnection, reconnectFirestoreNetwork, collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, getDocFromServer, getDocsFromServer, ACTIVE_FIREBASE_PROJECT_ID, ACTIVE_FIRESTORE_DATABASE_ID, setDoc, strictSetDocToCloud, strictUpdateDocToCloud, isFirestoreOfflineOrUnavailableError, getDocs, query, orderBy, limit, handleFirestoreError, OperationType, cacheServiceLogsFallback } from './firebase';
+import { db, auth, onAuthStateChanged, firebaseSignOut, testFirestoreConnection, reconnectFirestoreNetwork, clearCloudFallbackFlags, collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, getDocFromServer, getDocsFromServer, ACTIVE_FIREBASE_PROJECT_ID, ACTIVE_FIRESTORE_DATABASE_ID, setDoc, strictSetDocToCloud, strictUpdateDocToCloud, isFirestoreOfflineOrUnavailableError, getDocs, query, orderBy, limit, handleFirestoreError, OperationType, cacheServiceLogsFallback } from './firebase';
 import { subscribeServiceLogsSafe, fetchAllServiceLogsPaginated } from './utils/serviceLogsSync';
 import { Client, OffDay, ServiceLog, BillingRecord } from './types';
 import {
@@ -251,7 +251,28 @@ export default function App() {
   });
   const [queuedCount, setQueuedCount] = useState<number>(0);
   const [isAppInitializing, setIsAppInitializing] = useState<boolean>(true);
+  const [isSplashExiting, setIsSplashExiting] = useState<boolean>(false);
   const [isNavigatingHome, setIsNavigatingHome] = useState<boolean>(false);
+  const splashFinishRef = useRef<boolean>(false);
+
+  const triggerSplashExit = useCallback(() => {
+    if (splashFinishRef.current) return;
+    splashFinishRef.current = true;
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reducedMotion) {
+      setIsAppInitializing(false);
+      setIsLoading(false);
+      return;
+    }
+    setIsSplashExiting(true);
+    window.setTimeout(() => {
+      setIsAppInitializing(false);
+      setIsLoading(false);
+    }, 320);
+  }, []);
 
   // Merge real server service logs with offline-queued ones
   const fullyMergedServiceLogs = React.useMemo(() => {
@@ -579,15 +600,16 @@ export default function App() {
     let wasOnline = isAppOnlineNow();
 
     const triggerAutoSync = async () => {
-      const pendingCount = getQueuedConsumables().length + getQueuedServiceLogs().length;
+      const pendingCount = getTotalPendingOfflineCount();
       if (pendingCount === 0 || isSyncingRef.current) return;
 
       isSyncingRef.current = true;
       setIsSyncing(true);
       try {
         const res = await syncQueuedData();
-        if (res.consumablesSynced > 0 || res.logsSynced > 0) {
-          const msg = `Synced ${res.consumablesSynced} consumables and ${res.logsSynced} logistics logs with cloud successfully!`;
+        const totalSynced = res.consumablesSynced + res.logsSynced + res.cloudMutationsSynced;
+        if (totalSynced > 0) {
+          const msg = `Synced ${totalSynced} queued change${totalSynced > 1 ? 's' : ''} with cloud successfully!`;
           showCustomAlert('Offline Data Synced', msg);
         }
         if (res.errors.length > 0) {
@@ -641,11 +663,10 @@ export default function App() {
   // Initial splash screen loading fallback timer (primary completion fires at 3.65s via WingiLoader reveal onComplete)
   useEffect(() => {
     const timer = setTimeout(() => {
-      setIsAppInitializing(false);
-      setIsLoading(false);
-    }, 4200);
+      triggerSplashExit();
+    }, 3950);
     return () => clearTimeout(timer);
-  }, []);
+  }, [triggerSplashExit]);
 
   // Global Home Navigation Listener with smooth Wingi transition animation
   useEffect(() => {
@@ -771,14 +792,24 @@ export default function App() {
   useEffect(() => {
     const handleQuotaEvent = () => {
       setIsQuotaExceeded(true);
+      setConnectionStatus('failed');
       const snap = getFirestoreSyncSnapshot();
       if (snap.lastError && snap.lastError.category === 'quota') {
         setQuotaErrorDetail(snap.lastError);
       }
     };
+    const handleQuotaClearedEvent = () => {
+      setIsQuotaExceeded(false);
+      setQuotaErrorDetail(null);
+      if (isAppOnlineNow()) {
+        setConnectionStatus('connected');
+      }
+    };
     window.addEventListener('wingi_quota_exceeded_event', handleQuotaEvent);
+    window.addEventListener('wingi_quota_cleared_event', handleQuotaClearedEvent);
     return () => {
       window.removeEventListener('wingi_quota_exceeded_event', handleQuotaEvent);
+      window.removeEventListener('wingi_quota_cleared_event', handleQuotaClearedEvent);
     };
   }, []);
 
@@ -1150,11 +1181,10 @@ export default function App() {
         console.error('Firestore subscription error:', error);
         setIsLoading(false);
         const classified = classifyFirestoreError(error);
-        if (
-          localStorage.getItem('wingi_quota_exceeded') === 'true' ||
-          classified.code === 'target-id-exists'
-        ) {
+        if (classified.code === 'target-id-exists') {
           setConnectionStatus('connected');
+        } else if (localStorage.getItem('wingi_quota_exceeded') === 'true') {
+          setConnectionStatus('failed');
         } else if (classified.category === 'network') {
           void probeConnectivity(true).then((onlineNow) => {
             setConnectionStatus(onlineNow ? 'connected' : 'failed');
@@ -2305,12 +2335,28 @@ export default function App() {
     isSyncingRef.current = true;
     setIsSyncing(true);
     try {
+      // Clear stale local-only fallback flags and force transport reconnect before syncing
+      clearCloudFallbackFlags();
+      setIsQuotaExceeded(false);
+      setQuotaErrorDetail(null);
+      await reconnectFirestoreNetwork(true);
+
       const conn = await testFirestoreConnection();
       if (!conn.ok && conn.diagnostic) {
+        setConnectionStatus('failed');
         setSyncAlertDiagnostic(conn.diagnostic);
       }
 
-      await syncQueuedData();
+      const syncRes = await syncQueuedData();
+      if (syncRes.errors.length > 0) {
+        showAppToast(
+          language === 'ar'
+            ? `تعذر رفع ${syncRes.errors.length} تغيير إلى السحابة: ${syncRes.errors[0]}`
+            : `${syncRes.errors.length} queued change(s) failed to save to Cloud: ${syncRes.errors[0]}`,
+          'error',
+          language === 'ar' ? 'تحذير مزامنة السحابة' : 'Cloud Upload Warning'
+        );
+      }
 
       const withSyncTimeout = <T,>(promise: Promise<T>, label: string, ms = 15000): Promise<T> =>
         Promise.race([
@@ -2763,20 +2809,34 @@ export default function App() {
     );
   }
 
-  if (isAppInitializing || isNavigatingHome) {
+  if (isNavigatingHome) {
+    return <WingiLoader fullScreen loop />;
+  }
+
+  if (isAppInitializing) {
     return (
-      <WingiLoader
-        fullScreen
-        loop={!isAppInitializing}
-        onComplete={
-          isAppInitializing
-            ? () => {
-                setIsAppInitializing(false);
-                setIsLoading(false);
-              }
-            : undefined
-        }
-      />
+      <div
+        className={`fixed inset-0 z-[99999] flex flex-col items-center justify-center overflow-hidden transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          theme === 'dark' ? 'bg-[#0b1114]' : 'bg-[#f6f9fa]'
+        } ${isSplashExiting ? 'opacity-0 scale-[1.03] pointer-events-none' : 'opacity-100 scale-100'}`}
+      >
+        {/* Subtle ambient turquoise water glow inspired by Wingi's identity */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              theme === 'dark'
+                ? 'radial-gradient(circle at 50% 48%, rgba(35,188,195,0.16) 0%, rgba(35,188,195,0.04) 36%, transparent 68%)'
+                : 'radial-gradient(circle at 50% 48%, rgba(35,188,195,0.14) 0%, rgba(35,188,195,0.03) 38%, transparent 68%)',
+          }}
+        />
+        <WingiLoader
+          fullScreen
+          loop={false}
+          onComplete={triggerSplashExit}
+        />
+      </div>
     );
   }
 
@@ -3035,8 +3095,7 @@ export default function App() {
             <div className="flex items-center gap-2 self-end md:self-center shrink-0">
               <button
                 onClick={() => {
-                  localStorage.removeItem('wingi_quota_exceeded');
-                  localStorage.setItem('wingi_quota_exceeded', 'false');
+                  clearCloudFallbackFlags();
                   setIsQuotaExceeded(false);
                   setQuotaErrorDetail(null);
                   window.location.reload();
