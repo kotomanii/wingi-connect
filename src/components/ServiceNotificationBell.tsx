@@ -5,6 +5,7 @@ import { Bell, Wrench, Calendar, MapPin, ChevronRight, Plus, AlertOctagon, Radio
 import { isOwnerOrIT, maskEmailForViewer } from '../utils/userPrivacy';
 import { formatDateDDMMYYYY } from '../utils/dateFormat';
 import { canViewFinancials } from '../utils/roleUtils';
+import { showBackgroundNotification } from '../utils/pushNotifications';
 
 interface ServiceNotificationBellProps {
   onOpenRequestsTab: () => void;
@@ -55,6 +56,8 @@ export default function ServiceNotificationBell({
   const billingAlerts = billingRecords ?? localBillingAlerts;
 
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const seenAlertIdsRef = useRef<Set<string>>(new Set());
+  const initializedSourcesRef = useRef<Set<string>>(new Set());
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -69,6 +72,27 @@ export default function ServiceNotificationBell({
 
   // Real-time bounded listeners across notification collections (reusing App billingRecords when passed)
   useEffect(() => {
+    const notifyNewItems = (
+      source: string,
+      entries: Array<{ id: string; title: string; body: string; url: string }>
+    ) => {
+      if (!initializedSourcesRef.current.has(source)) {
+        entries.forEach((e) => seenAlertIdsRef.current.add(e.id));
+        initializedSourcesRef.current.add(source);
+        return;
+      }
+      entries.forEach((e) => {
+        if (seenAlertIdsRef.current.has(e.id)) return;
+        seenAlertIdsRef.current.add(e.id);
+        void showBackgroundNotification({
+          title: e.title,
+          body: e.body,
+          tag: e.id,
+          url: e.url,
+        });
+      });
+    };
+
     // 1. Service Requests (bounded latest 100)
     const unsubReq = onSnapshot(query(collection(db, 'service_requests'), limit(100)), (snapshot) => {
       const list: ServiceRequest[] = [];
@@ -77,6 +101,17 @@ export default function ServiceNotificationBell({
       });
       list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
       setRequests(list);
+      notifyNewItems(
+        'requests',
+        list
+          .filter((r) => r.status === 'pending' && r.id)
+          .map((r) => ({
+            id: `req_${r.id}`,
+            title: language === 'ar' ? `طلب خدمة جديد: ${r.clientName}` : `New Service Request: ${r.clientName}`,
+            body: r.serviceType || (language === 'ar' ? 'طلب جديد بانتظار الجدولة' : 'Pending scheduling'),
+            url: '/?tab=route_schedule_ops',
+          }))
+      );
     }, (err) => console.warn('service_requests notification error:', err));
 
     // 2. Incident Reports (bounded latest 100)
@@ -87,6 +122,17 @@ export default function ServiceNotificationBell({
       });
       list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
       setReports(list);
+      notifyNewItems(
+        'reports',
+        list
+          .filter((rep) => rep.status === 'open' && rep.id)
+          .map((rep) => ({
+            id: `rep_${rep.id}`,
+            title: language === 'ar' ? `بلاغ طوارئ: ${rep.clientName}` : `Incident: ${rep.clientName}`,
+            body: ((rep as any).details || rep.description || 'New incident report').slice(0, 140),
+            url: '/?tab=contracts',
+          }))
+      );
     }, (err) => console.warn('client_reports notification error:', err));
 
     // 3. Broadcasts (bounded latest 50)
@@ -97,6 +143,17 @@ export default function ServiceNotificationBell({
       });
       list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
       setBroadcasts(list);
+      notifyNewItems(
+        'broadcasts',
+        list
+          .filter((b) => b.id)
+          .map((b) => ({
+            id: `broad_${b.id}`,
+            title: (language === 'ar' ? b.titleAr || b.title : b.title) || 'Wingi Connect Announcement',
+            body: ((language === 'ar' ? b.messageAr || b.message : b.message) || 'New operational broadcast').slice(0, 140),
+            url: '/?tab=messages',
+          }))
+      );
     }, (err) => console.warn('broadcasts notification error:', err));
 
     // 4. Billing Records (skip duplicate subscription when App passes billingRecords or when user cannot view financials)
@@ -108,12 +165,24 @@ export default function ServiceNotificationBell({
           list.push({ id: docSnap.id, ...docSnap.data() } as BillingRecord);
         });
         setLocalBillingAlerts(list);
+        notifyNewItems(
+          'billing',
+          list
+            .filter((b) => b.id && ((b.status as string) === 'overdue' || (b.status === 'unpaid' && b.amountDue > 5000)))
+            .map((b) => ({
+              id: `bill_${b.id}`,
+              title: language === 'ar' ? 'تنبيه فاتورة متأخرة' : 'Overdue Invoice Alert',
+              body: `AED ${b.amountDue} due`,
+              url: '/?tab=accounting',
+            }))
+        );
       }, (err) => console.warn('billing_records notification error:', err));
     } else if (!canSeeMoney) {
       setLocalBillingAlerts([]);
     }
 
     // 5. Chat Messages (bounded latest 150 messages instead of full history)
+    const viewerId = currentUser?.id || currentUser?.email || '';
     const unsubMsg = onSnapshot(query(collection(db, 'chat_messages'), orderBy('timestamp', 'desc'), limit(150)), (snapshot) => {
       const list: any[] = [];
       snapshot.forEach((docSnap) => {
@@ -121,6 +190,22 @@ export default function ServiceNotificationBell({
       });
       list.sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
       setChatMessages(list);
+      notifyNewItems(
+        'messages',
+        list
+          .filter((m) => {
+            if (!m.id) return false;
+            if (m.senderId === viewerId || (currentUser?.email && m.senderId === currentUser.email)) return false;
+            if (m.recipientId && m.recipientId !== viewerId && m.recipientId !== currentUser?.email) return false;
+            return true;
+          })
+          .map((m) => ({
+            id: `msg_${m.id}`,
+            title: m.senderName || (language === 'ar' ? 'رسالة جديدة' : 'New Message'),
+            body: (m.content || (m.mediaUrl ? 'Photo attachment' : 'New message')).slice(0, 140),
+            url: '/?tab=messages',
+          }))
+      );
     }, (err) => console.warn('chat_messages notification error:', err));
 
     // 6. Pending Account Clearance Registrations (Owner & IT only)
@@ -133,6 +218,17 @@ export default function ServiceNotificationBell({
         });
         list.sort((a, b) => (b.requestedAt || '').localeCompare(a.requestedAt || ''));
         setPendingSignups(list);
+        notifyNewItems(
+          'clearances',
+          list
+            .filter((s) => s.id && (!s.status || s.status === 'pending'))
+            .map((s) => ({
+              id: `clearance_${s.id}`,
+              title: language === 'ar' ? `طلب تصريح حساب جديد: ${s.name}` : `New Account Clearance: ${s.name}`,
+              body: `Role: ${(s.role || 'Staff').toUpperCase()}`,
+              url: '/?tab=it_desk',
+            }))
+        );
       }, (err) => console.warn('pending_signups notification error:', err));
     } else {
       setPendingSignups([]);
@@ -146,7 +242,7 @@ export default function ServiceNotificationBell({
       unsubMsg();
       unsubSignups();
     };
-  }, [canReviewClearances, canSeeMoney, billingRecords !== undefined]);
+  }, [canReviewClearances, canSeeMoney, billingRecords !== undefined, currentUser?.id, currentUser?.email, language]);
 
   // Reset billing filter if user cannot view financials
   useEffect(() => {
@@ -333,28 +429,6 @@ export default function ServiceNotificationBell({
                 <span>{language === 'ar' ? 'طلب' : 'New'}</span>
               </button>
             </div>
-
-            {/* Device Background Push Notifications Setup Banner */}
-            {onOpenDevicePushModal && (
-              <div className="bg-indigo-600 dark:bg-indigo-700 px-3.5 py-2 text-white flex items-center justify-between gap-2 border-b border-indigo-700 shadow-inner">
-                <div className="flex items-center gap-2 truncate">
-                  <Bell className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-                  <span className="text-[10.5px] font-bold truncate">
-                    {language === 'ar' ? 'تنبيهات شاشة القفل عند إغلاق التطبيق' : 'Lockscreen alerts when app is closed'}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsOpen(false);
-                    onOpenDevicePushModal();
-                  }}
-                  className="px-2.5 py-1 bg-white text-indigo-700 hover:bg-indigo-50 rounded-lg text-[9px] font-black uppercase tracking-wider shrink-0 transition shadow-xs cursor-pointer active:scale-95"
-                >
-                  {language === 'ar' ? 'تفعيل / فحص' : 'Enable / Test'}
-                </button>
-              </div>
-            )}
 
             {/* Category Filter Pills */}
             <div className="p-2 bg-slate-100 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex items-center gap-1 overflow-x-auto scrollbar-none">

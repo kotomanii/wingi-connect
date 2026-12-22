@@ -849,3 +849,34 @@ export interface DailyTripRoute {
   updatedBy?: string;
 }
 
+export type DailyTaskPriority = 'low' | 'medium' | 'high' | 'urgent';
+
+export type DailyTaskCategory =
+  | 'operations'
+  | 'clients'
+  | 'finance'
+  | 'records'
+  | 'admin'
+  | 'general';
+
+export interface DailyTask {
+  id?: string;
+  title: string;
+  notes?: string;
+  category: DailyTaskCategory;
+  priority: DailyTaskPriority;
+  status: 'pending' | 'completed';
+  dueDate: string; // YYYY-MM-DD
+  dueTime?: string; // HH:mm (optional)
+  recurringDaily?: boolean;
+  assignedToId?: string;
+  assignedToName?: string;
+  createdById?: string;
+  createdByName?: string;
+  notifyOffApp?: boolean;
+  lastNotifiedAt?: string;
+  completedAt?: string;
+  completedBy?: string;
+  createdAt: string; // ISO string
+  updatedAt?: string; // ISO string
+}

@@ -143,13 +143,10 @@ import {
 } from '../utils/portalAuth';
 import AppTourModal, { isDeviceTourRemembered } from './AppTourModal';
 import ClientChatAndAnnouncements, { ClientFloatingChatBubble } from './ClientChatAndAnnouncements';
-import DevicePushModal from './DevicePushModal';
 import PWAInstallButton from './PWAInstallButton';
 import {
   isPushSupported,
-  subscribeDeviceToPush,
-  syncExistingPushSubscription,
-  checkDevicePushSubscription
+  autoEnablePushInBackground,
 } from '../utils/pushNotifications';
 
 // Safe date-only local parsing helper to prevent negative offset timezone shift bugs
@@ -353,25 +350,15 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
   const [copyMagicLinkSuccess, setCopyMagicLinkSuccess] = useState<boolean>(false);
   const [isClientTourOpen, setIsClientTourOpen] = useState<boolean>(false);
   const [isClientTourForceReplay, setIsClientTourForceReplay] = useState<boolean>(false);
-  const [isClientPushModalOpen, setIsClientPushModalOpen] = useState<boolean>(false);
-
-  // Silently sync existing client push subscription if permission is already granted
+  // Automatically enable & sync client background push notifications by default
   useEffect(() => {
-    if (activeClient && activeClient.id && isPushSupported()) {
-      syncExistingPushSubscription({
-        role: 'client',
-        clientId: activeClient.id,
-        clientName: activeClient.name,
-        userId: activeClient.id
-      })
-        .then((res) => {
-          if (res.synced) {
-            setIsSubscribed(true);
-            setPushPermission('granted');
-          }
-        })
-        .catch(err => console.warn('[Client Portal Push] Silent sync error:', err));
-    }
+    if (!activeClient || !activeClient.id || !isPushSupported()) return;
+    return autoEnablePushInBackground({
+      role: 'client',
+      clientId: activeClient.id,
+      clientName: activeClient.name,
+      userId: activeClient.id,
+    });
   }, [activeClient?.id, activeClient?.name]);
 
   // Client Authentication States: Facility Identifier + 4-Digit PIN + Live Match Picker
@@ -1189,12 +1176,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
   const [logStartDate, setLogStartDate] = useState('');
   const [logEndDate, setLogEndDate] = useState('');
 
-  // Push notifications states
-  const [pushSupported, setPushSupported] = useState(false);
-  const [pushPermission, setPushPermission] = useState<'default' | 'granted' | 'denied'>('default');
-  const [isSubscribed, setIsSubscribed] = useState(false);
-  const [isSubscribing, setIsSubscribing] = useState(false);
-  const [pushFeedback, setPushFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
 
   // Contract e-signature states
   const [portalClientSignature, setPortalClientSignature] = useState<string | undefined>(undefined);
@@ -1330,57 +1312,6 @@ const contractChunkCache = new Map<string, string>();
 
   // Franchise billing toggle state
   const [showAllBranchesBills, setShowAllBranchesBills] = useState(false);
-
-  useEffect(() => {
-    const supported = isPushSupported();
-    setPushSupported(supported);
-    if (typeof Notification !== 'undefined') {
-      try {
-        setPushPermission(Notification.permission);
-      } catch (e) {
-        console.warn('Notification permission read prevented:', e);
-      }
-    }
-    if (supported) {
-      checkDevicePushSubscription()
-        .then((sub) => setIsSubscribed(!!sub))
-        .catch(() => {});
-    }
-  }, [activeClient]);
-
-  const handleSubscribePush = async () => {
-    if (!activeClient || !activeClient.id) return;
-    setIsSubscribing(true);
-    setPushFeedback(null);
-
-    try {
-      const result = await subscribeDeviceToPush({
-        role: 'client',
-        clientId: activeClient.id,
-        clientName: activeClient.name,
-        userId: activeClient.id
-      });
-      setPushPermission((result.permission === 'unsupported' ? 'default' : result.permission) as 'default' | 'granted' | 'denied');
-      if (result.success) {
-        setIsSubscribed(true);
-        setPushFeedback({
-          type: 'success',
-          message: language === 'ar'
-            ? 'تم تفعيل إشعارات المتصفح بنجاح! ستصلك التنبيهات على هذا الجهاز حتى عند إغلاق المتصفح.'
-            : 'Browser notifications activated! You will receive alerts on this device even when the browser is closed.'
-        });
-      } else {
-        setPushFeedback({
-          type: 'error',
-          message: result.error || 'Could not enable push notifications on this device.'
-        });
-      }
-    } catch (err: any) {
-      setPushFeedback({ type: 'error', message: err?.message || 'Verification failed.' });
-    } finally {
-      setIsSubscribing(false);
-    }
-  };
 
   // WAY 2: Credentials-Based Login (Name EN/AR, Client ID, or Phone + Passcode)
   const handleCredentialsLogin = async (e?: React.FormEvent) => {
@@ -4759,7 +4690,6 @@ const contractChunkCache = new Map<string, string>();
                       client={activeClient}
                       language={language}
                       onNavigateTab={(tab) => setActiveTab(tab as any)}
-                      onOpenDevicePushModal={() => setIsClientPushModalOpen(true)}
                       serviceLogs={clientLogs}
                       billingRecords={clientBills}
                     />
@@ -6777,72 +6707,6 @@ const contractChunkCache = new Map<string, string>();
                       </div>
                     </div>
                   </form>
-
-                  {/* Phone Alerts Card */}
-                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-3xl space-y-4 text-start shadow-sm">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                      <div className="space-y-1">
-                        <h4 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                          <Bell className="w-4 h-4 text-indigo-500" />
-                          <span>{language === 'ar' ? 'تنبيهات الهاتف للزيارات والفواتير' : 'Phone Alerts for Visits & Bills'}</span>
-                        </h4>
-                        <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed max-w-2xl">
-                          {language === 'ar'
-                            ? 'فعّل التنبيهات ليصلك إشعار قبل وصول فريق التنظيف وعند صدور فاتورة جديدة.'
-                            : 'Turn on alerts to get notified on this device when our team is scheduled or a bill is ready.'}
-                        </p>
-                      </div>
-
-                      <div>
-                        {isSubscribed ? (
-                          <span className="inline-flex items-center gap-1.5 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 px-3 py-1.5 rounded-xl text-xs font-bold text-emerald-700 dark:text-emerald-300">
-                            {language === 'ar' ? 'مفعّلة ✓' : 'On ✓'}
-                          </span>
-                        ) : !pushSupported ? (
-                          <span className="inline-flex items-center bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3 py-1.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-400">
-                            {language === 'ar' ? 'غير متاح هنا' : 'Not Supported'}
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3 py-1.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-400">
-                            {language === 'ar' ? 'متوقفة' : 'Off'}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {pushSupported ? (
-                      <div className="space-y-3">
-                        {pushFeedback && (
-                          <div className={`p-3.5 rounded-xl text-xs font-semibold ${
-                            pushFeedback.type === 'success'
-                              ? 'bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
-                              : 'bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300'
-                          }`}>
-                            {pushFeedback.message}
-                          </div>
-                        )}
-
-                        {!isSubscribed && (
-                          <button
-                            type="button"
-                            disabled={isSubscribing}
-                            onClick={handleSubscribePush}
-                            className="min-h-[44px] px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs sm:text-sm rounded-xl transition cursor-pointer"
-                          >
-                            {isSubscribing
-                              ? (language === 'ar' ? 'جاري التفعيل...' : 'Turning On...')
-                              : (language === 'ar' ? 'تفعيل تنبيهات الهاتف' : 'Turn On Phone Alerts')}
-                          </button>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-3.5 rounded-xl text-xs text-slate-600 dark:text-slate-400">
-                        {language === 'ar'
-                          ? 'على آيفون، أضف الموقع إلى الشاشة الرئيسية لتفعيل الإشعارات.'
-                          : 'On iPhone/iPad, tap Share → Add to Home Screen to enable alerts.'}
-                      </div>
-                    )}
-                  </div>
 
                   {/* Quick Help Walkthrough Card */}
                   <div className="bg-indigo-50/70 dark:bg-slate-900 rounded-3xl border border-indigo-200 dark:border-slate-800 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -9153,19 +9017,7 @@ const contractChunkCache = new Map<string, string>();
           elementId={docShareConfig.documentType === 'contract' ? 'printable-sla-contract-sheet' : 'certificate-print-area'}
         />
       )}
-      {/* Client Device Push Notifications Modal */}
-      <DevicePushModal
-        isOpen={isClientPushModalOpen}
-        onClose={() => {
-          setIsClientPushModalOpen(false);
-          checkDevicePushSubscription().then((sub) => setIsSubscribed(!!sub)).catch(() => {});
-        }}
-        language={language}
-        userRole="client"
-        clientId={activeClient?.id}
-        clientName={activeClient?.name}
-        userId={activeClient?.id}
-      />
+
 
       {/* Floating Page Up / Down Navigation Arrow */}
       <FloatingScrollButton

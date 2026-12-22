@@ -15,6 +15,8 @@ import {
   ChevronRight,
   X,
   FileText,
+  BarChart3,
+  CheckSquare,
 } from 'lucide-react';
 import {
   ALL_MAPPED_TAB_IDS,
@@ -56,6 +58,26 @@ interface NavWorkspaceMeta {
 
 const WORKSPACE_ITEMS: NavWorkspaceMeta[] = [
   // 1. Daily Work (most frequently used every morning)
+  {
+    id: 'monthly_summary',
+    labelEn: 'Owner Dashboard',
+    labelAr: 'لوحة المالك',
+    shortEn: 'Summary',
+    shortAr: 'الملخص',
+    group: 'ops',
+    icon: BarChart3,
+    iconColorClass: 'text-[#0e9aa1] dark:text-[#4dd8df]',
+  },
+  {
+    id: 'daily_tasks',
+    labelEn: 'Daily Tasks',
+    labelAr: 'المهام اليومية',
+    shortEn: 'Tasks',
+    shortAr: 'المهام',
+    group: 'ops',
+    icon: CheckSquare,
+    iconColorClass: 'text-emerald-600 dark:text-emerald-400',
+  },
   {
     id: 'route_schedule_ops',
     labelEn: 'Schedule & Field Ops',
@@ -213,6 +235,8 @@ export default function GlassyWorkspaceNav({
   // Mobile floating bottom bar shows up to 4 primary permitted tabs + "More" drawer trigger
   const mobileDockItems = useMemo(() => {
     const priorityOrder: WorkspaceId[] = [
+      'monthly_summary',
+      'daily_tasks',
       'route_schedule_ops',
       'contracts',
       'accounting',

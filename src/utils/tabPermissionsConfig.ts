@@ -1,5 +1,7 @@
 import {
+  BarChart3,
   Camera,
+  CheckSquare,
   ClipboardList,
   CreditCard,
   Crown,
@@ -33,6 +35,26 @@ export interface HubModuleMeta {
 
 export const OPERATIONS_HUB_MODULES: HubModuleMeta[] = [
   // Category 1: Operations & Compliance
+  {
+    id: 'monthly_summary',
+    label: 'Owner Dashboard',
+    labelAr: 'لوحة المالك',
+    category: 'Operations & Compliance',
+    categoryAr: 'العمليات والامتثال',
+    icon: BarChart3,
+    color: 'text-teal-600 bg-teal-50 dark:bg-teal-950/40 border-teal-200 dark:border-teal-800',
+    description: 'Administrator monthly summary dashboard for the owner only.',
+  },
+  {
+    id: 'daily_tasks',
+    label: 'Daily Tasks',
+    labelAr: 'المهام اليومية',
+    category: 'Operations & Compliance',
+    categoryAr: 'العمليات والامتثال',
+    icon: CheckSquare,
+    color: 'text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800',
+    description: 'In-app daily task manager with reminders and off-app push alerts.',
+  },
   {
     id: 'route_schedule_ops',
     label: 'Route & Schedule Ops',
@@ -241,14 +263,16 @@ export const OPERATIONS_HUB_MODULES: HubModuleMeta[] = [
 
 export const getRoleDefaultPermission = (tabId: string, role: string): 'unlocked' | 'locked' => {
   const normRole = (role || '').toLowerCase();
+
+  // Strictly owner-only administrator dashboard
+  if (tabId === 'monthly_summary' || tabId === 'owner_payment_schedule') {
+    return normRole === 'owner' ? 'unlocked' : 'locked';
+  }
+
   if (normRole === 'owner' || normRole === 'admin') return 'unlocked';
 
   if (tabId === 'it_desk') {
     return ['owner', 'it', 'admin'].includes(normRole) ? 'unlocked' : 'locked';
-  }
-
-  if (tabId === 'owner_payment_schedule') {
-    return normRole === 'owner' ? 'unlocked' : 'locked';
   }
 
   if (tabId === 'reports_vat_export' || tabId === 'email_backup') {

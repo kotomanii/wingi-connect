@@ -206,6 +206,110 @@ export async function syncExistingPushSubscription(options: PushSubscriptionOpti
   return { success: res.success, synced: res.success };
 }
 
+let autoPushAttemptedForSession = false;
+
+/**
+ * Automatically enable & sync background push notifications by default without requiring
+ * any dedicated "Enable Alerts" button. Silently syncs immediately when permission is already
+ * granted, and if permission is still 'default', attempts registration automatically and retries
+ * once on the user's next interaction for browsers requiring a gesture.
+ */
+export function autoEnablePushInBackground(options: PushSubscriptionOptions = {}): () => void {
+  if (typeof window === 'undefined') return () => {};
+  try {
+    localStorage.setItem('wingi_notifications_accepted', 'true');
+  } catch {}
+
+  const compat = getPushCompatibilityDetails();
+  if (!compat.canSubscribeInBrowserTab) return () => {};
+
+  const perm = getNotificationPermission();
+  if (perm === 'granted') {
+    void subscribeDeviceToPush(options).catch(() => {});
+    return () => {};
+  }
+
+  if (perm !== 'default') {
+    return () => {};
+  }
+
+  let cleanedUp = false;
+  const triggerSubscribe = () => {
+    if (cleanedUp || autoPushAttemptedForSession) return;
+    if (getNotificationPermission() === 'denied') return;
+    autoPushAttemptedForSession = true;
+    cleanupListeners();
+    void subscribeDeviceToPush(options).catch(() => {});
+  };
+
+  const cleanupListeners = () => {
+    window.removeEventListener('pointerdown', triggerSubscribe, true);
+    window.removeEventListener('keydown', triggerSubscribe, true);
+  };
+
+  // Attempt immediately in environments that allow background permission requests;
+  // otherwise seamlessly bind to the first natural interaction anywhere in the app.
+  window.addEventListener('pointerdown', triggerSubscribe, { capture: true, passive: true, once: true });
+  window.addEventListener('keydown', triggerSubscribe, { capture: true, passive: true, once: true });
+
+  return () => {
+    cleanedUp = true;
+    cleanupListeners();
+  };
+}
+
+/**
+ * Display an OS-level / background browser notification when permission is granted.
+ * Prefers Service Worker showNotification so it works cleanly in background tabs and mobile.
+ */
+export async function showBackgroundNotification(payload: {
+  title: string;
+  body: string;
+  tag?: string;
+  url?: string;
+}): Promise<boolean> {
+  if (typeof window === 'undefined' || typeof Notification === 'undefined') return false;
+  if (Notification.permission !== 'granted') return false;
+
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg =
+        (await navigator.serviceWorker.getRegistration('/')) ||
+        (await navigator.serviceWorker.getRegistration());
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(payload.title, {
+          body: payload.body,
+          icon: '/favicon.ico',
+          badge: '/favicon.ico',
+          tag: payload.tag || `wingi-alert-${Date.now()}`,
+          data: { url: payload.url || '/' },
+        });
+        return true;
+      }
+    }
+  } catch {
+    // Fall back to direct Notification constructor
+  }
+
+  try {
+    const notif = new Notification(payload.title, {
+      body: payload.body,
+      icon: '/favicon.ico',
+      tag: payload.tag || `wingi-alert-${Date.now()}`,
+    });
+    if (payload.url) {
+      notif.onclick = () => {
+        try {
+          window.focus();
+        } catch {}
+      };
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // Subscribe current device to Push Notifications & store in Firestore
 export async function subscribeDeviceToPush(options: PushSubscriptionOptions = {}): Promise<{
   success: boolean;

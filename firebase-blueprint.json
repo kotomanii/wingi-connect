@@ -1150,6 +1150,32 @@
         "updatedBy": { "type": "string", "maxLength": 200 }
       },
       "required": ["date", "orderIds", "addedIds", "removedIds"]
+    },
+    "daily_task": {
+      "title": "Daily Task",
+      "description": "Cloud-synced operational daily task with assignee, due date/time, recurring option, and off-app push notification preference.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 220 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "category": { "type": "string", "enum": ["operations", "clients", "finance", "records", "admin", "general"] },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "status": { "type": "string", "enum": ["pending", "completed"] },
+        "dueDate": { "type": "string", "format": "date", "maxLength": 20 },
+        "dueTime": { "type": "string", "maxLength": 16 },
+        "recurringDaily": { "type": "boolean" },
+        "assignedToId": { "type": "string", "maxLength": 150 },
+        "assignedToName": { "type": "string", "maxLength": 200 },
+        "createdById": { "type": "string", "maxLength": 150 },
+        "createdByName": { "type": "string", "maxLength": 200 },
+        "notifyOffApp": { "type": "boolean" },
+        "lastNotifiedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "completedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "completedBy": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["title", "category", "priority", "status", "dueDate", "createdAt"]
     }
   },
   "firestore": {
@@ -1312,6 +1338,10 @@
     "/daily_trip_routes/{routeId}": {
       "schema": "daily_trip_route",
       "description": "Shared cloud-synced daily GPS stop sequence and vehicle/driver dispatch assignment."
+    },
+    "/daily_tasks/{taskId}": {
+      "schema": "daily_task",
+      "description": "Shared cloud-synced daily tasks connected to the Monthly Summary dashboard and off-app push alerts."
     }
   }
 }

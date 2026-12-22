@@ -1,4 +1,6 @@
 export type WorkspaceId =
+  | 'monthly_summary'
+  | 'daily_tasks'
   | 'contracts'
   | 'route_schedule_ops'
   | 'archive'
@@ -9,6 +11,8 @@ export type WorkspaceId =
   | 'profile_settings';
 
 export type LegacyOrCanonicalTab =
+  | 'monthly_summary'
+  | 'daily_tasks'
   | 'contracts'
   | 'client_cards'
   | 'sales_desk'
@@ -36,6 +40,9 @@ export interface WorkspaceRouteTarget {
 }
 
 export const TAB_TO_WORKSPACE_MAP: Record<string, WorkspaceRouteTarget> = {
+  monthly_summary: { workspace: 'monthly_summary', subTab: 'monthly_summary' },
+  daily_tasks: { workspace: 'daily_tasks', subTab: 'daily_tasks' },
+
   contracts: { workspace: 'contracts', subTab: 'contracts' },
   client_cards: { workspace: 'contracts', subTab: 'cards' },
   sales_desk: { workspace: 'contracts', subTab: 'sales' },
@@ -65,6 +72,8 @@ export const TAB_TO_WORKSPACE_MAP: Record<string, WorkspaceRouteTarget> = {
 };
 
 export const WORKSPACE_MEMBER_TABS: Record<WorkspaceId, string[]> = {
+  monthly_summary: ['monthly_summary'],
+  daily_tasks: ['daily_tasks'],
   contracts: ['contracts', 'client_cards', 'sales_desk'],
   route_schedule_ops: ['schedules', 'trip', 'route_schedule_ops', 'logistics'],
   archive: ['archive', 'photo_audit', 'email_backup'],

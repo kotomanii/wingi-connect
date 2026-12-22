@@ -3,7 +3,6 @@ import { ClipboardList, Key, TrendingUp, Plus, Download } from 'lucide-react';
 import { BillingRecord, Client, ServiceLog, UserProfile } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
-import DashboardStats from './DashboardStats';
 import WingiLoader from './WingiLoader';
 import OriginAwareMenu, { OriginAwareMenuItem } from './OriginAwareMenu';
 
@@ -182,8 +181,6 @@ export default function ClientsWorkspace({
         {/* Sub-Tab 1: Contracts & Client Database */}
         {activeSubTab === 'contracts' && allowedSubTabs.contracts && (
           <div className="space-y-6">
-            <DashboardStats clients={clients} userRole={currentUser.role} />
-
             {showForm && (
               <div className="animate-fade-in duration-200">
                 <ClientForm

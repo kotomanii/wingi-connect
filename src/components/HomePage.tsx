@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   Building2,
   Users,
+  UserCheck,
   Search,
   ArrowRight,
   Phone,
@@ -651,12 +652,12 @@ export default function HomePage({
             {/* Compact App Greeting */}
             <div className="flex items-end justify-between gap-3 px-0.5">
               <div className="min-w-0">
-                <p className="text-xs font-medium text-[#0d949b] dark:text-[#4ad6dc]">
-                  {isAr ? 'العين · الإمارات' : 'Al Ain · UAE'}
-                </p>
-                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white leading-tight mt-0.5">
+                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white leading-tight">
                   {isAr ? 'مرحباً بك في وينجي' : 'Wingi Connect'}
                 </h1>
+                <p className="text-xs font-medium text-[#0d949b] dark:text-[#4ad6dc] mt-0.5">
+                  {isAr ? 'العين · الإمارات' : 'Al Ain · UAE'}
+                </p>
               </div>
               <button
                 type="button"
@@ -709,7 +710,7 @@ export default function HomePage({
                 <div className="rounded-[24px] p-5 sm:p-6 bg-blue-600 text-white shadow-[0_14px_34px_-12px_rgba(37,99,235,0.48)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="flex items-start sm:items-center gap-3.5 min-w-0">
                     <div className="w-12 h-12 rounded-2xl bg-white/18 flex items-center justify-center shrink-0">
-                      <QrCode className="w-6 h-6 text-white" />
+                      <UserCheck className="w-6 h-6 text-white" />
                     </div>
                     <div className="min-w-0">
                       <h2 className="text-lg sm:text-xl font-extrabold leading-snug">

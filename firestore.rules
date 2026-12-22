@@ -676,6 +676,30 @@ service cloud.firestore {
         && isOptStr(data, 'updatedBy', 200);
     }
 
+    function isValidDailyTask(data) {
+      return data is map
+        && data.keys().size() >= 6 && data.keys().size() <= 20
+        && data.keys().hasAll(['title', 'category', 'priority', 'status', 'dueDate', 'createdAt'])
+        && isReqStr(data, 'title', 1, 220)
+        && isOptStr(data, 'notes', 2000)
+        && data.category in ['operations', 'clients', 'finance', 'records', 'admin', 'general']
+        && data.priority in ['low', 'medium', 'high', 'urgent']
+        && data.status in ['pending', 'completed']
+        && isReqStr(data, 'dueDate', 4, 20)
+        && isOptStr(data, 'dueTime', 16)
+        && isOptBool(data, 'recurringDaily')
+        && isOptStr(data, 'assignedToId', 150)
+        && isOptStr(data, 'assignedToName', 200)
+        && isOptStr(data, 'createdById', 150)
+        && isOptStr(data, 'createdByName', 200)
+        && isOptBool(data, 'notifyOffApp')
+        && isOptStr(data, 'lastNotifiedAt', 64)
+        && isOptStr(data, 'completedAt', 64)
+        && isOptStr(data, 'completedBy', 200)
+        && isReqStr(data, 'createdAt', 4, 64)
+        && isOptStr(data, 'updatedAt', 64);
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
@@ -961,6 +985,13 @@ service cloud.firestore {
       allow list: if isBoundedListQuery();
       allow create, update: if isValidId(routeId) && isValidDailyTripRoute(incoming());
       allow delete: if isValidId(routeId);
+    }
+
+    match /daily_tasks/{taskId} {
+      allow get: if isValidId(taskId);
+      allow list: if isBoundedListQuery();
+      allow create, update: if isValidId(taskId) && isValidDailyTask(incoming());
+      allow delete: if isValidId(taskId);
     }
 
     // Connection probe only

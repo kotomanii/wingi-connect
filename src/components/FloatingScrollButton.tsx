@@ -129,14 +129,14 @@ export default function FloatingScrollButton({ disabled = false }: FloatingScrol
         type="button"
         onClick={handleScrollToggle}
         id="global-floating-scroll-btn"
-        className="bg-blue-600/95 hover:bg-blue-600 active:bg-blue-700 text-white p-3 rounded-full shadow-xl hover:shadow-blue-500/40 hover:scale-110 active:scale-95 transition-all duration-300 flex items-center justify-center border-2 border-white cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300"
+        className="wingi-liquid-glass-orb text-slate-900 dark:text-white w-12 h-12 rounded-full hover:scale-108 active:scale-94 transition-transform duration-200 flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e9aa1]/50"
         title={scrollDirection === 'down' ? 'Scroll down' : 'Scroll up'}
         aria-label={scrollDirection === 'down' ? 'Scroll down' : 'Scroll up'}
       >
         {scrollDirection === 'down' ? (
-          <ArrowDown className="w-5 h-5 stroke-[2.5]" />
+          <ArrowDown className="relative z-10 w-5 h-5 stroke-[2.25] drop-shadow-[0_1px_1px_rgba(255,255,255,0.65)] dark:drop-shadow-[0_1px_2px_rgba(0,0,0,0.75)]" />
         ) : (
-          <ArrowUp className="w-5 h-5 stroke-[2.5]" />
+          <ArrowUp className="relative z-10 w-5 h-5 stroke-[2.25] drop-shadow-[0_1px_1px_rgba(255,255,255,0.65)] dark:drop-shadow-[0_1px_2px_rgba(0,0,0,0.75)]" />
         )}
       </button>
     </div>

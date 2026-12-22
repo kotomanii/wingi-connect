@@ -843,20 +843,7 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
             ariaLabel={isAr ? 'قائمة أقسام الإدارة والصلاحيات' : 'Admin & Access Menu'}
           />
 
-          <button
-            type="button"
-            onClick={() => handleSendTestPush(0)}
-            disabled={testPushSending}
-            className="min-h-[42px] px-3.5 py-2 bg-slate-50 hover:bg-slate-100 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 active:scale-[0.98] disabled:opacity-50"
-            title="Send a test push notification to registered devices"
-          >
-            {testPushSending ? (
-              <WingiInlineLoader className="w-4 h-4" />
-            ) : (
-              <Bell className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-            )}
-            <span>{isAr ? 'اختبار الإشعار' : 'Push Test'}</span>
-          </button>
+
 
           <button
             type="button"
@@ -902,16 +889,6 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
               >
                 {diagnosticRunning ? <WingiInlineLoader className="w-4 h-4" /> : <RefreshCw className="w-3 h-3" />}
                 <span>{diagnosticRunning ? 'Verifying Handshake...' : 'Re-run Handshake'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleSendTestPush(0)}
-                disabled={testPushSending}
-                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[11px] font-extrabold rounded-xl transition cursor-pointer flex items-center gap-1.5"
-              >
-                <Bell className="w-3 h-3" />
-                <span>Push Test</span>
               </button>
 
               {diagnosticResult?.subscriptionJSON && (
@@ -2891,31 +2868,6 @@ export default function ITManager({ profiles, currentUserId, currentUser, isLoad
                     )}
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => handleSendTestPush(0)}
-                    disabled={testPushSending}
-                    className="px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-extrabold rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-sm"
-                    title="Send immediate native notification to all registered devices"
-                  >
-                    {testPushSending ? (
-                      <WingiInlineLoader className="w-5 h-5" />
-                    ) : (
-                      <Bell className="w-3.5 h-3.5" />
-                    )}
-                    <span>Send Test Notification</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleSendTestPush(5)}
-                    disabled={testPushSending}
-                    className="px-3 py-2.5 bg-slate-900 hover:bg-slate-800 text-amber-400 border border-slate-700 disabled:opacity-50 text-xs font-extrabold rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-sm"
-                    title="Triggers in 5 seconds allowing you to lock device screen or close app to test background push"
-                  >
-                    <Clock className="w-3.5 h-3.5" />
-                    <span>Test Background (5s delay)</span>
-                  </button>
                 </div>
               </div>
 

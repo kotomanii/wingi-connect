@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useMemo, useCallback, Suspense } fr
 import { lazyWithRetry } from './utils/lazyWithRetry';
 import { db, auth, onAuthStateChanged, firebaseSignOut, testFirestoreConnection, reconnectFirestoreNetwork, clearCloudFallbackFlags, collection, onSnapshot, addDoc, doc, updateDoc, deleteDoc, getDocFromServer, getDocsFromServer, ACTIVE_FIREBASE_PROJECT_ID, ACTIVE_FIRESTORE_DATABASE_ID, setDoc, strictSetDocToCloud, strictUpdateDocToCloud, isFirestoreOfflineOrUnavailableError, getDocs, query, orderBy, limit, handleFirestoreError, OperationType, cacheServiceLogsFallback } from './firebase';
 import { subscribeServiceLogsSafe, fetchAllServiceLogsPaginated } from './utils/serviceLogsSync';
-import { Client, OffDay, ServiceLog, BillingRecord } from './types';
+import { Client, OffDay, ServiceLog, BillingRecord, DailyTask } from './types';
 import {
   isAppOnlineNow,
   probeConnectivity,
@@ -17,7 +17,6 @@ import type { RouteOpsSubTab } from './components/RouteScheduleOps';
 import WingiLogo from './components/WingiLogo';
 import WingiLoader, { WingiInlineLoader } from './components/WingiLoader';
 import ServiceNotificationBell from './components/ServiceNotificationBell';
-import DevicePushModal from './components/DevicePushModal';
 import FloatingScrollButton from './components/FloatingScrollButton';
 import FirestoreSyncAlertModal from './components/FirestoreSyncAlertModal';
 import PWAInstallButton from './components/PWAInstallButton';
@@ -55,9 +54,9 @@ import AppTourModal, { isDeviceTourRemembered } from './components/AppTourModal'
 import { syncQueuedData, getQueuedConsumables, getQueuedServiceLogs, getTotalPendingOfflineCount } from './utils/OfflineSync';
 import {
   isPushSupported,
-  subscribeDeviceToPush,
-  syncExistingPushSubscription,
-  checkDevicePushSubscription
+  autoEnablePushInBackground,
+  showBackgroundNotification,
+  sendSystemPushNotification,
 } from './utils/pushNotifications';
 import PasswordDeleteConfirmModal from './components/PasswordDeleteConfirmModal';
 import { AnimatedCheckmark } from './components/SaveActionButton';
@@ -93,6 +92,8 @@ const DataExportCenterModal = lazyWithRetry(() => import('./components/DataExpor
 const PublicCertificateDocumentView = lazyWithRetry(() => import('./components/PublicCertificateDocumentView'));
 const EmployeeChat = lazyWithRetry(() => import('./components/EmployeeChat'));
 const MunicipalLogBookModal = lazyWithRetry(() => import('./components/MunicipalLogBookModal'));
+const MonthlySummaryDashboard = lazyWithRetry(() => import('./components/MonthlySummaryDashboard'));
+const DailyTasksManager = lazyWithRetry(() => import('./components/DailyTasksManager'));
 
 import { deduplicateProfiles, getCanonicalEmail, isOwnerEmail, PRIMARY_OWNER_EMAIL } from './utils/userPrivacy';
 import {
@@ -486,7 +487,8 @@ export default function App() {
     }
     return true;
   });
-  const [activeMainTab, setActiveMainTab] = useState<'contracts' | 'client_cards' | 'schedules' | 'logistics' | 'trip' | 'accounting' | 'income_split' | 'owner_payment_schedule' | 'it_desk' | 'profile_settings' | 'expenses' | 'whatsapp' | 'archive' | 'photo_audit' | 'email_backup' | 'sales_desk' | 'templates' | 'route_schedule_ops' | 'team_chat' | 'messages'>('contracts');
+  const [activeMainTab, setActiveMainTab] = useState<'monthly_summary' | 'daily_tasks' | 'contracts' | 'client_cards' | 'schedules' | 'logistics' | 'trip' | 'accounting' | 'income_split' | 'owner_payment_schedule' | 'it_desk' | 'profile_settings' | 'expenses' | 'whatsapp' | 'archive' | 'photo_audit' | 'email_backup' | 'sales_desk' | 'templates' | 'route_schedule_ops' | 'team_chat' | 'messages'>('contracts');
+  const [dailyTasks, setDailyTasks] = useState<DailyTask[]>([]);
   const [isFloatingChatOpen, setIsFloatingChatOpen] = useState<boolean>(false);
   const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
   const [isOpsNavOpen, setIsOpsNavOpen] = useState<boolean>(false);
@@ -533,6 +535,203 @@ export default function App() {
     }
   }, [isFloatingChatOpen, activeMainTab]);
 
+  // Real-time bounded Daily Tasks listener (synced across devices and Monthly Summary)
+  useEffect(() => {
+    if (!isAuthenticated || isClientPortal || isHomePage || isPublicCertificateDoc) {
+      setDailyTasks([]);
+      return;
+    }
+
+    const tasksQuery = query(
+      collection(db, 'daily_tasks'),
+      orderBy('createdAt', 'desc'),
+      limit(250)
+    );
+
+    const unsub = onSnapshot(
+      tasksQuery,
+      (snapshot) => {
+        const items: DailyTask[] = [];
+        snapshot.forEach((docSnap) => {
+          items.push({
+            id: docSnap.id,
+            ...(docSnap.data() as Omit<DailyTask, 'id'>),
+          });
+        });
+        setDailyTasks(items);
+      },
+      (err) => {
+        console.warn('daily_tasks listener error:', err);
+        try {
+          handleFirestoreError(err, OperationType.LIST, 'daily_tasks');
+        } catch {}
+      }
+    );
+
+    return () => unsub();
+  }, [isAuthenticated, isClientPortal, isHomePage, isPublicCertificateDoc]);
+
+  // Background off-app browser notification check for due daily tasks assigned to current user
+  const notifiedTaskIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!isAuthenticated || isClientPortal || isHomePage || isPublicCertificateDoc) return;
+    if (!dailyTasks.length) return;
+
+    const checkDueTasks = () => {
+      const now = new Date();
+      const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      const nowHm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+      dailyTasks.forEach((task) => {
+        if (!task.id || task.status === 'completed' || task.notifyOffApp === false || !task.dueTime) return;
+        if (task.assignedToId && currentUser?.id && task.assignedToId !== currentUser.id) return;
+        const isDueToday = task.dueDate === todayIso || Boolean(task.recurringDaily);
+        const key = `${task.id}_${todayIso}_${task.dueTime}`;
+        if (!isDueToday || task.dueTime > nowHm || notifiedTaskIdsRef.current.has(key)) return;
+        notifiedTaskIdsRef.current.add(key);
+
+        const titleText = language === 'ar' ? `تذكير مهمة: ${task.title}` : `Task Due: ${task.title}`;
+        const bodyText = language === 'ar'
+          ? `موعد المهمة ${task.dueTime}`
+          : `Scheduled for ${task.dueTime}`;
+
+        void showBackgroundNotification({
+          title: titleText,
+          body: bodyText,
+          tag: key,
+          url: '/?tab=daily_tasks',
+        });
+        showAppToast(titleText, 'info');
+      });
+    };
+
+    checkDueTasks();
+    const timer = window.setInterval(checkDueTasks, 60000);
+    return () => window.clearInterval(timer);
+  }, [dailyTasks, currentUser?.id, isAuthenticated, isClientPortal, isHomePage, isPublicCertificateDoc, language]);
+
+  const handleAddDailyTask = useCallback(async (taskData: Omit<DailyTask, 'id'>) => {
+    const cleanPayload: Record<string, any> = {};
+    Object.entries(taskData).forEach(([k, v]) => {
+      if (v !== undefined) cleanPayload[k] = v;
+    });
+
+    try {
+      await addDoc(collection(db, 'daily_tasks'), cleanPayload);
+      showAppToast(
+        language === 'ar' ? 'تمت إضافة المهمة اليومية' : 'Daily task saved',
+        'success'
+      );
+      if (taskData.notifyOffApp !== false) {
+        void sendSystemPushNotification({
+          title: language === 'ar' ? 'مهمة يومية جديدة' : 'New Daily Task',
+          body: taskData.dueTime ? `${taskData.title} · ${taskData.dueDate} ${taskData.dueTime}` : `${taskData.title} · ${taskData.dueDate}`,
+          category: 'alert',
+          audience: 'employees',
+          targetUserId: taskData.assignedToId,
+          excludeUserId: taskData.assignedToId === currentUser?.id ? undefined : currentUser?.id,
+          url: '/?tab=daily_tasks',
+          tag: `wingi-task-new-${Date.now()}`,
+        });
+      }
+    } catch (err) {
+      console.error('Failed to add daily task:', err);
+      showAppToast(
+        language === 'ar' ? 'تعذر حفظ المهمة. تحقق من الاتصال.' : 'Could not save task. Please retry.',
+        'error'
+      );
+      try {
+        handleFirestoreError(err, OperationType.CREATE, 'daily_tasks');
+      } catch {}
+    }
+  }, [currentUser?.id, language]);
+
+  const handleToggleDailyTask = useCallback(async (task: DailyTask) => {
+    if (!task.id) return;
+    const nextStatus = task.status === 'completed' ? 'pending' : 'completed';
+    const nowIso = new Date().toISOString();
+    try {
+      await updateDoc(doc(db, 'daily_tasks', task.id), {
+        status: nextStatus,
+        completedAt: nextStatus === 'completed' ? nowIso : '',
+        completedBy: nextStatus === 'completed' ? (currentUser?.name || '') : '',
+        updatedAt: nowIso,
+      });
+    } catch (err) {
+      console.error('Failed to toggle daily task:', err);
+      showAppToast(
+        language === 'ar' ? 'تعذر تحديث حالة المهمة' : 'Could not update task status',
+        'error'
+      );
+    }
+  }, [currentUser?.name, language]);
+
+  const handleDeleteDailyTask = useCallback(async (taskId: string) => {
+    try {
+      await deleteDoc(doc(db, 'daily_tasks', taskId));
+      showAppToast(
+        language === 'ar' ? 'تم حذف المهمة' : 'Task deleted',
+        'info'
+      );
+    } catch (err) {
+      console.error('Failed to delete daily task:', err);
+      showAppToast(
+        language === 'ar' ? 'تعذر حذف المهمة' : 'Could not delete task',
+        'error'
+      );
+    }
+  }, [language]);
+
+  const handleRemindDailyTask = useCallback(async (task: DailyTask) => {
+    const titleText = language === 'ar' ? `تذكير مهمة: ${task.title}` : `Task Reminder: ${task.title}`;
+    const bodyText = task.dueTime
+      ? `${task.dueDate} · ${task.dueTime}`
+      : task.dueDate;
+    try {
+      const result = await sendSystemPushNotification({
+        title: titleText,
+        body: bodyText,
+        category: 'alert',
+        audience: 'employees',
+        targetUserId: task.assignedToId || currentUser?.id,
+        url: '/?tab=daily_tasks',
+        tag: `wingi-task-remind-${task.id || Date.now()}`,
+      });
+      if (result.success && (result.sentCount || 0) > 0) {
+        showAppToast(
+          language === 'ar'
+            ? `تم إرسال التذكير إلى ${result.sentCount} جهاز`
+            : `Reminder sent to ${result.sentCount} device(s)`,
+          'success'
+        );
+      } else {
+        const shown = await showBackgroundNotification({
+          title: titleText,
+          body: bodyText,
+          tag: `wingi-task-remind-${task.id || Date.now()}`,
+          url: '/?tab=daily_tasks',
+        });
+        showAppToast(
+          shown
+            ? (language === 'ar' ? 'تم إرسال إشعار المتصفح' : 'Reminder sent')
+            : (language === 'ar' ? 'تم إرسال التذكير' : 'Reminder queued'),
+          'info'
+        );
+      }
+      if (task.id) {
+        await updateDoc(doc(db, 'daily_tasks', task.id), {
+          lastNotifiedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    } catch {
+      showAppToast(
+        language === 'ar' ? 'تعذر إرسال التذكير الآن' : 'Could not send reminder right now',
+        'error'
+      );
+    }
+  }, [currentUser?.id, language]);
+
   // Auto scroll adjustment for employee portal operations tab selection
   const opsTabsBarRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -549,8 +748,6 @@ export default function App() {
     }
   }, [isOpsNavOpen]);
   const [isServiceRequestModalOpen, setIsServiceRequestModalOpen] = useState<boolean>(false);
-  const [isDevicePushModalOpen, setIsDevicePushModalOpen] = useState<boolean>(false);
-  const [isStaffPushSubscribed, setIsStaffPushSubscribed] = useState<boolean>(false);
   const [isTourModalOpen, setIsTourModalOpen] = useState<boolean>(() => {
     return !isDeviceTourRemembered('employee');
   });
@@ -688,26 +885,15 @@ export default function App() {
     return () => window.removeEventListener('navigate-home', handleHomeNav);
   }, []);
 
-  // Silently sync staff device for background push notifications if browser permission is already granted
+  // Automatically enable & sync staff background push notifications by default
   useEffect(() => {
-    if (isAuthenticated && currentUser && currentUser.id && isPushSupported()) {
-      syncExistingPushSubscription({
-        role: currentUser.role || 'technician',
-        userId: currentUser.id,
-        userName: currentUser.name,
-        userEmail: currentUser.email
-      })
-        .then((res) => {
-          if (res.synced) {
-            setIsStaffPushSubscribed(true);
-          } else {
-            checkDevicePushSubscription()
-              .then((sub) => setIsStaffPushSubscribed(!!sub))
-              .catch(() => {});
-          }
-        })
-        .catch(err => console.warn('[Staff App Push] Silent sync error:', err));
-    }
+    if (!isAuthenticated || !currentUser || !currentUser.id || !isPushSupported()) return;
+    return autoEnablePushInBackground({
+      role: currentUser.role || 'technician',
+      userId: currentUser.id,
+      userName: currentUser.name,
+      userEmail: currentUser.email,
+    });
   }, [isAuthenticated, currentUser?.id, currentUser?.name, currentUser?.role, currentUser?.email]);
 
   // Listen for dynamic URL changes to switch to Client Portal automatically if portal/client link opened
@@ -879,11 +1065,7 @@ export default function App() {
     };
   }, []);
 
-  // Mandatory notification consent states
-  const [showMandatoryPrompt, setShowMandatoryPrompt] = useState<boolean>(() => {
-    return localStorage.getItem('wingi_notifications_accepted') !== 'true';
-  });
-  const [isAppClosed, setIsAppClosed] = useState<boolean>(false);
+  // Notifications are enabled automatically in the background by default.
 
   // Custom visual state alerts to bypass blocking browser dialog popups
   const [dialog, setDialog] = useState<{
@@ -1807,7 +1989,13 @@ export default function App() {
     const userRole = (currentUser.role || '').toLowerCase();
     const userEmail = (currentUser.email || '').toLowerCase();
     const isOwner = userRole === 'owner' || userRole === 'admin' || userEmail.includes('itzjustahmed@gmail.com') || userEmail.includes('itsjustahmed@gmail.com');
+    const isStrictOwner = userRole === 'owner' || userEmail.includes('itzjustahmed@gmail.com') || userEmail.includes('itsjustahmed@gmail.com');
     const isIT = userRole === 'it' || userEmail === 'it@wingico.com';
+
+    // Administrator Monthly Summary Dashboard is strictly Owner-only
+    if (tab === 'monthly_summary') {
+      return isStrictOwner;
+    }
 
     // System management tabs: Owner & IT only
     if (tab === 'it_desk') {
@@ -2653,164 +2841,7 @@ export default function App() {
     setActiveMainTab('whatsapp');
   };
 
-  if (isAppClosed) {
-    return (
-      <div className={`min-h-screen ${theme === 'dark' ? 'bg-slate-950 text-white' : 'bg-slate-50 text-slate-800'} flex flex-col items-center justify-center p-6 relative font-sans select-none`} dir={isRtl ? 'rtl' : 'ltr'}>
-        <div className="absolute top-4 right-4 left-4 flex justify-end z-50 print:hidden">
-          <div className={`flex items-center gap-1 ${theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200 shadow-xs'} rounded-2xl p-1`}>
-            <button
-              type="button"
-              onClick={() => setLanguage('en')}
-              className={`px-3 py-1 text-[10px] font-black uppercase tracking-wider rounded-xl transition cursor-pointer ${
-                language === 'en'
-                  ? 'bg-indigo-600 text-white shadow-md'
-                  : theme === 'dark' ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              English
-            </button>
-            <button
-              type="button"
-              onClick={() => setLanguage('ar')}
-              className={`px-3 py-1 text-[10px] font-black uppercase tracking-wider rounded-xl transition cursor-pointer ${
-                language === 'ar'
-                  ? 'bg-indigo-600 text-white shadow-md'
-                  : theme === 'dark' ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              العربية
-            </button>
-          </div>
-        </div>
 
-        <div className="absolute top-[-10%] left-[-10%] w-[55%] h-[55%] bg-rose-500/5 rounded-full blur-[140px] pointer-events-none"></div>
-        <div className="absolute bottom-[-15%] right-[-10%] w-[55%] h-[55%] bg-slate-500/5 rounded-full blur-[140px] pointer-events-none"></div>
-
-        <div className={`w-full max-w-md ${theme === 'dark' ? 'bg-slate-900 border-slate-800/80 text-white' : 'bg-white border-slate-200 text-slate-800'} p-8 rounded-3xl shadow-2xl relative z-10 text-center space-y-6 border`}>
-          <div className="inline-flex p-3.5 bg-rose-500/10 text-rose-400 rounded-2xl">
-            <ShieldAlert className="w-8 h-8 font-black" />
-          </div>
-          <div className="space-y-1.5">
-            <h2 className={`text-2xl font-black tracking-tight ${theme === 'dark' ? 'text-white' : 'text-slate-900'} uppercase`}>{t('terminatedTitle')}</h2>
-            <p className="text-[10px] text-rose-400 font-extrabold uppercase tracking-widest leading-none mt-1 font-mono">{t('terminatedSub')}</p>
-          </div>
-          
-          <div className={`border p-5 rounded-2xl text-[11.5px] font-medium leading-relaxed text-left space-y-3 font-sans ${theme === 'dark' ? 'bg-slate-950 border-slate-800 text-slate-400' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
-            <p>
-              {t('terminatedDesc1')}
-            </p>
-            <p>
-              {t('terminatedDesc2')}
-            </p>
-            <p className="text-slate-500 text-[10px] font-mono leading-tight">
-              {t('terminatedDesc3')}
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              window.location.reload();
-            }}
-            className="w-full py-3.5 bg-rose-950/40 hover:bg-rose-900/40 border border-rose-800/40 text-rose-600 font-extrabold text-xs uppercase tracking-widest rounded-xl transition cursor-pointer text-center font-sans"
-          >
-            {t('terminatedReload')}
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  if (showMandatoryPrompt && !isClientPortal) {
-    return (
-      <div className={`min-h-screen ${theme === 'dark' ? 'bg-slate-950 text-white' : 'bg-slate-50 text-slate-800'} flex flex-col items-center justify-center p-3 sm:p-6 py-6 sm:py-10 relative font-sans select-none overflow-y-auto`} dir={isRtl ? 'rtl' : 'ltr'}>
-        <div className="w-full max-w-md flex justify-end mb-3 z-50 print:hidden shrink-0">
-          <div className={`flex items-center gap-1 ${theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200 shadow-xs'} rounded-2xl p-1`}>
-            <button
-              type="button"
-              onClick={() => setLanguage('en')}
-              className={`px-3 py-1 text-[10px] font-black uppercase tracking-wider rounded-xl transition cursor-pointer ${
-                language === 'en'
-                  ? 'bg-indigo-600 text-white shadow-md'
-                  : theme === 'dark' ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              English
-            </button>
-            <button
-              type="button"
-              onClick={() => setLanguage('ar')}
-              className={`px-3 py-1 text-[10px] font-black uppercase tracking-wider rounded-xl transition cursor-pointer ${
-                language === 'ar'
-                  ? 'bg-indigo-600 text-white shadow-md'
-                  : theme === 'dark' ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              العربية
-            </button>
-          </div>
-        </div>
-
-        <div className="absolute top-[-10%] left-[-10%] w-[55%] h-[55%] bg-indigo-500/5 rounded-full blur-[140px] pointer-events-none"></div>
-        <div className="absolute bottom-[-15%] right-[-10%] w-[55%] h-[55%] bg-purple-500/5 rounded-full blur-[140px] pointer-events-none"></div>
-
-        <div className={`w-full max-w-md ${theme === 'dark' ? 'bg-slate-900 border-slate-800/80 text-white' : 'bg-white border-slate-200 text-slate-800'} p-5 sm:p-8 rounded-3xl shadow-2xl relative z-10 text-center space-y-4 sm:space-y-6 border max-h-[85vh] sm:max-h-none overflow-y-auto my-auto`}>
-          <div className="inline-flex p-3 sm:p-3.5 bg-indigo-500/10 text-indigo-400 rounded-2xl relative">
-            <Bell className="w-7 h-7 sm:w-8 sm:h-8 font-black" />
-            <span className="absolute top-2 right-2 w-3.5 h-3.5 rounded-full bg-indigo-500 border-2 border-slate-900"></span>
-          </div>
-          <div className="space-y-1">
-            <h2 className={`text-xl sm:text-2xl font-black tracking-tight ${theme === 'dark' ? 'text-white' : 'text-slate-900'} uppercase`}>{t('mandatoryTitle')}</h2>
-            <p className="text-[10px] text-indigo-400 font-extrabold uppercase tracking-widest leading-none mt-1 font-mono font-black">{t('mandatorySub')}</p>
-          </div>
-          
-          <div className={`border p-4 sm:p-5 rounded-2xl text-xs sm:text-[11.5px] font-medium leading-relaxed text-left space-y-2.5 font-sans ${theme === 'dark' ? 'bg-slate-950 border-slate-800 text-slate-400' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
-            <p>
-              {t('mandatoryDesc1')}
-            </p>
-            <p className={theme === 'dark' ? 'text-slate-400' : 'text-slate-500'}>
-              {t('mandatoryDesc2')}
-            </p>
-          </div>
-
-          <div className="space-y-2.5 pt-1">
-            <button
-              type="button"
-              onClick={async () => {
-                try {
-                  const res = await subscribeDeviceToPush({
-                    role: currentUser?.role || 'technician',
-                    userId: currentUser?.id || currentUser?.email,
-                    userName: currentUser?.name,
-                    userEmail: currentUser?.email
-                  });
-                  if (res.success) {
-                    setIsStaffPushSubscribed(true);
-                  }
-                } catch (e) {
-                  console.log('Notification request ignored or sandboxed:', e);
-                }
-                localStorage.setItem('wingi_notifications_accepted', 'true');
-                setShowMandatoryPrompt(false);
-              }}
-              className="w-full py-3 sm:py-3.5 bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold text-xs uppercase tracking-widest rounded-xl transition cursor-pointer text-center shadow-lg shadow-indigo-950/20 font-sans"
-            >
-              {t('mandatoryAccept')}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setIsAppClosed(true);
-              }}
-              className={`w-full py-3 sm:py-3.5 ${theme === 'dark' ? 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300' : 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-600'} hover:text-white font-extrabold text-xs uppercase tracking-widest rounded-xl transition cursor-pointer text-center font-sans border`}
-            >
-              {t('mandatoryClose')}
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   if (isNavigatingHome) {
     return <WingiLoader fullScreen loop />;
@@ -3181,7 +3212,6 @@ export default function App() {
                 onOpenRequestsTab={() => setActiveMainTab('route_schedule_ops')}
                 onOpenServiceRequestModal={() => setIsServiceRequestModalOpen(true)}
                 onOpenMessages={() => setIsFloatingChatOpen(true)}
-                onOpenDevicePushModal={() => setIsDevicePushModalOpen(true)}
                 onNavigateTab={(tab) => {
                   if (tab === 'messages' || tab === 'team_chat') {
                     setIsFloatingChatOpen(true);
@@ -3399,10 +3429,11 @@ export default function App() {
             <button
               type="button"
               onClick={handleGlobalBack}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 rounded-xl text-xs font-black uppercase tracking-wider shadow-xs transition-all cursor-pointer active:scale-95 whitespace-nowrap"
+              aria-label={language === 'ar' ? 'رجوع' : 'Go Back'}
+              title={language === 'ar' ? 'رجوع' : 'Go Back'}
+              className="wingi-liquid-glass-orb w-11 h-11 rounded-full inline-flex items-center justify-center hover:scale-105 active:scale-95 transition-transform duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e9aa1]/50"
             >
-              <ArrowLeft className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-              <span>{language === 'ar' ? 'رجوع' : 'Go Back'}</span>
+              <ArrowLeft className={`relative z-10 w-5 h-5 stroke-[2.25] text-black ${language === 'ar' ? 'rotate-180' : ''}`} />
             </button>
           </div>
         )}
@@ -3451,6 +3482,55 @@ export default function App() {
           </div>
         ) : (
           <Suspense fallback={<div className="min-h-[360px] flex items-center justify-center"><WingiLoader fullScreen={false} size="sm" /></div>}>
+            {/* 0. Monthly Summary Executive Dashboard (All Tabs + Live Daily Tasks) */}
+            {activeWorkspace === 'monthly_summary' && (
+              <MonthlySummaryDashboard
+                clients={clients}
+                serviceLogs={fullyMergedServiceLogs}
+                billingRecords={billingRecords}
+                offDays={offDays}
+                dailyTasks={dailyTasks}
+                currentUser={currentUser}
+                language={language}
+                onNavigateWorkspace={(ws) => {
+                  const target =
+                    ws === 'route_schedule_ops'
+                      ? 'route_schedule_ops'
+                      : ws === 'contracts'
+                      ? 'contracts'
+                      : ws === 'archive'
+                      ? 'archive'
+                      : ws === 'accounting'
+                      ? 'accounting'
+                      : ws === 'daily_tasks'
+                      ? 'daily_tasks'
+                      : ws === 'monthly_summary'
+                      ? 'monthly_summary'
+                      : ws;
+                  setActiveMainTab(target as any);
+                }}
+              />
+            )}
+
+            {/* 0b. Cloud-Synced Daily Tasks Manager with Off-App Notifications */}
+            {activeWorkspace === 'daily_tasks' && (
+              <DailyTasksManager
+                tasks={dailyTasks}
+                currentUser={currentUser}
+                userProfiles={allManagedProfiles}
+                language={language}
+                canOpenSummary={isTabAllowed('monthly_summary')}
+                onAddTask={handleAddDailyTask}
+                onToggleTask={handleToggleDailyTask}
+                onDeleteTask={handleDeleteDailyTask}
+                onRemindTask={handleRemindDailyTask}
+                onNavigateWorkspace={(ws) => {
+                  if (ws === 'monthly_summary' && !isTabAllowed('monthly_summary')) return;
+                  setActiveMainTab(ws as any);
+                }}
+              />
+            )}
+
             {/* 1. Clients, Contracts, A7 Cards & Sales Pipeline Workspace */}
             {activeWorkspace === 'contracts' && (
               <ClientsWorkspace
@@ -3751,18 +3831,7 @@ export default function App() {
         isForceReplay={isTourForceReplay}
       />
 
-      {/* Device Push Notifications Modal */}
-      <DevicePushModal
-        isOpen={isDevicePushModalOpen}
-        onClose={() => {
-          setIsDevicePushModalOpen(false);
-          checkDevicePushSubscription().then((sub) => setIsStaffPushSubscribed(!!sub)).catch(() => {});
-        }}
-        language={language}
-        userRole={currentUser.role}
-        userName={currentUser.name}
-        userId={currentUser.id || currentUser.email}
-      />
+
 
       {/* Global Floating Scroll Navigation Button */}
       <FloatingScrollButton disabled={isFloatingChatOpen || activeMainTab === 'messages' || activeMainTab === 'team_chat'} />

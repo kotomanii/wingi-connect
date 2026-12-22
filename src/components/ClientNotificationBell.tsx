@@ -4,6 +4,7 @@ import { Bell, Truck, FileCheck, CreditCard, Radio, AlertTriangle, CheckCircle2,
 import { Client, ServiceLog, BillingRecord } from '../types';
 import { compareServiceLogsByDateDesc, getEffectiveServiceLogDate } from '../utils/serviceLogUtils';
 import { formatDateDDMMYYYY } from '../utils/dateFormat';
+import { showBackgroundNotification } from '../utils/pushNotifications';
 
 interface ClientNotificationBellProps {
   client: Client;
@@ -51,6 +52,8 @@ export default function ClientNotificationBell({
   });
 
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const seenClientNotifIdsRef = useRef<Set<string>>(new Set());
+  const clientNotifsInitializedRef = useRef<boolean>(false);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -329,6 +332,26 @@ export default function ClientNotificationBell({
 
   const unreadCount = notifications.filter(n => !readIds.has(n.id)).length;
 
+  useEffect(() => {
+    if (notifications.length === 0) return;
+    if (!clientNotifsInitializedRef.current) {
+      notifications.forEach((n) => seenClientNotifIdsRef.current.add(n.id));
+      clientNotifsInitializedRef.current = true;
+      return;
+    }
+    notifications.forEach((n) => {
+      if (seenClientNotifIdsRef.current.has(n.id)) return;
+      seenClientNotifIdsRef.current.add(n.id);
+      if (readIds.has(n.id)) return;
+      void showBackgroundNotification({
+        title: language === 'ar' ? n.titleAr : n.title,
+        body: (language === 'ar' ? n.messageAr : n.message).slice(0, 140),
+        tag: n.id,
+        url: '/',
+      });
+    });
+  }, [notifications, readIds, language]);
+
   const markAllAsRead = () => {
     const allIds = new Set(notifications.map(n => n.id));
     setReadIds(allIds);
@@ -421,28 +444,6 @@ export default function ClientNotificationBell({
                 </button>
               </div>
             </div>
-
-            {/* Device Background Push Notifications Setup Banner */}
-            {onOpenDevicePushModal && (
-              <div className="bg-indigo-600 dark:bg-indigo-700 px-3.5 py-2 text-white flex items-center justify-between gap-2 border-b border-indigo-700 shadow-inner">
-                <div className="flex items-center gap-2 truncate">
-                  <Bell className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-                  <span className="text-[10.5px] font-bold truncate">
-                    {language === 'ar' ? 'إشعارات الجهاز عند إغلاق المتصفح' : 'Device alerts when browser is closed'}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsOpen(false);
-                    onOpenDevicePushModal();
-                  }}
-                  className="px-2.5 py-1 bg-white text-indigo-700 hover:bg-indigo-50 rounded-lg text-[9px] font-black uppercase tracking-wider shrink-0 transition shadow-xs cursor-pointer active:scale-95"
-                >
-                  {language === 'ar' ? 'تفعيل / فحص' : 'Enable / Test'}
-                </button>
-              </div>
-            )}
 
             {/* List of Notifications */}
             <div className="max-h-[55vh] sm:max-h-84 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
