@@ -41,7 +41,11 @@ import {
   Receipt,
   Link2,
   Unlink,
-  ScanFace
+  ScanFace,
+  LayoutGrid,
+  ArrowUp,
+  ArrowDown,
+  RotateCcw,
 } from 'lucide-react';
 import {
   getEnrolledFaceIdForEmail,
@@ -50,12 +54,26 @@ import {
   getBiometricLabel,
   type FaceIdCredentialRecord,
 } from '../utils/biometricAuth';
+import {
+  WorkspaceId,
+  isWorkspacePermitted,
+} from '../utils/workspaceConfig';
+import {
+  DEFAULT_WORKSPACE_ORDER,
+  MAX_MOBILE_DOCK_TABS,
+  WORKSPACE_LABELS,
+  clearUserNavPreferences,
+  loadUserNavPreferences,
+  resolveNormalizedNavLists,
+  saveUserNavPreferences,
+} from '../utils/navPrefs';
 
 interface ProfileSettingsProps {
   currentUser: UserProfile;
   onChangeCurrentUser: (updated: UserProfile) => void;
   onShowSuccessAlert: (title: string, message: string) => void;
   onReplayTour?: () => void;
+  isTabAllowed?: (tabId: string) => boolean;
 }
 
 const PALETTE_COLORS = [
@@ -95,9 +113,75 @@ export default function ProfileSettings({
   currentUser, 
   onChangeCurrentUser,
   onShowSuccessAlert,
-  onReplayTour
+  onReplayTour,
+  isTabAllowed,
 }: ProfileSettingsProps) {
   const { language, setLanguage, theme, setTheme, t } = useLanguage();
+  const userNavKey = currentUser.email || currentUser.id;
+  const permittedNavIds = React.useMemo<WorkspaceId[]>(
+    () =>
+      DEFAULT_WORKSPACE_ORDER.filter((id) =>
+        isTabAllowed ? isWorkspacePermitted(id, isTabAllowed) : true
+      ),
+    [isTabAllowed]
+  );
+  const [navLayout, setNavLayout] = useState<{ visibleIds: WorkspaceId[]; otherIds: WorkspaceId[] }>(() =>
+    resolveNormalizedNavLists(permittedNavIds, loadUserNavPreferences(userNavKey))
+  );
+  const [hasCustomNav, setHasCustomNav] = useState<boolean>(() =>
+    Boolean(loadUserNavPreferences(userNavKey))
+  );
+
+  useEffect(() => {
+    const saved = loadUserNavPreferences(userNavKey);
+    setHasCustomNav(Boolean(saved));
+    setNavLayout(resolveNormalizedNavLists(permittedNavIds, saved));
+  }, [userNavKey, permittedNavIds.join(',')]);
+
+  const applyNavLayout = (next: { visibleIds: WorkspaceId[]; otherIds: WorkspaceId[] }) => {
+    setNavLayout(next);
+    setHasCustomNav(true);
+    saveUserNavPreferences(userNavKey, next);
+  };
+
+  const moveNavItem = (section: 'visible' | 'other', index: number, direction: 'up' | 'down') => {
+    const key = section === 'visible' ? 'visibleIds' : 'otherIds';
+    const list = [...navLayout[key]];
+    const target = direction === 'up' ? index - 1 : index + 1;
+    if (target < 0 || target >= list.length) return;
+    const [moved] = list.splice(index, 1);
+    list.splice(target, 0, moved);
+    applyNavLayout({
+      ...navLayout,
+      [key]: list,
+    });
+  };
+
+  const toggleNavItemSection = (id: WorkspaceId, from: 'visible' | 'other') => {
+    if (from === 'visible') {
+      applyNavLayout({
+        visibleIds: navLayout.visibleIds.filter((item) => item !== id),
+        otherIds: [id, ...navLayout.otherIds.filter((item) => item !== id)],
+      });
+    } else {
+      applyNavLayout({
+        visibleIds: [...navLayout.visibleIds.filter((item) => item !== id), id],
+        otherIds: navLayout.otherIds.filter((item) => item !== id),
+      });
+    }
+  };
+
+  const resetNavLayout = () => {
+    clearUserNavPreferences(userNavKey);
+    setHasCustomNav(false);
+    setNavLayout(resolveNormalizedNavLists(permittedNavIds, null));
+    showAppToast(
+      language === 'ar'
+        ? 'تمت إعادة قائمة التبويبات إلى الترتيب الافتراضي.'
+        : 'Floating tabs menu reset to default order.',
+      'info'
+    );
+  };
   // Profile settings state
   const [name, setName] = useState(currentUser.name);
   const [email, setEmail] = useState(currentUser.email);
@@ -1176,6 +1260,181 @@ export default function ProfileSettings({
                 <span>{language === 'ar' ? 'حفظ إعدادات وتفضيلات التطبيق' : 'Save App Preferences'}</span>
               </button>
             </div>
+          </div>
+        </div>
+
+        {/* FLOATING TABS MENU CUSTOMIZATION */}
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/50 flex items-start justify-between gap-3">
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-white flex items-center gap-2">
+                <LayoutGrid className="w-4 h-4 text-[#0e9aa1] dark:text-[#4dd8df]" />
+                {language === 'ar' ? 'تخصيص قائمة التبويبات العائمة' : 'Floating Tabs Menu'}
+              </h3>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold mt-0.5">
+                {language === 'ar'
+                  ? 'اختر التبويبات الظاهرة في القائمة الرئيسية وتلك الموضوعة في "أخرى" ورتّبها كما تريد.'
+                  : 'Choose which tabs appear in your main bar vs Other, and arrange their order.'}
+              </p>
+            </div>
+            {hasCustomNav && (
+              <button
+                type="button"
+                onClick={resetNavLayout}
+                className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-[10px] font-bold transition cursor-pointer"
+                title={language === 'ar' ? 'استعادة الترتيب الافتراضي' : 'Reset to default'}
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>{language === 'ar' ? 'افتراضي' : 'Reset'}</span>
+              </button>
+            )}
+          </div>
+
+          <div className="p-5 space-y-5 text-xs">
+            {/* Main Visible Section */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-black uppercase tracking-wider text-[#0e9aa1] dark:text-[#4dd8df]">
+                  {language === 'ar' ? 'الظاهرة في القائمة الرئيسية' : 'Visible in Main Menu'} ({navLayout.visibleIds.length})
+                </span>
+                <span className="text-[10px] text-slate-400 dark:text-slate-500 font-medium">
+                  {language === 'ar'
+                    ? `أول ${MAX_MOBILE_DOCK_TABS} تظهر بالشريط السفلي`
+                    : `First ${MAX_MOBILE_DOCK_TABS} show on mobile bar`}
+                </span>
+              </div>
+
+              {navLayout.visibleIds.length === 0 ? (
+                <div className="p-3 rounded-xl border border-dashed border-slate-200 dark:border-slate-700 text-center text-[11px] text-slate-400">
+                  {language === 'ar'
+                    ? 'لا توجد تبويبات رئيسية. أضف تبويبات من قسم "أخرى" بالأسفل.'
+                    : 'No main tabs selected. Move tabs up from Other below.'}
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {navLayout.visibleIds.map((id, idx) => {
+                    const meta = WORKSPACE_LABELS[id];
+                    const inDock = idx < MAX_MOBILE_DOCK_TABS;
+                    return (
+                      <div
+                        key={`nav_vis_${id}`}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-teal-50/50 dark:bg-teal-950/20 border border-teal-200/70 dark:border-teal-800/40"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="w-5 h-5 rounded-md bg-[#0e9aa1]/15 text-[#0e9aa1] dark:text-[#4dd8df] text-[10px] font-mono font-bold flex items-center justify-center shrink-0">
+                            {idx + 1}
+                          </span>
+                          <span className="font-semibold text-slate-800 dark:text-slate-100 truncate">
+                            {language === 'ar' ? meta.labelAr : meta.labelEn}
+                          </span>
+                          {!inDock && (
+                            <span className="hidden sm:inline text-[9px] text-slate-400 shrink-0">
+                              {language === 'ar' ? '(القائمة الجانبية)' : '(Drawer on mobile)'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => moveNavItem('visible', idx, 'up')}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-white/80 dark:hover:bg-slate-800 disabled:opacity-25 cursor-pointer transition"
+                            aria-label="Move up"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === navLayout.visibleIds.length - 1}
+                            onClick={() => moveNavItem('visible', idx, 'down')}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-white/80 dark:hover:bg-slate-800 disabled:opacity-25 cursor-pointer transition"
+                            aria-label="Move down"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleNavItemSection(id, 'visible')}
+                            className="px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer transition whitespace-nowrap"
+                          >
+                            {language === 'ar' ? 'إلى أخرى' : 'To Other'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Other / More Section */}
+            <div className="space-y-2 border-t border-slate-100 dark:border-slate-800 pt-4">
+              <div className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                {language === 'ar' ? 'في قسم أخرى / المزيد' : 'Placed in Other / More'} ({navLayout.otherIds.length})
+              </div>
+
+              {navLayout.otherIds.length === 0 ? (
+                <div className="p-3 rounded-xl border border-dashed border-slate-200 dark:border-slate-700 text-center text-[11px] text-slate-400">
+                  {language === 'ar'
+                    ? 'جميع التبويبات ظاهرة في القائمة الرئيسية.'
+                    : 'All permitted tabs are in the main menu.'}
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {navLayout.otherIds.map((id, idx) => {
+                    const meta = WORKSPACE_LABELS[id];
+                    return (
+                      <div
+                        key={`nav_oth_${id}`}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="w-5 h-5 rounded-md bg-slate-200/80 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-[10px] font-mono font-bold flex items-center justify-center shrink-0">
+                            {idx + 1}
+                          </span>
+                          <span className="font-medium text-slate-700 dark:text-slate-200 truncate">
+                            {language === 'ar' ? meta.labelAr : meta.labelEn}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => moveNavItem('other', idx, 'up')}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-white dark:hover:bg-slate-700 disabled:opacity-25 cursor-pointer transition"
+                            aria-label="Move up"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === navLayout.otherIds.length - 1}
+                            onClick={() => moveNavItem('other', idx, 'down')}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-white dark:hover:bg-slate-700 disabled:opacity-25 cursor-pointer transition"
+                            aria-label="Move down"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleNavItemSection(id, 'other')}
+                            className="px-2 py-1 rounded-lg bg-[#0e9aa1] hover:bg-[#0b8187] text-white text-[10px] font-bold cursor-pointer transition whitespace-nowrap"
+                          >
+                            {language === 'ar' ? 'إظهار' : 'Show'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <p className="text-[10px] text-slate-400 dark:text-slate-500 leading-relaxed">
+              {language === 'ar'
+                ? 'تُحفظ التغييرات فوراً وتُطبَّق مباشرة على الشريط الجانبي والشريط السفلي العائم على هذا الجهاز.'
+                : 'Changes apply instantly to your floating tabs bar and sidebar on this device.'}
+            </p>
           </div>
         </div>
 

@@ -914,15 +914,20 @@ export default function TripView({
     );
   };
 
-  // Reorder stops (move up / down) & persist order
-  const handleMoveStop = (index: number, direction: 'up' | 'down') => {
-    if (index < 0 || index >= stops.length) return;
-    if ((direction === 'up' && index === 0) || (direction === 'down' && index === stops.length - 1)) return;
-    const targetIndex = direction === 'up' ? index - 1 : index + 1;
+  // Jump a stop directly to any position (0-based index) & persist order
+  const handleMoveStopToPosition = (fromIndex: number, toIndex: number) => {
+    if (
+      fromIndex < 0 ||
+      fromIndex >= stops.length ||
+      toIndex < 0 ||
+      toIndex >= stops.length ||
+      fromIndex === toIndex
+    ) {
+      return;
+    }
     const newStops = [...stops];
-    const temp = newStops[index];
-    newStops[index] = newStops[targetIndex];
-    newStops[targetIndex] = temp;
+    const [moved] = newStops.splice(fromIndex, 1);
+    newStops.splice(toIndex, 0, moved);
 
     const updated = newStops.map((s, i) => ({ ...s, sequence: i + 1 }));
     setStops(updated);
@@ -938,6 +943,21 @@ export default function TripView({
     baseLayout.orderIds = updated.map((s) => s.clientId);
     persistTripLayoutAndRoute(baseLayout);
     setHasCustomLayout(true);
+
+    showAppToast(
+      isAr
+        ? `تم نقل المحطة إلى الترتيب رقم #${toIndex + 1}`
+        : `Moved stop to position #${toIndex + 1}`,
+      'success'
+    );
+  };
+
+  // Reorder stops (move up / down) & persist order
+  const handleMoveStop = (index: number, direction: 'up' | 'down') => {
+    if (index < 0 || index >= stops.length) return;
+    if ((direction === 'up' && index === 0) || (direction === 'down' && index === stops.length - 1)) return;
+    const targetIndex = direction === 'up' ? index - 1 : index + 1;
+    handleMoveStopToPosition(index, targetIndex);
   };
 
   const effectiveOrigin = useLiveMapsOrigin && liveCoords ? liveCoords : depotCoords;
@@ -1672,8 +1692,13 @@ export default function TripView({
                   {/* Left: Sequence & Stop Info */}
                   <div className="flex items-start gap-3.5 min-w-0">
                     <div className="flex flex-col items-center gap-1 shrink-0">
-                      <div
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold text-sm tabular-nums ${
+                      <label
+                        title={
+                          isAr
+                            ? 'اضغط لتغيير ترتيب المحطة مباشرة'
+                            : 'Tap to jump this stop to any position'
+                        }
+                        className={`relative w-12 h-10 rounded-xl flex items-center justify-center gap-0.5 font-bold text-sm tabular-nums cursor-pointer transition active:scale-95 ring-1 ring-inset ring-white/15 hover:brightness-110 ${
                           stop.status === 'done'
                             ? 'bg-emerald-600 text-white'
                             : stop.status === 'rescheduled'
@@ -1681,8 +1706,36 @@ export default function TripView({
                             : 'bg-slate-900 dark:bg-slate-700 text-white'
                         }`}
                       >
-                        #{stop.sequence}
-                      </div>
+                        <span className="pointer-events-none select-none">#{stop.sequence}</span>
+                        {stops.length > 1 && (
+                          <ChevronDown className="w-3 h-3 opacity-75 pointer-events-none shrink-0" />
+                        )}
+                        {stops.length > 1 && (
+                          <select
+                            value={trueIndex}
+                            onChange={(e) => {
+                              const nextIdx = Number(e.target.value);
+                              if (!Number.isNaN(nextIdx) && nextIdx !== trueIndex) {
+                                handleMoveStopToPosition(trueIndex, nextIdx);
+                              }
+                            }}
+                            aria-label={
+                              isAr
+                                ? `تغيير ترتيب المحطة ${clientName}`
+                                : `Change position for ${clientName}`
+                            }
+                            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                          >
+                            {stops.map((_, optIdx) => (
+                              <option key={optIdx} value={optIdx}>
+                                {isAr
+                                  ? `#${optIdx + 1}${optIdx === trueIndex ? ' (الحالي)' : ''}`
+                                  : `#${optIdx + 1}${optIdx === trueIndex ? ' (Current)' : ''}`}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </label>
 
                       <div className="flex items-center gap-0.5">
                         <button

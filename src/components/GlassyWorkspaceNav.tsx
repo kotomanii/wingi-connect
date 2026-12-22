@@ -23,6 +23,13 @@ import {
   WorkspaceId,
   isWorkspacePermitted,
 } from '../utils/workspaceConfig';
+import {
+  NAV_PREFS_UPDATED_EVENT,
+  MAX_MOBILE_DOCK_TABS,
+  loadUserNavPreferences,
+  resolveNormalizedNavLists,
+  type UserNavPreferences,
+} from '../utils/navPrefs';
 import { TabAccessGrant } from '../types';
 
 interface GlassyWorkspaceNavProps {
@@ -42,6 +49,7 @@ interface GlassyWorkspaceNavProps {
   setIsDrawerOpen: (open: boolean) => void;
   hideMobileDock?: boolean;
   onOpenLogBook?: () => void;
+  userKey?: string;
 }
 
 interface NavWorkspaceMeta {
@@ -185,6 +193,7 @@ export default function GlassyWorkspaceNav({
   setIsDrawerOpen,
   hideMobileDock = false,
   onOpenLogBook,
+  userKey,
 }: GlassyWorkspaceNavProps) {
   const isAr = language === 'ar';
 
@@ -195,6 +204,17 @@ export default function GlassyWorkspaceNav({
       return false;
     }
   });
+
+  const [customPrefs, setCustomPrefs] = useState<UserNavPreferences | null>(() =>
+    loadUserNavPreferences(userKey)
+  );
+
+  useEffect(() => {
+    setCustomPrefs(loadUserNavPreferences(userKey));
+    const handlePrefsUpdate = () => setCustomPrefs(loadUserNavPreferences(userKey));
+    window.addEventListener(NAV_PREFS_UPDATED_EVENT, handlePrefsUpdate);
+    return () => window.removeEventListener(NAV_PREFS_UPDATED_EVENT, handlePrefsUpdate);
+  }, [userKey]);
 
   const toggleCollapsed = () => {
     setCollapsed((prev) => {
@@ -232,8 +252,30 @@ export default function GlassyWorkspaceNav({
 
   const canExportReports = isTabAllowed('reports_vat_export');
 
-  // Mobile floating bottom bar shows up to 4 primary permitted tabs + "More" drawer trigger
+  const normalizedCustomNav = useMemo(() => {
+    if (!customPrefs) return null;
+    const { visibleIds, otherIds } = resolveNormalizedNavLists(
+      permittedItems.map((i) => i.id),
+      customPrefs
+    );
+    const byId = new Map<WorkspaceId, NavWorkspaceMeta>(
+      permittedItems.map((item) => [item.id, item])
+    );
+    return {
+      visibleItems: visibleIds
+        .map((id) => byId.get(id))
+        .filter((item): item is NavWorkspaceMeta => Boolean(item)),
+      otherItems: otherIds
+        .map((id) => byId.get(id))
+        .filter((item): item is NavWorkspaceMeta => Boolean(item)),
+    };
+  }, [customPrefs, permittedItems]);
+
+  // Mobile floating bottom bar shows user's chosen visible tabs (up to 4) + "More" drawer trigger
   const mobileDockItems = useMemo(() => {
+    if (normalizedCustomNav) {
+      return normalizedCustomNav.visibleItems.slice(0, MAX_MOBILE_DOCK_TABS);
+    }
     const priorityOrder: WorkspaceId[] = [
       'monthly_summary',
       'daily_tasks',
@@ -249,8 +291,8 @@ export default function GlassyWorkspaceNav({
     const ordered = priorityOrder
       .map((id) => permittedItems.find((item) => item.id === id))
       .filter((item): item is NavWorkspaceMeta => Boolean(item));
-    return ordered.slice(0, 4);
-  }, [permittedItems]);
+    return ordered.slice(0, MAX_MOBILE_DOCK_TABS);
+  }, [normalizedCustomNav, permittedItems]);
 
   const dockSlotCount = mobileDockItems.length + 1;
   const activeDockIndex = useMemo(() => {
@@ -287,9 +329,39 @@ export default function GlassyWorkspaceNav({
           showLabels ? 'overflow-y-auto custom-scrollbar' : 'overflow-visible'
         }`}
       >
-        {groups.map((group) => {
-          const items = permittedItems.filter((item) => item.group === group.id);
-          const showExportHere = group.id === 'finance' && canExportReports;
+        {(normalizedCustomNav
+          ? ([
+              {
+                id: 'visible',
+                labelEn: 'Main Tabs',
+                labelAr: 'التبويبات الرئيسية',
+                items: normalizedCustomNav.visibleItems,
+                showExportHere: false,
+              },
+              {
+                id: 'other',
+                labelEn: 'Other Tabs',
+                labelAr: 'تبويبات أخرى',
+                items: normalizedCustomNav.otherItems,
+                showExportHere: canExportReports,
+              },
+            ] as Array<{
+              id: string;
+              labelEn: string;
+              labelAr: string;
+              items: NavWorkspaceMeta[];
+              showExportHere: boolean;
+            }>)
+          : groups.map((group) => ({
+              id: group.id,
+              labelEn: group.labelEn,
+              labelAr: group.labelAr,
+              items: permittedItems.filter((item) => item.group === group.id),
+              showExportHere: group.id === 'finance' && canExportReports,
+            }))
+        ).map((group) => {
+          const items = group.items;
+          const showExportHere = group.showExportHere;
           if (items.length === 0 && !showExportHere) return null;
 
           return (

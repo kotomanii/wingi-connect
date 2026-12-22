@@ -3297,6 +3297,7 @@ export default function App() {
           isDrawerOpen={isOpsNavOpen}
           setIsDrawerOpen={setIsOpsNavOpen}
           hideMobileDock={isFloatingChatOpen}
+          userKey={currentUser.email || currentUser.id}
         />
 
         <div ref={opsTabsBarRef} className="flex-1 min-w-0 w-full space-y-5 scroll-mt-24">
@@ -3711,6 +3712,7 @@ export default function App() {
                     setIsTourForceReplay(true);
                     setIsTourModalOpen(true);
                   }}
+                  isTabAllowed={isTabAllowed}
                 />
               </div>
             )}
