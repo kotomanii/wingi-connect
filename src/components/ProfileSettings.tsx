@@ -17,7 +17,7 @@ import {
   signInWithPopup,
 } from '../firebase';
 import { UserProfile } from '../types';
-import { getCanonicalEmail } from '../utils/userPrivacy';
+import { getCanonicalEmail, isOwnerUser } from '../utils/userPrivacy';
 import { useLanguage } from '../utils/LanguageContext';
 import { encodeCanvasOptimized } from '../utils/imageUtils';
 import { 
@@ -46,6 +46,8 @@ import {
   ArrowUp,
   ArrowDown,
   RotateCcw,
+  Smartphone,
+  Copy,
 } from 'lucide-react';
 import {
   getEnrolledFaceIdForEmail,
@@ -67,6 +69,8 @@ import {
   resolveNormalizedNavLists,
   saveUserNavPreferences,
 } from '../utils/navPrefs';
+import { buildScriptableWidgetCode } from '../utils/iosWidgetScript';
+import { buildApiUrl } from '../utils/pushNotifications';
 
 interface ProfileSettingsProps {
   currentUser: UserProfile;
@@ -211,6 +215,121 @@ export default function ProfileSettings({
   const [companyTRN, setCompanyTRN] = useState<string>(() => {
     return localStorage.getItem('wingi_setting_company_trn') || '';
   });
+
+  // Owner-only iPhone Home Screen widget (Scriptable) state — raw token stays in memory only
+  const isOwnerAccount = isOwnerUser(currentUser);
+  const [widgetStatus, setWidgetStatus] = useState<'loading' | 'none' | 'env' | 'db'>('loading');
+  const [widgetToken, setWidgetToken] = useState<string>('');
+  const [showWidgetToken, setShowWidgetToken] = useState<boolean>(false);
+  const [widgetBaseUrl, setWidgetBaseUrl] = useState<string>(() => {
+    if (typeof window !== 'undefined') return window.location.origin;
+    return '';
+  });
+  const [widgetBusy, setWidgetBusy] = useState<boolean>(false);
+  const [widgetCopied, setWidgetCopied] = useState<boolean>(false);
+  const [widgetError, setWidgetError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOwnerAccount) return;
+    let active = true;
+    setWidgetStatus('loading');
+    setWidgetError(null);
+    fetch(buildApiUrl('/api/widget-token/status'), { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error('status_failed'))))
+      .then((data) => {
+        if (!active) return;
+        if (data?.source === 'env' || data?.source === 'db') {
+          setWidgetStatus(data.source);
+        } else {
+          setWidgetStatus('none');
+        }
+      })
+      .catch(() => {
+        if (active) setWidgetStatus('none');
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOwnerAccount]);
+
+  const handleGenerateWidgetKey = async () => {
+    setWidgetBusy(true);
+    setWidgetError(null);
+    try {
+      const res = await fetch(buildApiUrl('/api/widget-token/claim'), {
+        method: 'POST',
+        headers: { Accept: 'application/json' },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.token) {
+        if (res.status === 409) {
+          setWidgetStatus((prev) => (prev === 'env' ? 'env' : 'db'));
+        }
+        setWidgetError(
+          data?.error ||
+            (language === 'ar'
+              ? 'تعذر إنشاء مفتاح الويدجت حالياً.'
+              : 'Could not generate a widget key right now.')
+        );
+        return;
+      }
+      setWidgetToken(String(data.token));
+      setWidgetStatus('db');
+      setShowWidgetToken(false);
+      showAppToast(
+        language === 'ar'
+          ? 'تم إنشاء المفتاح الخاص. انسخ السكربت الآن واحفظه في تطبيق Scriptable.'
+          : 'Private key created. Copy the Scriptable script now and paste it into Scriptable.',
+        'success'
+      );
+    } catch {
+      setWidgetError(
+        language === 'ar'
+          ? 'تعذر الاتصال بالخادم. حاول مرة أخرى.'
+          : 'Could not reach the server. Please try again.'
+      );
+    } finally {
+      setWidgetBusy(false);
+    }
+  };
+
+  const handleCopyWidgetScript = async () => {
+    const cleanUrl = widgetBaseUrl.trim().replace(/\/+$/, '');
+    const cleanToken = widgetToken.trim();
+    if (!cleanUrl) {
+      setWidgetError(
+        language === 'ar' ? 'يرجى إدخال رابط التطبيق أولاً.' : 'Please enter your app URL first.'
+      );
+      return;
+    }
+    if (!cleanToken) {
+      setWidgetError(
+        language === 'ar'
+          ? 'يرجى إنشاء مفتاح خاص أو لصقه أولاً.'
+          : 'Generate or paste your private widget key first.'
+      );
+      return;
+    }
+    setWidgetError(null);
+    const code = buildScriptableWidgetCode(cleanUrl, cleanToken);
+    try {
+      await navigator.clipboard.writeText(code);
+      setWidgetCopied(true);
+      showAppToast(
+        language === 'ar'
+          ? 'تم نسخ سكربت ويدجت الآيفون!'
+          : 'iPhone Scriptable widget code copied!',
+        'success'
+      );
+      window.setTimeout(() => setWidgetCopied(false), 2500);
+    } catch {
+      setWidgetError(
+        language === 'ar'
+          ? 'تعذر النسخ التلقائي. اسمح بالوصول للحافظة وحاول مجدداً.'
+          : 'Clipboard copy was blocked. Please allow clipboard access and try again.'
+      );
+    }
+  };
 
   // Track profile changes when current user changes via role switcher
   useEffect(() => {
@@ -1437,6 +1556,169 @@ export default function ProfileSettings({
             </p>
           </div>
         </div>
+
+        {/* OWNER-ONLY IPHONE HOME SCREEN WIDGET (SCRIPTABLE) */}
+        {isOwnerAccount && (
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4 text-xs">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div className="space-y-1">
+                <span className="text-[9px] font-mono font-bold uppercase tracking-widest text-[#0e9aa1]">
+                  {language === 'ar' ? 'خاص بالمالك · آيفون' : 'Owner Only · iOS Widget'}
+                </span>
+                <h4 className="font-black text-slate-900 dark:text-white text-sm">
+                  {language === 'ar'
+                    ? 'ويدجت الشاشة الرئيسية للآيفون (Scriptable)'
+                    : 'iPhone Home Screen Widget (Scriptable)'}
+                </h4>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                    widgetStatus === 'loading'
+                      ? 'bg-slate-100 dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700'
+                      : widgetStatus === 'none'
+                        ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                        : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                  }`}
+                >
+                  {widgetStatus === 'loading'
+                    ? language === 'ar' ? 'جاري الفحص...' : 'Checking...'
+                    : widgetStatus === 'none'
+                      ? language === 'ar' ? 'غير مُعد' : 'Not configured'
+                      : widgetStatus === 'env'
+                        ? language === 'ar' ? 'مفتاح سري فعّال' : 'Secret key active'
+                        : language === 'ar' ? 'مفتاح خاص فعّال' : 'Key active'}
+                </span>
+                <div className="p-2 rounded-xl bg-teal-50 dark:bg-teal-950/40 text-[#0e9aa1] border border-teal-200 dark:border-teal-800">
+                  <Smartphone className="w-4 h-4" />
+                </div>
+              </div>
+            </div>
+
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+              {language === 'ar'
+                ? 'اعرض مؤشرات لوحة التحكم والتنبيهات والمهام اليومية وآخر المحادثات مباشرة على الشاشة الرئيسية للآيفون بأحجام صغير ومتوسط وكبير بدون أي تكلفة.'
+                : 'See your dashboard KPIs, alerts, daily tasks, and latest chats right on your iPhone Home Screen in Small, Medium, or Large sizes.'}
+            </p>
+
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  {language === 'ar' ? 'رابط التطبيق (App URL)' : 'App URL'}
+                </label>
+                <input
+                  type="url"
+                  value={widgetBaseUrl}
+                  onChange={(e) => setWidgetBaseUrl(e.target.value)}
+                  placeholder="https://your-app-url.run.app"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 text-[11px] font-mono focus:outline-none focus:ring-2 focus:ring-[#0e9aa1]/40"
+                />
+              </div>
+
+              {widgetStatus === 'none' && !widgetToken ? (
+                <button
+                  type="button"
+                  disabled={widgetBusy}
+                  onClick={handleGenerateWidgetKey}
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#0e9aa1] hover:bg-[#0b8187] disabled:opacity-60 text-white font-bold text-xs flex items-center justify-center gap-2 transition cursor-pointer shadow-sm active:scale-[0.99]"
+                >
+                  <Key className="w-3.5 h-3.5" />
+                  <span>
+                    {widgetBusy
+                      ? language === 'ar' ? 'جاري الإنشاء...' : 'Generating...'
+                      : language === 'ar' ? 'إنشاء المفتاح الخاص' : 'Generate Private Key'}
+                  </span>
+                </button>
+              ) : (
+                <div className="space-y-1">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    {language === 'ar' ? 'المفتاح الخاص للويدجت' : 'Private Widget Key'}
+                  </label>
+                  <div className="relative flex items-center">
+                    <input
+                      type={showWidgetToken ? 'text' : 'password'}
+                      value={widgetToken}
+                      onChange={(e) => setWidgetToken(e.target.value)}
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder={
+                        widgetStatus === 'env'
+                          ? language === 'ar'
+                            ? 'الصق قيمة WIDGET_API_TOKEN هنا'
+                            : 'Paste your WIDGET_API_TOKEN secret here'
+                          : language === 'ar'
+                            ? 'الصق المفتاح الخاص المحفوظ لديك'
+                            : 'Paste your saved private widget key'
+                      }
+                      className="w-full px-3 py-2 pr-9 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 text-[11px] font-mono focus:outline-none focus:ring-2 focus:ring-[#0e9aa1]/40"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowWidgetToken((v) => !v)}
+                      aria-label={showWidgetToken ? 'Hide key' : 'Show key'}
+                      className="absolute right-2.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                    >
+                      {showWidgetToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                  <p className="text-[10px] text-slate-400 dark:text-slate-500 leading-relaxed">
+                    {widgetToken
+                      ? language === 'ar'
+                        ? 'يُحفظ المفتاح في ذاكرة هذه الجلسة فقط ولا يُخزَّن في المتصفح. انسخ السكربت الآن.'
+                        : 'Shown in memory for this session only (never saved in browser storage). Copy the script now.'
+                      : language === 'ar'
+                        ? 'لتدوير المفتاح أو استبداله، أضف WIDGET_API_TOKEN في إعدادات الأسرار.'
+                        : 'To rotate your key, set WIDGET_API_TOKEN in Secrets.'}
+                  </p>
+                </div>
+              )}
+
+              {widgetError && (
+                <div className="flex items-start gap-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 px-3 py-2 text-[11px] text-rose-700 dark:text-rose-300">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>{widgetError}</span>
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={!widgetToken.trim() || !widgetBaseUrl.trim()}
+                onClick={handleCopyWidgetScript}
+                className="w-full py-2.5 px-4 rounded-xl bg-slate-900 dark:bg-slate-100 hover:bg-slate-800 dark:hover:bg-white disabled:opacity-40 disabled:cursor-not-allowed text-white dark:text-slate-900 font-bold text-xs flex items-center justify-center gap-2 transition cursor-pointer shadow-sm active:scale-[0.99]"
+              >
+                {widgetCopied ? <Check className="w-3.5 h-3.5 text-emerald-400 dark:text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>
+                  {widgetCopied
+                    ? language === 'ar' ? 'تم النسخ!' : 'Script Copied!'
+                    : language === 'ar' ? 'نسخ سكربت Scriptable' : 'Copy Scriptable Script'}
+                </span>
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/70 p-3.5 space-y-2">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                {language === 'ar' ? 'خطوات التثبيت السريعة' : '3-Step iPhone Setup'}
+              </div>
+              <ol className="list-decimal list-inside space-y-1.5 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                <li>
+                  {language === 'ar'
+                    ? 'حمّل تطبيق Scriptable المجاني من متجر App Store.'
+                    : 'Install the free Scriptable app from the App Store.'}
+                </li>
+                <li>
+                  {language === 'ar'
+                    ? 'اضغط (+)، الصق السكربت المنسوخ، وسمِّه Wingi Connect.'
+                    : 'Tap +, paste the copied script, and name it Wingi Connect.'}
+                </li>
+                <li>
+                  {language === 'ar'
+                    ? 'أضف ويدجت Scriptable (صغير/متوسط/كبير) للشاشة الرئيسية واختر Wingi Connect.'
+                    : 'Add a Scriptable widget (Small, Medium, or Large) to your iPhone Home Screen and choose Wingi Connect.'}
+                </li>
+              </ol>
+            </div>
+          </div>
+        )}
 
         {/* QUICK TOUR & DEVICE REMEMBERED WALKTHROUGH */}
         <div className="bg-gradient-to-br from-indigo-950/40 via-slate-900 to-purple-950/40 rounded-2xl border border-indigo-500/40 p-5 shadow-sm space-y-4 text-xs">

@@ -5,6 +5,7 @@ import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, Type } from "@google/genai";
 import webpush from "web-push";
 import fs from "fs";
+import crypto from "crypto";
 import { initializeApp as initClientApp, getApps as getClientApps } from "firebase/app";
 import {
   getFirestore as getClientFirestore,
@@ -215,6 +216,287 @@ async function startServer() {
     res.setHeader("Pragma", "no-cache");
     res.setHeader("Expires", "0");
     res.json({ status: "ok", geminiEnabled: !!ai });
+  });
+
+  // =========================================================================
+  // iPhone Home Screen Widget (Scriptable) Read-Only Summary API
+  // =========================================================================
+  const WIDGET_SETTINGS_DOC_ID = "iphone_widget";
+  let cachedWidgetSummary: { expiresAt: number; payload: any } | null = null;
+  let widgetAuthFailures: { count: number; resetAt: number } = { count: 0, resetAt: 0 };
+
+  function sha256Hex(value: string): string {
+    return crypto.createHash("sha256").update(value, "utf8").digest("hex");
+  }
+
+  function hashesEqual(a: string, b: string): boolean {
+    const bufA = Buffer.from(a, "hex");
+    const bufB = Buffer.from(b, "hex");
+    if (bufA.length === 0 || bufA.length !== bufB.length) return false;
+    return crypto.timingSafeEqual(bufA, bufB);
+  }
+
+  async function resolveWidgetTokenHash(): Promise<{ hash: string | null; source: "env" | "db" | "none" }> {
+    const envToken = (process.env.WIDGET_API_TOKEN || "").trim();
+    if (envToken.length >= 16) {
+      return { hash: sha256Hex(envToken), source: "env" };
+    }
+    try {
+      const db = getClientDb();
+      const snap = await getClientGetDoc(getClientDoc(db, "app_settings", WIDGET_SETTINGS_DOC_ID));
+      if (snap.exists()) {
+        const storedHash = snap.data()?.widgetTokenHash;
+        if (typeof storedHash === "string" && /^[a-f0-9]{64}$/i.test(storedHash)) {
+          return { hash: storedHash.toLowerCase(), source: "db" };
+        }
+      }
+    } catch (err) {
+      console.warn("[Widget API] Could not read widget token hash:", err);
+    }
+    return { hash: null, source: "none" };
+  }
+
+  app.get("/api/widget-token/status", async (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const state = await resolveWidgetTokenHash();
+    res.json({
+      configured: state.source !== "none",
+      source: state.source,
+    });
+  });
+
+  // One-time bootstrap route: generates a 32-byte private key only if no env secret or claimed hash exists yet.
+  app.post("/api/widget-token/claim", async (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      const current = await resolveWidgetTokenHash();
+      if (current.source === "env") {
+        return res.status(409).json({
+          success: false,
+          error: "A widget token is already configured in environment secrets (WIDGET_API_TOKEN).",
+        });
+      }
+      if (current.source === "db") {
+        return res.status(409).json({
+          success: false,
+          error: "A private widget key is already active. Paste it below or set WIDGET_API_TOKEN in Secrets to rotate it.",
+        });
+      }
+
+      const token = crypto.randomBytes(32).toString("base64url");
+      const widgetTokenHash = sha256Hex(token);
+      const db = getClientDb();
+      await getClientSetDoc(
+        getClientDoc(db, "app_settings", WIDGET_SETTINGS_DOC_ID),
+        {
+          widgetTokenHash,
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+      cachedWidgetSummary = null;
+      return res.json({ success: true, token });
+    } catch (err: any) {
+      console.error("[Widget API] Claim error:", err);
+      return res.status(500).json({ success: false, error: "Could not generate widget key." });
+    }
+  });
+
+  app.get("/api/widget-summary", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+    res.setHeader("Pragma", "no-cache");
+
+    const nowMs = Date.now();
+    if (nowMs > widgetAuthFailures.resetAt) {
+      widgetAuthFailures = { count: 0, resetAt: nowMs + 60_000 };
+    }
+    if (widgetAuthFailures.count >= 20) {
+      return res.status(429).json({ error: "Too many invalid requests. Try again shortly." });
+    }
+
+    const authHeader = String(req.headers.authorization || "");
+    const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+    const providedToken = bearerMatch ? bearerMatch[1].trim() : "";
+
+    const expected = await resolveWidgetTokenHash();
+    if (!expected.hash) {
+      return res.status(503).json({
+        error: "Widget token not configured yet. Open Profile Settings in Wingi Connect to generate your private widget key.",
+      });
+    }
+
+    if (!providedToken || !hashesEqual(sha256Hex(providedToken), expected.hash)) {
+      widgetAuthFailures.count += 1;
+      return res.status(401).json({ error: "Unauthorized widget request." });
+    }
+
+    if (cachedWidgetSummary && cachedWidgetSummary.expiresAt > nowMs) {
+      return res.json(cachedWidgetSummary.payload);
+    }
+
+    try {
+      const db = getClientDb();
+      const now = new Date();
+      const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+      const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+
+      const [
+        tasksSnap,
+        requestsSnap,
+        reportsSnap,
+        signupsSnap,
+        chatSnap,
+        clientsSnap,
+        logsSnap,
+        billingSnap,
+      ] = await Promise.all([
+        getClientDocs(getClientQuery(getClientCollection(db, "daily_tasks"), getClientLimit(100))),
+        getClientDocs(getClientQuery(getClientCollection(db, "service_requests"), getClientLimit(100))),
+        getClientDocs(getClientQuery(getClientCollection(db, "client_reports"), getClientLimit(100))),
+        getClientDocs(getClientQuery(getClientCollection(db, "pending_signups"), getClientLimit(100))),
+        getClientDocs(
+          getClientQuery(
+            getClientCollection(db, "chat_messages"),
+            getClientOrderBy("timestamp", "desc"),
+            getClientLimit(15)
+          )
+        ),
+        getClientDocs(getClientQuery(getClientCollection(db, "clients"), getClientLimit(2000))),
+        getClientDocs(getClientQuery(getClientCollection(db, "service_logs"), getClientLimit(1000))),
+        getClientDocs(getClientQuery(getClientCollection(db, "billing_records"), getClientLimit(1000))),
+      ]);
+
+      // 1. Daily Tasks summary
+      const allTasks: any[] = [];
+      tasksSnap.forEach((d: any) => allTasks.push({ id: d.id, ...d.data() }));
+      const todayTasks = allTasks.filter((t) => t.dueDate === todayIso || Boolean(t.recurringDaily));
+      const todayDone = todayTasks.filter((t) => t.status === "completed").length;
+      const pendingTasks = allTasks.filter((t) => t.status !== "completed");
+      const overdueTasks = pendingTasks.filter((t) => !t.recurringDaily && String(t.dueDate || "") < todayIso);
+      const prioRank: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
+      pendingTasks.sort((a, b) => {
+        const pd = (prioRank[a.priority] ?? 2) - (prioRank[b.priority] ?? 2);
+        if (pd !== 0) return pd;
+        return String(a.dueDate || "9999").localeCompare(String(b.dueDate || "9999"));
+      });
+
+      const topTasks = pendingTasks.slice(0, 4).map((t) => ({
+        title: String(t.title || "Untitled task").slice(0, 64),
+        priority: String(t.priority || "medium"),
+        dueDate: String(t.dueDate || todayIso),
+        dueTime: t.dueTime ? String(t.dueTime).slice(0, 8) : "",
+        overdue: !t.recurringDaily && String(t.dueDate || "") < todayIso,
+      }));
+
+      // 2. Notifications summary
+      let pendingRequests = 0;
+      requestsSnap.forEach((d: any) => {
+        if (d.data()?.status === "pending") pendingRequests += 1;
+      });
+      let openIncidents = 0;
+      reportsSnap.forEach((d: any) => {
+        if (d.data()?.status === "open") openIncidents += 1;
+      });
+      let pendingClearances = 0;
+      signupsSnap.forEach((d: any) => {
+        const st = d.data()?.status;
+        if (!st || st === "pending") pendingClearances += 1;
+      });
+
+      // 3. Recent Chat messages (sanitized — no emails/phones/IDs)
+      const recentChats: Array<{ sender: string; text: string; time: string }> = [];
+      chatSnap.forEach((d: any) => {
+        if (recentChats.length >= 3) return;
+        const m = d.data() || {};
+        const snippet = String(m.content || (m.mediaUrl ? "Photo attachment" : "New message"))
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 72);
+        const ts = typeof m.timestamp === "string" ? m.timestamp : "";
+        const timeShort = ts.length >= 16 ? ts.slice(11, 16) : "";
+        recentChats.push({
+          sender: String(m.senderName || "Team").slice(0, 28),
+          text: snippet,
+          time: timeShort,
+        });
+      });
+
+      // 4. Dashboard summary
+      let totalClients = 0;
+      let activeClients = 0;
+      clientsSnap.forEach((d: any) => {
+        totalClients += 1;
+        const st = String(d.data()?.status || "active").toLowerCase();
+        if (st === "active") activeClients += 1;
+      });
+
+      let visitsThisMonth = 0;
+      logsSnap.forEach((d: any) => {
+        const log = d.data() || {};
+        const mk = resolveServiceLogMonthKey(log);
+        if (mk === monthKey && isSavedAndLoggedVisit(log)) {
+          visitsThisMonth += 1;
+        }
+      });
+
+      let overdueInvoices = 0;
+      let monthCollectedAed = 0;
+      let monthOutstandingAed = 0;
+      billingSnap.forEach((d: any) => {
+        const b = d.data() || {};
+        const st = String(b.status || "").toLowerCase();
+        const due = Number(b.amountDue) || 0;
+        const paid = Number(b.amountPaid) || 0;
+        if (st === "overdue" || st === "late" || (st === "unpaid" && b.dueDate && String(b.dueDate) < todayIso)) {
+          overdueInvoices += 1;
+        }
+        const mk = resolveBillingMonthKey(b);
+        if (mk === monthKey) {
+          if (st === "paid") {
+            monthCollectedAed += paid > 0 ? paid : due;
+          } else {
+            monthCollectedAed += Math.min(paid, due);
+            monthOutstandingAed += Math.max(0, due - paid);
+          }
+        }
+      });
+
+      const payload = {
+        appName: "Wingi Connect",
+        updatedAt: now.toISOString(),
+        month: monthKey,
+        tasks: {
+          todayDone,
+          todayTotal: todayTasks.length,
+          pendingCount: pendingTasks.length,
+          overdueCount: overdueTasks.length,
+          topTasks,
+        },
+        alerts: {
+          total: pendingRequests + openIncidents + pendingClearances + overdueInvoices,
+          pendingRequests,
+          openIncidents,
+          pendingClearances,
+          overdueInvoices,
+        },
+        chats: {
+          recent: recentChats,
+        },
+        dashboard: {
+          activeClients,
+          totalClients,
+          visitsThisMonth,
+          monthCollectedAed: Math.round(monthCollectedAed),
+          monthOutstandingAed: Math.round(monthOutstandingAed),
+        },
+      };
+
+      cachedWidgetSummary = { expiresAt: nowMs + 60_000, payload };
+      return res.json(payload);
+    } catch (err: any) {
+      console.error("[Widget API] Summary fetch error:", err);
+      return res.status(500).json({ error: "Failed to build widget summary." });
+    }
   });
 
   // API Route: Analyze Contract Document via Gemini
