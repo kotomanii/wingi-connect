@@ -11,6 +11,22 @@ const WIDGET_TOKEN = ${JSON.stringify(safeToken)};
 
 const API_URL = BASE_URL + "/api/widget-summary";
 
+function toText(val, fallback) {
+  if (val === null || val === undefined) return fallback || "";
+  if (typeof val === "string") return val;
+  if (typeof val === "number" || typeof val === "boolean") return String(val);
+  if (typeof val === "object") {
+    if (typeof val.message === "string" && val.message.trim()) return val.message.trim();
+    if (typeof val.error === "string" && val.error.trim()) return val.error.trim();
+    try {
+      return JSON.stringify(val).slice(0, 140);
+    } catch (e) {
+      return fallback || "Unexpected error";
+    }
+  }
+  return fallback || "";
+}
+
 async function fetchSummary() {
   const req = new Request(API_URL);
   req.method = "GET";
@@ -19,7 +35,21 @@ async function fetchSummary() {
     "Authorization": "Bearer " + WIDGET_TOKEN,
     "Accept": "application/json"
   };
-  return await req.loadJSON();
+  const raw = await req.loadString();
+  const status = (req.response && req.response.statusCode) || 0;
+  let parsed = null;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (e) {
+    if (status === 401 || status === 403 || /<!doctype html|<html/i.test(raw || "")) {
+      return { error: "Sign-in blocked this URL. Use your Published/Shared App URL in Profile Settings." };
+    }
+    return { error: "Server returned HTTP " + status + " (non-JSON response)." };
+  }
+  if (status >= 400) {
+    return { error: toText(parsed && (parsed.error || parsed.message || parsed), "Request failed (HTTP " + status + ").") };
+  }
+  return parsed;
 }
 
 function fmtAed(val) {
@@ -37,13 +67,13 @@ function addStatTile(row, label, value, colorHex) {
   box.setPadding(6, 8, 6, 8);
   box.size = new Size(0, 42);
 
-  const valText = box.addText(String(value));
+  const valText = box.addText(toText(value, "0"));
   valText.font = Font.boldSystemFont(13);
   valText.textColor = new Color(colorHex || "#f8fafc");
   valText.minimumScaleFactor = 0.7;
   valText.lineLimit = 1;
 
-  const lblText = box.addText(label);
+  const lblText = box.addText(toText(label, ""));
   lblText.font = Font.mediumSystemFont(9);
   lblText.textColor = new Color("#94a3b8");
   lblText.lineLimit = 1;
@@ -64,9 +94,10 @@ function buildErrorWidget(message) {
   t.font = Font.boldSystemFont(13);
   t.textColor = new Color("#2dd4bf");
   w.addSpacer(6);
-  const m = w.addText(message);
+  const m = w.addText(toText(message, "Could not load widget data."));
   m.font = Font.regularSystemFont(11);
   m.textColor = new Color("#e2e8f0");
+  m.minimumScaleFactor = 0.75;
   w.url = BASE_URL;
   return w;
 }
@@ -76,11 +107,11 @@ async function createWidget() {
   try {
     data = await fetchSummary();
   } catch (err) {
-    return buildErrorWidget("Could not refresh Wingi Connect. Check connection and token.");
+    return buildErrorWidget("Could not refresh Wingi Connect. Check connection and URL.");
   }
 
-  if (!data || data.error) {
-    return buildErrorWidget((data && data.error) || "Unauthorized or unavailable.");
+  if (!data || data.error || !data.tasks || !data.dashboard || !data.alerts || !data.chats) {
+    return buildErrorWidget(toText(data && data.error, "Unauthorized or unavailable."));
   }
 
   const family = config.widgetFamily || "medium";
@@ -105,7 +136,7 @@ async function createWidget() {
 
   header.addSpacer();
 
-  const alertTotal = (data.alerts && data.alerts.total) || 0;
+  const alertTotal = Number(data.alerts.total) || 0;
   if (alertTotal > 0) {
     const badge = header.addStack();
     badge.backgroundColor = new Color("#e11d48");
@@ -130,8 +161,8 @@ async function createWidget() {
     addStatTile(row2, "Clients", data.dashboard.activeClients, "#f8fafc");
     addStatTile(row2, "AED In", fmtAed(data.dashboard.monthCollectedAed), "#34d399");
     w.addSpacer(6);
-    const firstChat = data.chats && data.chats.recent && data.chats.recent[0];
-    const foot = w.addText(firstChat ? (firstChat.sender + ": " + firstChat.text) : "All clear");
+    const firstChat = data.chats.recent && data.chats.recent[0];
+    const foot = w.addText(firstChat ? (toText(firstChat.sender, "Team") + ": " + toText(firstChat.text, "")) : "All clear");
     foot.font = Font.regularSystemFont(9);
     foot.textColor = new Color("#cbd5e1");
     foot.lineLimit = 1;
@@ -157,11 +188,11 @@ async function createWidget() {
     const taskCol = cols.addStack();
     taskCol.layoutVertically();
     taskCol.spacing = 3;
-    const th = taskCol.addText("TASKS (" + data.tasks.pendingCount + ")");
+    const th = taskCol.addText("TASKS (" + (Number(data.tasks.pendingCount) || 0) + ")");
     th.font = Font.boldSystemFont(9);
     th.textColor = new Color("#94a3b8");
 
-    const tasks = (data.tasks.topTasks || []).slice(0, 2);
+    const tasks = (Array.isArray(data.tasks.topTasks) ? data.tasks.topTasks : []).slice(0, 2);
     if (tasks.length === 0) {
       const none = taskCol.addText("All tasks done");
       none.font = Font.regularSystemFont(10);
@@ -174,7 +205,7 @@ async function createWidget() {
         const dot = line.addText("●");
         dot.font = Font.systemFont(8);
         dot.textColor = new Color(priorityColor(task.priority, task.overdue));
-        const tt = line.addText(task.title);
+        const tt = line.addText(toText(task.title, "Task"));
         tt.font = Font.mediumSystemFont(10);
         tt.textColor = new Color("#f1f5f9");
         tt.lineLimit = 1;
@@ -191,14 +222,14 @@ async function createWidget() {
     ch.font = Font.boldSystemFont(9);
     ch.textColor = new Color("#94a3b8");
 
-    const chats = (data.chats.recent || []).slice(0, 2);
+    const chats = (Array.isArray(data.chats.recent) ? data.chats.recent : []).slice(0, 2);
     if (chats.length === 0) {
       const none = chatCol.addText("No messages");
       none.font = Font.regularSystemFont(10);
       none.textColor = new Color("#64748b");
     } else {
       for (const c of chats) {
-        const ct = chatCol.addText(c.sender + ": " + c.text);
+        const ct = chatCol.addText(toText(c.sender, "Team") + ": " + toText(c.text, ""));
         ct.font = Font.regularSystemFont(10);
         ct.textColor = new Color("#cbd5e1");
         ct.lineLimit = 1;
@@ -211,10 +242,10 @@ async function createWidget() {
   // Large Widget: Alerts + Tasks + Chats
   const alertLine = w.addText(
     "Alerts: " +
-    data.alerts.pendingRequests + " req · " +
-    data.alerts.openIncidents + " inc · " +
-    data.alerts.overdueInvoices + " due · " +
-    data.alerts.pendingClearances + " auth"
+    (Number(data.alerts.pendingRequests) || 0) + " req · " +
+    (Number(data.alerts.openIncidents) || 0) + " inc · " +
+    (Number(data.alerts.overdueInvoices) || 0) + " due · " +
+    (Number(data.alerts.pendingClearances) || 0) + " auth"
   );
   alertLine.font = Font.mediumSystemFont(10);
   alertLine.textColor = new Color("#cbd5e1");
@@ -222,12 +253,17 @@ async function createWidget() {
 
   w.addSpacer(8);
 
-  const th = w.addText("DAILY TASKS (" + data.tasks.todayDone + "/" + data.tasks.todayTotal + " today · " + data.tasks.overdueCount + " overdue)");
+  const th = w.addText(
+    "DAILY TASKS (" +
+    (Number(data.tasks.todayDone) || 0) + "/" +
+    (Number(data.tasks.todayTotal) || 0) + " today · " +
+    (Number(data.tasks.overdueCount) || 0) + " overdue)"
+  );
   th.font = Font.boldSystemFont(9);
   th.textColor = new Color("#94a3b8");
   w.addSpacer(4);
 
-  const tasks = (data.tasks.topTasks || []).slice(0, 4);
+  const tasks = (Array.isArray(data.tasks.topTasks) ? data.tasks.topTasks : []).slice(0, 4);
   if (tasks.length === 0) {
     const none = w.addText("All tasks completed");
     none.font = Font.regularSystemFont(11);
@@ -240,12 +276,13 @@ async function createWidget() {
       const dot = row.addText("●");
       dot.font = Font.systemFont(9);
       dot.textColor = new Color(priorityColor(task.priority, task.overdue));
-      const tt = row.addText(task.title);
+      const tt = row.addText(toText(task.title, "Task"));
       tt.font = Font.mediumSystemFont(11);
       tt.textColor = new Color("#f8fafc");
       tt.lineLimit = 1;
       row.addSpacer();
-      const dt = row.addText(task.dueTime || task.dueDate.slice(5));
+      const dueLabel = toText(task.dueTime, "") || toText(task.dueDate, "").slice(5);
+      const dt = row.addText(dueLabel);
       dt.font = Font.regularSystemFont(9);
       dt.textColor = new Color(task.overdue ? "#fb7185" : "#64748b");
     }
@@ -258,7 +295,7 @@ async function createWidget() {
   ch.textColor = new Color("#94a3b8");
   w.addSpacer(4);
 
-  const chats = (data.chats.recent || []).slice(0, 3);
+  const chats = (Array.isArray(data.chats.recent) ? data.chats.recent : []).slice(0, 3);
   if (chats.length === 0) {
     const none = w.addText("No recent chats");
     none.font = Font.regularSystemFont(11);
@@ -268,13 +305,14 @@ async function createWidget() {
       const row = w.addStack();
       row.centerAlignContent();
       row.spacing = 4;
-      const ct = row.addText(c.sender + ": " + c.text);
+      const ct = row.addText(toText(c.sender, "Team") + ": " + toText(c.text, ""));
       ct.font = Font.regularSystemFont(11);
       ct.textColor = new Color("#e2e8f0");
       ct.lineLimit = 1;
       row.addSpacer();
-      if (c.time) {
-        const tm = row.addText(c.time);
+      const timeStr = toText(c.time, "");
+      if (timeStr) {
+        const tm = row.addText(timeStr);
         tm.font = Font.regularSystemFont(9);
         tm.textColor = new Color("#64748b");
       }
@@ -282,7 +320,7 @@ async function createWidget() {
   }
 
   w.addSpacer();
-  const updated = w.addText("Updated " + new Date(data.updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+  const updated = w.addText("Updated " + new Date(data.updatedAt || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
   updated.font = Font.regularSystemFont(9);
   updated.textColor = new Color("#64748b");
 

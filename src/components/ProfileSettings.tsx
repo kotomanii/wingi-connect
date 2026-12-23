@@ -5,6 +5,7 @@ import { showAppToast } from '../utils/appToast';
 import {
   db,
   doc,
+  setDoc,
   updateDoc,
   addDoc,
   collection,
@@ -222,7 +223,9 @@ export default function ProfileSettings({
   const [widgetToken, setWidgetToken] = useState<string>('');
   const [showWidgetToken, setShowWidgetToken] = useState<boolean>(false);
   const [widgetBaseUrl, setWidgetBaseUrl] = useState<string>(() => {
-    if (typeof window !== 'undefined') return window.location.origin;
+    if (typeof window !== 'undefined') {
+      return window.location.origin.replace('://ais-dev-', '://ais-pre-');
+    }
     return '';
   });
   const [widgetBusy, setWidgetBusy] = useState<boolean>(false);
@@ -287,6 +290,55 @@ export default function ProfileSettings({
         language === 'ar'
           ? 'تعذر الاتصال بالخادم. حاول مرة أخرى.'
           : 'Could not reach the server. Please try again.'
+      );
+    } finally {
+      setWidgetBusy(false);
+    }
+  };
+
+  const handleRotateWidgetKey = async () => {
+    if (!isOwnerAccount) return;
+    setWidgetBusy(true);
+    setWidgetError(null);
+    try {
+      const randomBytes = new Uint8Array(32);
+      window.crypto.getRandomValues(randomBytes);
+      let binary = '';
+      for (let i = 0; i < randomBytes.length; i += 1) {
+        binary += String.fromCharCode(randomBytes[i]);
+      }
+      const nextToken = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      const hashBuffer = await window.crypto.subtle.digest(
+        'SHA-256',
+        new TextEncoder().encode(nextToken)
+      );
+      const hashHex = Array.from(new Uint8Array(hashBuffer))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+
+      await setDoc(
+        doc(db, 'app_settings', 'iphone_widget'),
+        {
+          widgetTokenHash: hashHex,
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+
+      setWidgetToken(nextToken);
+      setWidgetStatus('db');
+      setShowWidgetToken(false);
+      showAppToast(
+        language === 'ar'
+          ? 'تم إنشاء مفتاح جديد واستبدال القديم. انسخ السكربت الآن!'
+          : 'New private key created! Tap Copy Scriptable Script now.',
+        'success'
+      );
+    } catch {
+      setWidgetError(
+        language === 'ar'
+          ? 'تعذر إنشاء مفتاح جديد. حاول مرة أخرى.'
+          : 'Could not replace the widget key. Please try again.'
       );
     } finally {
       setWidgetBusy(false);
@@ -1613,6 +1665,22 @@ export default function ProfileSettings({
                   placeholder="https://your-app-url.run.app"
                   className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 text-[11px] font-mono focus:outline-none focus:ring-2 focus:ring-[#0e9aa1]/40"
                 />
+                {widgetBaseUrl.includes('://ais-dev-') && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <p className="text-[10px] text-amber-600 dark:text-amber-400 leading-relaxed">
+                      {language === 'ar'
+                        ? 'رابط التطوير الخاص (ais-dev) يطلب تسجيل الدخول. استخدم رابط المشاركة (ais-pre) ليعمل على الآيفون.'
+                        : 'The private dev link (ais-dev) requires a browser sign-in. Switch to the Shared link (ais-pre) for your iPhone.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setWidgetBaseUrl((u) => u.replace('://ais-dev-', '://ais-pre-'))}
+                      className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-700 dark:text-amber-300 text-[10px] font-bold cursor-pointer transition whitespace-nowrap"
+                    >
+                      {language === 'ar' ? 'التبديل لرابط المشاركة' : 'Use Shared URL'}
+                    </button>
+                  </div>
+                )}
               </div>
 
               {widgetStatus === 'none' && !widgetToken ? (
@@ -1630,46 +1698,89 @@ export default function ProfileSettings({
                   </span>
                 </button>
               ) : (
-                <div className="space-y-1">
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    {language === 'ar' ? 'المفتاح الخاص للويدجت' : 'Private Widget Key'}
-                  </label>
-                  <div className="relative flex items-center">
-                    <input
-                      type={showWidgetToken ? 'text' : 'password'}
-                      value={widgetToken}
-                      onChange={(e) => setWidgetToken(e.target.value)}
-                      autoComplete="off"
-                      spellCheck={false}
-                      placeholder={
-                        widgetStatus === 'env'
+                <div className="space-y-2.5">
+                  {widgetStatus === 'db' && !widgetToken && (
+                    <div className="rounded-xl bg-teal-50 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800/70 p-3 space-y-2">
+                      <p className="text-[11px] text-teal-900 dark:text-teal-200 leading-relaxed">
+                        {language === 'ar'
+                          ? 'نسيت المفتاح السابق؟ أنشئ مفتاحاً جديداً بنقرة واحدة وسيتم استبدال القديم تلقائياً.'
+                          : "Don't have your previous key? Create a fresh one in one tap — it automatically replaces the old key."}
+                      </p>
+                      <button
+                        type="button"
+                        disabled={widgetBusy}
+                        onClick={handleRotateWidgetKey}
+                        className="w-full py-2 px-3 rounded-xl bg-[#0e9aa1] hover:bg-[#0b8187] disabled:opacity-60 text-white font-bold text-xs flex items-center justify-center gap-2 transition cursor-pointer shadow-sm active:scale-[0.99]"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${widgetBusy ? 'animate-spin' : ''}`} />
+                        <span>
+                          {widgetBusy
+                            ? language === 'ar' ? 'جاري إنشاء مفتاح جديد...' : 'Creating new key...'
+                            : language === 'ar' ? 'إنشاء مفتاح جديد وفتح النسخ' : 'Create New Key & Unlock Copy'}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        {widgetStatus === 'db' && !widgetToken
+                          ? language === 'ar' ? 'أو الصق المفتاح المحفوظ' : 'Or Paste Existing Key'
+                          : language === 'ar' ? 'المفتاح الخاص للويدجت' : 'Private Widget Key'}
+                      </label>
+                      {widgetStatus === 'db' && widgetToken && (
+                        <button
+                          type="button"
+                          disabled={widgetBusy}
+                          onClick={handleRotateWidgetKey}
+                          className="text-[10px] font-bold text-[#0e9aa1] hover:underline cursor-pointer disabled:opacity-50"
+                        >
+                          {language === 'ar' ? 'استبدال المفتاح' : 'Replace key'}
+                        </button>
+                      )}
+                    </div>
+                    <div className="relative flex items-center">
+                      <input
+                        type={showWidgetToken ? 'text' : 'password'}
+                        value={widgetToken}
+                        onChange={(e) => setWidgetToken(e.target.value)}
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder={
+                          widgetStatus === 'env'
+                            ? language === 'ar'
+                              ? 'الصق قيمة WIDGET_API_TOKEN هنا'
+                              : 'Paste your WIDGET_API_TOKEN secret here'
+                            : language === 'ar'
+                              ? 'الصق المفتاح الخاص المحفوظ لديك'
+                              : 'Paste your saved private widget key'
+                        }
+                        className="w-full px-3 py-2 pr-9 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 text-[11px] font-mono focus:outline-none focus:ring-2 focus:ring-[#0e9aa1]/40"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowWidgetToken((v) => !v)}
+                        aria-label={showWidgetToken ? 'Hide key' : 'Show key'}
+                        className="absolute right-2.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                      >
+                        {showWidgetToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                    <p className="text-[10px] text-slate-400 dark:text-slate-500 leading-relaxed">
+                      {widgetToken
+                        ? language === 'ar'
+                          ? 'يُحفظ المفتاح في ذاكرة هذه الجلسة فقط ولا يُخزَّن في المتصفح. اضغط نسخ سكربت Scriptable الآن.'
+                          : 'Kept in memory for this session only (never saved in browser storage). Tap Copy Scriptable Script now.'
+                        : widgetStatus === 'env'
                           ? language === 'ar'
-                            ? 'الصق قيمة WIDGET_API_TOKEN هنا'
-                            : 'Paste your WIDGET_API_TOKEN secret here'
+                            ? 'المفتاح مُعرَّف في إعدادات الأسرار (WIDGET_API_TOKEN).'
+                            : 'This key is managed by your WIDGET_API_TOKEN secret.'
                           : language === 'ar'
-                            ? 'الصق المفتاح الخاص المحفوظ لديك'
-                            : 'Paste your saved private widget key'
-                      }
-                      className="w-full px-3 py-2 pr-9 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 text-[11px] font-mono focus:outline-none focus:ring-2 focus:ring-[#0e9aa1]/40"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowWidgetToken((v) => !v)}
-                      aria-label={showWidgetToken ? 'Hide key' : 'Show key'}
-                      className="absolute right-2.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
-                    >
-                      {showWidgetToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                    </button>
+                            ? 'لا يتم حفظ المفتاح الأصلي لأسباب أمنية — يمكنك إنشاء مفتاح جديد في أي وقت.'
+                            : 'The raw key is never stored for security — create a new one anytime above.'}
+                    </p>
                   </div>
-                  <p className="text-[10px] text-slate-400 dark:text-slate-500 leading-relaxed">
-                    {widgetToken
-                      ? language === 'ar'
-                        ? 'يُحفظ المفتاح في ذاكرة هذه الجلسة فقط ولا يُخزَّن في المتصفح. انسخ السكربت الآن.'
-                        : 'Shown in memory for this session only (never saved in browser storage). Copy the script now.'
-                      : language === 'ar'
-                        ? 'لتدوير المفتاح أو استبداله، أضف WIDGET_API_TOKEN في إعدادات الأسرار.'
-                        : 'To rotate your key, set WIDGET_API_TOKEN in Secrets.'}
-                  </p>
                 </div>
               )}
 
