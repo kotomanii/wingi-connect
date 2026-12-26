@@ -162,11 +162,73 @@ async function generateContentWithFallback(aiClient: GoogleGenAI, options: {
 
 async function startServer() {
   const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
   const httpServer = http.createServer(app);
   const PORT = 3000;
 
-  // Enable JSON request body parsing with high limit for images and PDF archive batches
-  app.use(express.json({ limit: '35mb' }));
+  // Baseline HTTP security headers (iframe/PWA friendly)
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(self)');
+    next();
+  });
+
+  // Lightweight in-memory rate limiter for sensitive & high-cost API endpoints
+  const createRateLimiter = (windowMs: number, max: number) => {
+    const buckets = new Map<string, { count: number; resetAt: number }>();
+    return (req: express.Request, res: express.Response, next: express.NextFunction) => {
+      const now = Date.now();
+      // Periodic cleanup when map grows
+      if (buckets.size > 500) {
+        for (const [k, v] of buckets.entries()) {
+          if (now > v.resetAt) buckets.delete(k);
+        }
+      }
+      const key = String(req.ip || req.headers['x-forwarded-for'] || 'unknown').split(',')[0].trim();
+      const entry = buckets.get(key);
+      if (!entry || now > entry.resetAt) {
+        buckets.set(key, { count: 1, resetAt: now + windowMs });
+        return next();
+      }
+      entry.count += 1;
+      if (entry.count > max) {
+        return res.status(429).json({
+          ok: false,
+          error: 'Too many requests. Please wait a moment and try again.',
+        });
+      }
+      next();
+    };
+  };
+
+  // Large JSON parser only for upload/AI/email routes; tighter 2mb cap everywhere else
+  const largeJsonParser = express.json({ limit: '35mb' });
+  const defaultJsonParser = express.json({ limit: '2mb' });
+  app.use((req, res, next) => {
+    const p = req.path || '';
+    if (
+      p === '/api/analyze-contract' ||
+      p.startsWith('/api/gemini/') ||
+      p === '/api/sales/transcribe-audio' ||
+      p === '/api/email-archive/send-smtp'
+    ) {
+      return largeJsonParser(req, res, next);
+    }
+    return defaultJsonParser(req, res, next);
+  });
+
+  // Route-scoped rate limits
+  app.use('/api/widget-token/claim', createRateLimiter(15 * 60_000, 12));
+  app.use('/api/send-push', createRateLimiter(60_000, 40));
+  app.use('/api/push/test', createRateLimiter(60_000, 15));
+  app.use('/api/whatsapp', createRateLimiter(60_000, 25));
+  app.use('/api/email-archive/send-smtp', createRateLimiter(5 * 60_000, 20));
+  app.use('/api/analyze-contract', createRateLimiter(60_000, 20));
+  app.use('/api/gemini', createRateLimiter(60_000, 35));
+  app.use('/api/sales', createRateLimiter(60_000, 35));
+  app.use('/api/client/ai-assistant', createRateLimiter(60_000, 30));
 
   // CORS support for wingico.com, subdomains, Cloud Run previews, and local dev
   const extraAllowedOrigins = (process.env.ALLOWED_ORIGIN || '')
@@ -461,6 +523,20 @@ async function startServer() {
         }
       });
 
+      const totalAlerts = pendingRequests + openIncidents + pendingClearances + overdueInvoices;
+      let topAlert = "All systems clear";
+      if (openIncidents > 0) {
+        topAlert = `${openIncidents} open incident${openIncidents > 1 ? "s" : ""}`;
+      } else if (overdueInvoices > 0) {
+        topAlert = `${overdueInvoices} overdue invoice${overdueInvoices > 1 ? "s" : ""}`;
+      } else if (pendingRequests > 0) {
+        topAlert = `${pendingRequests} pending request${pendingRequests > 1 ? "s" : ""}`;
+      } else if (pendingClearances > 0) {
+        topAlert = `${pendingClearances} pending approval${pendingClearances > 1 ? "s" : ""}`;
+      } else if (overdueTasks.length > 0) {
+        topAlert = `${overdueTasks.length} overdue task${overdueTasks.length > 1 ? "s" : ""}`;
+      }
+
       const payload = {
         appName: "Wingi Connect",
         updatedAt: now.toISOString(),
@@ -473,7 +549,8 @@ async function startServer() {
           topTasks,
         },
         alerts: {
-          total: pendingRequests + openIncidents + pendingClearances + overdueInvoices,
+          total: totalAlerts,
+          topAlert,
           pendingRequests,
           openIncidents,
           pendingClearances,
@@ -2449,15 +2526,19 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
 
       const subject = sanitizeEmailHeader(req.body?.subject || 'Wingi Connect Archive');
       const htmlBody = typeof req.body?.htmlBody === 'string' ? req.body.htmlBody : '<p>Wingi Archive Attachment</p>';
-      const rawAttachments = Array.isArray(req.body?.attachments) ? req.body.attachments : [];
-
+      const rawAttachments = Array.isArray(req.body?.attachments) ? req.body.attachments.slice(0, 10) : [];
+      const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
       const attachments = rawAttachments
         .filter((a: any) => a && typeof a.filename === 'string' && typeof a.contentBase64 === 'string')
-        .map((a: any) => ({
-          filename: String(a.filename).replace(/[\r\n\0"/\\:*?<>|]/g, '_'),
-          content: Buffer.from(a.contentBase64, 'base64'),
-          contentType: typeof a.mimeType === 'string' ? sanitizeEmailHeader(a.mimeType) : 'application/octet-stream',
-        }));
+        .map((a: any) => {
+          const content = Buffer.from(a.contentBase64, 'base64');
+          return {
+            filename: String(a.filename).replace(/[\r\n\0"/\\:*?<>|]/g, '_').slice(0, 120),
+            content,
+            contentType: typeof a.mimeType === 'string' ? sanitizeEmailHeader(a.mimeType).slice(0, 100) : 'application/octet-stream',
+          };
+        })
+        .filter((a: any) => a.content.length > 0 && a.content.length <= MAX_ATTACHMENT_BYTES);
 
       const info = await smtp.transporter.sendMail({
         from: `"Wingi Connect Archive" <${smtp.cfg.user}>`,

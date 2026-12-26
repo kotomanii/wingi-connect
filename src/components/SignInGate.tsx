@@ -153,17 +153,19 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
   });
 
   useEffect(() => {
+    // Purge legacy plaintext password entries if present from earlier versions
+    try {
+      localStorage.removeItem('wingi_remembered_pass');
+      localStorage.removeItem('wingi_remembered_client_pass');
+    } catch {}
+
     const rememberedEmail = localStorage.getItem('wingi_remembered_email');
-    const rememberedPass = localStorage.getItem('wingi_remembered_pass');
     if (rememberedEmail) {
       setEmail(rememberedEmail);
-      if (rememberedPass) setPassword(rememberedPass);
     }
     const rememberedClient = localStorage.getItem('wingi_remembered_client_id');
-    const rememberedClientPass = localStorage.getItem('wingi_remembered_client_pass');
     if (rememberedClient) {
       setClientIdentifierInput(rememberedClient);
-      if (rememberedClientPass) setClientPasscodeInput(rememberedClientPass);
     }
     let mounted = true;
     isPlatformAuthenticatorAvailable()
@@ -1466,11 +1468,10 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
 
       if (rememberMe) {
         localStorage.setItem('wingi_remembered_email', email.trim());
-        localStorage.setItem('wingi_remembered_pass', password);
       } else {
         localStorage.removeItem('wingi_remembered_email');
-        localStorage.removeItem('wingi_remembered_pass');
       }
+      localStorage.removeItem('wingi_remembered_pass');
 
       setMatchingProfile(resolvedProfile);
       setLoginSuccess(true);
@@ -2384,8 +2385,8 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                       localStorage.setItem('wingi_view_preference', 'client');
                       if (rememberClient) {
                         localStorage.setItem('wingi_remembered_client_id', clientIdentifierInput);
-                        localStorage.setItem('wingi_remembered_client_pass', clientPasscodeInput);
                       }
+                      localStorage.removeItem('wingi_remembered_client_pass');
                       if (onAccessClientPortal) onAccessClientPortal();
                     }}
                     className="space-y-4"
@@ -2568,8 +2569,8 @@ export default function SignInGate({ availableProfiles, onSignInSuccess, onAcces
                       onClick={() => {
                         if (rememberMe) {
                           localStorage.setItem('wingi_remembered_email', email);
-                          localStorage.setItem('wingi_remembered_pass', password);
                         }
+                        localStorage.removeItem('wingi_remembered_pass');
                       }}
                     >
                       {loading ? (language === 'ar' ? 'جاري التحقق...' : 'Signing in...') : (

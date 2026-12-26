@@ -1086,6 +1086,8 @@ export async function strictDeleteDocToCloud(docRef: any): Promise<void> {
   }
 }
 
+const inFlightCollectionReads = new Map<string, Promise<any>>();
+
 export async function getDocs(queryRef: any) {
   const path = queryRef.path || queryRef.parent?.path || queryRef._query?.path?.segments?.[0] || String(queryRef);
 
@@ -1112,41 +1114,68 @@ export async function getDocs(queryRef: any) {
     };
   }
 
-  try {
-    const snap = await originalGetDocs(queryRef);
-    const fromCache = Boolean(snap.metadata?.fromCache);
-    recordCollectionSyncSuccess(path, snap.size ?? snap.docs?.length ?? 0, fromCache);
-    if (!fromCache) {
-      markCloudReachable();
+  const isPlainUnfilteredCollection =
+    Boolean(path) &&
+    queryRef?.type === 'collection' &&
+    !queryRef?._query?.filters?.length &&
+    !queryRef?._query?.limit &&
+    !queryRef?._query?.startAt &&
+    !queryRef?._query?.endAt;
+
+  if (isPlainUnfilteredCollection) {
+    const existing = inFlightCollectionReads.get(path);
+    if (existing) {
+      return existing;
     }
-    return snap;
-  } catch (err: any) {
-    const diag = recordFirestoreSyncError(err, OperationType.LIST, path);
-    if (diag.category === 'quota') {
-      markQuotaFallbackActive();
-    } else if (diag.category === 'network') {
-      markOfflineFallbackActive();
-    }
-    const collectionName = path;
-    const currentData = applyLocalQueryFilters(getLocalCollection(collectionName), queryRef);
-    return {
-      docs: currentData.map(item => ({
-        id: item.id || 'id',
-        data: () => item,
-        exists: () => true
-      })),
-      forEach: (cb: any) => {
-        currentData.forEach(item => {
-          cb({
-            id: item.id || 'id',
-            data: () => item,
-            exists: () => true
-          });
-        });
-      },
-      empty: currentData.length === 0
-    };
   }
+
+  const execute = async () => {
+    try {
+      const snap = await originalGetDocs(queryRef);
+      const fromCache = Boolean(snap.metadata?.fromCache);
+      recordCollectionSyncSuccess(path, snap.size ?? snap.docs?.length ?? 0, fromCache);
+      if (!fromCache) {
+        markCloudReachable();
+      }
+      return snap;
+    } catch (err: any) {
+      const diag = recordFirestoreSyncError(err, OperationType.LIST, path);
+      if (diag.category === 'quota') {
+        markQuotaFallbackActive();
+      } else if (diag.category === 'network') {
+        markOfflineFallbackActive();
+      }
+      const collectionName = path;
+      const currentData = applyLocalQueryFilters(getLocalCollection(collectionName), queryRef);
+      return {
+        docs: currentData.map(item => ({
+          id: item.id || 'id',
+          data: () => item,
+          exists: () => true
+        })),
+        forEach: (cb: any) => {
+          currentData.forEach(item => {
+            cb({
+              id: item.id || 'id',
+              data: () => item,
+              exists: () => true
+            });
+          });
+        },
+        empty: currentData.length === 0
+      };
+    }
+  };
+
+  if (isPlainUnfilteredCollection) {
+    const promise = execute().finally(() => {
+      inFlightCollectionReads.delete(path);
+    });
+    inFlightCollectionReads.set(path, promise);
+    return promise;
+  }
+
+  return execute();
 }
 
 export async function getDocsFromServer(queryRef: any) {

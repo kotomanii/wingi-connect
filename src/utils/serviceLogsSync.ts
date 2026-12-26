@@ -175,11 +175,12 @@ export async function fetchClientServiceLogsSafe(options: {
   clientIds: string[];
   clientNames: string[];
   matchFn?: (log: ServiceLog) => boolean;
+  allowFullScanFallback?: boolean;
 }): Promise<ServiceLog[]> {
-  const { clientIds, clientNames, matchFn } = options;
+  const { clientIds, clientNames, matchFn, allowFullScanFallback = false } = options;
   const logsCol = collection(db, 'service_logs');
   const resultMap = new Map<string, ServiceLog>();
-  let hitMemoryLimit = false;
+  let needsFullScanFallback = allowFullScanFallback;
 
   const collectSnap = (snap: any) => {
     if (!snap || typeof snap.forEach !== 'function') return;
@@ -204,6 +205,12 @@ export async function fetchClientServiceLogsSafe(options: {
     snaps.forEach((res) => {
       if (res.status === 'fulfilled') collectSnap(res.value);
     });
+    if (allowFullScanFallback) {
+      try {
+        const allSnap = await getDocs(logsCol);
+        collectSnap(allSnap);
+      } catch {}
+    }
     return Array.from(resultMap.values());
   }
 
@@ -213,7 +220,7 @@ export async function fetchClientServiceLogsSafe(options: {
   }
 
   // Query clientId chunks using getDocsFromServer (auto-falls back to cache on offline network errors,
-  // but throws 128 MiB memory errors cleanly instead of silently serving photo-stripped localStorage).
+  // and triggers paginated full scan if any query fails or returns an incomplete legacy match).
   for (const chunk of idChunks) {
     try {
       const snap = await getDocsFromServer(query(logsCol, where('clientId', 'in', chunk), limit(300)));
@@ -221,20 +228,19 @@ export async function fetchClientServiceLogsSafe(options: {
     } catch (err: any) {
       if (isFirestoreMemoryLimitError(err)) {
         if (chunk.length > 1) {
-          // Split franchise chunk into per-branch single-ID queries before resorting to full pagination
           for (const singleId of chunk) {
             try {
-              const singleSnap = await getDocsFromServer(query(logsCol, where('clientId', '==', singleId), limit(100)));
+              const singleSnap = await getDocsFromServer(query(logsCol, where('clientId', '==', singleId), limit(200)));
               collectSnap(singleSnap);
-            } catch (singleErr: any) {
-              if (isFirestoreMemoryLimitError(singleErr)) {
-                hitMemoryLimit = true;
-              }
+            } catch {
+              needsFullScanFallback = true;
             }
           }
         } else {
-          hitMemoryLimit = true;
+          needsFullScanFallback = true;
         }
+      } else {
+        needsFullScanFallback = true;
       }
     }
   }
@@ -243,23 +249,23 @@ export async function fetchClientServiceLogsSafe(options: {
     try {
       const snap = await getDocsFromServer(query(logsCol, where('clientName', '==', targetName), limit(200)));
       collectSnap(snap);
-    } catch (err: any) {
-      if (isFirestoreMemoryLimitError(err)) {
-        hitMemoryLimit = true;
-      }
+    } catch {
+      needsFullScanFallback = true;
     }
   }
 
-  if (hitMemoryLimit) {
+  // Deep fallback: catches logs whose clientId has formatting differences (spaces/case/leading zeros/legacy ID)
+  // or whose clientName includes a branch suffix/different casing that Firestore exact == queries skip.
+  if (needsFullScanFallback) {
     try {
-      const paginated = await fetchAllServiceLogsPaginated({ fromServer: true, initialPageSize: 15 });
+      const paginated = await fetchAllServiceLogsPaginated({ fromServer: true, initialPageSize: 25 });
       paginated.logs.forEach((logItem) => {
         if (logItem.id && (!matchFn || matchFn(logItem))) {
           resultMap.set(logItem.id, logItem);
         }
       });
     } catch (pagErr) {
-      console.warn('[ClientLogsSafe] Paginated memory-limit fallback warning:', pagErr);
+      console.warn('[ClientLogsSafe] Paginated recovery scan warning:', pagErr);
     }
   }
 

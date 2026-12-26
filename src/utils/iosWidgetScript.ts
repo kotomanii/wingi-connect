@@ -1,6 +1,13 @@
-export function buildScriptableWidgetCode(baseUrl: string, token: string): string {
+export type ScriptableWidgetTheme = 'dark' | 'light' | 'auto';
+
+export function buildScriptableWidgetCode(
+  baseUrl: string,
+  token: string,
+  theme: ScriptableWidgetTheme = 'dark'
+): string {
   const cleanUrl = (baseUrl || '').trim().replace(/\/+$/, '');
   const safeToken = (token || 'PASTE_YOUR_WIDGET_API_TOKEN_HERE').trim();
+  const safeTheme: ScriptableWidgetTheme = theme === 'light' || theme === 'auto' ? theme : 'dark';
 
   return `// Wingi Connect — iPhone Home Screen Widget (Scriptable)
 // Shows: Dashboard KPIs, Alerts/Notifications, Daily Tasks & Recent Chats
@@ -8,8 +15,17 @@ export function buildScriptableWidgetCode(baseUrl: string, token: string): strin
 
 const BASE_URL = ${JSON.stringify(cleanUrl)};
 const WIDGET_TOKEN = ${JSON.stringify(safeToken)};
+const WIDGET_THEME = ${JSON.stringify(safeTheme)};
 
 const API_URL = BASE_URL + "/api/widget-summary";
+
+function pickColor(darkHex, lightHex, alpha) {
+  const d = alpha !== undefined ? new Color(darkHex, alpha) : new Color(darkHex);
+  const l = alpha !== undefined ? new Color(lightHex, alpha) : new Color(lightHex);
+  if (WIDGET_THEME === "light") return l;
+  if (WIDGET_THEME === "auto") return Color.dynamic(l, d);
+  return d;
+}
 
 function toText(val, fallback) {
   if (val === null || val === undefined) return fallback || "";
@@ -42,7 +58,7 @@ async function fetchSummary() {
     parsed = JSON.parse(raw);
   } catch (e) {
     if (status === 401 || status === 403 || /<!doctype html|<html/i.test(raw || "")) {
-      return { error: "Sign-in blocked this URL. Use your Published/Shared App URL in Profile Settings." };
+      return { error: "Could not reach JSON feed. Make sure BASE_URL is https://wingico.com and your latest version is published there." };
     }
     return { error: "Server returned HTTP " + status + " (non-JSON response)." };
   }
@@ -62,20 +78,20 @@ function fmtAed(val) {
 function addStatTile(row, label, value, colorHex) {
   const box = row.addStack();
   box.layoutVertically();
-  box.backgroundColor = new Color("#1e293b", 0.72);
+  box.backgroundColor = pickColor("#1e293b", "#e2e8f0", 0.72);
   box.cornerRadius = 10;
   box.setPadding(6, 8, 6, 8);
   box.size = new Size(0, 42);
 
   const valText = box.addText(toText(value, "0"));
   valText.font = Font.boldSystemFont(13);
-  valText.textColor = new Color(colorHex || "#f8fafc");
+  valText.textColor = new Color(colorHex || (WIDGET_THEME === "light" ? "#0f172a" : "#f8fafc"));
   valText.minimumScaleFactor = 0.7;
   valText.lineLimit = 1;
 
   const lblText = box.addText(toText(label, ""));
   lblText.font = Font.mediumSystemFont(9);
-  lblText.textColor = new Color("#94a3b8");
+  lblText.textColor = pickColor("#94a3b8", "#475569");
   lblText.lineLimit = 1;
   return box;
 }
@@ -121,7 +137,11 @@ async function createWidget() {
 
   const bg = new LinearGradient();
   bg.locations = [0, 1];
-  bg.colors = [new Color("#0b1220"), new Color("#111b2e")];
+  bg.colors = WIDGET_THEME === "light"
+    ? [new Color("#f8fafc"), new Color("#eef2f6")]
+    : WIDGET_THEME === "auto"
+      ? [pickColor("#0b1220", "#f8fafc"), pickColor("#111b2e", "#eef2f6")]
+      : [new Color("#0b1220"), new Color("#111b2e")];
   w.backgroundGradient = bg;
   w.setPadding(12, 14, 12, 14);
 
@@ -240,15 +260,15 @@ async function createWidget() {
   }
 
   // Large Widget: Alerts + Tasks + Chats
+  const topAlertHeadline = toText(data.alerts.topAlert, "");
   const alertLine = w.addText(
-    "Alerts: " +
+    (topAlertHeadline ? topAlertHeadline + " · " : "") +
     (Number(data.alerts.pendingRequests) || 0) + " req · " +
     (Number(data.alerts.openIncidents) || 0) + " inc · " +
-    (Number(data.alerts.overdueInvoices) || 0) + " due · " +
-    (Number(data.alerts.pendingClearances) || 0) + " auth"
+    (Number(data.alerts.overdueInvoices) || 0) + " due"
   );
   alertLine.font = Font.mediumSystemFont(10);
-  alertLine.textColor = new Color("#cbd5e1");
+  alertLine.textColor = pickColor("#cbd5e1", "#334155");
   alertLine.lineLimit = 1;
 
   w.addSpacer(8);

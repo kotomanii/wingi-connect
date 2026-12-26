@@ -70,7 +70,7 @@ import {
   resolveNormalizedNavLists,
   saveUserNavPreferences,
 } from '../utils/navPrefs';
-import { buildScriptableWidgetCode } from '../utils/iosWidgetScript';
+import { buildScriptableWidgetCode, type ScriptableWidgetTheme } from '../utils/iosWidgetScript';
 import { buildApiUrl } from '../utils/pushNotifications';
 
 interface ProfileSettingsProps {
@@ -222,12 +222,9 @@ export default function ProfileSettings({
   const [widgetStatus, setWidgetStatus] = useState<'loading' | 'none' | 'env' | 'db'>('loading');
   const [widgetToken, setWidgetToken] = useState<string>('');
   const [showWidgetToken, setShowWidgetToken] = useState<boolean>(false);
-  const [widgetBaseUrl, setWidgetBaseUrl] = useState<string>(() => {
-    if (typeof window !== 'undefined') {
-      return window.location.origin.replace('://ais-dev-', '://ais-pre-');
-    }
-    return '';
-  });
+  const [widgetBaseUrl, setWidgetBaseUrl] = useState<string>('https://wingico.com');
+  const [widgetTheme, setWidgetTheme] = useState<ScriptableWidgetTheme>('auto');
+  const [widgetTestMsg, setWidgetTestMsg] = useState<string | null>(null);
   const [widgetBusy, setWidgetBusy] = useState<boolean>(false);
   const [widgetCopied, setWidgetCopied] = useState<boolean>(false);
   const [widgetError, setWidgetError] = useState<string | null>(null);
@@ -363,7 +360,7 @@ export default function ProfileSettings({
       return;
     }
     setWidgetError(null);
-    const code = buildScriptableWidgetCode(cleanUrl, cleanToken);
+    const code = buildScriptableWidgetCode(cleanUrl, cleanToken, widgetTheme);
     try {
       await navigator.clipboard.writeText(code);
       setWidgetCopied(true);
@@ -1662,22 +1659,22 @@ export default function ProfileSettings({
                   type="url"
                   value={widgetBaseUrl}
                   onChange={(e) => setWidgetBaseUrl(e.target.value)}
-                  placeholder="https://your-app-url.run.app"
+                  placeholder="https://wingico.com"
                   className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 text-[11px] font-mono focus:outline-none focus:ring-2 focus:ring-[#0e9aa1]/40"
                 />
-                {widgetBaseUrl.includes('://ais-dev-') && (
+                {widgetBaseUrl.includes('ais-') && (
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                     <p className="text-[10px] text-amber-600 dark:text-amber-400 leading-relaxed">
                       {language === 'ar'
-                        ? 'رابط التطوير الخاص (ais-dev) يطلب تسجيل الدخول. استخدم رابط المشاركة (ais-pre) ليعمل على الآيفون.'
-                        : 'The private dev link (ais-dev) requires a browser sign-in. Switch to the Shared link (ais-pre) for your iPhone.'}
+                        ? 'استخدم رابط wingico.com الرسمي حتى يعمل الويدجت مباشرة على الآيفون.'
+                        : 'Use your official wingico.com link so your iPhone widget connects directly.'}
                     </p>
                     <button
                       type="button"
-                      onClick={() => setWidgetBaseUrl((u) => u.replace('://ais-dev-', '://ais-pre-'))}
+                      onClick={() => setWidgetBaseUrl('https://wingico.com')}
                       className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-700 dark:text-amber-300 text-[10px] font-bold cursor-pointer transition whitespace-nowrap"
                     >
-                      {language === 'ar' ? 'التبديل لرابط المشاركة' : 'Use Shared URL'}
+                      {language === 'ar' ? 'استخدام wingico.com' : 'Use wingico.com'}
                     </button>
                   </div>
                 )}
@@ -1791,19 +1788,89 @@ export default function ProfileSettings({
                 </div>
               )}
 
-              <button
-                type="button"
-                disabled={!widgetToken.trim() || !widgetBaseUrl.trim()}
-                onClick={handleCopyWidgetScript}
-                className="w-full py-2.5 px-4 rounded-xl bg-slate-900 dark:bg-slate-100 hover:bg-slate-800 dark:hover:bg-white disabled:opacity-40 disabled:cursor-not-allowed text-white dark:text-slate-900 font-bold text-xs flex items-center justify-center gap-2 transition cursor-pointer shadow-sm active:scale-[0.99]"
-              >
-                {widgetCopied ? <Check className="w-3.5 h-3.5 text-emerald-400 dark:text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>
-                  {widgetCopied
-                    ? language === 'ar' ? 'تم النسخ!' : 'Script Copied!'
-                    : language === 'ar' ? 'نسخ سكربت Scriptable' : 'Copy Scriptable Script'}
-                </span>
-              </button>
+              {/* Widget Appearance Theme */}
+              <div className="space-y-1.5">
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  {language === 'ar' ? 'مظهر الويدجت' : 'Widget Appearance'}
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(['auto', 'dark', 'light'] as ScriptableWidgetTheme[]).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => setWidgetTheme(mode)}
+                      className={`py-1.5 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+                        widgetTheme === mode
+                          ? 'bg-[#0e9aa1] text-white border-[#0e9aa1]'
+                          : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-[#0e9aa1]/50'
+                      }`}
+                    >
+                      {mode === 'auto'
+                        ? language === 'ar' ? 'تلقائي' : 'Auto'
+                        : mode === 'dark'
+                          ? language === 'ar' ? 'داكن' : 'Dark'
+                          : language === 'ar' ? 'فاتح' : 'Light'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {widgetTestMsg && (
+                <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800 px-3 py-2 text-[11px] text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+                  <Check className="w-3.5 h-3.5 shrink-0" />
+                  <span>{widgetTestMsg}</span>
+                </div>
+              )}
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <button
+                  type="button"
+                  disabled={!widgetToken.trim() || widgetBusy}
+                  onClick={async () => {
+                    setWidgetBusy(true);
+                    setWidgetError(null);
+                    setWidgetTestMsg(null);
+                    try {
+                      const res = await fetch(buildApiUrl('/api/widget-summary'), {
+                        headers: { Authorization: `Bearer ${widgetToken.trim()}`, Accept: 'application/json' },
+                        cache: 'no-store',
+                      });
+                      const data = await res.json().catch(() => ({}));
+                      if (!res.ok || data?.error) {
+                        setWidgetError(typeof data?.error === 'string' ? data.error : `Feed check failed (HTTP ${res.status}).`);
+                        return;
+                      }
+                      setWidgetTestMsg(
+                        language === 'ar'
+                          ? `متصل بنجاح · ${data.dashboard?.activeClients ?? 0} عميل · ${data.tasks?.pendingCount ?? 0} مهام · ${data.alerts?.total ?? 0} تنبيهات`
+                          : `Feed live · ${data.dashboard?.activeClients ?? 0} clients · ${data.tasks?.pendingCount ?? 0} tasks · ${data.alerts?.total ?? 0} alerts`
+                      );
+                    } catch {
+                      setWidgetError(language === 'ar' ? 'تعذر اختبار الاتصال بالخادم.' : 'Could not reach the widget feed endpoint.');
+                    } finally {
+                      setWidgetBusy(false);
+                    }
+                  }}
+                  className="sm:w-auto px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 dark:text-slate-200 font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${widgetBusy ? 'animate-spin' : ''}`} />
+                  <span>{language === 'ar' ? 'اختبار' : 'Test Feed'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!widgetToken.trim() || !widgetBaseUrl.trim()}
+                  onClick={handleCopyWidgetScript}
+                  className="flex-1 py-2.5 px-4 rounded-xl bg-slate-900 dark:bg-slate-100 hover:bg-slate-800 dark:hover:bg-white disabled:opacity-40 disabled:cursor-not-allowed text-white dark:text-slate-900 font-bold text-xs flex items-center justify-center gap-2 transition cursor-pointer shadow-sm active:scale-[0.99]"
+                >
+                  {widgetCopied ? <Check className="w-3.5 h-3.5 text-emerald-400 dark:text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>
+                    {widgetCopied
+                      ? language === 'ar' ? 'تم النسخ!' : 'Script Copied!'
+                      : language === 'ar' ? 'نسخ سكربت Scriptable' : 'Copy Scriptable Script'}
+                  </span>
+                </button>
+              </div>
             </div>
 
             <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/70 p-3.5 space-y-2">

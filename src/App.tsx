@@ -22,6 +22,9 @@ import FirestoreSyncAlertModal from './components/FirestoreSyncAlertModal';
 import PWAInstallButton from './components/PWAInstallButton';
 import OfflineIndicator from './components/OfflineIndicator';
 import GlassyWorkspaceNav from './components/GlassyWorkspaceNav';
+import ErrorBoundary from './components/ErrorBoundary';
+import CommandPalette from './components/CommandPalette';
+import { computeCollectionFingerprint } from './utils/fastReadCache';
 import { cleanContractTerms } from './utils/contractUtils';
 import { useLanguage } from './utils/LanguageContext';
 import { APP_VERSION } from './version';
@@ -45,7 +48,7 @@ import {
   isWorkspacePermitted,
   resolveWorkspaceTarget,
 } from './utils/workspaceConfig';
-import { Sparkles, AlertCircle, RefreshCw, ClipboardList, CreditCard, Check, Shield, ShieldAlert, User, LogOut, Settings, ArrowLeft, MessageSquare, History, Sun, Moon, Route, MoreVertical, ChevronDown, Key, Lock, Download, X, Bell, Upload, Database } from 'lucide-react';
+import { Sparkles, AlertCircle, RefreshCw, ClipboardList, CreditCard, Check, Shield, ShieldAlert, User, LogOut, Settings, ArrowLeft, MessageSquare, History, Sun, Moon, Route, MoreVertical, ChevronDown, Key, Lock, Download, X, Bell, Upload, Database, Search } from 'lucide-react';
 import type { ExportReportType } from './components/DataExportCenterModal';
 import { UserProfile, TabAccessGrant, EmployeeTabPermissionsProfile } from './types';
 import { OPERATIONS_HUB_MODULES, getRoleDefaultPermission } from './utils/tabPermissionsConfig';
@@ -495,6 +498,20 @@ export default function App() {
   const [isExportCenterOpen, setIsExportCenterOpen] = useState<boolean>(false);
   const [exportCenterInitialTab, setExportCenterInitialTab] = useState<ExportReportType>('clients');
   const [showWorkspaceLogBookModal, setShowWorkspaceLogBookModal] = useState<boolean>(false);
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
+
+  // Global Cmd/Ctrl + K quick command bar shortcut
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        if (!isAuthenticated || isClientPortal || isHomePage || isPublicCertificateDoc) return;
+        e.preventDefault();
+        setIsCommandPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isAuthenticated, isClientPortal, isHomePage, isPublicCertificateDoc]);
 
   // Real-time unread messages listener across team channels & direct messages (employees only, bounded)
   useEffect(() => {
@@ -1270,11 +1287,14 @@ export default function App() {
 
     setIsLoading(true);
     const clientsCollection = collection(db, 'clients');
+    let lastClientsFp = '';
+    let lastLogsFp = '';
+    let lastBillsFp = '';
+    let profileMaintenanceRan = false;
 
     unsubscribeClients = onSnapshot(
       clientsCollection,
-      async (snapshot) => {
-        await fastHydrationPromise;
+      (snapshot) => {
         if (isCancelled) return;
         const clientData: Client[] = [];
         snapshot.forEach((docSnap) => {
@@ -1291,7 +1311,11 @@ export default function App() {
           sawNonEmptyCloudClients = true;
           setCloudEmptyRecoverySummary(null);
           setClients(clientData);
-          scheduleIdleWrite(() => saveAllFastClients(clientData));
+          const fp = computeCollectionFingerprint(clientData);
+          if (fp !== lastClientsFp) {
+            lastClientsFp = fp;
+            scheduleIdleWrite(() => saveAllFastClients(clientData));
+          }
         } else if (!snapshot.metadata?.fromCache && !sawNonEmptyCloudClients) {
           void collectLocalDeviceCacheRecords().then((bundle) => {
             if (isCancelled) return;
@@ -1398,9 +1422,11 @@ export default function App() {
           });
         });
         setOffDays(offDayData);
-        try {
-          localStorage.setItem('wingi_cached_offdays', JSON.stringify(offDayData));
-        } catch (e) {}
+        scheduleIdleWrite(() => {
+          try {
+            localStorage.setItem('wingi_cached_offdays', JSON.stringify(offDayData));
+          } catch (e) {}
+        });
       },
       (error) => {
         console.error('Firestore subscription error (off_days):', error);
@@ -1412,21 +1438,23 @@ export default function App() {
 
     unsubscribeLogs = subscribeServiceLogsSafe({
       onLogsUpdated: async (logData) => {
-        await fastHydrationPromise;
         if (isCancelled) return;
-        // Full high-resolution photos stay cached natively in IndexedDB;
-        // avoid blocking the main thread with synchronous multi-MB localStorage JSON stringification.
         if (logData.length > 0) {
           sawNonEmptyCloudLogs = true;
           const preservedLogs = await mergePreserveMediaLogs(logData);
           if (isCancelled) return;
           setServiceLogs(preservedLogs);
-          scheduleIdleWrite(() => {
-            void saveAllFastServiceLogs(preservedLogs);
-            cacheServiceLogsFallback(preservedLogs);
-          });
+          const fp = computeCollectionFingerprint(preservedLogs);
+          if (fp !== lastLogsFp) {
+            lastLogsFp = fp;
+            scheduleIdleWrite(() => {
+              void saveAllFastServiceLogs(preservedLogs);
+              cacheServiceLogsFallback(preservedLogs);
+            });
+          }
         } else if (!hasCachedFastLogs || sawNonEmptyCloudLogs) {
-          setServiceLogs(logData);
+          await fastHydrationPromise;
+          if (!isCancelled) setServiceLogs(logData);
         }
       },
       onError: (error) => {
@@ -1441,7 +1469,6 @@ export default function App() {
     unsubscribeBilling = onSnapshot(
       billingCollection,
       async (snapshot) => {
-        await fastHydrationPromise;
         if (isCancelled) return;
         const billingData: BillingRecord[] = [];
         snapshot.forEach((docSnap) => {
@@ -1453,9 +1480,14 @@ export default function App() {
         if (billingData.length > 0) {
           sawNonEmptyCloudBills = true;
           setBillingRecords(billingData);
-          scheduleIdleWrite(() => saveAllFastBillingRecords(billingData));
+          const fp = computeCollectionFingerprint(billingData);
+          if (fp !== lastBillsFp) {
+            lastBillsFp = fp;
+            scheduleIdleWrite(() => saveAllFastBillingRecords(billingData));
+          }
         } else if (!hasCachedFastBills || sawNonEmptyCloudBills) {
-          setBillingRecords(billingData);
+          await fastHydrationPromise;
+          if (!isCancelled) setBillingRecords(billingData);
         }
       },
       (error) => {
@@ -1466,8 +1498,10 @@ export default function App() {
       }
     );
 
-    // One-time check, seed, and self-heal of profiles (authenticated staff only)
+    // One-time check, seed, and self-heal of profiles (deferred to idle so it never competes with initial data load)
     const runProfileMaintenance = async () => {
+      if (profileMaintenanceRan || isCancelled) return;
+      profileMaintenanceRan = true;
       try {
         const snapshot = await getDocs(profilesCollection);
         if (snapshot.empty) {
@@ -1555,7 +1589,9 @@ export default function App() {
         console.error('Profile maintenance failed:', err);
       }
     };
-    runProfileMaintenance();
+    scheduleIdleWrite(() => {
+      void runProfileMaintenance();
+    });
 
     const grantsCollection = collection(db, 'tab_access_grants');
     unsubscribeGrants = onSnapshot(
@@ -3195,6 +3231,23 @@ export default function App() {
               <span className="hidden sm:inline">{language === 'ar' ? 'تحديث' : 'Refresh'}</span>
             </button>
 
+            {/* Quick Search / Command Bar button (Cmd/Ctrl + K) */}
+            <button
+              type="button"
+              onClick={() => setIsCommandPaletteOpen(true)}
+              className="min-h-[38px] min-w-[38px] sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center gap-1.5 p-2 sm:px-2.5 sm:py-1.5 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800 transition cursor-pointer shadow-xs shrink-0 active:scale-95"
+              title={language === 'ar' ? 'بحث سريع (Ctrl+K)' : 'Quick Search (⌘K / Ctrl+K)'}
+              aria-label={language === 'ar' ? 'بحث سريع' : 'Quick Search'}
+            >
+              <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#0e9aa1]" />
+              <span className="hidden lg:inline text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                {language === 'ar' ? 'بحث' : 'Search'}
+              </span>
+              <span className="hidden xl:inline text-[9px] font-mono px-1 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-400">
+                ⌘K
+              </span>
+            </button>
+
             {/* Dark / Light view button */}
             <button
               type="button"
@@ -3482,6 +3535,12 @@ export default function App() {
             </div>
           </div>
         ) : (
+          <ErrorBoundary
+            inline={true}
+            resetKey={String(activeWorkspace)}
+            label={activeWorkspace.replace(/_/g, ' ')}
+            onGoHome={() => setActiveMainTab('contracts')}
+          >
           <Suspense fallback={<div className="min-h-[360px] flex items-center justify-center"><WingiLoader fullScreen={false} size="sm" /></div>}>
             {/* 0. Monthly Summary Executive Dashboard (All Tabs + Live Daily Tasks) */}
             {activeWorkspace === 'monthly_summary' && (
@@ -3717,6 +3776,7 @@ export default function App() {
               </div>
             )}
           </Suspense>
+          </ErrorBoundary>
         )}
       </main>
         </div>
@@ -3840,6 +3900,21 @@ export default function App() {
 
       {/* Global Account Password Confirmation Modal for Permanent Deletions */}
       <PasswordDeleteConfirmModal currentUser={currentUser} />
+
+      {/* Global Cmd/Ctrl + K Quick Search & Command Palette */}
+      <CommandPalette
+        isOpen={isCommandPaletteOpen}
+        onClose={() => setIsCommandPaletteOpen(false)}
+        clients={clients}
+        dailyTasks={dailyTasks}
+        language={language}
+        theme={theme}
+        isTabAllowed={isTabAllowed}
+        onSelectWorkspace={(ws) => setActiveMainTab(ws as any)}
+        onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+        onToggleLanguage={() => setLanguage(language === 'ar' ? 'en' : 'ar')}
+        onOpenProfile={() => setActiveMainTab('profile_settings')}
+      />
       {globalSyncAndOfflineOverlays}
     </div>
   );

@@ -23,7 +23,7 @@ service cloud.firestore {
     }
 
     function isBoundedListQuery() {
-      return request.query.limit == null || (request.query.limit is int && request.query.limit > 0 && request.query.limit <= 20000);
+      return request.query.limit == null || (request.query.limit is int && request.query.limit > 0 && request.query.limit <= 5000);
     }
 
     function isReqStr(data, key, minLen, maxLen) {
@@ -584,6 +584,8 @@ service cloud.firestore {
         && isOptStr(data, 'phone', 80)
         && isOptStr(data, 'email', 254)
         && isOptList(data, 'services', 30)
+        && isOptStr(data, 'widgetTokenHash', 64)
+        && (!('widgetTokenHash' in data) || (data.widgetTokenHash is string && data.widgetTokenHash.matches('^[a-fA-F0-9]{64}$')))
         && isOptStr(data, 'updatedAt', 64);
     }
 

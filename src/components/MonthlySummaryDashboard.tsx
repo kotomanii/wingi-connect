@@ -24,6 +24,7 @@ import {
 } from '../types';
 import { WorkspaceId } from '../utils/workspaceConfig';
 import { db, collection, getDocs, limit, query } from '../firebase';
+import { cachedFetch } from '../utils/fastReadCache';
 import DashboardStats from './DashboardStats';
 import SkeuoDialGauge from './SkeuoDialGauge';
 
@@ -74,24 +75,27 @@ export default function MonthlySummaryDashboard({
     if (!isStrictOwner) return;
     let active = true;
     const loadOptionalData = async () => {
-      try {
-        const leadsSnap = await getDocs(query(collection(db, 'leads'), limit(200)));
-        if (active) {
-          setLeads(leadsSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Lead) })));
-        }
-      } catch {
-        // graceful fallback
-      }
-      try {
-        const expSnap = await getDocs(query(collection(db, 'consumables'), limit(200)));
-        if (active) {
-          setExpenses(
-            expSnap.docs.map((d) => ({ id: d.id, ...(d.data() as ConsumableExpense) }))
-          );
-        }
-      } catch {
-        // graceful fallback
-      }
+      const [leadsRes, expRes] = await Promise.allSettled([
+        cachedFetch(
+          'summary:leads:200',
+          async () => {
+            const snap = await getDocs(query(collection(db, 'leads'), limit(200)));
+            return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Lead) }));
+          },
+          120_000
+        ),
+        cachedFetch(
+          'summary:consumables:200',
+          async () => {
+            const snap = await getDocs(query(collection(db, 'consumables'), limit(200)));
+            return snap.docs.map((d) => ({ id: d.id, ...(d.data() as ConsumableExpense) }));
+          },
+          120_000
+        ),
+      ]);
+      if (!active) return;
+      if (leadsRes.status === 'fulfilled') setLeads(leadsRes.value);
+      if (expRes.status === 'fulfilled') setExpenses(expRes.value);
     };
     void loadOptionalData();
     return () => {
@@ -113,6 +117,9 @@ export default function MonthlySummaryDashboard({
 
   const summary = useMemo(() => {
     const inMonth = (dateStr?: string) => Boolean(dateStr && dateStr.startsWith(monthKey));
+    const prevDate = new Date(selectedDate.getFullYear(), selectedDate.getMonth() - 1, 1);
+    const prevMonthKey = getMonthKey(prevDate);
+    const inPrevMonth = (dateStr?: string) => Boolean(dateStr && dateStr.startsWith(prevMonthKey));
 
     // 1. Schedule & Field Ops
     const monthLogs = serviceLogs.filter((l) => inMonth(l.originalDate));
@@ -215,6 +222,28 @@ export default function MonthlySummaryDashboard({
     });
     const maxWeekTotal = Math.max(1, ...weeks.map((w) => w.total));
 
+    const prevVisitsDone = serviceLogs.filter(
+      (l) => inPrevMonth(l.originalDate) && l.status === 'done'
+    ).length;
+    const prevCollected = Math.round(
+      billingRecords
+        .filter(
+          (b) =>
+            inPrevMonth(b.dueDate) ||
+            inPrevMonth(b.invoiceDate) ||
+            inPrevMonth(b.paidDate) ||
+            inPrevMonth(b.createdAt)
+        )
+        .reduce((s, b) => {
+          if (b.status === 'paid') return s + (Number(b.amountPaid) || Number(b.amountDue) || 0);
+          return s + (Number(b.amountPaid) || 0);
+        }, 0)
+    );
+    const visitsDeltaPct =
+      prevVisitsDone > 0 ? Math.round(((visitsDone - prevVisitsDone) / prevVisitsDone) * 100) : null;
+    const collectedDeltaPct =
+      prevCollected > 0 ? Math.round(((totalCollected - prevCollected) / prevCollected) * 100) : null;
+
     return {
       visitsDone,
       visitsCancelled,
@@ -248,8 +277,10 @@ export default function MonthlySummaryDashboard({
       overallScore,
       weeks,
       maxWeekTotal,
+      visitsDeltaPct,
+      collectedDeltaPct,
     };
-  }, [clients, serviceLogs, billingRecords, offDays, dailyTasks, leads, expenses, monthKey, todayStr, isAr]);
+  }, [clients, serviceLogs, billingRecords, offDays, dailyTasks, leads, expenses, monthKey, selectedDate, todayStr, isAr]);
 
   // Strict Owner-only protection inside component as well
   if (!isStrictOwner) {
@@ -363,6 +394,69 @@ export default function MonthlySummaryDashboard({
         dailyTasks={dailyTasks}
         language={language}
       />
+
+      {/* Month-over-Month Trends & Urgent Follow-Up Strip */}
+      {(summary.visitsDeltaPct !== null ||
+        summary.collectedDeltaPct !== null ||
+        summary.tasksOverdue > 0 ||
+        summary.unpaidInvoicesCount > 0) && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 bg-white dark:bg-[#0F172A] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            {summary.visitsDeltaPct !== null && (
+              <span
+                className={`px-2.5 py-1 rounded-lg font-bold border ${
+                  summary.visitsDeltaPct >= 0
+                    ? 'bg-emerald-50 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-300 border-emerald-200/80 dark:border-emerald-800/60'
+                    : 'bg-rose-50 dark:bg-rose-950/35 text-rose-700 dark:text-rose-300 border-rose-200/80 dark:border-rose-800/60'
+                }`}
+              >
+                {summary.visitsDeltaPct >= 0 ? '▲' : '▼'} {Math.abs(summary.visitsDeltaPct)}%{' '}
+                {isAr ? 'زيارات عن الشهر الماضي' : 'visits vs last month'}
+              </span>
+            )}
+            {summary.collectedDeltaPct !== null && (
+              <span
+                className={`px-2.5 py-1 rounded-lg font-bold border ${
+                  summary.collectedDeltaPct >= 0
+                    ? 'bg-teal-50 dark:bg-teal-950/35 text-teal-700 dark:text-teal-300 border-teal-200/80 dark:border-teal-800/60'
+                    : 'bg-amber-50 dark:bg-amber-950/35 text-amber-700 dark:text-amber-300 border-amber-200/80 dark:border-amber-800/60'
+                }`}
+              >
+                {summary.collectedDeltaPct >= 0 ? '▲' : '▼'} {Math.abs(summary.collectedDeltaPct)}%{' '}
+                {isAr ? 'تحصيل عن الشهر الماضي' : 'collected vs last month'}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {summary.tasksOverdue > 0 && (
+              <button
+                type="button"
+                onClick={() => onNavigateWorkspace('daily_tasks')}
+                className="px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-600 dark:text-rose-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer transition"
+              >
+                <span>
+                  {summary.tasksOverdue}{' '}
+                  {isAr ? 'مهام متأخرة' : 'overdue tasks'}
+                </span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {summary.unpaidInvoicesCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onNavigateWorkspace('accounting')}
+                className="px-3 py-1.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-amber-700 dark:text-amber-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer transition"
+              >
+                <span>
+                  {summary.unpaidInvoicesCount}{' '}
+                  {isAr ? 'فواتير غير مدفوعة' : 'unpaid invoices'}
+                </span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Department-by-Department Executive Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">

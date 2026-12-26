@@ -4,6 +4,7 @@ import { Client, BillingRecord, BillingStatus } from '../types';
 import { WingiInlineLoader } from './WingiLoader';
 import SaveActionButton, { AnimatedCheckmark } from './SaveActionButton';
 import { showAppToast } from '../utils/appToast';
+import { sanitizePrintTitle } from '../utils/safeHtml';
 import {
   Printer,
   Download,
@@ -698,7 +699,8 @@ export default function CollectingTeamExporter({
   const handleDownloadHtml = (targetId: string, filename: string) => {
     const elem = document.getElementById(targetId);
     if (!elem) return;
-    const htmlContent = `<!DOCTYPE html><html lang="${documentLang}" dir="${documentLang === 'ar' ? 'rtl' : 'ltr'}"><head><meta charset="utf-8"><title>${filename}</title><style>body { font-family: sans-serif; padding: 30px; background: white; }</style></head><body>${elem.innerHTML}</body></html>`;
+    const safeTitle = sanitizePrintTitle(filename, 'Wingi Export');
+    const htmlContent = `<!DOCTYPE html><html lang="${documentLang}" dir="${documentLang === 'ar' ? 'rtl' : 'ltr'}"><head><meta charset="utf-8"><title>${safeTitle}</title><style>body { font-family: sans-serif; padding: 30px; background: white; }</style></head><body>${elem.innerHTML}</body></html>`;
     const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

@@ -743,6 +743,7 @@ export default function ClientPortal({ clients = [], serviceLogs = [], billingRe
           clientIds: variantIds,
           clientNames: candidateNames,
           matchFn: isLogForFranchiseOrActiveClient,
+          allowFullScanFallback: true,
         });
 
         if (rawFetchedLogs.length > 0) {
@@ -2085,8 +2086,8 @@ const contractChunkCache = new Map<string, string>();
         }
       }
 
-      if (activeName && logName === activeName) return true;
-      if (activeNameAr && logName === activeNameAr) return true;
+      if (activeName && (logName === activeName || (activeName.length >= 3 && logName.includes(activeName)) || (logName.length >= 3 && activeName.includes(logName)))) return true;
+      if (activeNameAr && (logName === activeNameAr || (activeNameAr.length >= 3 && logName.includes(activeNameAr)) || (logName.length >= 3 && activeNameAr.includes(logName)))) return true;
     }
 
     return false;
@@ -2239,11 +2240,12 @@ const contractChunkCache = new Map<string, string>();
             new Set([activeClient.name, activeClient.branchName, activeClient.nameAr].map((n) => (n || '').trim()).filter(Boolean))
           );
 
-      // Safe paginated/chunked initial fetch that resists 128 MiB query memory errors & media stripping
+      // Safe paginated/chunked initial fetch that resists 128 MiB query memory errors & catches legacy ID/name mismatches on fresh devices
       void fetchClientServiceLogsSafe({
         clientIds: possibleIds,
         clientNames: candidateNames,
         matchFn: isLogForFranchiseOrActiveClient,
+        allowFullScanFallback: !serviceLogs || serviceLogs.length === 0,
       }).then((safeLogs) => {
         if (isCancelled || safeLogs.length === 0) return;
         safeLogs.forEach(mergeIntoResultMap);
@@ -5590,15 +5592,22 @@ const contractChunkCache = new Map<string, string>();
                       {/* Quick Recent Completed Visits */}
                       <div className={`${cardClass} p-5 rounded-3xl space-y-4`}>
                         <div className="flex items-center justify-between gap-2">
-                          <h4 className="text-base font-extrabold text-slate-900 dark:text-white">
-                            {language === 'ar' ? 'آخر الزيارات المكتملة' : 'Recent Completed Visits'}
+                          <h4 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                            <span>{language === 'ar' ? 'آخر الزيارات المكتملة' : 'Recent Completed Visits'}</span>
+                            {sortedLogs.length > 0 && (
+                              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                                ({sortedLogs.length > 4 ? (language === 'ar' ? `4 من ${sortedLogs.length}` : `4 of ${sortedLogs.length}`) : sortedLogs.length})
+                              </span>
+                            )}
                           </h4>
                           <button
                             type="button"
                             onClick={() => setActiveTab('certificates')}
                             className="text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
                           >
-                            {language === 'ar' ? 'كل السجلات ←' : 'See all →'}
+                            {language === 'ar'
+                              ? `كل السجلات (${sortedLogs.length}) ←`
+                              : `See all (${sortedLogs.length}) →`}
                           </button>
                         </div>
 
