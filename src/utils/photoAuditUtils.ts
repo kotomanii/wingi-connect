@@ -22,6 +22,11 @@ import {
 } from './serviceLogUtils';
 import { buildAlignedMediaMeta } from './trapUtils';
 import { logPasscodeAction } from './passcodeAuditLogger';
+import {
+  FIRESTORE_WRITE_TIMEOUT_MS,
+  MAX_PHOTO_GEOFENCE_METERS,
+  withSaveTimeout,
+} from './serviceLogGuards';
 
 export type PhotoServiceRole = 'before' | 'after' | 'damage';
 export type PhotoMatchSource =
@@ -404,7 +409,7 @@ export function matchClientByFileNameHint(
 export async function parseExifPhoto(
   file: File,
   clients: Client[],
-  maxGpsRadiusMeters = 500
+  maxGpsRadiusMeters = MAX_PHOTO_GEOFENCE_METERS
 ): Promise<AuditedPhoto> {
   let latitude: number | null = null;
   let longitude: number | null = null;
@@ -1256,6 +1261,11 @@ export async function saveDraftVisitToFirestore(
       : '';
 
   const client = clients.find((c) => c.id === visit.clientId) || null;
+  if (!client || !hasExactClientCoordinates(client)) {
+    throw new Error(
+      `Cannot save "${visit.clientName}": client GPS coordinates are not set. Save the client's exact map location first to verify the ${MAX_PHOTO_GEOFENCE_METERS}m photo radius.`
+    );
+  }
   const beforePhotos = visit.beforePhotoIds
     .map((id) => photoMap.get(id))
     .filter((p): p is AuditedPhoto => !!p)
@@ -1268,6 +1278,21 @@ export async function saveDraftVisitToFirestore(
     .map((id) => photoMap.get(id))
     .filter((p): p is AuditedPhoto => !!p)
     .slice(0, 20);
+
+  for (const photo of [...beforePhotos, ...afterPhotos, ...damagePhotos]) {
+    if (photo.latitude === null || photo.longitude === null) {
+      throw new Error(
+        `Photo rejected ("${photo.fileName}"): missing GPS metadata. Only photos within ${MAX_PHOTO_GEOFENCE_METERS}m of ${client.name} are accepted.`
+      );
+    }
+    const distMeters =
+      calculateDistanceKm(photo.latitude, photo.longitude, Number(client.latitude), Number(client.longitude)) * 1000;
+    if (distMeters > MAX_PHOTO_GEOFENCE_METERS) {
+      throw new Error(
+        `Photo rejected ("${photo.fileName}"): taken ${Math.round(distMeters)}m away from ${client.name} (max allowed: ${MAX_PHOTO_GEOFENCE_METERS}m).`
+      );
+    }
+  }
 
   const totalCount = beforePhotos.length + afterPhotos.length + damagePhotos.length;
 
@@ -1406,37 +1431,43 @@ export async function saveDraftVisitToFirestore(
 
   if (primaryScheduledDoc?.id) {
     // Cleanly overwrite the empty/uncompleted scheduled doc in-place so legacy/stale fields cannot trigger permission-denied
-    await strictSetDocToCloud(doc(db, 'service_logs', primaryScheduledDoc.id), finalPayload as any);
+    await withSaveTimeout(
+      strictSetDocToCloud(doc(db, 'service_logs', primaryScheduledDoc.id), finalPayload as any),
+      FIRESTORE_WRITE_TIMEOUT_MS,
+      'Saving service log timed out (exceeded 10 seconds).'
+    );
     savedDocId = primaryScheduledDoc.id;
     action = 'overwritten';
 
-    // Remove any extra empty uncompleted duplicate docs on the exact same client+date
+    // Remove any extra empty uncompleted duplicate docs asynchronously
     for (const extraDoc of scheduledLogs.slice(1)) {
       if (!extraDoc.id || !isUncompletedScheduledServiceLog(extraDoc)) continue;
-      try {
-        await deleteDoc(doc(db, 'service_logs', extraDoc.id));
-      } catch (delErr) {
+      void deleteDoc(doc(db, 'service_logs', extraDoc.id)).catch((delErr) => {
         console.warn('Could not clean up extra empty scheduled log:', extraDoc.id, delErr);
-      }
+      });
     }
   } else {
-    const docRef = await strictAddDocToCloud(collection(db, 'service_logs'), finalPayload);
+    const docRef = await withSaveTimeout(
+      strictAddDocToCloud(collection(db, 'service_logs'), finalPayload),
+      FIRESTORE_WRITE_TIMEOUT_MS,
+      'Saving service log timed out (exceeded 10 seconds).'
+    );
     savedDocId = docRef.id;
     action = 'created';
   }
 
-  // Update client's mostRecentVisit if newer
+  // Fire non-critical follow-ups asynchronously so saving completes fast
   if (visit.status === 'done' && client?.id) {
     const executedDate = normalizedVisitDate || finalPayload.originalDate;
     const currentRecent = client.mostRecentVisit || '';
     if (!currentRecent || executedDate > currentRecent) {
-      await strictUpdateDocToCloud(doc(db, 'clients', client.id), {
+      void strictUpdateDocToCloud(doc(db, 'clients', client.id), {
         mostRecentVisit: executedDate,
       }).catch(() => {});
     }
   }
 
-  await logPasscodeAction({
+  void logPasscodeAction({
     actionType:
       action === 'overwritten' ? 'BULK_PHOTO_AUDIT_OVERWRITE_SCHEDULED' : 'BULK_PHOTO_AUDIT_SAVE',
     actionTitleEn:

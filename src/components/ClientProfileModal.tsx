@@ -34,6 +34,14 @@ import { formatDateDDMMYYYY } from '../utils/dateFormat';
 import { canViewFinancials } from '../utils/roleUtils';
 import { fetchAllServiceLogsPaginated } from '../utils/serviceLogsSync';
 import { saveAllFastServiceLogs } from '../utils/portalFastStorage';
+import {
+  checkClientDailyLogDuplicate,
+  DUPLICATE_CHECK_TIMEOUT_MS,
+  FIRESTORE_WRITE_TIMEOUT_MS,
+  MAX_PHOTO_GEOFENCE_METERS,
+  verifyImageWithinClientRadius,
+  withSaveTimeout,
+} from '../utils/serviceLogGuards';
 
 interface ClientProfileModalProps {
   client: Client;
@@ -575,33 +583,65 @@ export default function ClientProfileModal({
     const addedUrls: string[] = [];
     const addedMeta: VisitMediaMeta[] = [];
 
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      const reader = new FileReader();
-      const rawUrl = await new Promise<string>((resolve) => {
-        reader.onloadend = () => resolve(reader.result as string);
-        reader.readAsDataURL(file);
-      });
-      const compressed = file.type.startsWith('image/')
-        ? await compressProfilePhoto(rawUrl, 800, 0.6)
-        : rawUrl;
-      const d = new Date(file.lastModified || Date.now());
-      const hh = d.getHours();
-      const mm = d.getMinutes();
-      const time24 = `${hh.toString().padStart(2, '0')}:${mm.toString().padStart(2, '0')}`;
-      const period = hh >= 12 ? 'PM' : 'AM';
-      const h12 = hh % 12 === 0 ? 12 : hh % 12;
-      const time12 = `${h12.toString().padStart(2, '0')}:${mm.toString().padStart(2, '0')} ${period}`;
+    const results = await Promise.all(
+      Array.from(files).map(async (file) => {
+        if (file.type.startsWith('image/')) {
+          const gpsCheck = await verifyImageWithinClientRadius(
+            file,
+            client,
+            MAX_PHOTO_GEOFENCE_METERS
+          );
+          if (!gpsCheck.ok) {
+            showNotice(
+              (isAr ? gpsCheck.messageAr : gpsCheck.messageEn) ||
+                `Image rejected: must be within ${MAX_PHOTO_GEOFENCE_METERS}m of client location.`,
+              'error'
+            );
+            return null;
+          }
+        }
 
-      addedUrls.push(compressed);
-      addedMeta.push({
-        time24,
-        time12,
-        fullDateTime: d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
-        fileName: file.name,
-        trapNumber: trapNum,
-        ...(customLabel ? { trapLabel: customLabel } : {}),
-      });
+        const rawUrl = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve((reader.result as string) || '');
+          reader.readAsDataURL(file);
+        });
+        if (!rawUrl) return null;
+
+        const compressed = file.type.startsWith('image/')
+          ? await compressProfilePhoto(rawUrl, 800, 0.6)
+          : rawUrl;
+        const d = new Date(file.lastModified || Date.now());
+        const hh = d.getHours();
+        const mm = d.getMinutes();
+        const time24 = `${hh.toString().padStart(2, '0')}:${mm.toString().padStart(2, '0')}`;
+        const period = hh >= 12 ? 'PM' : 'AM';
+        const h12 = hh % 12 === 0 ? 12 : hh % 12;
+        const time12 = `${h12.toString().padStart(2, '0')}:${mm.toString().padStart(2, '0')} ${period}`;
+
+        return {
+          url: compressed,
+          meta: {
+            time24,
+            time12,
+            fullDateTime: d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+            fileName: file.name,
+            trapNumber: trapNum,
+            ...(customLabel ? { trapLabel: customLabel } : {}),
+          } as VisitMediaMeta,
+        };
+      })
+    );
+
+    for (const item of results) {
+      if (!item) continue;
+      addedUrls.push(item.url);
+      addedMeta.push(item.meta);
+    }
+
+    if (addedUrls.length === 0) {
+      e.target.value = '';
+      return;
     }
 
     if (side === 'before') {
@@ -635,6 +675,25 @@ export default function ClientProfileModal({
         newLogStatus === 'rescheduled'
           ? normalizeServiceDateISO(newLogRescheduledDate) || newLogRescheduledDate || ''
           : '';
+      const effectiveExecutedDate = normalizedReschedDate || normalizedServiceDate;
+
+      // Enforce at most ONE saved service log per day per client
+      if (newLogStatus === 'done' || newLogStatus === 'cancelled') {
+        const dupCheck = await checkClientDailyLogDuplicate({
+          clientId: client.id,
+          clientName: client.name,
+          targetDate: effectiveExecutedDate,
+          inMemoryLogs: serviceLogs,
+          timeoutMs: DUPLICATE_CHECK_TIMEOUT_MS,
+        });
+        if (dupCheck.isDuplicate) {
+          showNotice(isAr ? dupCheck.messageAr : dupCheck.messageEn, 'error');
+          setIsProcessing(false);
+          setActiveSaveTarget(null);
+          return;
+        }
+      }
+
       const trimmedSignee = newLogSignee.trim().slice(0, 200);
       const pickImageCover = (arr: string[]) =>
         arr.find((m) => (m.startsWith('data:image/') || /^https?:\/\//i.test(m)) && m.length <= 900000) || '';
@@ -672,13 +731,19 @@ export default function ClientProfileModal({
         throw new Error(isAr ? 'حجم الصور يتجاوز الحد الأقصى المسموح في السحابة (1 ميجابايت).' : 'Combined photos exceed cloud 1 MB limit. Please upload fewer photos.');
       }
 
-      await strictAddDocToCloud(logsColl, newLogPayload);
+      await withSaveTimeout(
+        strictAddDocToCloud(logsColl, newLogPayload),
+        FIRESTORE_WRITE_TIMEOUT_MS,
+        isAr
+          ? 'استغرق حفظ التقرير وقتاً أطول من 10 ثوانٍ. يرجى التحقق من اتصال الإنترنت والمحاولة مجدداً.'
+          : 'Saving took too long (exceeded 10 seconds). Please check your connection and try again.'
+      );
 
-      const effectiveExecutedDate = normalizedReschedDate || normalizedServiceDate;
+      // Update client.mostRecentVisit asynchronously so UI finishes immediately
       if (newLogStatus === 'done' && effectiveExecutedDate) {
         const currentMostRecent = client.mostRecentVisit || '';
         if (!currentMostRecent || effectiveExecutedDate > currentMostRecent) {
-          await strictUpdateDocToCloud(doc(db, 'clients', client.id), {
+          void strictUpdateDocToCloud(doc(db, 'clients', client.id), {
             mostRecentVisit: effectiveExecutedDate
           }).catch(() => {});
         }
@@ -687,7 +752,6 @@ export default function ClientProfileModal({
       showNotice(isAr ? 'تم تسجيل تقرير الخدمة بنجاح!' : 'Service log recorded successfully!', 'success');
       setIsProcessing(false);
       setActiveSaveTarget(null);
-      await new Promise((r) => setTimeout(r, 700));
       setShowAddLogForm(false);
       setNewLogDate(getLocalDateStr());
       setNewLogRescheduledDate('');

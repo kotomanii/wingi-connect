@@ -19,6 +19,14 @@ import {
   normalizeServiceDateISO,
   stripSchedulePlaceholderComment,
 } from '../utils/serviceLogUtils';
+import {
+  checkClientDailyLogDuplicate,
+  DUPLICATE_CHECK_TIMEOUT_MS,
+  FIRESTORE_WRITE_TIMEOUT_MS,
+  MAX_PHOTO_GEOFENCE_METERS,
+  verifyImageWithinClientRadius,
+  withSaveTimeout,
+} from '../utils/serviceLogGuards';
 import { recordStaffAction } from '../utils/staffActivityTracker';
 
 function stripUndefinedDeep<T>(value: T): T {
@@ -567,57 +575,84 @@ export default function ServiceLogModal({
       .map((n) => parseInt(n, 10));
     fallbackVisitDt.setHours(isNaN(hhFallback) ? 12 : hhFallback, isNaN(mmFallback) ? 0 : mmFallback, 0, 0);
 
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      const isVideo = file.type.startsWith('video/');
-      const limit = isVideo ? maxVidSize : maxImgSize;
+    const fileResults = await Promise.all(
+      Array.from(files).map(async (file) => {
+        const isVideo = file.type.startsWith('video/');
+        const limit = isVideo ? maxVidSize : maxImgSize;
 
-      if (file.size > limit) {
-        setLargeMediaWarning({
-          isOpen: true,
-          fileName: file.name,
-          fileSizeMb: Number((file.size / (1024 * 1024)).toFixed(2)),
-          limitMb: isVideo ? 0.38 : 15,
-          isVideo,
-        });
-        continue;
-      }
+        if (file.size > limit) {
+          setLargeMediaWarning({
+            isOpen: true,
+            fileName: file.name,
+            fileSizeMb: Number((file.size / (1024 * 1024)).toFixed(2)),
+            limitMb: isVideo ? 0.38 : 15,
+            isVideo,
+          });
+          return null;
+        }
 
-      const extracted = await extractPhotoSnappedTime(file);
-      const { exifTimestampMs, ...metaFields } = extracted;
+        // Reject any image missing GPS or taken > 20m away from the client's saved location
+        if (!isVideo) {
+          const gpsCheck = await verifyImageWithinClientRadius(
+            file,
+            activeClientForLog,
+            MAX_PHOTO_GEOFENCE_METERS
+          );
+          if (!gpsCheck.ok) {
+            showAppToast(
+              (isAr ? gpsCheck.messageAr : gpsCheck.messageEn) ||
+                `Image rejected: must be within ${MAX_PHOTO_GEOFENCE_METERS}m of client location.`,
+              'error'
+            );
+            return null;
+          }
+        }
 
-      const reader = new FileReader();
-      const base64String = await new Promise<string>((resolve) => {
-        reader.onloadend = () => resolve((reader.result as string) || '');
-        reader.readAsDataURL(file);
-      });
-      if (!base64String) continue;
+        const [extracted, base64String] = await Promise.all([
+          extractPhotoSnappedTime(file),
+          new Promise<string>((resolve) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve((reader.result as string) || '');
+            reader.readAsDataURL(file);
+          }),
+        ]);
+        if (!base64String) return null;
 
-      const watermarkTimestampMs = exifTimestampMs ?? fallbackVisitDt.getTime();
-      let processed = isVideo
-        ? base64String
-        : await compressImage(base64String, 800, 0.6, watermarkTimestampMs, file.name, trapWatermarkTag);
+        const { exifTimestampMs, ...metaFields } = extracted;
+        const watermarkTimestampMs = exifTimestampMs ?? fallbackVisitDt.getTime();
+        let processed = isVideo
+          ? base64String
+          : await compressImage(base64String, 800, 0.6, watermarkTimestampMs, file.name, trapWatermarkTag);
 
-      if (!isVideo && processed.startsWith('data:image/') && processed.length > 900000) {
-        processed = await compressImage(base64String, 480, 0.38, watermarkTimestampMs, file.name, trapWatermarkTag);
-      }
+        if (!isVideo && processed.startsWith('data:image/') && processed.length > 900000) {
+          processed = await compressImage(base64String, 480, 0.38, watermarkTimestampMs, file.name, trapWatermarkTag);
+        }
 
-      if (processed.length > 900000) {
-        showAppToast(
-          isAr
-            ? `تعذر ضغط الملف "${file.name}" للحد المسموح في السحابة. يرجى اختيار صورة أصغر أو تنسيق JPG/PNG.`
-            : `Could not compress "${file.name}" within cloud storage limits. Please use a smaller JPG/PNG photo.`,
-          'warning'
-        );
-        continue;
-      }
+        if (processed.length > 900000) {
+          showAppToast(
+            isAr
+              ? `تعذر ضغط الملف "${file.name}" للحد المسموح في السحابة. يرجى اختيار صورة أصغر أو تنسيق JPG/PNG.`
+              : `Could not compress "${file.name}" within cloud storage limits. Please use a smaller JPG/PNG photo.`,
+            'warning'
+          );
+          return null;
+        }
 
-      newMeta.push({
-        ...metaFields,
-        trapNumber: trapNum,
-        ...(customTrapLabel ? { trapLabel: customTrapLabel } : {}),
-      });
-      newMedia.push(processed);
+        return {
+          media: processed,
+          meta: {
+            ...metaFields,
+            trapNumber: trapNum,
+            ...(customTrapLabel ? { trapLabel: customTrapLabel } : {}),
+          } as VisitMediaMeta,
+        };
+      })
+    );
+
+    for (const item of fileResults) {
+      if (!item) continue;
+      newMedia.push(item.media);
+      newMeta.push(item.meta);
     }
 
     if (newMedia.length > 0) {
@@ -764,11 +799,21 @@ export default function ServiceLogModal({
         targetDateStr;
       const canonicalOriginalTargetDate = normalizeServiceDateISO(targetDateStr) || targetDateStr;
 
-      if (!docIdToSave && targetClientId && (canonicalEffectiveVisitDate || canonicalOriginalTargetDate)) {
-        const q = query(serviceLogsRef, where('clientId', '==', targetClientId));
-        const snapshot = await getDocs(q);
-        if (!snapshot.empty) {
-          const clientDocs = snapshot.docs
+      const matchedClientObjForCheck = clients.find((c) => c.id === targetClientId);
+      const checkClientName = isNewLogForm
+        ? matchedClientObjForCheck?.name || target.client.name || 'Client'
+        : target.client.name || matchedClientObjForCheck?.name || 'Client';
+
+      let fetchedClientDocs: ServiceLog[] | undefined = undefined;
+      if (targetClientId && (canonicalEffectiveVisitDate || canonicalOriginalTargetDate) && isAppOnlineNow()) {
+        try {
+          const q = query(serviceLogsRef, where('clientId', '==', targetClientId));
+          const snapshot = await withSaveTimeout(
+            getDocs(q),
+            DUPLICATE_CHECK_TIMEOUT_MS,
+            'Client log check timed out.'
+          );
+          fetchedClientDocs = snapshot.docs
             .map((d) => ({ id: d.id, ...(d.data() as any) }) as ServiceLog)
             .filter(
               (candidate) =>
@@ -779,28 +824,50 @@ export default function ServiceLogModal({
                 !candidate.id!.startsWith('temp_') &&
                 /^[a-zA-Z0-9_\-.:@]{1,200}$/.test(candidate.id!)
             );
-          const sameSlotDocs = clientDocs.filter((candidate) => {
-            if (candidate.isSynthesized) return false;
-            const effDate =
-              normalizeServiceDateISO(getEffectiveServiceLogDate(candidate)) ||
-              getEffectiveServiceLogDate(candidate);
-            const origDate =
-              normalizeServiceDateISO(candidate.originalDate) || candidate.originalDate;
-            return (
-              (canonicalEffectiveVisitDate && effDate === canonicalEffectiveVisitDate) ||
-              (canonicalOriginalTargetDate && origDate === canonicalOriginalTargetDate)
-            );
-          });
 
-          const existingCandidate = isNewLogForm
-            ? sameSlotDocs.find((candidate) => isUncompletedScheduledServiceLog(candidate))
-            : sameSlotDocs.find((candidate) => !isMarkedDoneServiceLog(candidate)) ||
-              sameSlotDocs[0];
+          if (!docIdToSave && fetchedClientDocs.length > 0) {
+            const sameSlotDocs = fetchedClientDocs.filter((candidate) => {
+              if (candidate.isSynthesized) return false;
+              const effDate =
+                normalizeServiceDateISO(getEffectiveServiceLogDate(candidate)) ||
+                getEffectiveServiceLogDate(candidate);
+              const origDate =
+                normalizeServiceDateISO(candidate.originalDate) || candidate.originalDate;
+              return (
+                (canonicalEffectiveVisitDate && effDate === canonicalEffectiveVisitDate) ||
+                (canonicalOriginalTargetDate && origDate === canonicalOriginalTargetDate)
+              );
+            });
 
-          if (existingCandidate?.id) {
-            docIdToSave = existingCandidate.id;
-            matchedExistingScheduledLog = existingCandidate;
+            const existingCandidate = isNewLogForm
+              ? sameSlotDocs.find((candidate) => isUncompletedScheduledServiceLog(candidate))
+              : sameSlotDocs.find((candidate) => !isMarkedDoneServiceLog(candidate)) ||
+                sameSlotDocs[0];
+
+            if (existingCandidate?.id) {
+              docIdToSave = existingCandidate.id;
+              matchedExistingScheduledLog = existingCandidate;
+            }
           }
+        } catch {
+          // If live check times out transiently, continue with offline/local duplicate check within 10s budget
+        }
+      }
+
+      // Strictly enforce at most ONE saved service log per client per day (editing own log or completing scheduled slot allowed)
+      if (logStatus === 'done' || logStatus === 'cancelled') {
+        const dupCheck = await checkClientDailyLogDuplicate({
+          clientId: targetClientId,
+          clientName: checkClientName,
+          targetDate: canonicalEffectiveVisitDate,
+          excludeLogId: docIdToSave || existingOfflineQueueId,
+          preFetchedCloudDocs: fetchedClientDocs,
+          timeoutMs: DUPLICATE_CHECK_TIMEOUT_MS,
+        });
+        if (dupCheck.isDuplicate) {
+          showAppToast(isAr ? dupCheck.messageAr : dupCheck.messageEn, 'error');
+          setIsSaving(false);
+          return;
         }
       }
 
@@ -1044,12 +1111,20 @@ export default function ServiceLogModal({
         return;
       }
 
-      // Persist service_logs cleanly with full overwrite (strictSetDocToCloud) so legacy/stale fields never trigger permission-denied
+      // Persist service_logs cleanly with strict <=6.5s timeout so total save stays under 10s
       let savedLogId = docIdToSave || '';
       if (docIdToSave) {
-        await strictSetDocToCloud(doc(db, 'service_logs', docIdToSave), cleanPayload as any);
+        await withSaveTimeout(
+          strictSetDocToCloud(doc(db, 'service_logs', docIdToSave), cleanPayload as any),
+          FIRESTORE_WRITE_TIMEOUT_MS,
+          'Saving service log timed out. Queuing offline instead.'
+        );
       } else {
-        const createdRef = await strictAddDocToCloud(serviceLogsRef, cleanPayload);
+        const createdRef = await withSaveTimeout(
+          strictAddDocToCloud(serviceLogsRef, cleanPayload),
+          FIRESTORE_WRITE_TIMEOUT_MS,
+          'Saving service log timed out. Queuing offline instead.'
+        );
         savedLogId = createdRef.id;
       }
 
@@ -1057,41 +1132,36 @@ export default function ServiceLogModal({
         saveQueuedServiceLogs(getQueuedServiceLogs().filter((q) => q.id !== existingOfflineQueueId));
       }
 
-      // Non-blocking update to clients.mostRecentVisit AFTER service_logs has safely persisted
+      // Fire non-critical follow-up updates asynchronously so save finishes immediately
       if (logStatus === 'done' && targetClientId) {
-        try {
-          const targetClient = clients.find((c) => c.id === targetClientId);
-          if (targetClient) {
-            const executedDateStr = cleanPayload.rescheduledDate || targetDateStr;
-            const currentMostRecent = targetClient.mostRecentVisit || '';
-            if (executedDateStr && (!currentMostRecent || executedDateStr > currentMostRecent)) {
-              await strictUpdateDocToCloud(doc(db, 'clients', targetClientId), {
-                mostRecentVisit: executedDateStr,
-              });
-            }
+        const targetClient = clients.find((c) => c.id === targetClientId);
+        if (targetClient) {
+          const executedDateStr = cleanPayload.rescheduledDate || targetDateStr;
+          const currentMostRecent = targetClient.mostRecentVisit || '';
+          if (executedDateStr && (!currentMostRecent || executedDateStr > currentMostRecent)) {
+            void strictUpdateDocToCloud(doc(db, 'clients', targetClientId), {
+              mostRecentVisit: executedDateStr,
+            }).catch((clientMetaErr) => {
+              console.warn('Could not update client mostRecentVisit after saving service log:', clientMetaErr);
+            });
           }
-        } catch (clientMetaErr) {
-          console.warn('Could not update client mostRecentVisit after saving service log:', clientMetaErr);
         }
       }
 
-      // Two-way sync linked service_request if present
       const linkedServiceReqId = existingSourceDoc?.serviceRequestId || target?.serviceRequestId;
       if (linkedServiceReqId && (logStatus === 'done' || logStatus === 'cancelled')) {
-        try {
-          const nowIso = new Date().toISOString();
-          await strictUpdateDocToCloud(doc(db, 'service_requests', linkedServiceReqId), {
-            status: logStatus === 'done' ? 'completed' : 'cancelled',
-            linkedServiceLogId: savedLogId,
-            ...(logStatus === 'done' ? { completedAt: nowIso } : {}),
-            updatedAt: nowIso,
-          });
-        } catch (syncErr) {
+        const nowIso = new Date().toISOString();
+        void strictUpdateDocToCloud(doc(db, 'service_requests', linkedServiceReqId), {
+          status: logStatus === 'done' ? 'completed' : 'cancelled',
+          linkedServiceLogId: savedLogId,
+          ...(logStatus === 'done' ? { completedAt: nowIso } : {}),
+          updatedAt: nowIso,
+        }).catch((syncErr) => {
           console.warn('Could not sync linked service request status:', syncErr);
-        }
+        });
       }
 
-      recordStaffAction(
+      void recordStaffAction(
         currentUser,
         logStatus === 'rescheduled'
           ? 'Rescheduled Visit Date'
@@ -1113,12 +1183,12 @@ export default function ServiceLogModal({
         'success'
       );
       setIsSaving(false);
-      await new Promise((r) => setTimeout(r, 720));
       onClose();
       onSaveSuccess?.({ clientId: targetClientId, dateStr: targetDateStr, status: logStatus, openNextStop });
     } catch (err: any) {
       const classified = classifyFirestoreError(err);
       const isTransientOffline =
+        err?.code === 'deadline-exceeded' ||
         classified.category === 'network' ||
         classified.category === 'quota' ||
         !isAppOnlineNow();

@@ -106,7 +106,7 @@ export default function PhotoMetadataInspector({
   const [photos, setPhotos] = useState<AuditedPhoto[]>([]);
   const [draftVisits, setDraftVisits] = useState<DraftServiceVisit[]>([]);
   const [activeMode, setActiveMode] = useState<AuditWorkspaceMode>('way1_all');
-  const [gpsRadiusMeters, setGpsRadiusMeters] = useState<number>(500);
+  const [gpsRadiusMeters, setGpsRadiusMeters] = useState<number>(20);
   const [isProcessing, setIsProcessing] = useState(false);
   const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null);
   const [dragActive, setDragActive] = useState(false);
@@ -1322,6 +1322,7 @@ export default function PhotoMetadataInspector({
                 onChange={(e) => handleRadiusChange(Number(e.target.value))}
                 className="text-xs font-mono font-semibold bg-transparent text-slate-800 dark:text-slate-200 focus:outline-none cursor-pointer"
               >
+                <option value={20}>20m</option>
                 <option value={250}>250m</option>
                 <option value={500}>500m</option>
                 <option value={1000}>1,000m</option>
