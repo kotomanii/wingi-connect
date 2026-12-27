@@ -38,8 +38,6 @@ import {
   checkClientDailyLogDuplicate,
   DUPLICATE_CHECK_TIMEOUT_MS,
   FIRESTORE_WRITE_TIMEOUT_MS,
-  MAX_PHOTO_GEOFENCE_METERS,
-  verifyImageWithinClientRadius,
   withSaveTimeout,
 } from '../utils/serviceLogGuards';
 
@@ -585,22 +583,6 @@ export default function ClientProfileModal({
 
     const results = await Promise.all(
       Array.from(files).map(async (file) => {
-        if (file.type.startsWith('image/')) {
-          const gpsCheck = await verifyImageWithinClientRadius(
-            file,
-            client,
-            MAX_PHOTO_GEOFENCE_METERS
-          );
-          if (!gpsCheck.ok) {
-            showNotice(
-              (isAr ? gpsCheck.messageAr : gpsCheck.messageEn) ||
-                `Image rejected: must be within ${MAX_PHOTO_GEOFENCE_METERS}m of client location.`,
-              'error'
-            );
-            return null;
-          }
-        }
-
         const rawUrl = await new Promise<string>((resolve) => {
           const reader = new FileReader();
           reader.onloadend = () => resolve((reader.result as string) || '');

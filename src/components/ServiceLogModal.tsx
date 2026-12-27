@@ -23,8 +23,6 @@ import {
   checkClientDailyLogDuplicate,
   DUPLICATE_CHECK_TIMEOUT_MS,
   FIRESTORE_WRITE_TIMEOUT_MS,
-  MAX_PHOTO_GEOFENCE_METERS,
-  verifyImageWithinClientRadius,
   withSaveTimeout,
 } from '../utils/serviceLogGuards';
 import { recordStaffAction } from '../utils/staffActivityTracker';
@@ -589,23 +587,6 @@ export default function ServiceLogModal({
             isVideo,
           });
           return null;
-        }
-
-        // Reject any image missing GPS or taken > 20m away from the client's saved location
-        if (!isVideo) {
-          const gpsCheck = await verifyImageWithinClientRadius(
-            file,
-            activeClientForLog,
-            MAX_PHOTO_GEOFENCE_METERS
-          );
-          if (!gpsCheck.ok) {
-            showAppToast(
-              (isAr ? gpsCheck.messageAr : gpsCheck.messageEn) ||
-                `Image rejected: must be within ${MAX_PHOTO_GEOFENCE_METERS}m of client location.`,
-              'error'
-            );
-            return null;
-          }
         }
 
         const [extracted, base64String] = await Promise.all([

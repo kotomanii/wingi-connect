@@ -49,6 +49,7 @@ interface PhotoAuditVisitEditorProps {
   onChangeVisit: (visitId: string, patch: Partial<DraftServiceVisit>) => void;
   onChangePhotoRole: (photoId: string, role: PhotoServiceRole) => void;
   onChangePhotoTrap: (photoId: string, trapNumber: number) => void;
+  onChangePhotoDateTime?: (photoId: string, newDate: string, newTime?: string) => void;
   onReassignPhotoClient: (photoId: string, newClientId: string) => void;
   onReassignVisitClient?: (visitId: string, newClientId: string) => void;
   onDeletePhoto: (photoId: string) => void;
@@ -70,6 +71,7 @@ export default function PhotoAuditVisitEditor({
   onChangeVisit,
   onChangePhotoRole,
   onChangePhotoTrap,
+  onChangePhotoDateTime,
   onReassignPhotoClient,
   onReassignVisitClient,
   onDeletePhoto,
@@ -296,6 +298,28 @@ export default function PhotoAuditVisitEditor({
                           </option>
                         ))}
                       </select>
+                    </div>
+                  )}
+
+                  {/* Editable per-photo date & timestamp */}
+                  {onChangePhotoDateTime && (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <input
+                        type="date"
+                        value={photo.captureDate}
+                        disabled={isReadOnly}
+                        onChange={(e) => onChangePhotoDateTime(photo.id, e.target.value, undefined)}
+                        aria-label={isAr ? 'تاريخ الصورة' : 'Photo date'}
+                        className="w-full px-1.5 py-1 text-[11px] font-mono tabular-nums bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md text-slate-800 dark:text-slate-200"
+                      />
+                      <input
+                        type="time"
+                        value={photo.time24}
+                        disabled={isReadOnly}
+                        onChange={(e) => onChangePhotoDateTime(photo.id, '', e.target.value)}
+                        aria-label={isAr ? 'وقت الصورة' : 'Photo time'}
+                        className="w-full px-1.5 py-1 text-[11px] font-mono tabular-nums bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md text-slate-800 dark:text-slate-200"
+                      />
                     </div>
                   )}
 
@@ -624,6 +648,28 @@ export default function PhotoAuditVisitEditor({
                       placeholder={isAr ? 'تفاصيل العطل...' : 'Issue details...'}
                       className="px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
                     />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-4 pt-1 text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={visit.notifyManagement}
+                        disabled={isReadOnly}
+                        onChange={(e) => onChangeVisit(visit.id, { notifyManagement: e.target.checked })}
+                        className="w-3.5 h-3.5 accent-rose-600 cursor-pointer"
+                      />
+                      <span>{isAr ? 'إشعار الإدارة' : 'Notify Management'}</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={visit.notifyClient}
+                        disabled={isReadOnly}
+                        onChange={(e) => onChangeVisit(visit.id, { notifyClient: e.target.checked })}
+                        className="w-3.5 h-3.5 accent-rose-600 cursor-pointer"
+                      />
+                      <span>{isAr ? 'إشعار العميل' : 'Notify Client'}</span>
+                    </label>
                   </div>
                 </div>
               )}

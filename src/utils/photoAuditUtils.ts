@@ -24,7 +24,6 @@ import { buildAlignedMediaMeta } from './trapUtils';
 import { logPasscodeAction } from './passcodeAuditLogger';
 import {
   FIRESTORE_WRITE_TIMEOUT_MS,
-  MAX_PHOTO_GEOFENCE_METERS,
   withSaveTimeout,
 } from './serviceLogGuards';
 
@@ -409,7 +408,7 @@ export function matchClientByFileNameHint(
 export async function parseExifPhoto(
   file: File,
   clients: Client[],
-  maxGpsRadiusMeters = MAX_PHOTO_GEOFENCE_METERS
+  maxGpsRadiusMeters = 500
 ): Promise<AuditedPhoto> {
   let latitude: number | null = null;
   let longitude: number | null = null;
@@ -1261,11 +1260,6 @@ export async function saveDraftVisitToFirestore(
       : '';
 
   const client = clients.find((c) => c.id === visit.clientId) || null;
-  if (!client || !hasExactClientCoordinates(client)) {
-    throw new Error(
-      `Cannot save "${visit.clientName}": client GPS coordinates are not set. Save the client's exact map location first to verify the ${MAX_PHOTO_GEOFENCE_METERS}m photo radius.`
-    );
-  }
   const beforePhotos = visit.beforePhotoIds
     .map((id) => photoMap.get(id))
     .filter((p): p is AuditedPhoto => !!p)
@@ -1278,21 +1272,6 @@ export async function saveDraftVisitToFirestore(
     .map((id) => photoMap.get(id))
     .filter((p): p is AuditedPhoto => !!p)
     .slice(0, 20);
-
-  for (const photo of [...beforePhotos, ...afterPhotos, ...damagePhotos]) {
-    if (photo.latitude === null || photo.longitude === null) {
-      throw new Error(
-        `Photo rejected ("${photo.fileName}"): missing GPS metadata. Only photos within ${MAX_PHOTO_GEOFENCE_METERS}m of ${client.name} are accepted.`
-      );
-    }
-    const distMeters =
-      calculateDistanceKm(photo.latitude, photo.longitude, Number(client.latitude), Number(client.longitude)) * 1000;
-    if (distMeters > MAX_PHOTO_GEOFENCE_METERS) {
-      throw new Error(
-        `Photo rejected ("${photo.fileName}"): taken ${Math.round(distMeters)}m away from ${client.name} (max allowed: ${MAX_PHOTO_GEOFENCE_METERS}m).`
-      );
-    }
-  }
 
   const totalCount = beforePhotos.length + afterPhotos.length + damagePhotos.length;
 

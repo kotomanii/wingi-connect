@@ -22,6 +22,7 @@ import {
   Check,
   Send,
   ClipboardCheck,
+  Images,
   X,
 } from 'lucide-react';
 import { showAppToast, markSaveActionFailure } from '../utils/appToast';
@@ -39,6 +40,7 @@ import { formatDateDDMMYYYY } from '../utils/dateFormat';
 const CalendarView = lazyWithRetry(() => import('./CalendarView'));
 const TripView = lazyWithRetry(() => import('./TripView'));
 const LogisticsManager = lazyWithRetry(() => import('./LogisticsManager'));
+const BatchPhotoLogModal = lazyWithRetry(() => import('./BatchPhotoLogModal'));
 
 export type RouteOpsSubTab = 'requests' | 'schedule' | 'routes' | 'off-days';
 
@@ -101,6 +103,7 @@ export default function RouteScheduleOps({
   const [quickModalServiceRequestId, setQuickModalServiceRequestId] = useState<string | undefined>(undefined);
   const [quickModalLinkedLogId, setQuickModalLinkedLogId] = useState<string | undefined>(undefined);
   const [quickModalComments, setQuickModalComments] = useState<string | undefined>(undefined);
+  const [batchPhotoModalOpen, setBatchPhotoModalOpen] = useState<boolean>(false);
 
   useEffect(() => {
     setActiveSubTab(defaultSubTab);
@@ -731,25 +734,37 @@ export default function RouteScheduleOps({
           </div>
 
           {/* Primary + Secondary Header Actions */}
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="grid grid-cols-2 w-full sm:w-auto sm:flex sm:flex-wrap sm:items-center gap-2 sm:shrink-0">
             {!isReadOnlyAccountant && (
-              <button
-                type="button"
-                onClick={() => openQuickVisitModal()}
-                className="flex-1 sm:flex-initial min-h-[42px] px-4 py-2 bg-[#0d949b] hover:bg-[#0b7f85] text-white rounded-xl text-xs sm:text-[13px] font-semibold transition cursor-pointer flex items-center justify-center gap-2 active:scale-[0.98] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#23bcc3]/60"
-              >
-                <Plus className="w-4 h-4 shrink-0" />
-                <span>{isAr ? 'تسجيل زيارة' : 'Log Visit'}</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => openQuickVisitModal()}
+                  className="w-full sm:w-auto min-w-0 min-h-[42px] px-2.5 sm:px-4 py-2 bg-[#0d949b] hover:bg-[#0b7f85] text-white rounded-xl text-xs sm:text-[13px] font-semibold transition cursor-pointer flex items-center justify-center gap-1.5 sm:gap-2 active:scale-[0.98] whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#23bcc3]/60"
+                >
+                  <Plus className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{isAr ? 'تسجيل زيارة' : 'Log Visit'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setBatchPhotoModalOpen(true)}
+                  className="w-full sm:w-auto min-w-0 min-h-[42px] px-2.5 sm:px-3.5 py-2 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#23bcc3]/60"
+                  title={isAr ? 'رفع جميع صور اليوم وتجميعها تلقائياً حسب العميل والوقت' : 'Upload all day’s photos and auto-group visits by client & time'}
+                >
+                  <Images className="w-3.5 h-3.5 shrink-0 text-[#0d949b] dark:text-[#4ad6dc]" />
+                  <span className="truncate">{isAr ? 'دفعة صور' : 'Batch Photos'}</span>
+                </button>
+              </>
             )}
 
             <button
               type="button"
               onClick={onOpenServiceRequestModal}
-              className="min-h-[42px] px-3.5 py-2 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#23bcc3]/60"
+              className={`${!canExportReports ? 'col-span-2 sm:col-span-1' : ''} w-full sm:w-auto min-w-0 min-h-[42px] px-2.5 sm:px-3.5 py-2 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#23bcc3]/60`}
             >
-              <Wrench className="w-3.5 h-3.5 text-amber-500" />
-              <span>{isAr ? 'طلب خدمة' : 'New Request'}</span>
+              <Wrench className="w-3.5 h-3.5 shrink-0 text-amber-500" />
+              <span className="truncate">{isAr ? 'طلب خدمة' : 'New Request'}</span>
             </button>
 
             {canExportReports && (
@@ -758,11 +773,11 @@ export default function RouteScheduleOps({
                 onClick={() => {
                   window.dispatchEvent(new CustomEvent('wingi-open-export-center', { detail: { tab: 'schedule' } }));
                 }}
-                className="min-h-[42px] px-3.5 py-2 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#23bcc3]/60"
+                className="w-full sm:w-auto min-w-0 min-h-[42px] px-2.5 sm:px-3.5 py-2 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#23bcc3]/60"
                 title={isAr ? 'تصدير الجدول الشهري بالكامل (Excel / PDF)' : 'Export Full Monthly Schedule (Excel / PDF)'}
               >
-                <Download className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span>{isAr ? 'تصدير' : 'Export'}</span>
+                <Download className="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <span className="truncate">{isAr ? 'تصدير' : 'Export'}</span>
               </button>
             )}
           </div>
@@ -1423,6 +1438,20 @@ export default function RouteScheduleOps({
           window.dispatchEvent(new Event('wingi_queue_updated'));
         }}
       />
+
+      {/* Batch Photo Auto-Group Visit Modal (Option 5) */}
+      {batchPhotoModalOpen && (
+        <Suspense fallback={null}>
+          <BatchPhotoLogModal
+            isOpen={batchPhotoModalOpen}
+            onClose={() => setBatchPhotoModalOpen(false)}
+            clients={clients}
+            serviceLogs={serviceLogs}
+            currentUser={currentUser}
+            language={language}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
