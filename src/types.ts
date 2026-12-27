@@ -914,6 +914,10 @@ export interface FinancialObligation {
   priority: ObligationPriority;
   status: ObligationStatus;
   notes?: string;
+  reminderEnabled?: boolean;
+  reminderEmail?: string;
+  lastReminderSlotKey?: string;
+  lastReminderSentAt?: string;
   createdBy?: string;
   createdById?: string;
   createdAt: string; // ISO string

@@ -2,17 +2,23 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Banknote,
+  Bell,
   Calendar,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Clock,
   Edit3,
+  Lightbulb,
   Lock,
+  Mail,
   Plus,
   RefreshCw,
   Save,
   Search,
+  Send,
   ShieldCheck,
   Trash2,
   TrendingDown,
@@ -46,6 +52,10 @@ import {
 } from '../firebase';
 import { useLanguage } from '../utils/LanguageContext';
 import { getExpectedMonthlyCashRevenue } from '../utils/paymentScheduleUtils';
+import {
+  calculateObligationDateWindowReadiness,
+  ObligationWindowReadiness,
+} from '../utils/financialReadinessUtils';
 
 interface FinancialObligationsManagerProps {
   clients: Client[];
@@ -167,7 +177,19 @@ export default function FinancialObligationsManager({
   const [formPriority, setFormPriority] = useState<ObligationPriority>('high');
   const [formStatus, setFormStatus] = useState<ObligationStatus>('planned');
   const [formNotes, setFormNotes] = useState('');
+  const [formReminderEnabled, setFormReminderEnabled] = useState(true);
+  const [formReminderEmail, setFormReminderEmail] = useState('');
   const [isSavingObligation, setIsSavingObligation] = useState(false);
+
+  // Per-obligation action plan expansion & email reminder state
+  const [expandedActionIds, setExpandedActionIds] = useState<Record<string, boolean>>({});
+  const [sendingReminderId, setSendingReminderId] = useState<string | null>(null);
+  const [reminderStatus, setReminderStatus] = useState<{
+    smtpConfigured: boolean;
+    defaultRecipient: string;
+    timezone: string;
+    slots: string[];
+  } | null>(null);
 
   // Quick reserve adjust state
   const [reserveEditingId, setReserveEditingId] = useState<string | null>(null);
@@ -216,6 +238,31 @@ export default function FinancialObligationsManager({
     return () => {
       unsubObl();
       unsubCons();
+    };
+  }, [isAuthorized]);
+
+  // Fetch 7-day email reminder scheduler status
+  useEffect(() => {
+    if (!isAuthorized) return;
+    let active = true;
+    fetch('/api/obligations/reminder-status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        setReminderStatus({
+          smtpConfigured: Boolean(data.smtpConfigured),
+          defaultRecipient: String(data.defaultRecipient || 'itzjustahmed@gmail.com'),
+          timezone: String(data.timezone || 'Asia/Dubai'),
+          slots: Array.isArray(data.slots) && data.slots.length > 0
+            ? data.slots.map((s: any) => (typeof s === 'string' ? s : String(s?.label || s?.time || '')))
+            : ['8:00 AM', '5:00 PM', '12:00 AM'],
+        });
+      })
+      .catch(() => {
+        // Non-fatal UI status indicator
+      });
+    return () => {
+      active = false;
     };
   }, [isAuthorized]);
 
@@ -475,6 +522,27 @@ export default function FinancialObligationsManager({
     isAr,
   ]);
 
+  const windowReadinessMap = useMemo(() => {
+    const map = new Map<string, ObligationWindowReadiness>();
+    const now = new Date();
+    obligations.forEach((o) => {
+      if (!o.id) return;
+      map.set(
+        o.id,
+        calculateObligationDateWindowReadiness(
+          o,
+          obligations,
+          clients,
+          billingRecords,
+          consumables,
+          userProfiles,
+          now
+        )
+      );
+    });
+    return map;
+  }, [obligations, clients, billingRecords, consumables, userProfiles]);
+
   const filteredObligations = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return obligations.filter((o) => {
@@ -501,6 +569,8 @@ export default function FinancialObligationsManager({
     setFormPriority('high');
     setFormStatus('planned');
     setFormNotes('');
+    setFormReminderEnabled(true);
+    setFormReminderEmail('');
     setShowObligationModal(true);
   };
 
@@ -515,6 +585,8 @@ export default function FinancialObligationsManager({
     setFormPriority(o.priority);
     setFormStatus(o.status);
     setFormNotes(o.notes || '');
+    setFormReminderEnabled(o.reminderEnabled !== false);
+    setFormReminderEmail(o.reminderEmail || '');
     setShowObligationModal(true);
   };
 
@@ -532,6 +604,7 @@ export default function FinancialObligationsManager({
       const nowIso = new Date().toISOString();
       const computedStatus: ObligationStatus =
         formStatus === 'paid' ? 'paid' : savedNum >= amountNum ? 'funded' : formStatus;
+      const trimmedEmail = formReminderEmail.trim();
 
       const payload: Omit<FinancialObligation, 'id'> = {
         title: formTitle.trim(),
@@ -543,6 +616,8 @@ export default function FinancialObligationsManager({
         priority: formPriority,
         status: computedStatus,
         notes: formNotes.trim(),
+        reminderEnabled: formReminderEnabled,
+        ...(trimmedEmail ? { reminderEmail: trimmedEmail } : {}),
         createdBy: editingObligation?.createdBy || currentUser.name,
         createdById: editingObligation?.createdById || currentUser.id,
         createdAt: editingObligation?.createdAt || nowIso,
@@ -562,6 +637,69 @@ export default function FinancialObligationsManager({
       notify(isAr ? 'فشل حفظ الالتزام المالي.' : 'Failed to save obligation.', 'error');
     } finally {
       setIsSavingObligation(false);
+    }
+  };
+
+  const handleSendObligationReminder = async (
+    o: FinancialObligation,
+    readiness?: ObligationWindowReadiness
+  ) => {
+    const id = o.id || o.title;
+    setSendingReminderId(id);
+    try {
+      const recipient = (o.reminderEmail || reminderStatus?.defaultRecipient || 'itzjustahmed@gmail.com').trim();
+      const summaryLines: string[] = [];
+      if (readiness) {
+        summaryLines.push(
+          readiness.canCover
+            ? `Status: COVERABLE (+AED ${Math.round(readiness.surplusOrShortfall).toLocaleString()} buffer)`
+            : `Status: NOT COVERABLE (Shortfall: AED ${Math.round(readiness.shortfall).toLocaleString()})`
+        );
+        summaryLines.push(`Invoices before due date: AED ${readiness.totalInvoicesBeforeDue.toLocaleString()}`);
+        summaryLines.push(`Salaries before due date: AED ${readiness.totalSalariesBeforeDue.toLocaleString()} (${readiness.salariesBeforeDue.length} payouts)`);
+        summaryLines.push(`Est. expenses before due date: AED ${readiness.estimatedExpensesBeforeDue.toLocaleString()}`);
+        if (readiness.earlierObligationsRemaining > 0) {
+          summaryLines.push(`Earlier unpaid obligations: AED ${readiness.earlierObligationsRemaining.toLocaleString()}`);
+        }
+        if (!readiness.canCover && readiness.actions.length > 0) {
+          summaryLines.push(`Top action: ${readiness.actions[0].titleEn}`);
+        }
+      }
+
+      const res = await fetch('/api/obligations/send-reminder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          to: recipient,
+          title: o.title,
+          category: o.category,
+          amount: o.amount,
+          savedAmount: o.savedAmount || 0,
+          dueDate: o.dueDate,
+          notes: o.notes || '',
+          readinessSummary: summaryLines.join(' | '),
+          isTest: true,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || 'Email service unavailable');
+      }
+      notify(
+        isAr
+          ? `تم إرسال تذكير البريد الإلكتروني إلى ${recipient}.`
+          : `Reminder email sent to ${recipient}.`
+      );
+    } catch (err: any) {
+      notify(
+        err?.message ||
+          (isAr
+            ? 'تعذر إرسال البريد الإلكتروني — تحقق من إعدادات SMTP.'
+            : 'Could not send email — check SMTP server configuration.'),
+        'error'
+      );
+    } finally {
+      setSendingReminderId(null);
     }
   };
 
@@ -1161,6 +1299,43 @@ export default function FinancialObligationsManager({
             </div>
           </div>
 
+          {/* 7-Day Email Reminder Schedule Banner */}
+          <div
+            className={`rounded-2xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs ${
+              reminderStatus?.smtpConfigured
+                ? 'bg-teal-50/70 dark:bg-teal-950/30 border-teal-200 dark:border-teal-800/70 text-teal-900 dark:text-teal-200'
+                : 'bg-amber-50/70 dark:bg-amber-950/25 border-amber-200 dark:border-amber-800/60 text-amber-900 dark:text-amber-200'
+            }`}
+          >
+            <div className="flex items-start sm:items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-current/15 flex items-center justify-center shrink-0">
+                <Bell className="w-4 h-4" />
+              </div>
+              <div className="space-y-0.5">
+                <p className="font-bold">
+                  {isAr
+                    ? 'تذكير تلقائي قبل 7 أيام من الاستحقاق — يومياً 3 مرات (8:00 ص · 5:00 م · 12:00 ص)'
+                    : '7-Day Automatic Email Reminders — Daily at 8:00 AM · 5:00 PM · 12:00 AM (UAE time)'}
+                </p>
+                <p className="text-[11px] opacity-85">
+                  {reminderStatus?.smtpConfigured
+                    ? isAr
+                      ? `خدمة البريد مفعّلة · المستلم الافتراضي: ${reminderStatus.defaultRecipient}`
+                      : `Email delivery active · Default recipient: ${reminderStatus.defaultRecipient}`
+                    : isAr
+                      ? `تم جدولة التذكيرات إلى ${reminderStatus?.defaultRecipient || 'itzjustahmed@gmail.com'} (تأكد من ضبط SMTP_USER و SMTP_PASS في إعدادات الخادم للإرسال التلقائي).`
+                      : `Scheduled for ${reminderStatus?.defaultRecipient || 'itzjustahmed@gmail.com'} — configure SMTP_USER & SMTP_PASS on the server to enable unattended delivery.`}
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/75 dark:bg-slate-900/60 border border-current/15 text-[10px] font-bold uppercase tracking-wide shrink-0 self-start sm:self-center">
+              <Mail className="w-3 h-3" />
+              {reminderStatus?.smtpConfigured
+                ? isAr ? 'نشط' : 'Live'
+                : isAr ? 'بانتظار SMTP' : 'Pending SMTP'}
+            </span>
+          </div>
+
           {/* Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[220px]">
@@ -1217,11 +1392,17 @@ export default function FinancialObligationsManager({
             <div className="grid grid-cols-1 gap-3">
               {filteredObligations.map((o) => {
                 const plan = obligationsPlan.planById.get(o.id || '');
+                const readiness = windowReadinessMap.get(o.id || '');
                 const cat = CATEGORY_META[o.category] || CATEGORY_META.other;
                 const pri = PRIORITY_BADGE[o.priority] || PRIORITY_BADGE.medium;
                 const rec = RECURRENCE_LABELS[o.recurrence] || RECURRENCE_LABELS.once;
                 const saved = Math.max(0, Number(o.savedAmount) || 0);
                 const pct = o.amount > 0 ? Math.min(100, Math.round((saved / o.amount) * 100)) : 100;
+                const cannotCover = o.status !== 'paid' && Boolean(readiness && !readiness.canCover);
+                const actionsExpanded =
+                  expandedActionIds[o.id || ''] !== undefined
+                    ? expandedActionIds[o.id || '']
+                    : cannotCover;
 
                 return (
                   <div
@@ -1229,7 +1410,7 @@ export default function FinancialObligationsManager({
                     className={`bg-white dark:bg-slate-900 border rounded-2xl p-4 space-y-3 transition ${
                       o.status === 'paid'
                         ? 'border-slate-200 dark:border-slate-800 opacity-70'
-                        : plan?.readiness === 'shortfall'
+                        : cannotCover || plan?.readiness === 'shortfall'
                           ? 'border-rose-300 dark:border-rose-800'
                           : 'border-slate-200 dark:border-slate-800'
                     }`}
@@ -1250,12 +1431,41 @@ export default function FinancialObligationsManager({
                               {isAr ? rec.ar : rec.en}
                             </span>
                           )}
+                          {readiness?.isInReminderWindow && o.reminderEnabled !== false && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
+                              <Bell className="w-2.5 h-2.5" />
+                              {isAr ? 'تنبيه 7 أيام (3× يومياً)' : '7-Day Email Alert'}
+                            </span>
+                          )}
                         </div>
                         <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                           <span>
                             {isAr ? 'الاستحقاق:' : 'Due:'}{' '}
                             <strong className="text-slate-800 dark:text-slate-200 font-mono">{o.dueDate}</strong>
                           </span>
+                          {readiness && o.status !== 'paid' && (
+                            <span
+                              className={
+                                readiness.isOverdue
+                                  ? 'text-rose-600 dark:text-rose-400 font-bold'
+                                  : readiness.daysUntilDue <= 7
+                                    ? 'text-amber-600 dark:text-amber-400 font-bold'
+                                    : ''
+                              }
+                            >
+                              {readiness.isOverdue
+                                ? isAr
+                                  ? `متأخر بـ ${Math.abs(readiness.daysUntilDue)} يوم`
+                                  : `${Math.abs(readiness.daysUntilDue)}d overdue`
+                                : readiness.daysUntilDue === 0
+                                  ? isAr
+                                    ? 'مستحق اليوم'
+                                    : 'Due today'
+                                  : isAr
+                                    ? `${readiness.daysUntilDue} يوم متبقٍ`
+                                    : `${readiness.daysUntilDue}d left`}
+                            </span>
+                          )}
                           {plan && (
                             <span>
                               {plan.monthsLeft} {isAr ? 'شهر متبقي' : plan.monthsLeft === 1 ? 'month left' : 'months left'}
@@ -1274,20 +1484,19 @@ export default function FinancialObligationsManager({
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             {isAr ? 'تم السداد' : 'Paid'}
                           </span>
-                        ) : plan?.readiness === 'ready' ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            {isAr ? 'ممّول وجاهز' : 'Funded & Ready'}
-                          </span>
-                        ) : plan?.readiness === 'on_track' ? (
-                          <span className="text-[11px] font-bold text-sky-600 dark:text-sky-400 tabular-nums">
-                            {isAr ? 'استقطاع:' : 'Save:'} {formatAed(plan.monthlyCut)}/{isAr ? 'شهر' : 'mo'} · {isAr ? 'على المسار' : 'On Track'}
-                          </span>
-                        ) : (
-                          <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400 tabular-nums">
-                            {isAr ? 'استقطاع:' : 'Need:'} {formatAed(plan?.monthlyCut || 0)}/{isAr ? 'شهر' : 'mo'} ({isAr ? 'عجز' : 'Short'} {formatAed(plan?.deficitPerMonth || 0)})
-                          </span>
-                        )}
+                        ) : readiness ? (
+                          readiness.canCover ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              {isAr ? 'قابل للتغطية' : 'COVERABLE'} (+{formatAed(readiness.surplusOrShortfall)})
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600 dark:text-rose-400 tabular-nums">
+                              <AlertTriangle className="w-3.5 h-3.5" />
+                              {isAr ? 'غير قابل للتغطية' : 'NOT COVERABLE'} (-{formatAed(readiness.shortfall)})
+                            </span>
+                          )
+                        ) : null}
                       </div>
                     </div>
 
@@ -1298,7 +1507,7 @@ export default function FinancialObligationsManager({
                           className={`h-full rounded-full transition-all ${
                             o.status === 'paid' || pct >= 100
                               ? 'bg-emerald-500'
-                              : plan?.readiness === 'shortfall'
+                              : cannotCover
                                 ? 'bg-rose-500'
                                 : 'bg-[#0d949b]'
                           }`}
@@ -1316,6 +1525,170 @@ export default function FinancialObligationsManager({
                         )}
                       </div>
                     </div>
+
+                    {/* Exact Date-Window Coverage Breakdown */}
+                    {o.status !== 'paid' && readiness && (
+                      <div
+                        className={`rounded-xl border p-3 space-y-2.5 text-[11px] ${
+                          readiness.canCover
+                            ? 'bg-emerald-50/50 dark:bg-emerald-950/20 border-emerald-200/80 dark:border-emerald-800/60'
+                            : 'bg-rose-50/50 dark:bg-rose-950/20 border-rose-200/80 dark:border-rose-800/60'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold text-slate-800 dark:text-slate-100">
+                            {isAr
+                              ? `حساب السيولة حتى تاريخ الاستحقاق (${o.dueDate})`
+                              : `Date-Window Cashflow Before ${o.dueDate}`}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-md font-bold font-mono tabular-nums ${
+                              readiness.canCover
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-rose-600 text-white'
+                            }`}
+                          >
+                            {readiness.canCover
+                              ? `${isAr ? 'فائض' : 'Buffer'}: +${formatAed(readiness.surplusOrShortfall)}`
+                              : `${isAr ? 'العجز' : 'Shortfall'}: -${formatAed(readiness.shortfall)}`}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 tabular-nums">
+                          <div className="bg-white/80 dark:bg-slate-900/70 rounded-lg p-2 border border-slate-200/70 dark:border-slate-700/60">
+                            <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                              {isAr ? 'فواتير قبل الاستحقاق' : 'Invoices Before Due'}
+                            </span>
+                            <strong className="font-mono text-emerald-700 dark:text-emerald-400">
+                              +{formatAed(readiness.totalInvoicesBeforeDue)}
+                            </strong>
+                            <span className="block text-[9px] text-slate-400 mt-0.5">
+                              {isAr
+                                ? `متأخر ${Math.round(readiness.overdueTotal)} · صادر ${Math.round(readiness.upcomingExistingTotal)} · متوقع ${Math.round(readiness.projectedTotal)}`
+                                : `Ovd ${Math.round(readiness.overdueTotal).toLocaleString()} · Iss ${Math.round(readiness.upcomingExistingTotal).toLocaleString()} · Prj ${Math.round(readiness.projectedTotal).toLocaleString()}`}
+                            </span>
+                          </div>
+
+                          <div className="bg-white/80 dark:bg-slate-900/70 rounded-lg p-2 border border-slate-200/70 dark:border-slate-700/60">
+                            <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                              {isAr ? 'رواتب قبل الاستحقاق' : 'Salaries Before Due'}
+                            </span>
+                            <strong className="font-mono text-rose-700 dark:text-rose-400">
+                              -{formatAed(readiness.totalSalariesBeforeDue)}
+                            </strong>
+                            <span className="block text-[9px] text-slate-400 mt-0.5">
+                              {readiness.salariesBeforeDue.length}{' '}
+                              {isAr ? 'دفعة راتب مجدولة' : 'scheduled payout(s)'}
+                            </span>
+                          </div>
+
+                          <div className="bg-white/80 dark:bg-slate-900/70 rounded-lg p-2 border border-slate-200/70 dark:border-slate-700/60">
+                            <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                              {isAr ? 'مصاريف تقديرية' : 'Est. Expenses'}
+                            </span>
+                            <strong className="font-mono text-amber-700 dark:text-amber-400">
+                              -{formatAed(readiness.estimatedExpensesBeforeDue)}
+                            </strong>
+                            <span className="block text-[9px] text-slate-400 mt-0.5">
+                              {isAr ? 'نسبة من متوسط 3 أشهر' : 'Prorated 3-mo avg'}
+                            </span>
+                          </div>
+
+                          <div className="bg-white/80 dark:bg-slate-900/70 rounded-lg p-2 border border-slate-200/70 dark:border-slate-700/60">
+                            <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                              {isAr ? 'التزامات أسبق' : 'Earlier Obligations'}
+                            </span>
+                            <strong className="font-mono text-slate-700 dark:text-slate-200">
+                              -{formatAed(readiness.earlierObligationsRemaining)}
+                            </strong>
+                            <span className="block text-[9px] text-slate-400 mt-0.5">
+                              {readiness.earlierObligations.length}{' '}
+                              {isAr ? 'التزام غير مدفوع' : 'unpaid earlier'}
+                            </span>
+                          </div>
+
+                          <div className="bg-white/80 dark:bg-slate-900/70 rounded-lg p-2 border border-slate-200/70 dark:border-slate-700/60 col-span-2 sm:col-span-1">
+                            <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                              {isAr ? 'المتاح قبل الالتزام' : 'Available Cash'}
+                            </span>
+                            <strong
+                              className={`font-mono ${
+                                readiness.availableBeforeObligation >= o.amount
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : 'text-rose-700 dark:text-rose-400'
+                              }`}
+                            >
+                              {formatAed(readiness.availableBeforeObligation)}
+                            </strong>
+                            <span className="block text-[9px] text-slate-400 mt-0.5">
+                              {isAr ? `يشمل المحجوز ${formatAed(saved)}` : `Incl. ${formatAed(saved)} saved`}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Action Plan ("What To Do") */}
+                        {readiness.actions.length > 0 && (
+                          <div className="pt-1.5 border-t border-current/10">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedActionIds((prev) => ({
+                                  ...prev,
+                                  [o.id || '']: !actionsExpanded,
+                                }))
+                              }
+                              className="w-full flex items-center justify-between gap-2 text-left font-bold text-rose-800 dark:text-rose-200 cursor-pointer"
+                            >
+                              <span className="inline-flex items-center gap-1.5">
+                                <Lightbulb className="w-3.5 h-3.5" />
+                                {isAr
+                                  ? `ماذا تفعل لتغطية الالتزام (${readiness.actions.length} خطوات)`
+                                  : `What To Do To Cover This (${readiness.actions.length} steps)`}
+                              </span>
+                              {actionsExpanded ? (
+                                <ChevronUp className="w-3.5 h-3.5" />
+                              ) : (
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+
+                            {actionsExpanded && (
+                              <ul className="mt-2 space-y-1.5">
+                                {readiness.actions.map((act) => (
+                                  <li
+                                    key={act.id}
+                                    className="bg-white/90 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-700/70 rounded-lg px-2.5 py-2 flex items-start justify-between gap-2"
+                                  >
+                                    <div className="space-y-0.5">
+                                      <p className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                                        <span
+                                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                            act.priority === 'critical'
+                                              ? 'bg-rose-500'
+                                              : act.priority === 'high'
+                                                ? 'bg-amber-500'
+                                                : 'bg-sky-500'
+                                          }`}
+                                        />
+                                        {isAr ? act.titleAr : act.titleEn}
+                                      </p>
+                                      <p className="text-[10px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                                        {isAr ? act.detailAr : act.detailEn}
+                                      </p>
+                                    </div>
+                                    {act.amountImpact ? (
+                                      <span className="shrink-0 font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+                                        {formatAed(act.amountImpact)}
+                                      </span>
+                                    ) : null}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {/* Actions */}
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
@@ -1367,6 +1740,21 @@ export default function FinancialObligationsManager({
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             <span>{isAr ? 'تم السداد' : 'Mark Paid'}</span>
+                          </button>
+                        )}
+                        {o.status !== 'paid' && (
+                          <button
+                            type="button"
+                            disabled={sendingReminderId === (o.id || o.title)}
+                            onClick={() => handleSendObligationReminder(o, readiness)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-sky-50 dark:bg-sky-950/50 hover:bg-sky-100 dark:hover:bg-sky-900/50 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 rounded-lg text-xs font-semibold transition cursor-pointer disabled:opacity-60"
+                          >
+                            <Send className="w-3 h-3" />
+                            <span>
+                              {sendingReminderId === (o.id || o.title)
+                                ? isAr ? 'جاري الإرسال...' : 'Sending...'
+                                : isAr ? 'إرسال تذكير الآن' : 'Send Email Now'}
+                            </span>
                           </button>
                         )}
                       </div>
@@ -1811,6 +2199,38 @@ export default function FinancialObligationsManager({
                   className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
                   placeholder={isAr ? 'أي تفاصيل إضافية...' : 'Vendor, installment details, cheque number...'}
                 />
+              </div>
+
+              {/* 7-Day Email Reminder Settings */}
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3 space-y-2.5">
+                <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={formReminderEnabled}
+                    onChange={(e) => setFormReminderEnabled(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 text-[#0d949b] focus:ring-[#0d949b]"
+                  />
+                  <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 leading-snug">
+                    {isAr
+                      ? 'تفعيل التذكير بالبريد قبل 7 أيام (8:00 ص · 5:00 م · 12:00 ص بتوقيت الإمارات)'
+                      : 'Enable 7-day email reminders (8:00 AM, 5:00 PM, 12:00 AM UAE time)'}
+                  </span>
+                </label>
+
+                {formReminderEnabled && (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                      {isAr ? 'البريد الإلكتروني للتنبيه (اختياري)' : 'Reminder Email (optional)'}
+                    </label>
+                    <input
+                      type="email"
+                      value={formReminderEmail}
+                      onChange={(e) => setFormReminderEmail(e.target.value)}
+                      placeholder={reminderStatus?.defaultRecipient || 'itzjustahmed@gmail.com'}
+                      className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white"
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">

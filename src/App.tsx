@@ -3556,6 +3556,7 @@ export default function App() {
                 offDays={offDays}
                 dailyTasks={dailyTasks}
                 currentUser={currentUser}
+                userProfiles={allManagedProfiles}
                 language={language}
                 onNavigateWorkspace={(ws) => {
                   const target =

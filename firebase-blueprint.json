@@ -1050,6 +1050,7 @@
         "phone": { "type": "string" },
         "email": { "type": "string" },
         "services": { "type": "array", "items": { "type": "object" } },
+        "targetMonthlyProfit": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" },
         "publishedBy": { "type": "string" }
       }
@@ -1195,6 +1196,10 @@
         "priority": { "type": "string", "enum": ["critical", "high", "medium", "low"] },
         "status": { "type": "string", "enum": ["planned", "funded", "paid"] },
         "notes": { "type": "string", "maxLength": 1000 },
+        "reminderEnabled": { "type": "boolean" },
+        "reminderEmail": { "type": "string", "maxLength": 254 },
+        "lastReminderSlotKey": { "type": "string", "maxLength": 64 },
+        "lastReminderSentAt": { "type": "string", "format": "date-time", "maxLength": 64 },
         "createdBy": { "type": "string", "maxLength": 200 },
         "createdById": { "type": "string", "maxLength": 150 },
         "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },

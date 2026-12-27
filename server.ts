@@ -225,6 +225,7 @@ async function startServer() {
   app.use('/api/push/test', createRateLimiter(60_000, 15));
   app.use('/api/whatsapp', createRateLimiter(60_000, 25));
   app.use('/api/email-archive/send-smtp', createRateLimiter(5 * 60_000, 20));
+  app.use('/api/obligations/send-reminder', createRateLimiter(5 * 60_000, 15));
   app.use('/api/analyze-contract', createRateLimiter(60_000, 20));
   app.use('/api/gemini', createRateLimiter(60_000, 35));
   app.use('/api/sales', createRateLimiter(60_000, 35));
@@ -2561,6 +2562,172 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
     }
   });
 
+  // ---------------------------------------------------------------------------
+  // Financial Obligation Email Reminders (7 days before due: 8 AM, 5 PM, 12 AM UAE)
+  // ---------------------------------------------------------------------------
+  const OBLIGATION_TIMEZONE = 'Asia/Dubai';
+  const OBLIGATION_SLOTS = [
+    { key: '08:00', hour: 8, label: '8:00 AM' },
+    { key: '17:00', hour: 17, label: '5:00 PM' },
+    { key: '00:00', hour: 0, label: '12:00 AM' },
+  ];
+
+  function escapeHtmlText(raw: unknown): string {
+    return String(raw ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function getDubaiNowParts(now: Date = new Date()): { dateStr: string; hour: number; minute: number } {
+    const formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: OBLIGATION_TIMEZONE,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+    const parts = formatter.formatToParts(now);
+    const map: Record<string, string> = {};
+    for (const p of parts) map[p.type] = p.value;
+    const rawHour = parseInt(map.hour || '0', 10);
+    return {
+      dateStr: `${map.year}-${map.month}-${map.day}`,
+      hour: rawHour === 24 ? 0 : rawHour,
+      minute: parseInt(map.minute || '0', 10),
+    };
+  }
+
+  function computeDaysDiffIso(fromIso: string, dueIso: string): number {
+    const a = fromIso.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    const b = (dueIso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!a || !b) return 999;
+    const fromUtc = Date.UTC(Number(a[1]), Number(a[2]) - 1, Number(a[3]));
+    const dueUtc = Date.UTC(Number(b[1]), Number(b[2]) - 1, Number(b[3]));
+    return Math.round((dueUtc - fromUtc) / 86_400_000);
+  }
+
+  function buildObligationReminderHtml(params: {
+    title: string;
+    category: string;
+    amount: number;
+    savedAmount: number;
+    dueDate: string;
+    daysLeft: number;
+    slotLabel: string;
+    notes?: string;
+    readinessSummary?: string;
+    isTest?: boolean;
+  }): string {
+    const remaining = Math.max(0, params.amount - params.savedAmount);
+    const pct = params.amount > 0 ? Math.min(100, Math.round((params.savedAmount / params.amount) * 100)) : 100;
+    const badgeColor = remaining <= 0 ? '#059669' : params.daysLeft <= 2 ? '#dc2626' : '#d97706';
+    const urgencyLabel =
+      remaining <= 0
+        ? 'FUNDED & READY'
+        : params.daysLeft === 0
+          ? 'DUE TODAY'
+          : params.daysLeft === 1
+            ? 'DUE TOMORROW'
+            : `${params.daysLeft} DAYS LEFT`;
+
+    return `<!doctype html><html><body style="margin:0;padding:20px;background:#f1f5f9;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#0f172a;">
+      <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0;">
+        <div style="background:#0f172a;color:#ffffff;padding:20px 24px;">
+          <div style="font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#5eead4;font-weight:700;">
+            ${params.isTest ? 'Test Reminder · ' : ''}Financial Obligation Alert (${escapeHtmlText(params.slotLabel)} UAE)
+          </div>
+          <h1 style="margin:6px 0 0;font-size:20px;line-height:1.3;">${escapeHtmlText(params.title)}</h1>
+        </div>
+        <div style="padding:24px;">
+          <div style="display:inline-block;padding:5px 12px;border-radius:999px;background:${badgeColor};color:#ffffff;font-size:11px;font-weight:700;letter-spacing:0.05em;">
+            ${escapeHtmlText(urgencyLabel)}
+          </div>
+          <table style="width:100%;border-collapse:collapse;margin-top:16px;font-size:14px;">
+            <tr><td style="padding:8px 0;color:#64748b;border-bottom:1px solid #f1f5f9;">Due Date</td><td style="padding:8px 0;text-align:right;font-weight:700;border-bottom:1px solid #f1f5f9;">${escapeHtmlText(params.dueDate)}</td></tr>
+            <tr><td style="padding:8px 0;color:#64748b;border-bottom:1px solid #f1f5f9;">Category</td><td style="padding:8px 0;text-align:right;font-weight:600;border-bottom:1px solid #f1f5f9;">${escapeHtmlText(params.category)}</td></tr>
+            <tr><td style="padding:8px 0;color:#64748b;border-bottom:1px solid #f1f5f9;">Total Amount</td><td style="padding:8px 0;text-align:right;font-weight:700;border-bottom:1px solid #f1f5f9;">AED ${Math.round(params.amount).toLocaleString()}</td></tr>
+            <tr><td style="padding:8px 0;color:#64748b;border-bottom:1px solid #f1f5f9;">Reserved So Far</td><td style="padding:8px 0;text-align:right;font-weight:600;color:#059669;border-bottom:1px solid #f1f5f9;">AED ${Math.round(params.savedAmount).toLocaleString()} (${pct}%)</td></tr>
+            <tr><td style="padding:10px 0;color:#0f172a;font-weight:700;">Remaining Needed</td><td style="padding:10px 0;text-align:right;font-weight:800;font-size:16px;color:${remaining > 0 ? '#dc2626' : '#059669'};">AED ${Math.round(remaining).toLocaleString()}</td></tr>
+          </table>
+          ${params.readinessSummary ? `<div style="margin-top:16px;padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;font-size:13px;line-height:1.5;color:#334155;"><strong>Coverage Status:</strong> ${escapeHtmlText(params.readinessSummary)}</div>` : ''}
+          ${params.notes ? `<div style="margin-top:12px;font-size:12px;color:#64748b;"><strong>Notes:</strong> ${escapeHtmlText(params.notes)}</div>` : ''}
+          <p style="margin-top:20px;font-size:11px;color:#94a3b8;">
+            Automated reminder schedule: 3 times daily (8:00 AM, 5:00 PM, 12:00 AM UAE time) starting 7 days before the due date until marked Paid.
+          </p>
+        </div>
+      </div>
+    </body></html>`;
+  }
+
+  app.get('/api/obligations/reminder-status', (_req, res) => {
+    const cfg = getSmtpConfig();
+    res.json({
+      smtpConfigured: cfg.configured,
+      defaultRecipient: cfg.defaultRecipient,
+      timezone: OBLIGATION_TIMEZONE,
+      slots: OBLIGATION_SLOTS.map((s) => s.label),
+    });
+  });
+
+  app.post('/api/obligations/send-reminder', async (req, res) => {
+    try {
+      const smtp = createSmtpTransporter();
+      if (!smtp) {
+        return res.status(503).json({
+          ok: false,
+          error: 'Server SMTP is not configured. Add SMTP_USER and SMTP_PASS (Gmail App Password) in environment secrets to send reminder emails.',
+        });
+      }
+      const to = sanitizeEmailHeader(req.body?.to || smtp.cfg.defaultRecipient);
+      if (!to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+        return res.status(400).json({ ok: false, error: 'Valid recipient email address is required.' });
+      }
+      const title = String(req.body?.title || 'Financial Obligation').slice(0, 200);
+      const dueDate = String(req.body?.dueDate || '').slice(0, 20);
+      const category = String(req.body?.category || 'other').slice(0, 60);
+      const amount = Number(req.body?.amount) || 0;
+      const savedAmount = Number(req.body?.savedAmount) || 0;
+      const notes = typeof req.body?.notes === 'string' ? req.body.notes.slice(0, 1000) : '';
+      const readinessSummary = typeof req.body?.readinessSummary === 'string' ? req.body.readinessSummary.slice(0, 600) : '';
+      const isTest = Boolean(req.body?.isTest);
+      const dubai = getDubaiNowParts();
+      const daysLeft = Math.max(0, computeDaysDiffIso(dubai.dateStr, dueDate));
+      const slotLabel = isTest ? 'Manual Check' : 'Instant Alert';
+
+      const html = buildObligationReminderHtml({
+        title,
+        category,
+        amount,
+        savedAmount,
+        dueDate,
+        daysLeft,
+        slotLabel,
+        notes,
+        readinessSummary,
+        isTest,
+      });
+
+      const info = await smtp.transporter.sendMail({
+        from: `"Wingi Finance Alerts" <${smtp.cfg.user}>`,
+        to,
+        subject: sanitizeEmailHeader(
+          `[Obligation Reminder${daysLeft <= 7 ? ` · ${daysLeft}d left` : ''}] ${title} — AED ${Math.round(amount).toLocaleString()} (Due ${dueDate})`
+        ),
+        html,
+      });
+
+      return res.json({ ok: true, to, messageId: info.messageId || `obl_${Date.now()}` });
+    } catch (err: any) {
+      console.error('[Obligation Reminder] Manual send error:', err?.message || err);
+      return res.status(500).json({ ok: false, error: err?.message || 'Failed to send reminder email.' });
+    }
+  });
+
   // Vite integration
   if (process.env.NODE_ENV !== "production") {
     // Expose /sw.js in development so Web Push registration works identically to production
@@ -3119,6 +3286,95 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
           }
         });
       }, (err: any) => console.warn('[Push Sync] billing_records listener error:', err?.message));
+
+      // 7. Financial Obligations 7-Day Email Reminder Scheduler (8:00 AM, 5:00 PM, 12:00 AM Asia/Dubai)
+      const obligationsCache = new Map<string, any>();
+      const sentObligationSlots = new Set<string>();
+      const oblColl = getClientQuery(getClientCollection(dbClient, "financial_obligations"), getClientLimit(300));
+      getClientOnSnapshot(oblColl, (snapshot: any) => {
+        obligationsCache.clear();
+        snapshot.docs.forEach((d: any) => {
+          obligationsCache.set(d.id, { id: d.id, ...d.data() });
+        });
+      }, (err: any) => console.warn('[Obligation Reminders] listener error:', err?.message));
+
+      async function checkAndSendObligationReminders() {
+        const smtp = createSmtpTransporter();
+        if (!smtp) return;
+        const dubai = getDubaiNowParts();
+        // Match exact hour within first 5 minutes so each slot sends once even across minor jitter
+        const activeSlot = OBLIGATION_SLOTS.find((s) => s.hour === dubai.hour && dubai.minute < 5);
+        if (!activeSlot) return;
+
+        const slotKey = `${dubai.dateStr}_${activeSlot.key}`;
+
+        for (const [oblId, obl] of obligationsCache.entries()) {
+          if (!obl || obl.status === 'paid' || obl.reminderEnabled === false) continue;
+          const dueDate = String(obl.dueDate || '');
+          const daysLeft = computeDaysDiffIso(dubai.dateStr, dueDate);
+          if (daysLeft < 0 || daysLeft > 7) continue;
+
+          const dedupId = `${oblId}:${slotKey}`;
+          if (sentObligationSlots.has(dedupId) || obl.lastReminderSlotKey === slotKey) continue;
+          sentObligationSlots.add(dedupId);
+
+          try {
+            const to = sanitizeEmailHeader(
+              obl.reminderEmail || archiveSettingsCache.recipientEmail || smtp.cfg.defaultRecipient
+            );
+            if (!to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) continue;
+
+            const amount = Number(obl.amount) || 0;
+            const savedAmount = Math.min(amount, Math.max(0, Number(obl.savedAmount) || 0));
+            const remaining = Math.max(0, amount - savedAmount);
+
+            const html = buildObligationReminderHtml({
+              title: obl.title || 'Financial Obligation',
+              category: obl.category || 'other',
+              amount,
+              savedAmount,
+              dueDate,
+              daysLeft,
+              slotLabel: activeSlot.label,
+              notes: obl.notes || '',
+              readinessSummary:
+                remaining <= 0
+                  ? 'Already 100% reserved and ready to pay.'
+                  : `AED ${Math.round(remaining).toLocaleString()} remaining before ${dueDate}. Check the Obligations & Profit tab for your full invoice/salary cashflow breakdown.`,
+            });
+
+            await smtp.transporter.sendMail({
+              from: `"Wingi Finance Alerts" <${smtp.cfg.user}>`,
+              to,
+              subject: sanitizeEmailHeader(
+                `[${activeSlot.label} Alert · ${daysLeft === 0 ? 'DUE TODAY' : `${daysLeft}d left`}] ${obl.title} — AED ${Math.round(amount).toLocaleString()}`
+              ),
+              html,
+            });
+
+            await getClientSetDoc(
+              getClientDoc(dbClient, "financial_obligations", oblId),
+              {
+                lastReminderSlotKey: slotKey,
+                lastReminderSentAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+              },
+              { merge: true }
+            );
+            console.log(`[Obligation Reminder] Sent ${slotKey} email for "${obl.title}" (${daysLeft}d left) -> ${to}`);
+          } catch (err: any) {
+            sentObligationSlots.delete(dedupId);
+            console.warn(`[Obligation Reminder] Failed sending ${slotKey} for ${oblId}:`, err?.message || err);
+          }
+        }
+      }
+
+      setInterval(() => {
+        checkAndSendObligationReminders().catch(() => {});
+      }, 60_000);
+      setTimeout(() => {
+        checkAndSendObligationReminders().catch(() => {});
+      }, 5_000);
 
     } catch (err: any) {
       console.warn('[Push Sync] Background watchers error:', err?.message || err);
