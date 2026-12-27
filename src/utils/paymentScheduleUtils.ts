@@ -385,7 +385,275 @@ export function calculateClientMonthlyRevenue(client: Client): number {
     return Math.round(Number(client.lastPaymentAmount) / Number(client.lastPaymentCoveredMonths));
   }
 
-  const price = Number(client.pricePerClean) || 0;
-  const freq = parseInt(String(client.frequency || '1'), 10) || 1;
-  return price * freq;
+  return getClientMonthlyBaseAmount(client);
 }
+
+/**
+ * Returns the billing cycle length in months for a client's paymentType.
+ * Returns 0 for 'after each service' (billed per visit / monthly summary of visits).
+ */
+export function getPaymentCycleMonths(paymentType?: string): number {
+  const norm = (paymentType || '').trim().toLowerCase();
+  if (norm === 'every two months' || norm === 'bi-monthly' || norm === 'bimonthly') return 2;
+  if (norm === 'every three months' || norm === 'quarterly') return 3;
+  if (norm === 'every six months' || norm === 'semi-annual' || norm === 'semiannual' || norm === 'half-yearly') return 6;
+  if (norm === 'every year' || norm === 'annual' || norm === 'yearly') return 12;
+  if (norm === 'after each service' || norm === 'per service' || norm === 'per visit') return 0;
+  return 1; // default monthly
+}
+
+/**
+ * Returns a localized display label for a client's payment plan cycle.
+ */
+export function getPaymentCycleLabel(paymentType?: string, lang: 'en' | 'ar' = 'en'): string {
+  const cycle = getPaymentCycleMonths(paymentType);
+  if (cycle === 0) return lang === 'ar' ? 'بعد كل خدمة' : 'After each service';
+  if (cycle === 2) return lang === 'ar' ? 'كل شهرين' : 'Every 2 months';
+  if (cycle === 3) return lang === 'ar' ? 'ربع سنوي (كل 3 أشهر)' : 'Quarterly (3 mo)';
+  if (cycle === 6) return lang === 'ar' ? 'نصف سنوي (كل 6 أشهر)' : 'Every 6 months';
+  if (cycle === 12) return lang === 'ar' ? 'سنوي (كل 12 شهر)' : 'Yearly (12 mo)';
+  return lang === 'ar' ? 'شهري' : 'Monthly';
+}
+
+/**
+ * Parses a client's base monthly contract value (1 month equivalent).
+ */
+export function getClientMonthlyBaseAmount(client: Client): number {
+  if (Number(client.monthlyAmountInclTax) > 0) {
+    return Math.round(Number(client.monthlyAmountInclTax) * 100) / 100;
+  }
+  const price = Number(client.pricePerClean) || 0;
+  const freqRaw = String(client.frequency || '1').trim().toLowerCase();
+  const parsedNum = parseInt(freqRaw, 10);
+  if (!isNaN(parsedNum) && parsedNum > 0) {
+    return Math.round(price * parsedNum * 100) / 100;
+  }
+  if (freqRaw === 'weekly') return Math.round(price * 4.33 * 100) / 100;
+  if (freqRaw === 'bi-weekly' || freqRaw === 'biweekly') return Math.round(price * 2.16 * 100) / 100;
+  return Math.round(price * 100) / 100;
+}
+
+/**
+ * Safely parses a YYYY-MM-DD (or ISO) string into { year, month (0-based) }.
+ */
+function parseYearMonthSafe(dateStr?: string): { year: number; month: number } | null {
+  if (!dateStr || typeof dateStr !== 'string') return null;
+  const trimmed = dateStr.trim();
+  const isoMatch = trimmed.match(/^(\d{4})-(\d{1,2})/);
+  if (isoMatch) {
+    const y = parseInt(isoMatch[1], 10);
+    const m = parseInt(isoMatch[2], 10) - 1;
+    if (y >= 2000 && y <= 2100 && m >= 0 && m <= 11) {
+      return { year: y, month: m };
+    }
+  }
+  const parsed = new Date(trimmed);
+  if (!isNaN(parsed.getTime())) {
+    return { year: parsed.getFullYear(), month: parsed.getMonth() };
+  }
+  return null;
+}
+
+export interface ClientInvoiceScheduleResult {
+  isDue: boolean;
+  cycleMonths: number;
+  cycleLabelEn: string;
+  cycleLabelAr: string;
+  monthlyBaseAmount: number;
+  cycleAmount: number; // Full amount to invoice when due (monthlyBase * cycleMonths)
+  isCoveredPrepaid: boolean;
+  isNotCycleMonth: boolean;
+  reasonEn: string;
+  reasonAr: string;
+  nextDueDate: Date;
+  nextDueLabel: string;
+  periodRangeLabel: string;
+}
+
+/**
+ * Determines whether a client is due for an invoice in the given target month/year
+ * based on their paymentType (monthly, every 2/3/6/12 months, after each service),
+ * start/registration date anchor, and active upfront paidThroughDate coverage.
+ */
+export function getClientInvoiceScheduleForMonth(
+  client: Client,
+  targetDate: Date = new Date()
+): ClientInvoiceScheduleResult {
+  const safeTarget = isNaN(targetDate.getTime()) ? new Date() : targetDate;
+  const targetYear = safeTarget.getFullYear();
+  const targetMonth = safeTarget.getMonth();
+  const targetMonthStart = new Date(targetYear, targetMonth, 1);
+
+  const cycleMonths = getPaymentCycleMonths(client.paymentType);
+  const cycleLabelEn = getPaymentCycleLabel(client.paymentType, 'en');
+  const cycleLabelAr = getPaymentCycleLabel(client.paymentType, 'ar');
+  const monthlyBaseAmount = getClientMonthlyBaseAmount(client);
+  const effectiveMultiplier = cycleMonths > 1 ? cycleMonths : 1;
+  const cycleAmount = Math.round(monthlyBaseAmount * effectiveMultiplier * 100) / 100;
+
+  const formatMonthYear = (d: Date, locale: 'en-US' | 'ar-AE' = 'en-US') =>
+    d.toLocaleDateString(locale, { month: 'short', year: 'numeric' });
+
+  const endCycleDate = new Date(targetYear, targetMonth + effectiveMultiplier - 1, 1);
+  const periodRangeLabel =
+    effectiveMultiplier > 1
+      ? `${formatMonthYear(targetMonthStart)} – ${formatMonthYear(endCycleDate)} (${effectiveMultiplier} mo)`
+      : formatMonthYear(targetMonthStart);
+
+  // 1. Check active upfront multi-month payment coverage (paidThroughDate)
+  const isPrepaidFlag =
+    client.paymentTiming === 'prepaid' ||
+    (client.paymentTiming !== 'postpaid' && Boolean(client.isPrepaidUpfront));
+  const coveredMonths = Number(client.lastPaymentCoveredMonths) || 0;
+  if (isPrepaidFlag && client.paidThroughDate && coveredMonths > 0) {
+    const end = new Date(client.paidThroughDate);
+    if (!isNaN(end.getTime())) {
+      end.setHours(23, 59, 59, 999);
+      if (end >= targetMonthStart) {
+        const nextDue = new Date(end.getFullYear(), end.getMonth() + 1, 1);
+        return {
+          isDue: false,
+          cycleMonths,
+          cycleLabelEn,
+          cycleLabelAr,
+          monthlyBaseAmount,
+          cycleAmount,
+          isCoveredPrepaid: true,
+          isNotCycleMonth: false,
+          reasonEn: `Prepaid upfront (${coveredMonths} mo) covered through ${client.paidThroughDate}.`,
+          reasonAr: `مدفوع مقدماً (${coveredMonths} أشهر) مغطى حتى ${client.paidThroughDate}.`,
+          nextDueDate: nextDue,
+          nextDueLabel: formatMonthYear(nextDue),
+          periodRangeLabel,
+        };
+      }
+    }
+  }
+
+  // 2. Non-monthly cyclic payment plans (2, 3, 6, 12 months)
+  if (cycleMonths > 1) {
+    const anchor =
+      parseYearMonthSafe(client.startDate) ||
+      parseYearMonthSafe(client.lastPaymentDate) ||
+      parseYearMonthSafe((client as { createdAt?: string }).createdAt) ||
+      { year: targetYear, month: targetMonth };
+
+    const monthDiff = (targetYear - anchor.year) * 12 + (targetMonth - anchor.month);
+    if (monthDiff < 0) {
+      const nextDue = new Date(anchor.year, anchor.month, 1);
+      const nextLabel = formatMonthYear(nextDue);
+      return {
+        isDue: false,
+        cycleMonths,
+        cycleLabelEn,
+        cycleLabelAr,
+        monthlyBaseAmount,
+        cycleAmount,
+        isCoveredPrepaid: false,
+        isNotCycleMonth: true,
+        reasonEn: `Contract starts ${nextLabel} (${cycleLabelEn}).`,
+        reasonAr: `يبدأ العقد في ${formatMonthYear(nextDue, 'ar-AE')} (${cycleLabelAr}).`,
+        nextDueDate: nextDue,
+        nextDueLabel: nextLabel,
+        periodRangeLabel,
+      };
+    }
+
+    const remainder = monthDiff % cycleMonths;
+    if (remainder !== 0) {
+      const monthsUntilNext = cycleMonths - remainder;
+      const nextDue = new Date(targetYear, targetMonth + monthsUntilNext, 1);
+      const nextLabel = formatMonthYear(nextDue);
+      return {
+        isDue: false,
+        cycleMonths,
+        cycleLabelEn,
+        cycleLabelAr,
+        monthlyBaseAmount,
+        cycleAmount,
+        isCoveredPrepaid: false,
+        isNotCycleMonth: true,
+        reasonEn: `${cycleLabelEn} plan — not due this month (Next: ${nextLabel}).`,
+        reasonAr: `خطة ${cycleLabelAr} — غير مستحق هذا الشهر (القادم: ${formatMonthYear(nextDue, 'ar-AE')}).`,
+        nextDueDate: nextDue,
+        nextDueLabel: nextLabel,
+        periodRangeLabel,
+      };
+    }
+
+    return {
+      isDue: true,
+      cycleMonths,
+      cycleLabelEn,
+      cycleLabelAr,
+      monthlyBaseAmount,
+      cycleAmount,
+      isCoveredPrepaid: false,
+      isNotCycleMonth: false,
+      reasonEn: `${cycleLabelEn} cycle due (${periodRangeLabel}).`,
+      reasonAr: `دفعة ${cycleLabelAr} مستحقة (${periodRangeLabel}).`,
+      nextDueDate: targetMonthStart,
+      nextDueLabel: formatMonthYear(targetMonthStart),
+      periodRangeLabel,
+    };
+  }
+
+  // 3. Monthly or 'after each service'
+  return {
+    isDue: true,
+    cycleMonths,
+    cycleLabelEn,
+    cycleLabelAr,
+    monthlyBaseAmount,
+    cycleAmount: monthlyBaseAmount,
+    isCoveredPrepaid: false,
+    isNotCycleMonth: false,
+    reasonEn: cycleMonths === 0 ? 'Billed after each service.' : 'Monthly billing due.',
+    reasonAr: cycleMonths === 0 ? 'تفوتر بعد كل خدمة.' : 'فاتورة شهرية مستحقة.',
+    nextDueDate: targetMonthStart,
+    nextDueLabel: formatMonthYear(targetMonthStart),
+    periodRangeLabel,
+  };
+}
+
+export interface ExpectedMonthlyCashRevenueSummary {
+  totalExpectedCash: number;
+  totalContractedMrr: number;
+  dueClients: Array<{ client: Client; schedule: ClientInvoiceScheduleResult }>;
+  skippedClients: Array<{ client: Client; schedule: ClientInvoiceScheduleResult }>;
+}
+
+/**
+ * Calculates expected cash revenue for a specific month strictly from clients
+ * who are actually scheduled to pay in that month (honoring quarterly, 6-month,
+ * annual, and prepaid upfront plans).
+ */
+export function getExpectedMonthlyCashRevenue(
+  clients: Client[],
+  targetDate: Date = new Date()
+): ExpectedMonthlyCashRevenueSummary {
+  const activeClients = clients.filter((c) => c.status === 'active');
+  let totalExpectedCash = 0;
+  let totalContractedMrr = 0;
+  const dueClients: Array<{ client: Client; schedule: ClientInvoiceScheduleResult }> = [];
+  const skippedClients: Array<{ client: Client; schedule: ClientInvoiceScheduleResult }> = [];
+
+  for (const client of activeClients) {
+    const schedule = getClientInvoiceScheduleForMonth(client, targetDate);
+    totalContractedMrr += schedule.monthlyBaseAmount;
+    if (schedule.isDue) {
+      totalExpectedCash += schedule.cycleAmount;
+      dueClients.push({ client, schedule });
+    } else {
+      skippedClients.push({ client, schedule });
+    }
+  }
+
+  return {
+    totalExpectedCash: Math.round(totalExpectedCash * 100) / 100,
+    totalContractedMrr: Math.round(totalContractedMrr * 100) / 100,
+    dueClients,
+    skippedClients,
+  };
+}
+

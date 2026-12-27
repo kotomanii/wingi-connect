@@ -36,7 +36,9 @@ import {
   getClientPaymentPeriodNumbers,
   DEFAULT_PAYMENT_PERIODS,
   matchesBillingPeriodBracket,
-  getBillingPeriodForDay
+  getBillingPeriodForDay,
+  getClientInvoiceScheduleForMonth,
+  getExpectedMonthlyCashRevenue
 } from '../utils/paymentScheduleUtils';
 import RecordUpfrontPaymentModal from './RecordUpfrontPaymentModal';
 import { calculateClientBalance, shouldSkipMonthlyInvoiceForClient, calculateAgedReceivables, generateWhatsAppDebtDemandNotice } from '../utils/clientBalanceUtils';
@@ -727,8 +729,9 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
         setDueDate(calculatedDueStr);
       }
 
-      if (!isClientPrepaid) {
-        // For Postpaid: Gather all completed services done for this client
+      const schedule = getClientInvoiceScheduleForMonth(client, new Date());
+      if (!isClientPrepaid && schedule.cycleMonths <= 1) {
+        // For monthly / per-service Postpaid: Gather completed services done for this client
         const clientDoneLogs = (serviceLogs || []).filter(
           s => (s.clientId === client.id || (client.name && s.clientName && s.clientName.toLowerCase().includes(client.name.toLowerCase()))) && s.status === 'done'
         );
@@ -738,19 +741,18 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
           const datesList = clientDoneLogs.slice(-4).map(l => l.originalDate).join(', ');
           setInvoiceNotes(`Consolidated Monthly Invoice (${clientDoneLogs.length} completed services). Executed on: ${datesList}. Rate: ${client.pricePerClean || 150} AED/visit.`);
         } else {
-          const freq = parseInt(client.frequency, 10) || 1;
-          setAmountDue((client.pricePerClean || 0) * freq);
+          setAmountDue(schedule.cycleAmount);
           setInvoiceNotes('Monthly Consolidated Maintenance Services.');
         }
       } else {
-        // For Prepaid: Default to upfront deposit or contracted value
-        const freq = parseInt(client.frequency, 10) || 1;
-        const monthlyAmt = (client.pricePerClean || 0) * freq;
-        setAmountDue(monthlyAmt);
+        // For Prepaid or Multi-Month Payment Plans (Quarterly / 6-Month / Yearly):
+        setAmountDue(schedule.cycleAmount);
         setInvoiceNotes(
-          client.paidThroughDate 
-            ? `Prepaid client covered through ${client.paidThroughDate}. Top-up / advance renewal invoice.`
-            : 'Advance Prepaid Invoice / Credit Deposit.'
+          client.paidThroughDate && schedule.isCoveredPrepaid
+            ? `Prepaid client covered through ${client.paidThroughDate}. Top-up / advance renewal invoice (${schedule.cycleLabelEn}).`
+            : schedule.cycleMonths > 1
+              ? `${schedule.cycleLabelEn} Invoice — Cycle: ${schedule.periodRangeLabel}. (${schedule.monthlyBaseAmount.toLocaleString()} AED/mo × ${schedule.cycleMonths} mo)`
+              : 'Advance Prepaid Invoice / Credit Deposit.'
         );
       }
 
@@ -918,6 +920,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
       let createdCount = 0;
       let updatedCount = 0;
       let skippedPrepaidCount = 0;
+      let skippedNotDueCount = 0;
       let skippedExistingCount = 0;
 
       // Parse target month/year from targetPeriod (e.g. "May 2026")
@@ -952,21 +955,21 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
 
       const computeClientAmount = (client: Client) => {
         const isPostpaid = client.paymentTiming === 'postpaid';
+        const schedule = getClientInvoiceScheduleForMonth(client, parsedDate);
         const clientDoneLogs = (serviceLogs || []).filter(
           s => (s.clientId === client.id || (client.name && s.clientName && s.clientName.toLowerCase().includes(client.name.toLowerCase()))) && s.status === 'done'
         );
-        const frequencyMultiplier = parseInt(client.frequency, 10) || 1;
-        let calculatedMonthlyAmount =
-          Number(client.monthlyAmountInclTax) > 0
-            ? Number(client.monthlyAmountInclTax)
-            : (client.pricePerClean || 0) * frequencyMultiplier;
-        let notes = `Period: ${targetPeriod}.`;
-        if (isPostpaid && clientDoneLogs.length > 0) {
+        let calculatedMonthlyAmount = schedule.cycleAmount;
+        let notes =
+          schedule.cycleMonths > 1
+            ? `${schedule.cycleLabelEn} Invoice — Cycle: ${schedule.periodRangeLabel} (${schedule.monthlyBaseAmount.toLocaleString()} AED/mo × ${schedule.cycleMonths} mo).`
+            : `Period: ${targetPeriod}.`;
+        if (isPostpaid && schedule.cycleMonths <= 1 && clientDoneLogs.length > 0) {
           calculatedMonthlyAmount = clientDoneLogs.length * (client.pricePerClean || 150);
           const datesList = clientDoneLogs.slice(-4).map(l => l.originalDate).join(', ');
           notes = `Monthly Invoice (${clientDoneLogs.length} completed services). Executed visits: ${datesList}. Rate: ${client.pricePerClean || 150} AED.`;
         }
-        return { isPostpaid, calculatedMonthlyAmount, notes, clientDoneLogs };
+        return { isPostpaid, calculatedMonthlyAmount, notes, clientDoneLogs, schedule };
       };
 
       // Partition into Parent-Company unified billing groups vs individual clients
@@ -998,9 +1001,11 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
       for (const group of unifiedFranchiseMap.values()) {
         const activeBranchesToBill: Client[] = [];
         for (const br of group.branches) {
-          const skipCheck = shouldSkipMonthlyInvoiceForClient(br, parsedDate);
-          if (skipCheck.shouldSkip) {
+          const sched = getClientInvoiceScheduleForMonth(br, parsedDate);
+          if (sched.isCoveredPrepaid) {
             skippedPrepaidCount++;
+          } else if (!sched.isDue) {
+            skippedNotDueCount++;
           } else {
             activeBranchesToBill.push(br);
           }
@@ -1087,10 +1092,14 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
 
       // B. Individual branch / non-franchise clients
       for (const client of individualClients) {
-        // 1. PREPAID MULTI-MONTH CHECK:
-        const skipCheck = shouldSkipMonthlyInvoiceForClient(client, parsedDate);
-        if (skipCheck.shouldSkip) {
+        // 1. PREPAID MULTI-MONTH & PAYMENT-PLAN CYCLE CHECK:
+        const schedCheck = getClientInvoiceScheduleForMonth(client, parsedDate);
+        if (schedCheck.isCoveredPrepaid) {
           skippedPrepaidCount++;
+          continue;
+        }
+        if (!schedCheck.isDue) {
+          skippedNotDueCount++;
           continue;
         }
 
@@ -1144,6 +1153,11 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
       let summaryMsg = isAr
         ? `تم إنشاء ${createdCount} فاتورة بنجاح (${updatedCount} تم تحديثها).`
         : `Success! Generated ${createdCount} invoices (${updatedCount} updated).`;
+      if (skippedNotDueCount > 0) {
+        summaryMsg += isAr
+          ? ` تم تخطي ${skippedNotDueCount} عميل لأن دفعتهم غير مستحقة هذا الشهر (خطة ربع/نصف/سنوية).`
+          : ` Skipped ${skippedNotDueCount} clients not due this month (non-monthly payment plan).`;
+      }
       if (skippedPrepaidCount > 0) {
         summaryMsg += isAr
           ? ` تم استثناء ${skippedPrepaidCount} عميل لديهم دفعات مسبقة مغطاة.`
@@ -1318,6 +1332,12 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
   const totalCollected = billingRecords.filter(r => r.status === 'paid').reduce((sum, r) => sum + (r.amountPaid || 0), 0);
   const totalOutstanding = billingRecords.filter(r => r.status !== 'paid').reduce((sum, r) => sum + (r.amountDue - r.amountPaid), 0);
   const totalLate = billingRecords.filter(r => r.status === 'late').reduce((sum, r) => sum + (r.amountDue - r.amountPaid), 0);
+
+  // Payment-plan-aware expected revenue strictly from clients due to pay THIS month
+  const expectedThisMonth = React.useMemo(
+    () => getExpectedMonthlyCashRevenue(clients, new Date()),
+    [clients]
+  );
 
   // Active Invoices Ledger Records:
   // Shows all invoices for the current active month + any unpaid/late bills from past months.
@@ -1511,6 +1531,33 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
           <div className="p-2.5 bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 rounded-xl shrink-0">
             <AlertTriangle className="w-5 h-5" />
           </div>
+        </div>
+      </div>
+
+      {/* Payment-Plan-Aware Monthly Revenue Strip */}
+      <div className="bg-slate-900 text-white rounded-2xl px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 border border-slate-800">
+        <div>
+          <span className="block text-[11px] font-semibold text-teal-300">
+            {isAr ? `الإيراد المتوقع لشهر ${currentPeriodName} (حسب خطط الدفع المستحقة)` : `Expected Revenue — ${currentPeriodName} (Due Payment Plans Only)`}
+          </span>
+          <div className="flex flex-wrap items-baseline gap-2.5 mt-0.5">
+            <span className="text-xl sm:text-2xl font-bold font-mono tabular-nums">
+              AED {expectedThisMonth.totalExpectedCash.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+            </span>
+            <span className="text-[11px] text-slate-400 tabular-nums">
+              {isAr
+                ? `${expectedThisMonth.dueClients.length} عميل مستحق هذا الشهر • ${expectedThisMonth.skippedClients.length} عميل مستثنى (غير مستحق/مقدم)`
+                : `${expectedThisMonth.dueClients.length} due this month · ${expectedThisMonth.skippedClients.length} skipped (non-monthly / prepaid)`}
+            </span>
+          </div>
+        </div>
+        <div className="text-right">
+          <span className="block text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+            {isAr ? 'قيمة العقود الشهرية (مرجعي)' : 'Contracted Monthly Base'}
+          </span>
+          <span className="font-mono font-semibold text-sm text-slate-200 tabular-nums">
+            AED {expectedThisMonth.totalContractedMrr.toLocaleString(undefined, { maximumFractionDigits: 0 })} / mo
+          </span>
         </div>
       </div>
 
@@ -5490,6 +5537,7 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
 
         const parsedTargetDate = new Date(autoGenPeriod);
         let coveredCount = 0;
+        let notDueCount = 0;
         let alreadyInvoicedCount = 0;
         let readyToBillCount = 0;
         let estimatedTotal = 0;
@@ -5523,16 +5571,24 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
           title: string;
           subtitle: string;
           amount: number;
-          status: 'prepaid' | 'invoiced' | 'ready';
+          status: 'prepaid' | 'not_due' | 'invoiced' | 'ready';
+          statusNote?: string;
           isConsolidated?: boolean;
         };
         const previewRows: AutoGenPreviewRow[] = [];
 
         unifiedFranchiseMap.forEach((group, gKey) => {
           const activeBranchesToBill: Client[] = [];
+          let groupPrepaid = 0;
+          let groupNotDue = 0;
           group.branches.forEach(br => {
-            if (shouldSkipMonthlyInvoiceForClient(br, parsedTargetDate).shouldSkip) {
+            const sched = getClientInvoiceScheduleForMonth(br, parsedTargetDate);
+            if (sched.isCoveredPrepaid) {
               coveredCount++;
+              groupPrepaid++;
+            } else if (!sched.isDue) {
+              notDueCount++;
+              groupNotDue++;
             } else {
               activeBranchesToBill.push(br);
             }
@@ -5550,9 +5606,8 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
           );
 
           const groupTotal = (activeBranchesToBill.length > 0 ? activeBranchesToBill : group.branches).reduce((sum, br) => {
-            const freq = parseInt(br.frequency, 10) || 1;
-            const brTotal = Number(br.monthlyAmountInclTax) > 0 ? Number(br.monthlyAmountInclTax) : (br.pricePerClean || 0) * freq;
-            return sum + brTotal;
+            const sched = getClientInvoiceScheduleForMonth(br, parsedTargetDate);
+            return sum + sched.cycleAmount;
           }, 0);
 
           if (activeBranchesToBill.length === 0) {
@@ -5563,7 +5618,8 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                 ? `فاتورة مجمعة (${group.branches.length} فروع)`
                 : `Consolidated (${group.branches.length} branches)`,
               amount: groupTotal,
-              status: 'prepaid',
+              status: groupNotDue >= groupPrepaid ? 'not_due' : 'prepaid',
+              statusNote: groupNotDue >= groupPrepaid ? (isAr ? 'غير مستحق هذا الشهر' : 'Not Due') : undefined,
               isConsolidated: true,
             });
             return;
@@ -5599,16 +5655,28 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
         });
 
         individualClients.forEach(c => {
-          const skipCheck = shouldSkipMonthlyInvoiceForClient(c, parsedTargetDate);
-          const freq = parseInt(c.frequency, 10) || 1;
-          const price = Number(c.monthlyAmountInclTax) > 0 ? Number(c.monthlyAmountInclTax) : (c.pricePerClean || 0) * freq;
-          const periodLabel = c.paymentDuePeriod ? `Period: ${c.paymentDuePeriod}` : (c.paymentDueDayEnd ? `Day ${c.paymentDueDayEnd}` : 'Standard 10th');
+          const sched = getClientInvoiceScheduleForMonth(c, parsedTargetDate);
+          const price = sched.cycleAmount;
+          const basePeriodLabel = c.paymentDuePeriod ? `Period: ${c.paymentDuePeriod}` : (c.paymentDueDayEnd ? `Day ${c.paymentDueDayEnd}` : 'Standard 10th');
+          const periodLabel = `${basePeriodLabel} · ${isAr ? sched.cycleLabelAr : sched.cycleLabelEn}`;
           const displayTitle = c.isFranchise && c.branchName ? `${c.name} (${c.branchName})` : c.name;
 
           const rowKey = c.id || `${c.name}_${displayTitle}`;
-          if (skipCheck.shouldSkip) {
+          if (sched.isCoveredPrepaid) {
             coveredCount++;
             previewRows.push({ key: rowKey, title: displayTitle, subtitle: periodLabel, amount: price, status: 'prepaid' });
+            return;
+          }
+          if (!sched.isDue) {
+            notDueCount++;
+            previewRows.push({
+              key: rowKey,
+              title: displayTitle,
+              subtitle: `${periodLabel} · ${isAr ? 'القادم:' : 'Next:'} ${sched.nextDueLabel}`,
+              amount: price,
+              status: 'not_due',
+              statusNote: isAr ? `القادم ${sched.nextDueLabel}` : `Next ${sched.nextDueLabel}`,
+            });
             return;
           }
           const alreadyExists = billingRecords.some(r => r.clientId === c.id && r.billingPeriod?.trim().toLowerCase() === autoGenPeriod.trim().toLowerCase());
@@ -5619,7 +5687,13 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
           }
           readyToBillCount++;
           estimatedTotal += price;
-          previewRows.push({ key: rowKey, title: displayTitle, subtitle: periodLabel, amount: price, status: 'ready' });
+          previewRows.push({
+            key: rowKey,
+            title: displayTitle,
+            subtitle: sched.cycleMonths > 1 ? `${periodLabel} · ${sched.periodRangeLabel}` : periodLabel,
+            amount: price,
+            status: 'ready',
+          });
         });
 
         const currMonthName = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
@@ -5768,10 +5842,10 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                 </div>
 
                 {/* 3. Live Metrics Summary Banner */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-slate-50 p-3.5 rounded-2xl border border-slate-200 text-center">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 bg-slate-50 p-3.5 rounded-2xl border border-slate-200 text-center">
                   <div className="bg-white p-2 rounded-xl border border-slate-200 shadow-2xs">
                     <span className="block text-[8.5px] font-bold text-slate-400 uppercase">
-                      {isAr ? 'العملاء بالفترة' : 'Matched In Interval'}
+                      {isAr ? 'العملاء بالفترة' : 'Matched'}
                     </span>
                     <span className="text-sm font-black font-mono text-slate-800">
                       {matchedClients.length}
@@ -5780,16 +5854,25 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
 
                   <div className="bg-white p-2 rounded-xl border border-slate-200 shadow-2xs">
                     <span className="block text-[8.5px] font-bold text-emerald-600 uppercase">
-                      {isAr ? 'مفوترة مسبقاً' : 'Already Invoiced'}
+                      {isAr ? 'مفوترة مسبقاً' : 'Already Billed'}
                     </span>
                     <span className="text-sm font-black font-mono text-emerald-600">
                       {alreadyInvoicedCount}
                     </span>
                   </div>
 
+                  <div className="bg-white p-2 rounded-xl border border-sky-200 shadow-2xs bg-sky-50/40">
+                    <span className="block text-[8.5px] font-bold text-sky-700 uppercase">
+                      {isAr ? 'خطة غير مستحقة' : 'Not Due (Cycle)'}
+                    </span>
+                    <span className="text-sm font-black font-mono text-sky-700">
+                      {notDueCount}
+                    </span>
+                  </div>
+
                   <div className="bg-white p-2 rounded-xl border border-slate-200 shadow-2xs">
                     <span className="block text-[8.5px] font-bold text-amber-600 uppercase">
-                      {isAr ? 'مستثناة (مقدم)' : 'Prepaid (Skipped)'}
+                      {isAr ? 'مستثناة (مقدم)' : 'Prepaid Skip'}
                     </span>
                     <span className="text-sm font-black font-mono text-amber-600">
                       {coveredCount}
@@ -5852,15 +5935,19 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                               {row.amount.toLocaleString()} AED
                             </span>
                             {row.status === 'prepaid' ? (
-                              <span className="px-2 py-0.5 rounded-full text-[8.5px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                              <span className="px-2 py-0.5 rounded-full text-[8.5px] font-bold bg-amber-100 text-amber-800 border border-amber-200 whitespace-nowrap">
                                 {isAr ? 'دفعة مقدمة' : 'Prepaid Skip'}
                               </span>
+                            ) : row.status === 'not_due' ? (
+                              <span className="px-2 py-0.5 rounded-full text-[8.5px] font-bold bg-sky-100 text-sky-800 border border-sky-200 whitespace-nowrap">
+                                {row.statusNote || (isAr ? 'غير مستحق' : 'Not Due')}
+                              </span>
                             ) : row.status === 'invoiced' ? (
-                              <span className="px-2 py-0.5 rounded-full text-[8.5px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                              <span className="px-2 py-0.5 rounded-full text-[8.5px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 whitespace-nowrap">
                                 {isAr ? 'مفوتر مسبقاً' : 'Invoiced ✓'}
                               </span>
                             ) : (
-                              <span className="px-2 py-0.5 rounded-full text-[8.5px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
+                              <span className="px-2 py-0.5 rounded-full text-[8.5px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200 whitespace-nowrap">
                                 {isAr ? 'جاهز للفوترة' : 'Ready'}
                               </span>
                             )}

@@ -20,6 +20,7 @@ import {
   Split,
   TrendingUp,
   User,
+  Wallet,
 } from 'lucide-react';
 
 export interface HubModuleMeta {
@@ -178,6 +179,16 @@ export const OPERATIONS_HUB_MODULES: HubModuleMeta[] = [
     description: 'Client profit distribution, telecom & fuel expense allocations.',
   },
   {
+    id: 'financial_obligations',
+    label: 'Obligations, Profit & Payroll',
+    labelAr: 'الالتزامات والأرباح والرواتب',
+    category: 'Business & Resources',
+    categoryAr: 'الأعمال والموارد',
+    icon: Wallet,
+    color: 'text-teal-600 bg-teal-50 dark:bg-teal-950/40 border-teal-200 dark:border-teal-800',
+    description: 'Owner & Manager planner for future financial obligations, profit summary, and employee salaries.',
+  },
+  {
     id: 'templates',
     label: 'Template Studio',
     labelAr: 'أستوديو القوالب',
@@ -267,6 +278,11 @@ export const getRoleDefaultPermission = (tabId: string, role: string): 'unlocked
   // Strictly owner-only administrator dashboard
   if (tabId === 'monthly_summary' || tabId === 'owner_payment_schedule') {
     return normRole === 'owner' ? 'unlocked' : 'locked';
+  }
+
+  // Strictly owner & manager financial obligations, profit summary, and salaries desk
+  if (tabId === 'financial_obligations') {
+    return ['owner', 'manager'].includes(normRole) ? 'unlocked' : 'locked';
   }
 
   if (normRole === 'owner' || normRole === 'admin') return 'unlocked';

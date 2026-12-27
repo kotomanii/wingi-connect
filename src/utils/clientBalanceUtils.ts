@@ -1,5 +1,9 @@
 import { Client, ServiceLog, BillingRecord } from '../types';
-import { calculateUpfrontPaidThroughDate, getClientPaymentPeriodNumbers } from './paymentScheduleUtils';
+import {
+  calculateUpfrontPaidThroughDate,
+  getClientInvoiceScheduleForMonth,
+  getClientPaymentPeriodNumbers,
+} from './paymentScheduleUtils';
 
 export interface ClientBalanceMetrics {
   clientId: string;
@@ -251,30 +255,19 @@ export function shouldSkipMonthlyInvoiceForClient(
   client: Client,
   targetDate: Date = new Date()
 ): { shouldSkip: boolean; reasonEn: string; reasonAr: string } {
-  const isPrepaid = client.paymentTiming === 'prepaid' || (client.paymentTiming !== 'postpaid' && Boolean(client.isPrepaidUpfront));
-  
-  if (!isPrepaid) {
-    return { shouldSkip: false, reasonEn: 'Client is postpaid; monthly invoice required.', reasonAr: 'عميل آجل؛ مطلوب فاتورة شهرية.' };
+  const schedule = getClientInvoiceScheduleForMonth(client, targetDate);
+  if (!schedule.isDue) {
+    return {
+      shouldSkip: true,
+      reasonEn: schedule.reasonEn,
+      reasonAr: schedule.reasonAr,
+    };
   }
-
-  const paidThrough = client.paidThroughDate;
-  const coveredMonths = Number(client.lastPaymentCoveredMonths) || 0;
-
-  if (paidThrough && coveredMonths > 0) {
-    const end = new Date(paidThrough);
-    end.setHours(23, 59, 59, 999);
-    
-    // Check if target billing month is within the paid through range
-    if (end >= targetDate) {
-      return {
-        shouldSkip: true,
-        reasonEn: `Prepaid upfront (${coveredMonths} months) covered through ${paidThrough}. No monthly invoice generated.`,
-        reasonAr: `مدفوع مقدماً (${coveredMonths} أشهر) مغطى حتى ${paidThrough}. لن يتم إصدار فاتورة شهرية.`,
-      };
-    }
-  }
-
-  return { shouldSkip: false, reasonEn: 'Prepaid coverage expired or not set.', reasonAr: 'التغطية المسبقة منتهية أو غير محددة.' };
+  return {
+    shouldSkip: false,
+    reasonEn: schedule.reasonEn,
+    reasonAr: schedule.reasonAr,
+  };
 }
 
 export interface ClientAgingBucket {

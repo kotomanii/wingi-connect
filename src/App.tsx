@@ -490,7 +490,7 @@ export default function App() {
     }
     return true;
   });
-  const [activeMainTab, setActiveMainTab] = useState<'monthly_summary' | 'daily_tasks' | 'contracts' | 'client_cards' | 'schedules' | 'logistics' | 'trip' | 'accounting' | 'income_split' | 'owner_payment_schedule' | 'it_desk' | 'profile_settings' | 'expenses' | 'whatsapp' | 'archive' | 'photo_audit' | 'email_backup' | 'sales_desk' | 'templates' | 'route_schedule_ops' | 'team_chat' | 'messages'>('contracts');
+  const [activeMainTab, setActiveMainTab] = useState<'monthly_summary' | 'daily_tasks' | 'contracts' | 'client_cards' | 'schedules' | 'logistics' | 'trip' | 'accounting' | 'income_split' | 'financial_obligations' | 'owner_payment_schedule' | 'it_desk' | 'profile_settings' | 'expenses' | 'whatsapp' | 'archive' | 'photo_audit' | 'email_backup' | 'sales_desk' | 'templates' | 'route_schedule_ops' | 'team_chat' | 'messages'>('contracts');
   const [dailyTasks, setDailyTasks] = useState<DailyTask[]>([]);
   const [isFloatingChatOpen, setIsFloatingChatOpen] = useState<boolean>(false);
   const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
@@ -2041,6 +2041,11 @@ export default function App() {
     // Owner payment schedule is strictly Owner-only
     if (tab === 'owner_payment_schedule') {
       return isOwner;
+    }
+
+    // Future financial obligations, profit summary & salaries: strictly Owner & Manager only
+    if (tab === 'financial_obligations') {
+      return isStrictOwner || userRole === 'manager';
     }
 
     // Profile settings is always available so users can customize language, theme, or sign out
@@ -3688,6 +3693,7 @@ export default function App() {
                 billingRecords={billingRecords}
                 serviceLogs={fullyMergedServiceLogs}
                 currentUser={currentUser}
+                userProfiles={allManagedProfiles}
                 canExportReports={isTabAllowed('reports_vat_export')}
                 onSendWhatsApp={handleSendWhatsAppTrigger}
                 activeSubTab={activeSubTab as FinanceSubTab}
@@ -3695,6 +3701,7 @@ export default function App() {
                 allowedSubTabs={{
                   accounting: isTabAllowed('accounting'),
                   incomeSplit: isTabAllowed('income_split'),
+                  financialObligations: isTabAllowed('financial_obligations'),
                   ownerPaymentSchedule: isTabAllowed('owner_payment_schedule'),
                   expenses: isTabAllowed('expenses'),
                 }}

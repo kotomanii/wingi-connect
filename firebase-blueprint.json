@@ -881,6 +881,10 @@
         "linkedGoogleEmail": { "type": "string" },
         "linkedAppleUid": { "type": "string" },
         "linkedAppleEmail": { "type": "string" },
+        "monthlySalary": { "type": "number" },
+        "salaryPayDay": { "type": "number" },
+        "salaryActive": { "type": "boolean" },
+        "salaryNotes": { "type": "string", "maxLength": 500 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "role", "email"]
@@ -1176,6 +1180,27 @@
         "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
       },
       "required": ["title", "category", "priority", "status", "dueDate", "createdAt"]
+    },
+    "financial_obligation": {
+      "title": "Future Financial Obligation",
+      "description": "Planned upcoming company payment (rent, visas, licenses, loans, equipment) for profit-cut reserve planning.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "enum": ["rent", "visas_pro", "trade_license", "vehicle_insurance", "vehicle_registration", "loan_installment", "equipment", "utilities_telecom", "taxes_vat", "maintenance", "salaries_bonus", "other"] },
+        "amount": { "type": "number" },
+        "savedAmount": { "type": "number" },
+        "dueDate": { "type": "string", "format": "date", "maxLength": 20 },
+        "recurrence": { "type": "string", "enum": ["once", "monthly", "quarterly", "semi_annual", "annual"] },
+        "priority": { "type": "string", "enum": ["critical", "high", "medium", "low"] },
+        "status": { "type": "string", "enum": ["planned", "funded", "paid"] },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "string", "maxLength": 200 },
+        "createdById": { "type": "string", "maxLength": 150 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["title", "category", "amount", "dueDate", "recurrence", "priority", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -1342,6 +1367,10 @@
     "/daily_tasks/{taskId}": {
       "schema": "daily_task",
       "description": "Shared cloud-synced daily tasks connected to the Monthly Summary dashboard and off-app push alerts."
+    },
+    "/financial_obligations/{obligationId}": {
+      "schema": "financial_obligation",
+      "description": "Future financial obligations planned by Owner and Manager with profit-cut readiness schedules."
     }
   }
 }

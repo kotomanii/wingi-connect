@@ -1,5 +1,5 @@
 import React, { useEffect, Suspense } from 'react';
-import { CreditCard, Split, Crown, ShoppingCart, Download } from 'lucide-react';
+import { CreditCard, Split, Crown, ShoppingCart, Download, Wallet } from 'lucide-react';
 import { BillingRecord, Client, ServiceLog, UserProfile } from '../types';
 import { useLanguage } from '../utils/LanguageContext';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
@@ -10,10 +10,12 @@ const AccountingManager = lazyWithRetry(() => import('./AccountingManager'));
 const IncomeSplitManager = lazyWithRetry(() => import('./IncomeSplitManager'));
 const OwnerPaymentScheduleDesk = lazyWithRetry(() => import('./OwnerPaymentScheduleDesk'));
 const ConsumablesView = lazyWithRetry(() => import('./ConsumablesView'));
+const FinancialObligationsManager = lazyWithRetry(() => import('./FinancialObligationsManager'));
 
 export type FinanceSubTab =
   | 'accounting'
   | 'income_split'
+  | 'financial_obligations'
   | 'owner_payment_schedule'
   | 'expenses';
 
@@ -22,6 +24,7 @@ interface FinanceHubProps {
   billingRecords: BillingRecord[];
   serviceLogs: ServiceLog[];
   currentUser: UserProfile;
+  userProfiles?: UserProfile[];
   canExportReports: boolean;
   onSendWhatsApp: (
     client: Client,
@@ -40,6 +43,7 @@ interface FinanceHubProps {
   allowedSubTabs: {
     accounting: boolean;
     incomeSplit: boolean;
+    financialObligations: boolean;
     ownerPaymentSchedule: boolean;
     expenses: boolean;
   };
@@ -50,6 +54,7 @@ export default function FinanceHub({
   billingRecords,
   serviceLogs,
   currentUser,
+  userProfiles = [],
   canExportReports,
   onSendWhatsApp,
   activeSubTab,
@@ -63,11 +68,13 @@ export default function FinanceHub({
     const isCurrentAllowed =
       (activeSubTab === 'accounting' && allowedSubTabs.accounting) ||
       (activeSubTab === 'income_split' && allowedSubTabs.incomeSplit) ||
+      (activeSubTab === 'financial_obligations' && allowedSubTabs.financialObligations) ||
       (activeSubTab === 'owner_payment_schedule' && allowedSubTabs.ownerPaymentSchedule) ||
       (activeSubTab === 'expenses' && allowedSubTabs.expenses);
 
     if (!isCurrentAllowed) {
       if (allowedSubTabs.accounting) onSubTabChange('accounting');
+      else if (allowedSubTabs.financialObligations) onSubTabChange('financial_obligations');
       else if (allowedSubTabs.incomeSplit) onSubTabChange('income_split');
       else if (allowedSubTabs.expenses) onSubTabChange('expenses');
       else if (allowedSubTabs.ownerPaymentSchedule) onSubTabChange('owner_payment_schedule');
@@ -76,6 +83,7 @@ export default function FinanceHub({
     activeSubTab,
     allowedSubTabs.accounting,
     allowedSubTabs.incomeSplit,
+    allowedSubTabs.financialObligations,
     allowedSubTabs.ownerPaymentSchedule,
     allowedSubTabs.expenses,
   ]);
@@ -109,6 +117,16 @@ export default function FinanceHub({
             description: isAr ? 'توزيع الإيرادات والمصروفات' : 'Revenue & bill allocation',
             icon: Split,
             iconColorClass: 'text-sky-600 dark:text-sky-400',
+            group: isAr ? 'الإدارة والتوزيع' : 'Planning',
+          }
+        : null,
+      allowedSubTabs.financialObligations
+        ? {
+            id: 'financial_obligations',
+            label: isAr ? 'الالتزامات والأرباح' : 'Obligations & Profit',
+            description: isAr ? 'خطة الالتزامات، ملخص الربح والرواتب' : 'Future obligations, profit & payroll',
+            icon: Wallet,
+            iconColorClass: 'text-teal-600 dark:text-teal-400',
             group: isAr ? 'الإدارة والتوزيع' : 'Planning',
           }
         : null,
@@ -180,6 +198,15 @@ export default function FinanceHub({
             currentUser={currentUser}
             hasExtraAccess={allowedSubTabs.expenses}
             canExportReports={canExportReports}
+          />
+        )}
+
+        {activeSubTab === 'financial_obligations' && allowedSubTabs.financialObligations && (
+          <FinancialObligationsManager
+            clients={clients}
+            billingRecords={billingRecords}
+            currentUser={currentUser}
+            userProfiles={userProfiles}
           />
         )}
 

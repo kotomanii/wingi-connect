@@ -12,6 +12,7 @@ import {
   ArrowUpRight,
 } from 'lucide-react';
 import { canViewFinancials } from '../utils/roleUtils';
+import { getExpectedMonthlyCashRevenue } from '../utils/paymentScheduleUtils';
 
 interface DashboardStatsProps {
   clients: Client[];
@@ -55,32 +56,13 @@ export default function DashboardStats({
       }
     };
 
-    const getMonthlyCleans = (freq: string) => {
-      const num = parseInt(freq, 10);
-      if (!isNaN(num)) return num;
-      switch (freq) {
-        case 'weekly':
-          return 4.33;
-        case 'bi-weekly':
-          return 2.16;
-        case 'monthly':
-          return 1.0;
-        default:
-          return 0.0;
-      }
-    };
-
     const cleaningsPerWeek = activeClients.reduce((sum, c) => sum + getWeeklyWeight(c.frequency), 0);
     const estimatedMonthlyVisits = Math.round(cleaningsPerWeek * 4.33);
 
-    const estimatedMonthlyRevenue = Math.round(
-      activeClients.reduce((sum, c) => {
-        if (c.lastPaymentAmount && c.lastPaymentCoveredMonths && Number(c.lastPaymentCoveredMonths) > 0) {
-          return sum + Math.round(Number(c.lastPaymentAmount) / Number(c.lastPaymentCoveredMonths));
-        }
-        return sum + getMonthlyCleans(c.frequency) * (c.pricePerClean || 0);
-      }, 0)
-    );
+    const cashSummary = getExpectedMonthlyCashRevenue(clients, new Date());
+    const estimatedMonthlyRevenue = Math.round(cashSummary.totalExpectedCash);
+    const dueClientsCount = cashSummary.dueClients.length;
+    const skippedClientsCount = cashSummary.skippedClients.length;
 
     const gtcCount = activeClients.filter((c) => c.serviceType && c.serviceType.includes('GTC')).length;
     const gtcPercent = activeCount > 0 ? Math.round((gtcCount / activeCount) * 100) : 0;
@@ -102,6 +84,8 @@ export default function DashboardStats({
       cleaningsPerWeek,
       estimatedMonthlyVisits,
       estimatedMonthlyRevenue,
+      dueClientsCount,
+      skippedClientsCount,
       gtcPercent,
       maintenanceCount,
       workloadPct,
@@ -195,8 +179,8 @@ export default function DashboardStats({
               {showMoney
                 ? showRevenueValue
                   ? isAr
-                    ? 'إجمالي العقود النشطة والدفعات المقدمة'
-                    : 'Recurring revenue from active contracts'
+                    ? `${metrics.dueClientsCount} عميل مستحق هذا الشهر · ${metrics.skippedClientsCount} غير مستحق/مقدم`
+                    : `${metrics.dueClientsCount} due this month · ${metrics.skippedClientsCount} skipped`
                   : isAr
                     ? 'اضغط إظهار لعرض الرقم الشهري'
                     : 'Protected figure · click Show to reveal'
@@ -208,7 +192,7 @@ export default function DashboardStats({
 
           <div className="relative flex items-center gap-1.5 text-[11px] font-medium text-emerald-400">
             <TrendingUp className="w-3.5 h-3.5" />
-            <span>{isAr ? 'حساب تلقائي مباشر' : 'Live MRR calculation'}</span>
+            <span>{isAr ? 'العملاء المستحق دفعهم هذا الشهر' : 'Due payment plans this month'}</span>
           </div>
         </div>
 

@@ -25,6 +25,7 @@ export type LegacyOrCanonicalTab =
   | 'email_backup'
   | 'accounting'
   | 'income_split'
+  | 'financial_obligations'
   | 'owner_payment_schedule'
   | 'expenses'
   | 'whatsapp'
@@ -58,6 +59,7 @@ export const TAB_TO_WORKSPACE_MAP: Record<string, WorkspaceRouteTarget> = {
 
   accounting: { workspace: 'accounting', subTab: 'accounting' },
   income_split: { workspace: 'accounting', subTab: 'income_split' },
+  financial_obligations: { workspace: 'accounting', subTab: 'financial_obligations' },
   owner_payment_schedule: { workspace: 'accounting', subTab: 'owner_payment_schedule' },
   expenses: { workspace: 'accounting', subTab: 'expenses' },
 
@@ -77,7 +79,7 @@ export const WORKSPACE_MEMBER_TABS: Record<WorkspaceId, string[]> = {
   contracts: ['contracts', 'client_cards', 'sales_desk'],
   route_schedule_ops: ['schedules', 'trip', 'route_schedule_ops', 'logistics'],
   archive: ['archive', 'photo_audit', 'email_backup'],
-  accounting: ['accounting', 'income_split', 'owner_payment_schedule', 'expenses'],
+  accounting: ['accounting', 'income_split', 'financial_obligations', 'owner_payment_schedule', 'expenses'],
   whatsapp: ['whatsapp', 'templates'],
   messages: ['messages', 'team_chat'],
   it_desk: ['it_desk'],

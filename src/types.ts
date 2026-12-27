@@ -402,6 +402,10 @@ export interface UserProfile {
   linkedGoogleEmail?: string;
   linkedAppleUid?: string;
   linkedAppleEmail?: string;
+  monthlySalary?: number;
+  salaryPayDay?: number; // Day of month (1-31)
+  salaryActive?: boolean;
+  salaryNotes?: string;
 }
 
 export interface PendingSignup {
@@ -880,3 +884,39 @@ export interface DailyTask {
   createdAt: string; // ISO string
   updatedAt?: string; // ISO string
 }
+
+export type ObligationCategory =
+  | 'rent'
+  | 'visas_pro'
+  | 'trade_license'
+  | 'vehicle_insurance'
+  | 'vehicle_registration'
+  | 'loan_installment'
+  | 'equipment'
+  | 'utilities_telecom'
+  | 'taxes_vat'
+  | 'maintenance'
+  | 'salaries_bonus'
+  | 'other';
+
+export type ObligationRecurrence = 'once' | 'monthly' | 'quarterly' | 'semi_annual' | 'annual';
+export type ObligationPriority = 'critical' | 'high' | 'medium' | 'low';
+export type ObligationStatus = 'planned' | 'funded' | 'paid';
+
+export interface FinancialObligation {
+  id?: string;
+  title: string;
+  category: ObligationCategory;
+  amount: number;
+  savedAmount?: number;
+  dueDate: string; // YYYY-MM-DD
+  recurrence: ObligationRecurrence;
+  priority: ObligationPriority;
+  status: ObligationStatus;
+  notes?: string;
+  createdBy?: string;
+  createdById?: string;
+  createdAt: string; // ISO string
+  updatedAt?: string; // ISO string
+}
+
