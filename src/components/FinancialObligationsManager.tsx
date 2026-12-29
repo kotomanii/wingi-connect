@@ -56,6 +56,7 @@ import {
   calculateObligationDateWindowReadiness,
   ObligationWindowReadiness,
 } from '../utils/financialReadinessUtils';
+import { buildApiUrl } from '../utils/pushNotifications';
 
 interface FinancialObligationsManagerProps {
   clients: Client[];
@@ -184,11 +185,17 @@ export default function FinancialObligationsManager({
   // Per-obligation action plan expansion & email reminder state
   const [expandedActionIds, setExpandedActionIds] = useState<Record<string, boolean>>({});
   const [sendingReminderId, setSendingReminderId] = useState<string | null>(null);
+  const [testingSmtp, setTestingSmtp] = useState(false);
   const [reminderStatus, setReminderStatus] = useState<{
     smtpConfigured: boolean;
     defaultRecipient: string;
     timezone: string;
     slots: string[];
+    fromName?: string | null;
+    fromAddress?: string | null;
+    smtpPort?: number | null;
+    tlsMode?: string | null;
+    aliasConfigured?: boolean;
   } | null>(null);
 
   // Quick reserve adjust state
@@ -245,7 +252,7 @@ export default function FinancialObligationsManager({
   useEffect(() => {
     if (!isAuthorized) return;
     let active = true;
-    fetch('/api/obligations/reminder-status')
+    fetch(buildApiUrl('/api/obligations/reminder-status'))
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!active || !data) return;
@@ -256,6 +263,11 @@ export default function FinancialObligationsManager({
           slots: Array.isArray(data.slots) && data.slots.length > 0
             ? data.slots.map((s: any) => (typeof s === 'string' ? s : String(s?.label || s?.time || '')))
             : ['8:00 AM', '5:00 PM', '12:00 AM'],
+          fromName: data.fromName ? String(data.fromName) : null,
+          fromAddress: data.fromAddress ? String(data.fromAddress) : null,
+          smtpPort: typeof data.smtpPort === 'number' ? data.smtpPort : null,
+          tlsMode: data.tlsMode ? String(data.tlsMode) : null,
+          aliasConfigured: Boolean(data.aliasConfigured),
         });
       })
       .catch(() => {
@@ -666,7 +678,7 @@ export default function FinancialObligationsManager({
         }
       }
 
-      const res = await fetch('/api/obligations/send-reminder', {
+      const res = await fetch(buildApiUrl('/api/obligations/send-reminder'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -700,6 +712,37 @@ export default function FinancialObligationsManager({
       );
     } finally {
       setSendingReminderId(null);
+    }
+  };
+
+  const handleSendSmtpTest = async () => {
+    setTestingSmtp(true);
+    try {
+      const res = await fetch(buildApiUrl('/api/smtp/test'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || 'SMTP test failed');
+      }
+      const identity = `${data.fromName || 'Wingi Solutions'} <${data.fromAddress || 'info@wingico.com'}>`;
+      notify(
+        isAr
+          ? `تم التحقق وإرسال بريد تجريبي إلى ${data.to} من ${identity}`
+          : `SMTP verified — test email sent to ${data.to} from ${identity}.`
+      );
+    } catch (err: any) {
+      notify(
+        err?.message ||
+          (isAr
+            ? 'فشل اختبار SMTP — تحقق من إعدادات الخادم.'
+            : 'SMTP test failed — check server environment variables.'),
+        'error'
+      );
+    } finally {
+      setTestingSmtp(false);
     }
   };
 
@@ -1320,20 +1363,38 @@ export default function FinancialObligationsManager({
                 <p className="text-[11px] opacity-85">
                   {reminderStatus?.smtpConfigured
                     ? isAr
-                      ? `خدمة البريد مفعّلة · المستلم الافتراضي: ${reminderStatus.defaultRecipient}`
-                      : `Email delivery active · Default recipient: ${reminderStatus.defaultRecipient}`
+                      ? `خدمة البريد مفعّلة · المرسل: ${reminderStatus.fromName || 'Wingi Solutions'} <${reminderStatus.fromAddress || 'info@wingico.com'}> · ${reminderStatus.tlsMode || 'STARTTLS'} · المستلم: ${reminderStatus.defaultRecipient}`
+                      : `Email delivery active · From: ${reminderStatus.fromName || 'Wingi Solutions'} <${reminderStatus.fromAddress || 'info@wingico.com'}> · ${reminderStatus.tlsMode || 'STARTTLS'} · To: ${reminderStatus.defaultRecipient}`
                     : isAr
-                      ? `تم جدولة التذكيرات إلى ${reminderStatus?.defaultRecipient || 'itzjustahmed@gmail.com'} (تأكد من ضبط SMTP_USER و SMTP_PASS في إعدادات الخادم للإرسال التلقائي).`
-                      : `Scheduled for ${reminderStatus?.defaultRecipient || 'itzjustahmed@gmail.com'} — configure SMTP_USER & SMTP_PASS on the server to enable unattended delivery.`}
+                      ? `تم جدولة التذكيرات إلى ${reminderStatus?.defaultRecipient || 'itzjustahmed@gmail.com'} (اضبط SMTP_HOST و SMTP_PORT و SMTP_USER و SMTP_PASS و SMTP_FROM في إعدادات الخادم).`
+                      : `Scheduled for ${reminderStatus?.defaultRecipient || 'itzjustahmed@gmail.com'} — configure SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASS & SMTP_FROM on the server to enable unattended delivery.`}
                 </p>
               </div>
             </div>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/75 dark:bg-slate-900/60 border border-current/15 text-[10px] font-bold uppercase tracking-wide shrink-0 self-start sm:self-center">
-              <Mail className="w-3 h-3" />
-              {reminderStatus?.smtpConfigured
-                ? isAr ? 'نشط' : 'Live'
-                : isAr ? 'بانتظار SMTP' : 'Pending SMTP'}
-            </span>
+            <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+              <button
+                type="button"
+                onClick={handleSendSmtpTest}
+                disabled={testingSmtp || !reminderStatus?.smtpConfigured}
+                title={
+                  !reminderStatus?.smtpConfigured
+                    ? isAr ? 'اضبط متغيرات SMTP أولاً' : 'Configure SMTP env vars on the server first'
+                    : isAr ? 'إرسال بريد اختباري للتحقق من المرسل والاتصال' : 'Verify connection and send a test email'
+                }
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/85 dark:bg-slate-900/70 border border-current/20 text-[10px] font-bold uppercase tracking-wide hover:bg-white dark:hover:bg-slate-900 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              >
+                <Send className={`w-3 h-3 ${testingSmtp ? 'animate-pulse' : ''}`} />
+                {testingSmtp
+                  ? isAr ? 'جاري الاختبار...' : 'Testing...'
+                  : isAr ? 'اختبار SMTP' : 'Test SMTP'}
+              </button>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/75 dark:bg-slate-900/60 border border-current/15 text-[10px] font-bold uppercase tracking-wide">
+                <Mail className="w-3 h-3" />
+                {reminderStatus?.smtpConfigured
+                  ? isAr ? 'نشط' : 'Live'
+                  : isAr ? 'بانتظار SMTP' : 'Pending SMTP'}
+              </span>
+            </div>
           </div>
 
           {/* Toolbar */}

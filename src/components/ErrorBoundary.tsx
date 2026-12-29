@@ -1,5 +1,5 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
-import { isDynamicImportError } from '../utils/lazyWithRetry';
+import { isDynamicImportError, isStaleReactHookError } from '../utils/lazyWithRetry';
 
 interface Props {
   children?: ReactNode;
@@ -34,7 +34,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('Uncaught error caught by ErrorBoundary:', error, errorInfo);
-    if (typeof window !== 'undefined' && isDynamicImportError(error)) {
+    if (typeof window !== 'undefined' && (isDynamicImportError(error) || isStaleReactHookError(error))) {
       try {
         const lastReload = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || '0');
         const now = Date.now();
@@ -71,10 +71,18 @@ export class ErrorBoundary extends Component<Props, State> {
               <div className="flex items-center justify-center gap-2">
                 <button
                   type="button"
-                  onClick={() => this.setState({ hasError: false, error: null })}
+                  onClick={() => {
+                    if (isStaleReactHookError(this.state.error) || isDynamicImportError(this.state.error)) {
+                      window.location.reload();
+                      return;
+                    }
+                    this.setState({ hasError: false, error: null });
+                  }}
                   className="px-4 py-2 bg-[#0e9aa1] hover:bg-[#0b8187] text-white font-bold text-xs rounded-xl transition cursor-pointer active:scale-95"
                 >
-                  Retry
+                  {isStaleReactHookError(this.state.error) || isDynamicImportError(this.state.error)
+                    ? 'Reload App'
+                    : 'Retry'}
                 </button>
                 {this.props.onGoHome && (
                   <button

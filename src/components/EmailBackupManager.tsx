@@ -57,6 +57,7 @@ import {
   GmailAuthState,
   subscribeGmailAuthState,
 } from '../utils/gmailOAuth';
+import { buildApiUrl } from '../utils/pushNotifications';
 import {
   collectLocalDeviceCacheRecords,
   executeDatabaseRestore,
@@ -209,7 +210,7 @@ export default function EmailBackupManager({
   }, []);
 
   useEffect(() => {
-    fetch('/api/email-archive/status')
+    fetch(buildApiUrl('/api/email-archive/status'))
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data) {
@@ -397,7 +398,7 @@ export default function EmailBackupManager({
     channel: 'gmail_oauth' | 'smtp';
   }): Promise<string> {
     if (params.channel === 'smtp') {
-      const res = await fetch('/api/email-archive/send-smtp', {
+      const res = await fetch(buildApiUrl('/api/email-archive/send-smtp'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

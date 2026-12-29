@@ -14,6 +14,25 @@ export function isDynamicImportError(error: unknown): boolean {
 }
 
 /**
+ * Detects invalid hook crashes caused by a stale browser tab loading a lazy chunk
+ * from a newer Vite dep-optimization hash than the cached React DOM bundle.
+ */
+export function isStaleReactHookError(error: unknown): boolean {
+  const msg = String((error as any)?.message || error || '').toLowerCase();
+  return (
+    msg.includes('invalid hook call') ||
+    (msg.includes('cannot read properties of null') &&
+      (msg.includes("reading 'usestate'") ||
+        msg.includes("reading 'useeffect'") ||
+        msg.includes("reading 'usecontext'") ||
+        msg.includes("reading 'useref'") ||
+        msg.includes("reading 'usememo'") ||
+        msg.includes("reading 'usecallback'") ||
+        msg.includes("reading 'usereducer'")))
+  );
+}
+
+/**
  * Wraps React.lazy with automatic retry + backoff so transient Vite dev-server
  * restarts or container wakeups don't crash the app into ErrorBoundary.
  */

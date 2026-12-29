@@ -165,7 +165,8 @@ async function startServer() {
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
   const httpServer = http.createServer(app);
-  const PORT = 3000;
+  const parsedPort = Number(process.env.PORT);
+  const PORT = Number.isInteger(parsedPort) && parsedPort > 0 ? parsedPort : 3000;
 
   // Baseline HTTP security headers (iframe/PWA friendly)
   app.use((_req, res, next) => {
@@ -226,6 +227,7 @@ async function startServer() {
   app.use('/api/whatsapp', createRateLimiter(60_000, 25));
   app.use('/api/email-archive/send-smtp', createRateLimiter(5 * 60_000, 20));
   app.use('/api/obligations/send-reminder', createRateLimiter(5 * 60_000, 15));
+  app.use('/api/smtp/test', createRateLimiter(5 * 60_000, 6));
   app.use('/api/analyze-contract', createRateLimiter(60_000, 20));
   app.use('/api/gemini', createRateLimiter(60_000, 35));
   app.use('/api/sales', createRateLimiter(60_000, 35));
@@ -2462,16 +2464,46 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
   // ---------------------------------------------------------------------------
   // Email Archive & Disaster Recovery SMTP Relay
   // ---------------------------------------------------------------------------
+  const EMAIL_ADDR_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+  function sanitizeDisplayName(raw: string): string {
+    return String(raw || '')
+      .replace(/[\r\n\0<>"]/g, '')
+      .trim()
+      .slice(0, 100);
+  }
+
   function getSmtpConfig() {
     const user = (process.env.SMTP_USER || '').trim();
     const pass = (process.env.SMTP_PASS || '').trim();
     const host = (process.env.SMTP_HOST || 'smtp.gmail.com').trim();
-    const port = Number(process.env.SMTP_PORT || 465);
+    const parsedPort = Number(process.env.SMTP_PORT || 587);
+    const port = Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 587;
+    const rawFromAddress = sanitizeEmailHeader(process.env.SMTP_FROM || '');
+    const fromAddress = EMAIL_ADDR_RE.test(rawFromAddress) ? rawFromAddress : user;
+    const fromName = sanitizeDisplayName(process.env.SMTP_FROM_NAME || 'Wingi Solutions') || 'Wingi Solutions';
+    const useImplicitTls = port === 465;
+    const useStartTls = port === 587;
     const defaultRecipient = sanitizeEmailHeader(
-      process.env.ARCHIVE_RECIPIENT_EMAIL || user || 'itzjustahmed@gmail.com'
+      process.env.ARCHIVE_RECIPIENT_EMAIL || fromAddress || user || 'itzjustahmed@gmail.com'
     );
     const configured = Boolean(user && pass && host);
-    return { configured, host, port, user, pass, defaultRecipient };
+    const fromHeader = fromAddress ? { name: fromName, address: fromAddress } : { name: fromName, address: user };
+    return {
+      configured,
+      host,
+      port,
+      secure: useImplicitTls,
+      requireTLS: useStartTls,
+      tlsMode: useImplicitTls ? 'TLS (465)' : useStartTls ? 'STARTTLS (587)' : `SMTP (${port})`,
+      user,
+      pass,
+      fromName,
+      fromAddress,
+      from: fromHeader,
+      aliasConfigured: Boolean(rawFromAddress && EMAIL_ADDR_RE.test(rawFromAddress) && rawFromAddress.toLowerCase() !== user.toLowerCase()),
+      defaultRecipient,
+    };
   }
 
   function createSmtpTransporter() {
@@ -2482,12 +2514,59 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
       transporter: nodemailer.createTransport({
         host: cfg.host,
         port: cfg.port,
-        secure: cfg.port === 465,
+        secure: cfg.secure,
+        requireTLS: cfg.requireTLS,
+        tls: {
+          minVersion: 'TLSv1.2',
+        },
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
+        socketTimeout: 15000,
         auth: {
           user: cfg.user,
           pass: cfg.pass,
         },
       }),
+    };
+  }
+
+  function formatSmtpError(err: any): { status: number; code: string; message: string } {
+    const code = String(err?.code || err?.responseCode || 'SMTP_ERROR');
+    const responseCode = Number(err?.responseCode || 0);
+    const rawMsg = String(err?.message || '').toLowerCase();
+
+    if (code === 'EAUTH' || responseCode === 535 || rawMsg.includes('invalid login') || rawMsg.includes('username and password not accepted')) {
+      return {
+        status: 502,
+        code: 'EAUTH',
+        message: 'Gmail SMTP authentication failed. Verify SMTP_USER is the original Gmail account and SMTP_PASS is a valid 16-character Gmail App Password.',
+      };
+    }
+    if (responseCode === 550 || responseCode === 553 || rawMsg.includes('send as') || rawMsg.includes('sender address rejected')) {
+      return {
+        status: 502,
+        code: 'EALIAS',
+        message: 'Gmail rejected the SMTP_FROM sender alias. Confirm info@wingico.com is verified under Gmail "Send mail as" for the SMTP_USER account.',
+      };
+    }
+    if (code === 'ETIMEDOUT' || code === 'ECONNECTION' || code === 'ENOTFOUND' || rawMsg.includes('timeout')) {
+      return {
+        status: 504,
+        code: code || 'ECONNECTION',
+        message: 'Could not reach smtp.gmail.com on the configured port. Check SMTP_HOST, SMTP_PORT (587), and outbound network access.',
+      };
+    }
+    if (code === 'ESOCKET' || rawMsg.includes('tls') || rawMsg.includes('starttls') || rawMsg.includes('certificate')) {
+      return {
+        status: 502,
+        code: 'ETLS',
+        message: 'TLS/STARTTLS negotiation failed with the SMTP server. For port 587 ensure secure: false with STARTTLS enabled.',
+      };
+    }
+    return {
+      status: 500,
+      code,
+      message: 'Failed to send email via SMTP server. Check server SMTP configuration and logs.',
     };
   }
 
@@ -2499,15 +2578,119 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
     return `${shown}***@${parts[1]}`;
   }
 
-  app.get('/api/email-archive/status', (req, res) => {
+  app.get('/api/email-archive/status', (_req, res) => {
     const cfg = getSmtpConfig();
     res.json({
       smtpConfigured: cfg.configured,
       smtpHost: cfg.configured ? cfg.host : null,
       smtpPort: cfg.configured ? cfg.port : null,
-      fromEmailMasked: cfg.configured ? maskEmail(cfg.user) : null,
+      tlsMode: cfg.configured ? cfg.tlsMode : null,
+      fromName: cfg.fromName,
+      fromAddress: cfg.fromAddress || null,
+      fromEmailMasked: cfg.configured ? maskEmail(cfg.fromAddress || cfg.user) : null,
+      aliasConfigured: cfg.aliasConfigured,
       defaultRecipient: cfg.defaultRecipient,
     });
+  });
+
+  app.post('/api/smtp/test', async (req, res) => {
+    try {
+      const smtp = createSmtpTransporter();
+      if (!smtp) {
+        return res.status(503).json({
+          ok: false,
+          code: 'SMTP_NOT_CONFIGURED',
+          error: 'Server SMTP is not configured. Set SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASS, SMTP_FROM, and SMTP_FROM_NAME in environment secrets.',
+        });
+      }
+
+      const verifyOnly = Boolean(req.body?.verifyOnly);
+      // Restrict test email recipient strictly to configured owner/archive or sender alias (prevents open relay abuse)
+      const allowedRecipients = Array.from(
+        new Set(
+          [smtp.cfg.defaultRecipient, smtp.cfg.fromAddress]
+            .map((e) => sanitizeEmailHeader(e).toLowerCase())
+            .filter((e) => EMAIL_ADDR_RE.test(e))
+        )
+      );
+      const requestedTo = sanitizeEmailHeader(req.body?.to || '').toLowerCase();
+      const targetTo = requestedTo && allowedRecipients.includes(requestedTo)
+        ? requestedTo
+        : smtp.cfg.defaultRecipient;
+
+      if (!EMAIL_ADDR_RE.test(targetTo)) {
+        return res.status(400).json({ ok: false, error: 'Configured recipient email address is invalid.' });
+      }
+
+      await smtp.transporter.verify();
+
+      if (verifyOnly) {
+        return res.json({
+          ok: true,
+          verified: true,
+          sent: false,
+          fromName: smtp.cfg.fromName,
+          fromAddress: smtp.cfg.fromAddress,
+          smtpHost: smtp.cfg.host,
+          smtpPort: smtp.cfg.port,
+          tlsMode: smtp.cfg.tlsMode,
+          aliasConfigured: smtp.cfg.aliasConfigured,
+          note: 'SMTP login and STARTTLS succeeded. Send a test email to confirm Gmail preserves the SMTP_FROM alias in the received message.',
+        });
+      }
+
+      const dubai = getDubaiNowParts();
+      const testHtml = `<!doctype html><html><body style="margin:0;padding:20px;background:#f1f5f9;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#0f172a;">
+        <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e2e8f0;">
+          <div style="background:#0f172a;color:#ffffff;padding:18px 22px;">
+            <div style="font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#5eead4;font-weight:700;">SMTP Verification Test</div>
+            <h1 style="margin:6px 0 0;font-size:18px;">${escapeHtmlText(smtp.cfg.fromName)} Email Relay Active</h1>
+          </div>
+          <div style="padding:20px 22px;font-size:13px;line-height:1.6;color:#334155;">
+            <p style="margin:0 0 12px;">This test confirms Wingi Connect connected to Gmail SMTP using <strong>${escapeHtmlText(smtp.cfg.tlsMode)}</strong> and requested the sender identity below:</p>
+            <table style="width:100%;border-collapse:collapse;font-size:13px;">
+              <tr><td style="padding:6px 0;color:#64748b;">Display Name</td><td style="padding:6px 0;text-align:right;font-weight:700;">${escapeHtmlText(smtp.cfg.fromName)}</td></tr>
+              <tr><td style="padding:6px 0;color:#64748b;">From Address</td><td style="padding:6px 0;text-align:right;font-weight:700;">${escapeHtmlText(smtp.cfg.fromAddress)}</td></tr>
+              <tr><td style="padding:6px 0;color:#64748b;">Recipient</td><td style="padding:6px 0;text-align:right;font-weight:600;">${escapeHtmlText(targetTo)}</td></tr>
+              <tr><td style="padding:6px 0;color:#64748b;">Server Time (UAE)</td><td style="padding:6px 0;text-align:right;font-family:monospace;">${escapeHtmlText(dubai.dateStr)}</td></tr>
+            </table>
+            <p style="margin:14px 0 0;font-size:11px;color:#64748b;">If your inbox shows <strong>${escapeHtmlText(smtp.cfg.fromName)} &lt;${escapeHtmlText(smtp.cfg.fromAddress)}&gt;</strong> as the sender, your Gmail &ldquo;Send mail as&rdquo; alias is authorized and active.</p>
+          </div>
+        </div>
+      </body></html>`;
+
+      const info = await smtp.transporter.sendMail({
+        from: smtp.cfg.from,
+        to: targetTo,
+        subject: sanitizeEmailHeader(`[Wingi Connect] SMTP Test — ${smtp.cfg.fromName} <${smtp.cfg.fromAddress}>`),
+        html: testHtml,
+      });
+
+      return res.json({
+        ok: true,
+        verified: true,
+        sent: true,
+        fromName: smtp.cfg.fromName,
+        fromAddress: smtp.cfg.fromAddress,
+        to: targetTo,
+        smtpHost: smtp.cfg.host,
+        smtpPort: smtp.cfg.port,
+        tlsMode: smtp.cfg.tlsMode,
+        aliasConfigured: smtp.cfg.aliasConfigured,
+        accepted: info.accepted || [],
+        rejected: info.rejected || [],
+        messageId: info.messageId || `test_${Date.now()}`,
+        serverResponse: String(info.response || '').slice(0, 180),
+      });
+    } catch (err: any) {
+      const formatted = formatSmtpError(err);
+      console.error('[SMTP Test] Failed:', formatted.code, err?.responseCode || '');
+      return res.status(formatted.status).json({
+        ok: false,
+        code: formatted.code,
+        error: formatted.message,
+      });
+    }
   });
 
   app.post('/api/email-archive/send-smtp', async (req, res) => {
@@ -2521,7 +2704,7 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
       }
 
       const to = sanitizeEmailHeader(req.body?.to || smtp.cfg.defaultRecipient);
-      if (!to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+      if (!to || !EMAIL_ADDR_RE.test(to)) {
         return res.status(400).json({ ok: false, error: 'Valid recipient email address is required.' });
       }
 
@@ -2542,7 +2725,7 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
         .filter((a: any) => a.content.length > 0 && a.content.length <= MAX_ATTACHMENT_BYTES);
 
       const info = await smtp.transporter.sendMail({
-        from: `"Wingi Connect Archive" <${smtp.cfg.user}>`,
+        from: smtp.cfg.from,
         to,
         subject,
         html: htmlBody,
@@ -2551,13 +2734,16 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
 
       return res.json({
         ok: true,
+        from: `${smtp.cfg.fromName} <${smtp.cfg.fromAddress}>`,
         messageId: info.messageId || `smtp_${Date.now()}`,
       });
     } catch (err: any) {
-      console.error('[SMTP Send] Error:', err?.message || err);
-      return res.status(500).json({
+      const formatted = formatSmtpError(err);
+      console.error('[SMTP Send] Error:', formatted.code, err?.responseCode || '');
+      return res.status(formatted.status).json({
         ok: false,
-        error: err?.message || 'Failed to dispatch email via SMTP.',
+        code: formatted.code,
+        error: formatted.message,
       });
     }
   });
@@ -2668,6 +2854,12 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
     const cfg = getSmtpConfig();
     res.json({
       smtpConfigured: cfg.configured,
+      smtpHost: cfg.configured ? cfg.host : null,
+      smtpPort: cfg.configured ? cfg.port : null,
+      tlsMode: cfg.configured ? cfg.tlsMode : null,
+      fromName: cfg.fromName,
+      fromAddress: cfg.fromAddress || null,
+      aliasConfigured: cfg.aliasConfigured,
       defaultRecipient: cfg.defaultRecipient,
       timezone: OBLIGATION_TIMEZONE,
       slots: OBLIGATION_SLOTS.map((s) => s.label),
@@ -2684,7 +2876,7 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
         });
       }
       const to = sanitizeEmailHeader(req.body?.to || smtp.cfg.defaultRecipient);
-      if (!to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+      if (!to || !EMAIL_ADDR_RE.test(to)) {
         return res.status(400).json({ ok: false, error: 'Valid recipient email address is required.' });
       }
       const title = String(req.body?.title || 'Financial Obligation').slice(0, 200);
@@ -2713,7 +2905,7 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
       });
 
       const info = await smtp.transporter.sendMail({
-        from: `"Wingi Finance Alerts" <${smtp.cfg.user}>`,
+        from: smtp.cfg.from,
         to,
         subject: sanitizeEmailHeader(
           `[Obligation Reminder${daysLeft <= 7 ? ` · ${daysLeft}d left` : ''}] ${title} — AED ${Math.round(amount).toLocaleString()} (Due ${dueDate})`
@@ -2721,10 +2913,20 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
         html,
       });
 
-      return res.json({ ok: true, to, messageId: info.messageId || `obl_${Date.now()}` });
+      return res.json({
+        ok: true,
+        from: `${smtp.cfg.fromName} <${smtp.cfg.fromAddress}>`,
+        to,
+        messageId: info.messageId || `obl_${Date.now()}`,
+      });
     } catch (err: any) {
-      console.error('[Obligation Reminder] Manual send error:', err?.message || err);
-      return res.status(500).json({ ok: false, error: err?.message || 'Failed to send reminder email.' });
+      const formatted = formatSmtpError(err);
+      console.error('[Obligation Reminder] Manual send error:', formatted.code, err?.responseCode || '');
+      return res.status(formatted.status).json({
+        ok: false,
+        code: formatted.code,
+        error: formatted.message,
+      });
     }
   });
 
@@ -3028,7 +3230,7 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
               partAttachments: parts[i],
             });
             const info = await smtp.transporter.sendMail({
-              from: `"Wingi Connect Archive" <${smtp.cfg.user}>`,
+              from: smtp.cfg.from,
               to,
               subject: sanitizeEmailHeader(`[Wingi Archive] ${clientName} — ${monthKey} Visit ${effDate}${partSuffix}`),
               html,
@@ -3130,7 +3332,7 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
           });
 
           const info = await smtp.transporter.sendMail({
-            from: `"Wingi Connect Archive" <${smtp.cfg.user}>`,
+            from: smtp.cfg.from,
             to,
             subject: sanitizeEmailHeader(`[Wingi Archive] ${clientName} — ${monthKey} Invoice WNG-${invRef} (${statusUpper})`),
             html,
@@ -3344,7 +3546,7 @@ ${JSON.stringify(chatHistory.slice(-8), null, 2)}`;
             });
 
             await smtp.transporter.sendMail({
-              from: `"Wingi Finance Alerts" <${smtp.cfg.user}>`,
+              from: smtp.cfg.from,
               to,
               subject: sanitizeEmailHeader(
                 `[${activeSlot.label} Alert · ${daysLeft === 0 ? 'DUE TODAY' : `${daysLeft}d left`}] ${obl.title} — AED ${Math.round(amount).toLocaleString()}`
