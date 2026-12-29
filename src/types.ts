@@ -238,6 +238,9 @@ export interface ServiceRequest {
   pricedBy?: string;
   pricingNote?: string;
   priceNotificationSentAt?: string;
+  addedToInvoiceId?: string;
+  addedToInvoiceRef?: string;
+  billedOnNextInvoiceAt?: string;
 }
 
 export type BillingStatus = 'paid' | 'unpaid' | 'late';
@@ -306,8 +309,38 @@ export interface BillingRecord {
   franchiseBranches?: FranchiseInvoiceBranchItem[]; // Itemized branch breakdown for the Tax Invoice
   paidBranchIds?: string[]; // Individual franchise branch IDs settled independently via branch portals
 
+  // Detailed Line Items & Rollover / Extra Visit Tracking
+  lineItems?: InvoiceLineItem[];
+  carriedForwardAmount?: number; // Total previous unpaid/partial balance rolled into this invoice (no VAT re-charged)
+  carriedForwardFromInvoiceIds?: string[];
+  extraChargesTotal?: number; // Total extra / emergency visit charges included on this invoice (incl. VAT if applicable)
+  includedExtraServiceIds?: string[];
+  includedServiceRequestIds?: string[];
+  carriedForwardToInvoiceId?: string; // Set on an older partially paid invoice once its balance is rolled to the next invoice
+  carriedForwardToInvoiceRef?: string;
+  carriedForwardAt?: string;
+  partialPaymentReason?: string; // Reason / remark when client paid part of the bill
+
   // Chronological Audit & History Log for this invoice
   history?: InvoiceHistoryEntry[];
+}
+
+export interface InvoiceLineItem {
+  id?: string;
+  type: 'base_service' | 'outstanding_balance' | 'extra_visit' | 'emergency_visit' | 'adjustment';
+  description: string;
+  descriptionAr?: string;
+  reason?: string;
+  referenceId?: string;
+  referenceLabel?: string;
+  serviceDate?: string;
+  quantity?: number;
+  unitPrice?: number;
+  netAmountExclVat: number;
+  vatAmount: number;
+  totalAmountInclVat: number;
+  vatRate?: number;
+  isVatApplicable?: boolean;
 }
 
 export interface FranchiseInvoiceBranchItem {
@@ -378,6 +411,7 @@ export interface ExtraService {
   totalPrice: number; // AED (Price + 5% VAT)
   notes?: string;
   invoiceId?: string; // Linked BillingRecord ID
+  invoiceRef?: string; // Linked invoice reference number
   invoiceIssued?: boolean;
   status: 'pending' | 'invoiced' | 'paid' | 'completed';
   createdAt?: string; // ISO string

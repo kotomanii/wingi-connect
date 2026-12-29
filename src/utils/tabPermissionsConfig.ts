@@ -1,6 +1,7 @@
 import {
   BarChart3,
   Camera,
+  CalendarCheck2,
   CheckSquare,
   ClipboardList,
   CreditCard,
@@ -22,6 +23,7 @@ import {
   User,
   Wallet,
 } from 'lucide-react';
+import { canViewClientVisitTracker } from './roleUtils';
 
 export interface HubModuleMeta {
   id: string;
@@ -95,6 +97,16 @@ export const OPERATIONS_HUB_MODULES: HubModuleMeta[] = [
     icon: Calendar,
     color: 'text-blue-600 bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-800',
     description: '30-day forecast calendar, visit rescheduling, technician assignments.',
+  },
+  {
+    id: 'visit_tracker',
+    label: 'Client Visit Tracker',
+    labelAr: 'متابعة زيارات العملاء',
+    category: 'Operations & Compliance',
+    categoryAr: 'العمليات والامتثال',
+    icon: CalendarCheck2,
+    color: 'text-teal-600 bg-teal-50 dark:bg-teal-950/40 border-teal-200 dark:border-teal-800',
+    description: 'Operations Manager, Manager & Owner tracker of logged vs remaining visits per client and previous months.',
   },
   {
     id: 'trip',
@@ -283,6 +295,11 @@ export const getRoleDefaultPermission = (tabId: string, role: string): 'unlocked
   // Strictly owner & manager financial obligations, profit summary, and salaries desk
   if (tabId === 'financial_obligations') {
     return ['owner', 'manager'].includes(normRole) ? 'unlocked' : 'locked';
+  }
+
+  // Strictly operations manager, manager & owner client visit tracker
+  if (tabId === 'visit_tracker') {
+    return canViewClientVisitTracker(normRole) ? 'unlocked' : 'locked';
   }
 
   if (normRole === 'owner' || normRole === 'admin') return 'unlocked';

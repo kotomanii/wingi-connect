@@ -20,6 +20,7 @@ export type LegacyOrCanonicalTab =
   | 'schedules'
   | 'trip'
   | 'logistics'
+  | 'visit_tracker'
   | 'archive'
   | 'photo_audit'
   | 'email_backup'
@@ -52,6 +53,7 @@ export const TAB_TO_WORKSPACE_MAP: Record<string, WorkspaceRouteTarget> = {
   schedules: { workspace: 'route_schedule_ops', subTab: 'schedule' },
   trip: { workspace: 'route_schedule_ops', subTab: 'routes' },
   logistics: { workspace: 'route_schedule_ops', subTab: 'off-days' },
+  visit_tracker: { workspace: 'route_schedule_ops', subTab: 'visit_tracker' },
 
   archive: { workspace: 'archive', subTab: 'archive' },
   photo_audit: { workspace: 'archive', subTab: 'photo_audit' },
@@ -77,7 +79,7 @@ export const WORKSPACE_MEMBER_TABS: Record<WorkspaceId, string[]> = {
   monthly_summary: ['monthly_summary'],
   daily_tasks: ['daily_tasks'],
   contracts: ['contracts', 'client_cards', 'sales_desk'],
-  route_schedule_ops: ['schedules', 'trip', 'route_schedule_ops', 'logistics'],
+  route_schedule_ops: ['schedules', 'trip', 'route_schedule_ops', 'visit_tracker', 'logistics'],
   archive: ['archive', 'photo_audit', 'email_backup'],
   accounting: ['accounting', 'income_split', 'financial_obligations', 'owner_payment_schedule', 'expenses'],
   whatsapp: ['whatsapp', 'templates'],

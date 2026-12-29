@@ -380,6 +380,20 @@
           "items": { "type": "object" },
           "description": "Itemized branch details, charges, tax numbers, service types, and frequencies."
         },
+        "lineItems": {
+          "type": "array",
+          "items": { "type": "object" },
+          "description": "Detailed itemized invoice lines including base contract service, carried-forward balances, and extra/emergency visits."
+        },
+        "carriedForwardAmount": { "type": "number" },
+        "carriedForwardFromInvoiceIds": { "type": "array", "items": { "type": "string" } },
+        "extraChargesTotal": { "type": "number" },
+        "includedExtraServiceIds": { "type": "array", "items": { "type": "string" } },
+        "includedServiceRequestIds": { "type": "array", "items": { "type": "string" } },
+        "carriedForwardToInvoiceId": { "type": "string" },
+        "carriedForwardToInvoiceRef": { "type": "string" },
+        "carriedForwardAt": { "type": "string", "format": "date-time" },
+        "partialPaymentReason": { "type": "string" },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -697,7 +711,10 @@
         "pricedAt": { "type": "string", "format": "date-time" },
         "pricedBy": { "type": "string" },
         "pricingNote": { "type": "string" },
-        "priceNotificationSentAt": { "type": "string", "format": "date-time" }
+        "priceNotificationSentAt": { "type": "string", "format": "date-time" },
+        "addedToInvoiceId": { "type": "string" },
+        "addedToInvoiceRef": { "type": "string" },
+        "billedOnNextInvoiceAt": { "type": "string", "format": "date-time" }
       }
     },
     "client_report": {
@@ -1027,6 +1044,8 @@
         "amount": { "type": "number" },
         "status": { "type": "string" },
         "invoiceId": { "type": "string" },
+        "invoiceRef": { "type": "string" },
+        "invoiceIssued": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
       }
     },

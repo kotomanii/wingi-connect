@@ -24,9 +24,10 @@ import {
   ClipboardCheck,
   Images,
   X,
+  CalendarCheck2,
 } from 'lucide-react';
 import { showAppToast, markSaveActionFailure } from '../utils/appToast';
-import { canViewFinancials } from '../utils/roleUtils';
+import { canViewClientVisitTracker, canViewFinancials } from '../utils/roleUtils';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 import WingiLoader from './WingiLoader';
 import OriginAwareMenu, { OriginAwareMenuItem } from './OriginAwareMenu';
@@ -41,8 +42,9 @@ const CalendarView = lazyWithRetry(() => import('./CalendarView'));
 const TripView = lazyWithRetry(() => import('./TripView'));
 const LogisticsManager = lazyWithRetry(() => import('./LogisticsManager'));
 const BatchPhotoLogModal = lazyWithRetry(() => import('./BatchPhotoLogModal'));
+const ClientVisitTracker = lazyWithRetry(() => import('./ClientVisitTracker'));
 
-export type RouteOpsSubTab = 'requests' | 'schedule' | 'routes' | 'off-days';
+export type RouteOpsSubTab = 'requests' | 'schedule' | 'routes' | 'off-days' | 'visit_tracker';
 
 interface RouteScheduleOpsProps {
   clients: Client[];
@@ -70,6 +72,7 @@ interface RouteScheduleOpsProps {
     schedule: boolean;
     routes: boolean;
     offDays: boolean;
+    visitTracker?: boolean;
   };
   canExportReports?: boolean;
 }
@@ -84,7 +87,7 @@ export default function RouteScheduleOps({
   onSendWhatsApp,
   defaultSubTab = 'schedule',
   onSubTabChange,
-  allowedSubTabs = { requests: true, schedule: true, routes: true, offDays: true },
+  allowedSubTabs = { requests: true, schedule: true, routes: true, offDays: true, visitTracker: true },
   canExportReports = false,
 }: RouteScheduleOpsProps) {
   const isAr = language === 'ar';
@@ -94,6 +97,9 @@ export default function RouteScheduleOps({
   const canPriceRequests = canSeeMoney && !isReadOnlyAccountant;
   const canViewFleetOffDays =
     allowedSubTabs.offDays && ['manager', 'accountant', 'owner', 'hr'].includes(normalizedRole);
+  const canViewVisitTracker =
+    allowedSubTabs.visitTracker !== false &&
+    canViewClientVisitTracker(currentUser?.role, currentUser?.email);
 
   const [activeSubTab, setActiveSubTab] = useState<RouteOpsSubTab>(defaultSubTab);
   const [quickModalOpen, setQuickModalOpen] = useState<boolean>(false);
@@ -114,6 +120,7 @@ export default function RouteScheduleOps({
       (activeSubTab === 'schedule' && allowedSubTabs.schedule) ||
       (activeSubTab === 'routes' && allowedSubTabs.routes) ||
       (activeSubTab === 'requests' && allowedSubTabs.requests) ||
+      (activeSubTab === 'visit_tracker' && canViewVisitTracker) ||
       (activeSubTab === 'off-days' && canViewFleetOffDays);
 
     if (!isAllowed) {
@@ -123,6 +130,8 @@ export default function RouteScheduleOps({
         ? 'routes'
         : allowedSubTabs.requests
         ? 'requests'
+        : canViewVisitTracker
+        ? 'visit_tracker'
         : canViewFleetOffDays
         ? 'off-days'
         : null;
@@ -131,7 +140,7 @@ export default function RouteScheduleOps({
         onSubTabChange?.(next);
       }
     }
-  }, [activeSubTab, allowedSubTabs.requests, allowedSubTabs.schedule, allowedSubTabs.routes, canViewFleetOffDays]);
+  }, [activeSubTab, allowedSubTabs.requests, allowedSubTabs.schedule, allowedSubTabs.routes, canViewVisitTracker, canViewFleetOffDays]);
 
   const handleSelectSubTab = (sub: RouteOpsSubTab) => {
     setActiveSubTab(sub);
@@ -820,6 +829,18 @@ export default function RouteScheduleOps({
                       group: isAr ? 'الطلبات والفريق' : 'Queue & Team',
                     }
                   : null,
+                canViewVisitTracker
+                  ? {
+                      id: 'visit_tracker',
+                      label: isAr ? 'متابعة الزيارات' : 'Client Visits',
+                      description: isAr ? 'المسجّل والمتبقي والأشهر السابقة' : 'Logged, left & past months',
+                      icon: CalendarCheck2,
+                      iconColorClass: 'text-teal-600 dark:text-teal-400',
+                      badge: todayStats.activeSites,
+                      badgeTone: 'cyan',
+                      group: isAr ? 'الطلبات والفريق' : 'Queue & Team',
+                    }
+                  : null,
                 canViewFleetOffDays
                   ? {
                       id: 'off-days',
@@ -1266,6 +1287,33 @@ export default function RouteScheduleOps({
             userRole={currentUser.role}
             currentUser={currentUser}
             onSendWhatsApp={onSendWhatsApp}
+          />
+        </Suspense>
+      )}
+
+      {/* TAB CONTENT 5: CLIENT VISIT TRACKER (Operations Manager, Manager & Owner Only) */}
+      {activeSubTab === 'visit_tracker' && canViewVisitTracker && (
+        <Suspense
+          fallback={
+            <div className="min-h-[260px] flex items-center justify-center">
+              <WingiLoader fullScreen={false} size="sm" />
+            </div>
+          }
+        >
+          <ClientVisitTracker
+            clients={clients}
+            serviceLogs={serviceLogs}
+            offDays={offDays}
+            language={language}
+            canLogVisit={!isReadOnlyAccountant}
+            canExportReports={canExportReports}
+            onLogVisitForClient={(clientId) => {
+              openQuickVisitModal({
+                clientId,
+                status: 'done',
+                date: getLocalDateStr(),
+              });
+            }}
           />
         </Suspense>
       )}

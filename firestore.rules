@@ -147,7 +147,7 @@ service cloud.firestore {
 
     function isValidBillingRecord(data) {
       return data is map
-        && data.keys().size() >= 5 && data.keys().size() <= 55
+        && data.keys().size() >= 5 && data.keys().size() <= 68
         && data.keys().hasAll(['clientId', 'clientName', 'amountDue', 'dueDate', 'status'])
         && isReqStr(data, 'clientId', 1, 150)
         && isReqStr(data, 'clientName', 1, 300)
@@ -164,7 +164,17 @@ service cloud.firestore {
         && isOptStr(data, 'franchiseId', 150)
         && isOptStr(data, 'franchiseName', 300)
         && isOptStr(data, 'clientTrn', 80)
-        && isOptList(data, 'franchiseBranches', 100);
+        && isOptList(data, 'franchiseBranches', 100)
+        && isOptList(data, 'lineItems', 100)
+        && isOptNum(data, 'carriedForwardAmount')
+        && isOptList(data, 'carriedForwardFromInvoiceIds', 50)
+        && isOptNum(data, 'extraChargesTotal')
+        && isOptList(data, 'includedExtraServiceIds', 50)
+        && isOptList(data, 'includedServiceRequestIds', 50)
+        && isOptStr(data, 'carriedForwardToInvoiceId', 150)
+        && isOptStr(data, 'carriedForwardToInvoiceRef', 100)
+        && isOptStr(data, 'carriedForwardAt', 64)
+        && isOptStr(data, 'partialPaymentReason', 2000);
     }
 
     function isValidInvoiceHistory(data) {
@@ -406,6 +416,9 @@ service cloud.firestore {
         && isOptStr(data, 'pricedBy', 200)
         && isOptStr(data, 'pricingNote', 2000)
         && isOptStr(data, 'priceNotificationSentAt', 64)
+        && isOptStr(data, 'addedToInvoiceId', 150)
+        && isOptStr(data, 'addedToInvoiceRef', 100)
+        && isOptStr(data, 'billedOnNextInvoiceAt', 64)
         && isOptStr(data, 'createdAt', 64)
         && isOptStr(data, 'updatedAt', 64);
     }
@@ -562,13 +575,18 @@ service cloud.firestore {
 
     function isValidExtraService(data) {
       return data is map
-        && data.keys().size() >= 4 && data.keys().size() <= 18
+        && data.keys().size() >= 4 && data.keys().size() <= 22
         && data.keys().hasAll(['clientId', 'clientName', 'serviceName', 'status'])
         && isReqStr(data, 'clientId', 1, 150)
         && isReqStr(data, 'clientName', 1, 300)
         && isReqStr(data, 'serviceName', 1, 300)
         && isOptNum(data, 'priceExclTax')
+        && isOptNum(data, 'vatRate')
+        && isOptNum(data, 'vatAmount')
         && isOptNum(data, 'totalPrice')
+        && isOptStr(data, 'invoiceId', 150)
+        && isOptStr(data, 'invoiceRef', 100)
+        && isOptBool(data, 'invoiceIssued')
         && data.status in ['pending', 'invoiced', 'paid', 'completed'];
     }
 

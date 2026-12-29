@@ -1,7 +1,8 @@
 import React from 'react';
 import WingiLogo from './WingiLogo';
-import { BillingRecord, Client, FranchiseInvoiceBranchItem } from '../types';
+import { BillingRecord, Client, FranchiseInvoiceBranchItem, InvoiceLineItem } from '../types';
 import { formatInvoiceRef } from '../utils/invoiceUtils';
+import { getInvoiceSummaryMetrics } from '../utils/invoiceRolloverUtils';
 import { isValidSignatureDataUrl } from '../firebase';
 import { formatFrequencyLabel } from '../utils/scheduleEngine';
 
@@ -106,19 +107,17 @@ export default function OfficialInvoiceSheet({
     }
   } catch (_) {}
 
+  const invoiceMetrics = React.useMemo(() => getInvoiceSummaryMetrics(record), [record]);
+  const detailedLineItems: InvoiceLineItem[] = React.useMemo(
+    () => (Array.isArray(record.lineItems) ? record.lineItems : []),
+    [record.lineItems]
+  );
+
   const totalAmount = Number(record.amountDue) || 0;
-  const netAmount =
-    typeof record.totalAmountExclVat === 'number' && record.totalAmountExclVat > 0
-      ? Math.round(record.totalAmountExclVat * 100) / 100
-      : isTaxIncl
-      ? Math.round((totalAmount / 1.05) * 100) / 100
-      : totalAmount;
-  const vatAmount =
-    typeof record.vatAmount === 'number' && record.vatAmount >= 0 && isTaxIncl
-      ? Math.round(record.vatAmount * 100) / 100
-      : isTaxIncl
-      ? Math.round((totalAmount - netAmount) * 100) / 100
-      : 0;
+  const netAmount = invoiceMetrics.currentServicesNet;
+  const vatAmount = isTaxIncl ? invoiceMetrics.currentServicesVat : 0;
+  const currentServicesTotal = invoiceMetrics.currentServicesTotal;
+  const carriedForwardTotal = invoiceMetrics.carriedForwardTotal;
   const paidAmount =
     viewMode === 'collection_receipt' ? totalAmount : Number(record.amountPaid) || 0;
   const balanceRemaining =
@@ -524,14 +523,15 @@ export default function OfficialInvoiceSheet({
           <table className="w-full text-start text-xs border-collapse">
             <thead>
               <tr className="bg-slate-100 text-slate-950 border-b-2 border-slate-900 text-[10.5px] font-extrabold uppercase tracking-wider [print-color-adjust:exact]">
-                <th className="px-3.5 py-2.5 text-start font-extrabold">
-                  {isAr ? 'البيان' : 'Description'}
+                <th className="px-2.5 py-2.5 text-start font-extrabold w-8">#</th>
+                <th className="px-3 py-2.5 text-start font-extrabold">
+                  {isAr ? 'البيان / السبب' : 'Description & Reason'}
                 </th>
                 <th className="px-3 py-2.5 text-end font-extrabold">
                   {isAr ? 'قبل الضريبة' : `Net (${currencyUnit})`}
                 </th>
                 <th className="px-3 py-2.5 text-end font-extrabold">
-                  {isAr ? 'ضريبة 5%' : `VAT 5% (${currencyUnit})`}
+                  {isAr ? 'الضريبة' : `VAT (${currencyUnit})`}
                 </th>
                 <th className="px-3.5 py-2.5 text-end font-extrabold">
                   {isAr ? 'الإجمالي' : `Total (${currencyUnit})`}
@@ -539,33 +539,103 @@ export default function OfficialInvoiceSheet({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 bg-white">
-              <tr>
-                <td className="px-3.5 py-3 text-start">
-                  <div className="font-bold text-slate-950">
-                    {record.serviceName ||
-                      (isAr
-                        ? 'خدمات تنظيف مصائد الدهون وإزالة النفايات'
-                        : 'Grease Trap Cleaning & Waste Removal')}
-                  </div>
-                  {record.serviceDescription && (
-                    <div className="text-[11px] text-slate-600 mt-0.5">
-                      {record.serviceDescription}
+              {detailedLineItems.length > 0 ? (
+                detailedLineItems.map((li, idx) => {
+                  const isCarry = li.type === 'outstanding_balance';
+                  const isEmerg = li.type === 'emergency_visit';
+                  const isExtra = li.type === 'extra_visit';
+                  const badgeLabel = isCarry
+                    ? isAr ? 'رصيد مرحّل' : 'CARRIED FORWARD'
+                    : isEmerg
+                    ? isAr ? 'زيارة طارئة' : 'EMERGENCY VISIT'
+                    : isExtra
+                    ? isAr ? 'زيارة إضافية' : 'EXTRA VISIT'
+                    : isAr ? 'خدمة العقد' : 'CONTRACT';
+                  const badgeCls = isCarry
+                    ? 'bg-rose-50 text-rose-800 border-rose-200'
+                    : isEmerg
+                    ? 'bg-amber-50 text-amber-900 border-amber-300'
+                    : isExtra
+                    ? 'bg-sky-50 text-sky-900 border-sky-200'
+                    : 'bg-slate-100 text-slate-700 border-slate-200';
+                  return (
+                    <tr key={li.id || `${li.type}_${idx}`} className="align-top">
+                      <td className="px-2.5 py-3 font-mono font-semibold text-slate-600">
+                        {idx + 1}
+                      </td>
+                      <td className="px-3 py-3 text-start">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={`px-1.5 py-0.5 rounded border text-[9px] font-extrabold uppercase tracking-wide [print-color-adjust:exact] ${badgeCls}`}>
+                            {badgeLabel}
+                          </span>
+                          <span className="font-bold text-slate-950">
+                            {isAr && li.descriptionAr ? li.descriptionAr : li.description}
+                          </span>
+                        </div>
+                        {li.reason && (
+                          <div className="text-[11px] text-slate-700 mt-1 leading-snug">
+                            <span className="font-bold text-slate-900">
+                              {isAr ? 'السبب:' : 'Reason:'}
+                            </span>{' '}
+                            {li.reason}
+                          </div>
+                        )}
+                        {(li.serviceDate || li.referenceLabel) && (
+                          <div className="text-[10px] font-mono text-slate-500 mt-0.5">
+                            {li.referenceLabel ? `${isAr ? 'المرجع:' : 'Ref:'} ${li.referenceLabel}` : ''}
+                            {li.referenceLabel && li.serviceDate ? ' · ' : ''}
+                            {li.serviceDate ? `${isAr ? 'التاريخ:' : 'Date:'} ${li.serviceDate}` : ''}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 text-end font-mono text-slate-800 tabular-nums whitespace-nowrap">
+                        {fmtCurrency(li.netAmountExclVat)}
+                      </td>
+                      <td className="px-3 py-3 text-end font-mono text-slate-700 tabular-nums whitespace-nowrap">
+                        {isCarry ? (
+                          <span className="text-[10px] font-semibold text-slate-500">
+                            0.00 ({isAr ? 'مرحّل' : 'Prev'})
+                          </span>
+                        ) : (
+                          fmtCurrency(li.vatAmount)
+                        )}
+                      </td>
+                      <td className="px-3.5 py-3 text-end font-mono font-bold text-slate-950 tabular-nums whitespace-nowrap">
+                        {fmtCurrency(li.totalAmountInclVat)}
+                      </td>
+                    </tr>
+                  );
+                })
+              ) : (
+                <tr>
+                  <td className="px-2.5 py-3 font-mono font-semibold text-slate-600">1</td>
+                  <td className="px-3 py-3 text-start">
+                    <div className="font-bold text-slate-950">
+                      {record.serviceName ||
+                        (isAr
+                          ? 'خدمات تنظيف مصائد الدهون وإزالة النفايات'
+                          : 'Grease Trap Cleaning & Waste Removal')}
                     </div>
-                  )}
-                  <div className="text-[10px] text-slate-500 mt-1">
-                    {uniqueServiceTypes} · {uniqueFrequencies} · {record.billingPeriod}
-                  </div>
-                </td>
-                <td className="px-3 py-3 text-end font-mono text-slate-800 tabular-nums whitespace-nowrap">
-                  {fmtCurrency(netAmount)}
-                </td>
-                <td className="px-3 py-3 text-end font-mono text-slate-700 tabular-nums whitespace-nowrap">
-                  {fmtCurrency(vatAmount)}
-                </td>
-                <td className="px-3.5 py-3 text-end font-mono font-bold text-slate-950 tabular-nums whitespace-nowrap">
-                  {fmtCurrency(totalAmount)}
-                </td>
-              </tr>
+                    {record.serviceDescription && (
+                      <div className="text-[11px] text-slate-600 mt-0.5">
+                        {record.serviceDescription}
+                      </div>
+                    )}
+                    <div className="text-[10px] text-slate-500 mt-1">
+                      {uniqueServiceTypes} · {uniqueFrequencies} · {record.billingPeriod}
+                    </div>
+                  </td>
+                  <td className="px-3 py-3 text-end font-mono text-slate-800 tabular-nums whitespace-nowrap">
+                    {fmtCurrency(netAmount)}
+                  </td>
+                  <td className="px-3 py-3 text-end font-mono text-slate-700 tabular-nums whitespace-nowrap">
+                    {fmtCurrency(vatAmount)}
+                  </td>
+                  <td className="px-3.5 py-3 text-end font-mono font-bold text-slate-950 tabular-nums whitespace-nowrap">
+                    {fmtCurrency(totalAmount)}
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         )}
@@ -573,21 +643,53 @@ export default function OfficialInvoiceSheet({
 
       {/* UAE Tax Totals Box */}
       <div className="flex justify-end">
-        <div className="w-full sm:w-72 border border-slate-300 rounded-lg p-3.5 space-y-1.5 text-xs bg-slate-50/60">
+        <div className="w-full sm:w-80 border border-slate-300 rounded-lg p-3.5 space-y-1.5 text-xs bg-slate-50/60">
           <div className="flex justify-between text-slate-900">
-            <span className="font-bold">{isAr ? 'الإجمالي قبل الضريبة:' : 'Subtotal (Excl. VAT):'}</span>
+            <span className="font-bold">
+              {carriedForwardTotal > 0
+                ? isAr ? 'الخدمات الحالية (قبل الضريبة):' : 'Current Services (Excl. VAT):'
+                : isAr ? 'الإجمالي قبل الضريبة:' : 'Subtotal (Excl. VAT):'}
+            </span>
             <span className="font-mono font-bold tabular-nums">
               {currencyUnit} {fmtCurrency(netAmount)}
             </span>
           </div>
           <div className="flex justify-between text-slate-900">
-            <span className="font-bold">{isAr ? 'ضريبة القيمة المضافة (5%):' : 'VAT (5%):'}</span>
+            <span className="font-bold">
+              {carriedForwardTotal > 0
+                ? isAr ? 'ضريبة 5% (على الخدمات الحالية):' : 'VAT 5% (Current Services):'
+                : isAr ? 'ضريبة القيمة المضافة (5%):' : 'VAT (5%):'}
+            </span>
             <span className="font-mono font-bold tabular-nums">
               {currencyUnit} {fmtCurrency(vatAmount)}
             </span>
           </div>
+          {carriedForwardTotal > 0 && (
+            <>
+              <div className="flex justify-between text-slate-800 border-t border-slate-200 pt-1">
+                <span className="font-semibold">
+                  {isAr ? 'إجمالي الفترة الحالية (شامل الضريبة):' : 'Current Period Total (Incl. VAT):'}
+                </span>
+                <span className="font-mono font-semibold tabular-nums">
+                  {currencyUnit} {fmtCurrency(currentServicesTotal)}
+                </span>
+              </div>
+              <div className="flex justify-between text-rose-800 font-bold">
+                <span>
+                  {isAr ? 'رصيد سابق مرحّل (بدون ضريبة مكررة):' : 'Carried-Forward Balance (No VAT):'}
+                </span>
+                <span className="font-mono tabular-nums">
+                  +{currencyUnit} {fmtCurrency(carriedForwardTotal)}
+                </span>
+              </div>
+            </>
+          )}
           <div className="border-t border-slate-300 pt-1.5 flex justify-between text-sm font-black text-slate-950">
-            <span>{isAr ? 'الإجمالي شامل الضريبة:' : 'Total (Incl. VAT):'}</span>
+            <span>
+              {carriedForwardTotal > 0
+                ? isAr ? 'الإجمالي الكلي المستحق:' : 'Grand Total Due:'
+                : isAr ? 'الإجمالي شامل الضريبة:' : 'Total (Incl. VAT):'}
+            </span>
             <span className="font-mono tabular-nums">
               {currencyUnit} {fmtCurrency(totalAmount)}
             </span>
@@ -595,13 +697,13 @@ export default function OfficialInvoiceSheet({
           {paidAmount > 0 && balanceRemaining > 0 && (
             <>
               <div className="flex justify-between text-emerald-800 text-[11px] font-bold pt-1 border-t border-slate-200">
-                <span>{isAr ? 'المدفوع:' : 'Paid:'}</span>
+                <span>{isAr ? 'المدفوع (دفعة جزئية):' : 'Paid (Partial):'}</span>
                 <span className="font-mono tabular-nums">
                   {currencyUnit} {fmtCurrency(paidAmount)}
                 </span>
               </div>
               <div className="flex justify-between text-[11px] font-extrabold text-rose-800">
-                <span>{isAr ? 'المتبقي:' : 'Balance Due:'}</span>
+                <span>{isAr ? 'المتبقي (يرحل للفاتورة القادمة):' : 'Balance Due (Next Invoice):'}</span>
                 <span className="font-mono tabular-nums">
                   {currencyUnit} {fmtCurrency(balanceRemaining)}
                 </span>

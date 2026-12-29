@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
-import { db, collection, addDoc, updateDoc, doc, deleteDoc, isValidSignatureDataUrl } from '../firebase';
-import { Client, BillingRecord, BillingStatus, InvoiceHistoryEntry, FranchiseInvoiceBranchItem, ServiceLog, UserProfile } from '../types';
+import React, { useState, useEffect, useMemo } from 'react';
+import { db, collection, addDoc, updateDoc, doc, deleteDoc, onSnapshot, query, limit, isValidSignatureDataUrl } from '../firebase';
+import { Client, BillingRecord, BillingStatus, ExtraService, InvoiceHistoryEntry, FranchiseInvoiceBranchItem, ServiceLog, ServiceRequest, UserProfile } from '../types';
 import { DollarSign, Search, Calendar, Plus, Trash2, CheckCircle2, AlertTriangle, Clock, CreditCard, Sparkles, Receipt, RefreshCw, FileText, Download, X, Check, MessageSquare, MessageCircle, Upload, Folder, FolderArchive, Edit3, ArrowLeft, BarChart3, Filter, CheckSquare, Layers, PieChart, ExternalLink, ArrowRight, CornerUpLeft, ShieldCheck, ChevronRight, Printer, Truck, Users, PenTool, Eraser, Save, ChevronDown, ArrowUp, ArrowDown, ArrowUpDown, Share2, UserPlus, History, Building2 } from 'lucide-react';
 import WingiLogo from './WingiLogo';
 import { WingiInlineLoader } from './WingiLoader';
@@ -42,6 +42,11 @@ import {
 } from '../utils/paymentScheduleUtils';
 import RecordUpfrontPaymentModal from './RecordUpfrontPaymentModal';
 import { calculateClientBalance, shouldSkipMonthlyInvoiceForClient, calculateAgedReceivables, generateWhatsAppDebtDemandNotice } from '../utils/clientBalanceUtils';
+import {
+  buildDetailedInvoiceBreakdown,
+  getPendingCarryForwardInvoices,
+  getPendingExtraVisitsForClient,
+} from '../utils/invoiceRolloverUtils';
 import { formatFrequencyLabel } from '../utils/scheduleEngine';
 import { requestPasswordDeletion } from '../utils/passwordConfirmService';
 
@@ -148,7 +153,77 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
   const [activeRecord, setActiveRecord] = useState<BillingRecord | null>(null);
   const [paidDate, setPaidDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [amountPaid, setAmountPaid] = useState<number>(0);
+  const [partialPaymentReason, setPartialPaymentReason] = useState<string>('');
   const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
+
+  // Extra visits & emergency service requests synced for automatic invoice rollover
+  const [extraServices, setExtraServices] = useState<ExtraService[]>([]);
+  const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
+  const [selectedCarryForwardIds, setSelectedCarryForwardIds] = useState<string[]>([]);
+  const [selectedExtraVisitIds, setSelectedExtraVisitIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    const unsubExtra = onSnapshot(
+      query(collection(db, 'extra_services'), limit(300)),
+      (snap: any) => {
+        const list: ExtraService[] = snap.docs.map((d: any) => ({
+          id: d.id,
+          ...(d.data() as Omit<ExtraService, 'id'>),
+        }));
+        setExtraServices(list);
+      },
+      (err: any) => console.warn('extra_services listener error in AccountingManager:', err)
+    );
+
+    const unsubReq = onSnapshot(
+      query(collection(db, 'service_requests'), limit(300)),
+      (snap: any) => {
+        const list: ServiceRequest[] = snap.docs.map((d: any) => ({
+          id: d.id,
+          ...(d.data() as Omit<ServiceRequest, 'id'>),
+        }));
+        setServiceRequests(list);
+      },
+      (err: any) => console.warn('service_requests listener error in AccountingManager:', err)
+    );
+
+    return () => {
+      unsubExtra();
+      unsubReq();
+    };
+  }, []);
+
+  const pendingCarryForwards = useMemo(() => {
+    if (!selectedClientId) return [];
+    return getPendingCarryForwardInvoices(selectedClientId, billingRecords);
+  }, [selectedClientId, billingRecords]);
+
+  const pendingExtraVisits = useMemo(() => {
+    if (!selectedClientId) return [];
+    return getPendingExtraVisitsForClient(selectedClientId, extraServices, serviceRequests, invoicePaysVat);
+  }, [selectedClientId, extraServices, serviceRequests, invoicePaysVat]);
+
+  const createModalBreakdown = useMemo(() => {
+    const pickedClient = clients.find((c) => c.id === selectedClientId) || null;
+    const chosenCarry = pendingCarryForwards.filter((cf) => selectedCarryForwardIds.includes(cf.invoiceId));
+    const chosenExtras = pendingExtraVisits.filter((ex) => selectedExtraVisitIds.includes(`${ex.source}_${ex.id}`));
+    const baseDesc = pickedClient
+      ? `${pickedClient.serviceType || 'Grease Trap Cleaning'} (${formatFrequencyLabel(pickedClient.frequency, isAr ? 'ar' : 'en')}) — ${billingPeriod}`
+      : `Service — ${billingPeriod}`;
+    return buildDetailedInvoiceBreakdown({
+      client: pickedClient,
+      baseAmountInclVat: Number(amountDue) || 0,
+      baseDescription: baseDesc,
+      baseDescriptionAr: pickedClient
+        ? `خدمة ${pickedClient.serviceType || 'تنظيف مصائد الدهون'} (${formatFrequencyLabel(pickedClient.frequency, 'ar')}) — ${billingPeriod}`
+        : `الخدمة — ${billingPeriod}`,
+      baseReason: `Scheduled contract billing (${billingPeriod})`,
+      billingPeriod,
+      paysVat: invoicePaysVat,
+      carryForwardItems: chosenCarry,
+      extraVisitItems: chosenExtras,
+    });
+  }, [selectedClientId, clients, amountDue, billingPeriod, invoicePaysVat, pendingCarryForwards, pendingExtraVisits, selectedCarryForwardIds, selectedExtraVisitIds, isAr]);
 
   // Custom dialogs & action states
   const [showInvoicePrintModal, setShowInvoicePrintModal] = useState(false);
@@ -759,6 +834,15 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
       const isClientTaxable = Boolean(client.vatNumber && client.vatNumber.trim() && client.paysVat !== false);
       setInvoicePaysVat(isClientTaxable);
       setBillUnderParentCompany(Boolean(client.isFranchise && client.franchiseName && client.billingResponsible === 'franchise_level'));
+
+      // Auto-select partially paid previous invoices & all pending extra/emergency visits
+      const cfList = getPendingCarryForwardInvoices(clientId, billingRecords);
+      setSelectedCarryForwardIds(cfList.filter((cf) => cf.isPartiallyPaid).map((cf) => cf.invoiceId));
+      const exList = getPendingExtraVisitsForClient(clientId, extraServices, serviceRequests, isClientTaxable);
+      setSelectedExtraVisitIds(exList.map((ex) => `${ex.source}_${ex.id}`));
+    } else {
+      setSelectedCarryForwardIds([]);
+      setSelectedExtraVisitIds([]);
     }
   };
 
@@ -777,13 +861,13 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
     try {
       const recordsCol = collection(db, 'billing_records');
       
-      // Determine if already late
       const todayStr = new Date().toISOString().split('T')[0];
       const initialStatus: BillingStatus = dueDate < todayStr ? 'late' : 'unpaid';
 
-      const totalDueNum = Number(amountDue);
-      const origDueNum = invoicePaysVat ? Math.round((totalDueNum / 1.05) * 100) / 100 : totalDueNum;
-      const vatDueNum = invoicePaysVat ? Math.round((totalDueNum - origDueNum) * 100) / 100 : 0;
+      const breakdown = createModalBreakdown;
+      const totalDueNum = breakdown.grandTotalDue > 0 ? breakdown.grandTotalDue : Number(amountDue);
+      const origDueNum = breakdown.currentNetExclVat;
+      const vatDueNum = breakdown.currentVatAmount;
       const useParentBilling = Boolean(client.isFranchise && client.franchiseName?.trim() && billUnderParentCompany);
       const parentName = (client.franchiseName || '').trim();
       const parentId = (client.franchiseId || `FRN-${parentName.replace(/[^a-zA-Z0-9]/g, '').substring(0, 6).toUpperCase() || 'GRP'}`).trim();
@@ -802,10 +886,19 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
             billingPeriod,
             netAmountExclVat: origDueNum,
             vatAmount: vatDueNum,
-            totalAmountInclVat: totalDueNum,
+            totalAmountInclVat: breakdown.currentTotalInclVat,
             serviceDescription: `${client.serviceType || 'GTC'} (${formatFrequencyLabel(client.frequency, isAr ? 'ar' : 'en')})`,
           }
         : undefined;
+
+      const autoDetailLines: string[] = [];
+      if (breakdown.carriedForwardAmount > 0) {
+        autoDetailLines.push(`Carried-forward balance: AED ${breakdown.carriedForwardAmount.toFixed(2)} (no VAT re-charged).`);
+      }
+      if (breakdown.extraChargesTotal > 0) {
+        autoDetailLines.push(`Extra/emergency visits added: AED ${breakdown.extraChargesTotal.toFixed(2)} (incl. VAT).`);
+      }
+      const combinedNotes = [invoiceNotes.trim(), ...autoDetailLines].filter(Boolean).join('\n');
 
       const recordPayload = useParentBilling && branchLineItem
         ? {
@@ -832,7 +925,13 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
             franchiseId: parentId,
             franchiseName: parentName,
             franchiseBranches: [branchLineItem],
-            ...(invoiceNotes.trim() ? { notes: invoiceNotes.trim() } : {}),
+            lineItems: breakdown.lineItems,
+            carriedForwardAmount: breakdown.carriedForwardAmount,
+            carriedForwardFromInvoiceIds: breakdown.carriedForwardFromInvoiceIds,
+            extraChargesTotal: breakdown.extraChargesTotal,
+            includedExtraServiceIds: breakdown.includedExtraServiceIds,
+            includedServiceRequestIds: breakdown.includedServiceRequestIds,
+            ...(combinedNotes ? { notes: combinedNotes } : {}),
             createdAt: new Date().toISOString()
           }
         : {
@@ -849,29 +948,83 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
             isTaxIncluded: invoicePaysVat,
             showCompanyTrn: invoicePaysVat,
             vatAmount: vatDueNum,
+            netAmountExclTax: origDueNum,
             totalAmountExclVat: origDueNum,
-            notes: invoiceNotes.trim(),
+            serviceName: `${client.serviceType || 'Grease Trap Cleaning'} (${billingPeriod})`,
+            lineItems: breakdown.lineItems,
+            carriedForwardAmount: breakdown.carriedForwardAmount,
+            carriedForwardFromInvoiceIds: breakdown.carriedForwardFromInvoiceIds,
+            extraChargesTotal: breakdown.extraChargesTotal,
+            includedExtraServiceIds: breakdown.includedExtraServiceIds,
+            includedServiceRequestIds: breakdown.includedServiceRequestIds,
+            notes: combinedNotes,
             createdAt: new Date().toISOString()
           };
 
       const docRef = await addDoc(recordsCol, recordPayload);
-
-      // Save initial creation event to persistent invoice history
       const createdRecord: BillingRecord = {
         id: docRef.id,
         ...recordPayload
       };
+      const newInvoiceRef = formatInvoiceRef(createdRecord);
+      const nowIso = new Date().toISOString();
+
+      // Mark rolled-over source invoices so they are never carried forward twice
+      for (const oldInvId of breakdown.carriedForwardFromInvoiceIds) {
+        try {
+          const oldRec = billingRecords.find((r) => r.id === oldInvId);
+          await updateDoc(doc(db, 'billing_records', oldInvId), {
+            carriedForwardToInvoiceId: docRef.id,
+            carriedForwardToInvoiceRef: newInvoiceRef,
+            carriedForwardAt: nowIso,
+            notes: `${oldRec?.notes || ''}\nOutstanding balance carried forward to Invoice #${newInvoiceRef} (${billingPeriod}).`.trim(),
+          });
+        } catch (linkErr) {
+          console.warn('Could not link carried-forward source invoice:', linkErr);
+        }
+      }
+
+      // Mark included extra_services as invoiced on this invoice
+      for (const extraId of breakdown.includedExtraServiceIds) {
+        try {
+          await updateDoc(doc(db, 'extra_services', extraId), {
+            status: 'invoiced',
+            invoiceIssued: true,
+            invoiceId: docRef.id,
+            invoiceRef: newInvoiceRef,
+          });
+        } catch (linkErr) {
+          console.warn('Could not link extra_service to invoice:', linkErr);
+        }
+      }
+
+      // Mark included emergency/extra service_requests as billed on this invoice
+      for (const reqId of breakdown.includedServiceRequestIds) {
+        try {
+          await updateDoc(doc(db, 'service_requests', reqId), {
+            addedToInvoiceId: docRef.id,
+            addedToInvoiceRef: newInvoiceRef,
+            billedOnNextInvoiceAt: nowIso,
+          });
+        } catch (linkErr) {
+          console.warn('Could not link service_request to invoice:', linkErr);
+        }
+      }
+
+      // Save initial creation event to persistent invoice history
       logInvoiceCreated(
         createdRecord,
         'Admin / Accounting',
-        `Created invoice for ${recordPayload.clientName} (Due: ${dueDate}, Amount: ${totalDueNum} AED)`
+        `Created detailed invoice for ${recordPayload.clientName} (Due: ${dueDate}, Total: ${totalDueNum} AED, Carry-forward: ${breakdown.carriedForwardAmount} AED, Extra/Emergency: ${breakdown.extraChargesTotal} AED)`
       ).catch(err => console.warn('History log create error:', err));
 
       setIsSubmittingInvoice(false);
-      triggerAlert('Client invoice generated successfully.', 'success');
+      triggerAlert('Detailed client invoice generated successfully.', 'success');
       await new Promise((r) => setTimeout(r, 700));
       setShowCreateModal(false);
       setSelectedClientId('');
+      setSelectedCarryForwardIds([]);
+      setSelectedExtraVisitIds([]);
       setInvoiceNotes('');
     } catch (err) {
       console.error('Error creating invoice:', err);
@@ -1130,22 +1283,108 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
             continue;
           }
         } else {
-          const origAmt = Math.round((calculatedMonthlyAmount / 1.05) * 100) / 100;
-          const vatAmt = Math.round((calculatedMonthlyAmount - origAmt) * 100) / 100;
-          await addDoc(recordsCol, {
-            clientId: client.id,
+          const clientPaysVat = Boolean(client.vatNumber && client.vatNumber.trim() && client.paysVat !== false);
+          const pendingPartialCarry = getPendingCarryForwardInvoices(client.id || '', billingRecords).filter(
+            (cf) => cf.isPartiallyPaid
+          );
+          const pendingExtras = getPendingExtraVisitsForClient(
+            client.id || '',
+            extraServices,
+            serviceRequests,
+            clientPaysVat
+          );
+          const breakdown = buildDetailedInvoiceBreakdown({
+            client,
+            baseAmountInclVat: calculatedMonthlyAmount,
+            baseDescription: `${client.serviceType || 'Grease Trap Cleaning'} (${formatFrequencyLabel(client.frequency, isAr ? 'ar' : 'en')}) — ${targetPeriod}`,
+            baseDescriptionAr: `خدمة ${client.serviceType || 'تنظيف مصائد الدهون'} (${formatFrequencyLabel(client.frequency, 'ar')}) — ${targetPeriod}`,
+            baseReason: invoiceNotes,
+            billingPeriod: targetPeriod,
+            paysVat: clientPaysVat,
+            carryForwardItems: pendingPartialCarry,
+            extraVisitItems: pendingExtras,
+          });
+
+          const extraLines: string[] = [];
+          if (breakdown.carriedForwardAmount > 0) {
+            extraLines.push(
+              `Carried-forward partial payment balance: AED ${breakdown.carriedForwardAmount.toFixed(2)} (no double VAT).`
+            );
+          }
+          if (breakdown.extraChargesTotal > 0) {
+            extraLines.push(
+              `Included ${pendingExtras.length} extra/emergency visit(s): AED ${breakdown.extraChargesTotal.toFixed(2)}.`
+            );
+          }
+          const finalNotes = [invoiceNotes, ...extraLines].filter(Boolean).join('\n');
+          const nowIso = new Date().toISOString();
+
+          const newDocPayload = {
+            clientId: client.id || '',
             clientName: client.name,
-            amountDue: calculatedMonthlyAmount,
+            amountDue: breakdown.grandTotalDue,
             amountPaid: 0,
             dueDate: effectiveDueDate,
+            invoiceDate: nowIso.slice(0, 10),
             status: 'unpaid' as BillingStatus,
             paymentType: pType,
             billingPeriod: targetPeriod,
-            paysVat: true,
-            vatAmount: vatAmt,
-            notes: invoiceNotes,
-            createdAt: new Date().toISOString()
-          });
+            paysVat: clientPaysVat,
+            isTaxIncluded: clientPaysVat,
+            showCompanyTrn: clientPaysVat,
+            vatAmount: breakdown.currentVatAmount,
+            netAmountExclTax: breakdown.currentNetExclVat,
+            totalAmountExclVat: breakdown.currentNetExclVat,
+            serviceName: `${client.serviceType || 'Grease Trap Cleaning'} (${targetPeriod})`,
+            lineItems: breakdown.lineItems,
+            carriedForwardAmount: breakdown.carriedForwardAmount,
+            carriedForwardFromInvoiceIds: breakdown.carriedForwardFromInvoiceIds,
+            extraChargesTotal: breakdown.extraChargesTotal,
+            includedExtraServiceIds: breakdown.includedExtraServiceIds,
+            includedServiceRequestIds: breakdown.includedServiceRequestIds,
+            notes: finalNotes,
+            createdAt: nowIso
+          };
+
+          const createdDocRef = await addDoc(recordsCol, newDocPayload);
+          const createdRefLabel = formatInvoiceRef({ id: createdDocRef.id, ...newDocPayload });
+
+          for (const oldInvId of breakdown.carriedForwardFromInvoiceIds) {
+            try {
+              const oldRec = billingRecords.find((r) => r.id === oldInvId);
+              await updateDoc(doc(db, 'billing_records', oldInvId), {
+                carriedForwardToInvoiceId: createdDocRef.id,
+                carriedForwardToInvoiceRef: createdRefLabel,
+                carriedForwardAt: nowIso,
+                notes: `${oldRec?.notes || ''}\nOutstanding balance carried forward to Invoice #${createdRefLabel} (${targetPeriod}).`.trim(),
+              });
+            } catch (linkErr) {
+              console.warn('Bulk carry-forward link error:', linkErr);
+            }
+          }
+          for (const extraId of breakdown.includedExtraServiceIds) {
+            try {
+              await updateDoc(doc(db, 'extra_services', extraId), {
+                status: 'invoiced',
+                invoiceIssued: true,
+                invoiceId: createdDocRef.id,
+                invoiceRef: createdRefLabel,
+              });
+            } catch (linkErr) {
+              console.warn('Bulk extra_service link error:', linkErr);
+            }
+          }
+          for (const reqId of breakdown.includedServiceRequestIds) {
+            try {
+              await updateDoc(doc(db, 'service_requests', reqId), {
+                addedToInvoiceId: createdDocRef.id,
+                addedToInvoiceRef: createdRefLabel,
+                billedOnNextInvoiceAt: nowIso,
+              });
+            } catch (linkErr) {
+              console.warn('Bulk service_request link error:', linkErr);
+            }
+          }
           createdCount++;
         }
       }
@@ -1179,10 +1418,13 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
     }
   };
 
-  // Record a payment action
+  // Record a payment action (supports full or partial payment with carry-forward reason)
   const handleOpenPayment = (record: BillingRecord) => {
     setActiveRecord(record);
-    setAmountPaid(record.amountDue); // default fill full
+    const alreadyPaid = Number(record.amountPaid) || 0;
+    const remaining = Math.max(0, Math.round(((Number(record.amountDue) || 0) - alreadyPaid) * 100) / 100);
+    setAmountPaid(remaining > 0 ? remaining : Number(record.amountDue) || 0);
+    setPartialPaymentReason(record.partialPaymentReason || '');
     setShowPaymentModal(true);
   };
 
@@ -1190,7 +1432,8 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
     e.preventDefault();
     if (!activeRecord || !activeRecord.id) return;
 
-    if (amountPaid <= 0) {
+    const paymentDelta = Math.round((Number(amountPaid) || 0) * 100) / 100;
+    if (paymentDelta <= 0) {
       triggerAlert('Paid amount must be positive.', 'error');
       return;
     }
@@ -1198,46 +1441,64 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
     setIsSubmittingPayment(true);
     try {
       const recordDocRef = doc(db, 'billing_records', activeRecord.id);
-      
-      // If paid is less than due, mark unpaid still, otherwise mark paid
-      const hasFullyPaid = amountPaid >= activeRecord.amountDue;
+      const prevPaid = Math.round((Number(activeRecord.amountPaid) || 0) * 100) / 100;
+      const newTotalPaid = Math.round((prevPaid + paymentDelta) * 100) / 100;
+      const invoiceTotal = Math.round((Number(activeRecord.amountDue) || 0) * 100) / 100;
+      const remainingAfter = Math.max(0, Math.round((invoiceTotal - newTotalPaid) * 100) / 100);
+
+      // If paid is less than due, keep unpaid/late so outstanding remainder carries forward to next invoice
+      const hasFullyPaid = newTotalPaid >= invoiceTotal - 0.01;
       const finalStatus: BillingStatus = hasFullyPaid ? 'paid' : (activeRecord.dueDate < paidDate ? 'late' : 'unpaid');
 
       const currentPeriodName = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
       const isPastMonth = activeRecord.billingPeriod && activeRecord.billingPeriod.trim() !== currentPeriodName;
       const shouldArchive = isPastMonth && hasFullyPaid;
+      const cleanReason = partialPaymentReason.trim();
+      const paymentNoteLine = hasFullyPaid
+        ? `Full payment recorded on ${paidDate}: AED ${paymentDelta.toFixed(2)} (Total paid: AED ${newTotalPaid.toFixed(2)}).`
+        : `Partial payment on ${paidDate}: AED ${paymentDelta.toFixed(2)} (Total paid: AED ${newTotalPaid.toFixed(2)}, Outstanding AED ${remainingAfter.toFixed(2)} will carry forward to next invoice).${cleanReason ? ` Reason: ${cleanReason}` : ''}`;
 
       await updateDoc(recordDocRef, {
-        amountPaid: Number(amountPaid),
+        amountPaid: newTotalPaid,
         paidDate,
         status: finalStatus,
         isArchived: shouldArchive ? true : (activeRecord.isArchived || false),
         archivedAt: shouldArchive ? new Date().toISOString() : (activeRecord.archivedAt || null),
-        notes: `${activeRecord.notes || ''}\nPayment recorded on ${paidDate}`.trim()
+        ...(!hasFullyPaid && cleanReason ? { partialPaymentReason: cleanReason } : {}),
+        notes: `${activeRecord.notes || ''}\n${paymentNoteLine}`.trim()
       });
 
       // Save payment event to persistent invoice history
       const updatedPaymentRec: BillingRecord = {
         ...activeRecord,
-        amountPaid: Number(amountPaid),
+        amountPaid: newTotalPaid,
         paidDate,
-        status: finalStatus
+        status: finalStatus,
+        partialPaymentReason: !hasFullyPaid && cleanReason ? cleanReason : activeRecord.partialPaymentReason,
       };
       logInvoicePayment(
         updatedPaymentRec,
-        Number(amountPaid),
+        paymentDelta,
         'cash',
         'Finance / Cashier',
-        hasFullyPaid 
-          ? `Settled in full (${Number(amountPaid)} AED)` 
-          : `Partial payment recorded (${Number(amountPaid)} AED of ${activeRecord.amountDue} AED)`
+        hasFullyPaid
+          ? `Settled in full (AED ${newTotalPaid.toFixed(2)})`
+          : `Partial payment recorded (AED ${paymentDelta.toFixed(2)}; remaining AED ${remainingAfter.toFixed(2)} queued for next invoice).${cleanReason ? ` Reason: ${cleanReason}` : ''}`
       ).catch(err => console.warn('History log payment error:', err));
 
       setIsSubmittingPayment(false);
-      triggerAlert('Receipt recorded and ledger statuses synchronized.', 'success');
+      triggerAlert(
+        hasFullyPaid
+          ? isAr ? 'تم تسجيل السداد الكامل بنجاح!' : 'Full payment recorded and invoice marked Paid.'
+          : isAr
+            ? `تم تسجيل دفعة جزئية (${paymentDelta.toFixed(2)} د.إ). سيتم إضافة المتبقي (${remainingAfter.toFixed(2)} د.إ) مع السبب تلقائياً إلى الفاتورة القادمة.`
+            : `Partial payment recorded. Remaining AED ${remainingAfter.toFixed(2)} will automatically be itemized on the next invoice.`,
+        'success'
+      );
       await new Promise((r) => setTimeout(r, 700));
       setShowPaymentModal(false);
       setActiveRecord(null);
+      setPartialPaymentReason('');
     } catch (err) {
       console.error('Error saving payment metrics:', err);
       triggerAlert('Failed recording client payment transaction.', 'error');
@@ -4232,6 +4493,133 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
                 </button>
               </div>
 
+              {/* Auto-Included Outstanding Balances & Extra/Emergency Visits */}
+              {selectedClientId && (pendingCarryForwards.length > 0 || pendingExtraVisits.length > 0) && (
+                <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-3.5 space-y-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-black uppercase tracking-wider text-[10px] text-indigo-900">
+                      {isAr ? 'بنود إضافية وأرصدة مرحلة تُضاف للفاتورة' : 'Rollover Balances & Extra / Emergency Visits'}
+                    </span>
+                    <span className="text-[10px] font-bold font-mono text-indigo-700">
+                      {pendingCarryForwards.length + pendingExtraVisits.length} {isAr ? 'بند' : 'available'}
+                    </span>
+                  </div>
+
+                  {pendingCarryForwards.length > 0 && (
+                    <div className="space-y-1.5">
+                      <span className="block text-[10px] font-bold text-rose-700 uppercase tracking-wide">
+                        {isAr ? 'أرصدة متبقية من فواتير سابقة (بدون تكرار الضريبة)' : 'Previous Outstanding Balances (No double VAT)'}
+                      </span>
+                      {pendingCarryForwards.map((cf) => {
+                        const checked = selectedCarryForwardIds.includes(cf.invoiceId);
+                        return (
+                          <label
+                            key={cf.invoiceId}
+                            className={`flex items-start gap-2 p-2.5 rounded-lg border cursor-pointer transition ${
+                              checked ? 'bg-white border-rose-300 shadow-xs' : 'bg-white/60 border-slate-200 opacity-75'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setSelectedCarryForwardIds((prev) =>
+                                  prev.includes(cf.invoiceId) ? prev.filter((id) => id !== cf.invoiceId) : [...prev, cf.invoiceId]
+                                )
+                              }
+                              className="mt-0.5 accent-rose-600 cursor-pointer"
+                            />
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold text-slate-900 truncate">
+                                  {cf.isPartiallyPaid
+                                    ? isAr ? `متبقي دفع جزئي #${cf.invoiceRef}` : `Partial Payment Balance #${cf.invoiceRef}`
+                                    : isAr ? `فاتورة غير مدفوعة #${cf.invoiceRef}` : `Unpaid Balance #${cf.invoiceRef}`}
+                                </span>
+                                <span className="font-mono font-bold text-rose-700 shrink-0">
+                                  +AED {cf.outstandingAmount.toFixed(2)}
+                                </span>
+                              </div>
+                              <p className="text-[10px] text-slate-600 mt-0.5 leading-snug">
+                                {isAr ? cf.reasonAr : cf.reasonEn}
+                              </p>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {pendingExtraVisits.length > 0 && (
+                    <div className="space-y-1.5">
+                      <span className="block text-[10px] font-bold text-amber-800 uppercase tracking-wide">
+                        {isAr ? 'زيارات إضافية وطارئة (غير مفوترة بعد)' : 'Pending Extra & Emergency Visits'}
+                      </span>
+                      {pendingExtraVisits.map((ex) => {
+                        const key = `${ex.source}_${ex.id}`;
+                        const checked = selectedExtraVisitIds.includes(key);
+                        return (
+                          <label
+                            key={key}
+                            className={`flex items-start gap-2 p-2.5 rounded-lg border cursor-pointer transition ${
+                              checked ? 'bg-white border-amber-300 shadow-xs' : 'bg-white/60 border-slate-200 opacity-75'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setSelectedExtraVisitIds((prev) =>
+                                  prev.includes(key) ? prev.filter((id) => id !== key) : [...prev, key]
+                                )
+                              }
+                              className="mt-0.5 accent-amber-600 cursor-pointer"
+                            />
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold text-slate-900 truncate">
+                                  {isAr ? ex.titleAr : ex.title}
+                                </span>
+                                <span className="font-mono font-bold text-amber-800 shrink-0">
+                                  +AED {ex.totalAmountInclVat.toFixed(2)}
+                                </span>
+                              </div>
+                              <p className="text-[10px] text-slate-600 mt-0.5 leading-snug">
+                                {ex.date ? `${ex.date} · ` : ''}
+                                {isAr ? ex.reasonAr : ex.reason}
+                                {invoicePaysVat ? ` (Net ${ex.netAmountExclVat.toFixed(2)} + VAT ${ex.vatAmount.toFixed(2)})` : ''}
+                              </p>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Live Detailed Invoice Total Preview */}
+                  <div className="bg-slate-900 text-white rounded-lg p-3 space-y-1 text-[11px] font-mono tabular-nums">
+                    <div className="flex justify-between text-slate-300">
+                      <span>{isAr ? 'الخدمات الحالية (قبل الضريبة)' : 'Current Services (Net)'}</span>
+                      <span>AED {createModalBreakdown.currentNetExclVat.toFixed(2)}</span>
+                    </div>
+                    <div className="flex justify-between text-slate-300">
+                      <span>{isAr ? 'ضريبة القيمة المضافة (5%)' : 'VAT (5% on current)'}</span>
+                      <span>AED {createModalBreakdown.currentVatAmount.toFixed(2)}</span>
+                    </div>
+                    {createModalBreakdown.carriedForwardAmount > 0 && (
+                      <div className="flex justify-between text-rose-300">
+                        <span>{isAr ? 'رصيد سابق مرحّل' : 'Carried-Forward Balance'}</span>
+                        <span>+AED {createModalBreakdown.carriedForwardAmount.toFixed(2)}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between text-sm font-black text-emerald-400 border-t border-slate-700 pt-1.5 mt-1">
+                      <span>{isAr ? 'الإجمالي الكلي المطلوب' : 'Grand Total Due'}</span>
+                      <span>AED {createModalBreakdown.grandTotalDue.toFixed(2)}</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <div>
                 <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">Remarks / Ledger Notes</label>
                 <textarea
@@ -4285,26 +4673,68 @@ export default function AccountingManager({ clients, billingRecords, serviceLogs
             </div>
 
             <form onSubmit={handleRecordPaymentSubmit} className="p-6 space-y-4">
-              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1">
                 <span className="block text-[9px] font-bold text-slate-400 uppercase tracking-widest">Selected Client</span>
-                <span className="text-sm font-bold text-slate-800 block uppercase tracking-wide mt-0.5">{activeRecord.clientName}</span>
-                <span className="text-[10px] text-slate-500 font-medium block mt-1">
-                  Billing cycle: {activeRecord.billingPeriod} • Total Due: <span className="font-bold text-slate-700 font-mono">د.إ {activeRecord.amountDue}</span>
-                </span>
+                <span className="text-sm font-bold text-slate-800 block uppercase tracking-wide">{activeRecord.clientName}</span>
+                <div className="grid grid-cols-3 gap-2 pt-2 mt-1 border-t border-slate-200/70 text-[10px] tabular-nums">
+                  <div>
+                    <span className="block text-slate-400 font-semibold">{isAr ? 'الإجمالي' : 'Total Due'}</span>
+                    <span className="font-mono font-bold text-slate-800">AED {(Number(activeRecord.amountDue) || 0).toFixed(2)}</span>
+                  </div>
+                  <div>
+                    <span className="block text-slate-400 font-semibold">{isAr ? 'مدفوع سابقاً' : 'Already Paid'}</span>
+                    <span className="font-mono font-bold text-emerald-700">AED {(Number(activeRecord.amountPaid) || 0).toFixed(2)}</span>
+                  </div>
+                  <div>
+                    <span className="block text-slate-400 font-semibold">{isAr ? 'المتبقي' : 'Remaining'}</span>
+                    <span className="font-mono font-bold text-rose-700">
+                      AED {Math.max(0, (Number(activeRecord.amountDue) || 0) - (Number(activeRecord.amountPaid) || 0)).toFixed(2)}
+                    </span>
+                  </div>
+                </div>
               </div>
 
               <div>
-                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">Actual Payment Amount (AED)</label>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                  {isAr ? 'مبلغ الدفعة المستلمة الآن (د.إ)' : 'Payment Amount Received Now (AED)'}
+                </label>
                 <input
                   type="number"
-                  min="1"
-                  max={activeRecord.amountDue * 1.5}
+                  min="0.01"
+                  step="0.01"
                   value={amountPaid || ''}
                   onChange={(e) => setAmountPaid(Number(e.target.value))}
                   className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/15 focus:border-indigo-600 text-xs font-mono font-bold text-slate-800"
                   required
                 />
-                <span className="text-[9px] text-slate-400 block mt-1 leading-normal">Allows overpayments or partial contributions. Full settlement automatically clears due ledger status.</span>
+                {(() => {
+                  const prevPaid = Number(activeRecord.amountPaid) || 0;
+                  const totalDue = Number(activeRecord.amountDue) || 0;
+                  const remainingAfter = Math.max(0, Math.round((totalDue - (prevPaid + (Number(amountPaid) || 0))) * 100) / 100);
+                  if (remainingAfter > 0.01 && (Number(amountPaid) || 0) > 0) {
+                    return (
+                      <div className="mt-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[10.5px] font-semibold text-amber-900">
+                        {isAr
+                          ? `دفعة جزئية: سيتم ترحيل المبلغ المتبقي (AED ${remainingAfter.toFixed(2)}) مع السبب تلقائياً إلى الفاتورة القادمة.`
+                          : `Partial payment: Remaining AED ${remainingAfter.toFixed(2)} will automatically carry forward onto the next invoice with its reason.`}
+                      </div>
+                    );
+                  }
+                  return null;
+                })()}
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                  {isAr ? 'سبب الدفع الجزئي / ملاحظات (يظهر في الفاتورة القادمة)' : 'Partial Payment Reason / Note (Shown on Next Invoice)'}
+                </label>
+                <input
+                  type="text"
+                  value={partialPaymentReason}
+                  onChange={(e) => setPartialPaymentReason(e.target.value)}
+                  placeholder={isAr ? 'مثال: دفع نقدي جزئي والباقي يرحل مع فاتورة الشهر القادم' : 'e.g. Paid half in cash; balance to be settled on next invoice'}
+                  className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/15 focus:border-indigo-600 text-xs text-slate-800"
+                />
               </div>
 
               <div>

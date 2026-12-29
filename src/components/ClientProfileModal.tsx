@@ -282,7 +282,7 @@ export default function ClientProfileModal({
   const [extraServiceTime, setExtraServiceTime] = useState('10:00');
   const [extraServicePriceExclTax, setExtraServicePriceExclTax] = useState<number>(350);
   const [extraServiceNotes, setExtraServiceNotes] = useState('');
-  const [issueInvoiceImmediately, setIssueInvoiceImmediately] = useState(true);
+  const [issueInvoiceImmediately, setIssueInvoiceImmediately] = useState(false);
   const [extraToDelete, setExtraToDelete] = useState<ExtraService | null>(null);
   const [selectedExtraInvoiceToPrint, setSelectedExtraInvoiceToPrint] = useState<{ extra: ExtraService; invoice?: BillingRecord } | null>(null);
 
@@ -966,9 +966,13 @@ export default function ClientProfileModal({
       }
 
       showNotice(
-        isAr 
-          ? `تم حفظ الخدمة الإضافية (${finalServiceName}) وإصدار الفاتورة الضريبية الرسمية بنجاح!` 
-          : `Extra service "${finalServiceName}" recorded and UAE VAT Tax Invoice issued!`,
+        issueInvoiceImmediately
+          ? isAr
+            ? `تم حفظ الخدمة الإضافية (${finalServiceName}) وإصدار الفاتورة الضريبية الرسمية بنجاح!`
+            : `Extra service "${finalServiceName}" recorded and UAE VAT Tax Invoice issued!`
+          : isAr
+            ? `تم حفظ (${finalServiceName}) وسيتم إضافتها تلقائياً مع السبب والضريبة إلى الفاتورة القادمة للعميل.`
+            : `"${finalServiceName}" queued — it will be automatically itemized (with reason & 5% VAT) on the client's next invoice.`,
         'success'
       );
       setIsProcessing(false);
@@ -3533,32 +3537,41 @@ export default function ClientProfileModal({
                 );
               })()}
 
-              {/* Notes */}
+              {/* Notes / Reason */}
               <div>
                 <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1 text-xs">
-                  {isAr ? 'تفاصيل وملاحظات الخدمة الإضافية' : 'Service Description / Technician Notes'}
+                  {isAr ? 'سبب الزيارة الإضافية / الطارئة (يظهر في الفاتورة)' : 'Reason for Extra / Emergency Visit (Shown on Invoice)'}
                 </label>
                 <textarea
                   rows={2}
                   value={extraServiceNotes}
                   onChange={(e) => setExtraServiceNotes(e.target.value)}
-                  placeholder={isAr ? 'مثال: تم طلب شفط طارئ بعد امتلاء المصيدة المفاجئ، وتم إرسال الصهريج في تمام العاشرة صباحاً...' : 'Reason for out-of-contract service, technician remarks...'}
+                  placeholder={isAr ? 'مثال: امتلاء مفاجئ لمصيدة الدهون وانسداد المطبخ — تم إرسال صهريج طارئ...' : 'e.g. Emergency grease trap overflow outside scheduled cycle — extra suction dispatched...'}
                   className="w-full p-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs"
                 />
               </div>
 
-              {/* Issue Invoice Checkbox */}
-              <label className="flex items-center gap-2.5 p-3 bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-xl cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={issueInvoiceImmediately}
-                  onChange={(e) => setIssueInvoiceImmediately(e.target.checked)}
-                  className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 accent-indigo-600 cursor-pointer"
-                />
-                <span className="text-xs font-bold text-indigo-950 dark:text-indigo-200">
-                  {isAr ? 'إصدار فاتورة ضريبية رسمية فوراً وإدراجها في سجل الفواتير والمحاسبة' : 'Issue official UAE Tax Invoice immediately and register in billing history'}
-                </span>
-              </label>
+              {/* Billing Option: Add to Next Invoice vs Issue Immediately */}
+              <div className="space-y-2">
+                <label className="flex items-start gap-2.5 p-3 bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-xl cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={issueInvoiceImmediately}
+                    onChange={(e) => setIssueInvoiceImmediately(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 accent-indigo-600 cursor-pointer"
+                  />
+                  <div className="text-xs">
+                    <span className="font-bold text-indigo-950 dark:text-indigo-200 block">
+                      {isAr ? 'إصدار فاتورة منفصلة فوراً (بدلاً من إضافتها للفاتورة القادمة)' : 'Issue separate Tax Invoice immediately (instead of adding to next invoice)'}
+                    </span>
+                    <span className="text-[11px] text-indigo-700 dark:text-indigo-300 font-medium">
+                      {issueInvoiceImmediately
+                        ? isAr ? 'سيتم إصدار فاتورة مستقلة الآن لهذه الخدمة فقط.' : 'A standalone invoice will be created right now for this visit only.'
+                        : isAr ? 'مُوصى به: تبقى الخدمة "معلقة" وتُضاف تلقائياً مع السبب والضريبة إلى الفاتورة القادمة للعميل.' : 'Recommended: Stays pending and is automatically itemized with its reason & VAT on the client’s next invoice.'}
+                    </span>
+                  </div>
+                </label>
+              </div>
 
               {/* Action buttons */}
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">

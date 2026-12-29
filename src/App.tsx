@@ -27,6 +27,7 @@ import CommandPalette from './components/CommandPalette';
 import { computeCollectionFingerprint } from './utils/fastReadCache';
 import { cleanContractTerms } from './utils/contractUtils';
 import { useLanguage } from './utils/LanguageContext';
+import { canViewClientVisitTracker } from './utils/roleUtils';
 import { APP_VERSION } from './version';
 import {
   getStaffSessionState,
@@ -490,7 +491,7 @@ export default function App() {
     }
     return true;
   });
-  const [activeMainTab, setActiveMainTab] = useState<'monthly_summary' | 'daily_tasks' | 'contracts' | 'client_cards' | 'schedules' | 'logistics' | 'trip' | 'accounting' | 'income_split' | 'financial_obligations' | 'owner_payment_schedule' | 'it_desk' | 'profile_settings' | 'expenses' | 'whatsapp' | 'archive' | 'photo_audit' | 'email_backup' | 'sales_desk' | 'templates' | 'route_schedule_ops' | 'team_chat' | 'messages'>('contracts');
+  const [activeMainTab, setActiveMainTab] = useState<'monthly_summary' | 'daily_tasks' | 'contracts' | 'client_cards' | 'schedules' | 'logistics' | 'trip' | 'visit_tracker' | 'accounting' | 'income_split' | 'financial_obligations' | 'owner_payment_schedule' | 'it_desk' | 'profile_settings' | 'expenses' | 'whatsapp' | 'archive' | 'photo_audit' | 'email_backup' | 'sales_desk' | 'templates' | 'route_schedule_ops' | 'team_chat' | 'messages'>('contracts');
   const [dailyTasks, setDailyTasks] = useState<DailyTask[]>([]);
   const [isFloatingChatOpen, setIsFloatingChatOpen] = useState<boolean>(false);
   const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
@@ -2046,6 +2047,11 @@ export default function App() {
     // Future financial obligations, profit summary & salaries: strictly Owner & Manager only
     if (tab === 'financial_obligations') {
       return isStrictOwner || userRole === 'manager';
+    }
+
+    // Client Visit Tracker (logged, remaining & previous months): strictly Operations Manager, Manager & Owner
+    if (tab === 'visit_tracker') {
+      return canViewClientVisitTracker(userRole, userEmail);
     }
 
     // Profile settings is always available so users can customize language, theme, or sign out
@@ -3652,6 +3658,8 @@ export default function App() {
                         ? 'schedules'
                         : sub === 'routes'
                         ? 'trip'
+                        : sub === 'visit_tracker'
+                        ? 'visit_tracker'
                         : 'logistics';
                     setActiveMainTab(target);
                   }}
@@ -3659,6 +3667,7 @@ export default function App() {
                     requests: isTabAllowed('route_schedule_ops'),
                     schedule: isTabAllowed('schedules'),
                     routes: isTabAllowed('trip'),
+                    visitTracker: isTabAllowed('visit_tracker'),
                     offDays:
                       ['manager', 'accountant', 'owner', 'hr'].includes(
                         (currentUser?.role || '').toLowerCase().trim()

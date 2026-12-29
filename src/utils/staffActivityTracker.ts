@@ -42,6 +42,7 @@ export const TAB_DISPLAY_LABELS: Record<string, string> = {
   client_cards: 'Client Profiles & Cards',
   schedules: 'Monthly Schedule Editor',
   route_schedule_ops: 'Service Requests & Ops',
+  visit_tracker: 'Client Visit Tracker',
   trip: 'Field Trip Routes',
   logistics: 'Off Days & Logistics',
   archive: 'Compliance Archive & Certificates',

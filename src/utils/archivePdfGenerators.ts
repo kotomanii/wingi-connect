@@ -95,13 +95,37 @@ export function buildInvoicePdfBuffer(
   const amountDue = Math.round((Number(record.amountDue) || 0) * 100) / 100;
   const amountPaid = Math.round((Number(record.amountPaid) || 0) * 100) / 100;
   const balanceRemaining = Math.max(0, Math.round((amountDue - amountPaid) * 100) / 100);
+  const pdfLineItems = Array.isArray(record.lineItems) ? record.lineItems : [];
+  const carriedForwardTotal =
+    pdfLineItems.length > 0
+      ? Math.round(
+          pdfLineItems
+            .filter((li) => li.type === 'outstanding_balance')
+            .reduce((s, li) => s + (Number(li.totalAmountInclVat) || 0), 0) * 100
+        ) / 100
+      : Math.round((Number(record.carriedForwardAmount) || 0) * 100) / 100;
 
-  const subtotalExclVat = isVatApplicable
-    ? Math.round((amountDue / 1.05) * 100) / 100
-    : amountDue;
-  const vatAmount = isVatApplicable
-    ? Math.round((amountDue - subtotalExclVat) * 100) / 100
-    : 0;
+  const currentGross = Math.max(0, Math.round((amountDue - carriedForwardTotal) * 100) / 100);
+  const subtotalExclVat =
+    pdfLineItems.length > 0
+      ? Math.round(
+          pdfLineItems
+            .filter((li) => li.type !== 'outstanding_balance')
+            .reduce((s, li) => s + (Number(li.netAmountExclVat) || 0), 0) * 100
+        ) / 100
+      : isVatApplicable
+      ? Math.round((currentGross / 1.05) * 100) / 100
+      : currentGross;
+  const vatAmount =
+    pdfLineItems.length > 0
+      ? Math.round(
+          pdfLineItems
+            .filter((li) => li.type !== 'outstanding_balance')
+            .reduce((s, li) => s + (Number(li.vatAmount) || 0), 0) * 100
+        ) / 100
+      : isVatApplicable
+      ? Math.round((currentGross - subtotalExclVat) * 100) / 100
+      : 0;
 
   // Header Section matching OfficialInvoiceSheet
   doc.setDrawColor(15, 23, 42);
@@ -244,7 +268,7 @@ export function buildInvoicePdfBuffer(
   doc.text(safeAscii(record.dueDate), rightColX, gridY + 22.5);
   doc.text(safeAscii(record.paidDate || '-'), rightColX + 46, gridY + 22.5);
 
-  // 6-Column Ledger Table
+  // Itemized Ledger Table
   const tableY = 102;
   doc.setFillColor(248, 250, 252);
   doc.setDrawColor(226, 232, 240);
@@ -253,91 +277,124 @@ export function buildInvoicePdfBuffer(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.2);
   doc.setTextColor(100, 116, 139);
-  doc.text('DESCRIPTION', margin + 3, tableY + 5.8);
-  doc.text('ORIGINAL AMT', margin + 88, tableY + 5.8, { align: 'right' });
+  doc.text('DESCRIPTION & REASON', margin + 3, tableY + 5.8);
+  doc.text('NET (EXCL. VAT)', margin + 108, tableY + 5.8, { align: 'right' });
   doc.setTextColor(79, 70, 229);
-  doc.text('TAX (5% VAT)', margin + 113, tableY + 5.8, { align: 'right' });
+  doc.text('VAT (5%)', margin + 140, tableY + 5.8, { align: 'right' });
   doc.setTextColor(15, 23, 42);
-  doc.text('TOTAL AMT', margin + 138, tableY + 5.8, { align: 'right' });
-  doc.setTextColor(5, 150, 105);
-  doc.text('AMT PAID', margin + 162, tableY + 5.8, { align: 'right' });
-  doc.setTextColor(225, 29, 72);
-  doc.text('BALANCE DUE', pageWidth - margin - 3, tableY + 5.8, { align: 'right' });
+  doc.text('TOTAL (AED)', pageWidth - margin - 3, tableY + 5.8, { align: 'right' });
 
-  doc.setFillColor(255, 255, 255);
-  doc.rect(margin, tableY + 9, contentWidth, 24, 'FD');
-  doc.setTextColor(15, 23, 42);
-  doc.setFontSize(8.5);
-  const pdfDescTitle = isFranchiseInv && Array.isArray(record.franchiseBranches) && record.franchiseBranches.length > 0
-    ? `${record.serviceName || 'GREASE TRAP MAINTENANCE'} (${record.franchiseBranches.length} BRANCHES)`
-    : (record.serviceName || 'Grease Trap Maintenance & Cleaning Service').toUpperCase();
-  doc.text(
-    safeAscii(pdfDescTitle),
-    margin + 3,
-    tableY + 15.5,
-    { maxWidth: 64 }
-  );
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.2);
-  doc.setTextColor(100, 116, 139);
-  const branchBrief = isFranchiseInv && Array.isArray(record.franchiseBranches) && record.franchiseBranches.length > 0
-    ? record.franchiseBranches.map(b => `${b.clientName || b.branchName} (${b.branchName}${b.location ? ` - ${b.location}` : ''})`).slice(0, 3).join(', ')
-    : `Cycle: ${safeAscii(record.billingPeriod)} | Ref: ${recRef}`;
-  doc.text(
-    safeAscii(branchBrief),
-    margin + 3,
-    tableY + 26,
-    { maxWidth: 64 }
-  );
+  let cursorY = tableY + 9;
+  if (pdfLineItems.length > 0) {
+    for (const li of pdfLineItems.slice(0, 8)) {
+      const descText = safeAscii(li.description || 'Service Item');
+      const reasonText = li.reason ? safeAscii(`Reason: ${li.reason}`) : '';
+      const rowHeight = reasonText ? 18 : 11;
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(226, 232, 240);
+      doc.rect(margin, cursorY, contentWidth, rowHeight, 'FD');
 
-  doc.setFont('courier', 'bold');
-  doc.setFontSize(8.2);
-  doc.setTextColor(51, 65, 85);
-  doc.text(`AED ${subtotalExclVat.toFixed(2)}`, margin + 88, tableY + 18, { align: 'right' });
-  doc.setTextColor(79, 70, 229);
-  doc.text(`AED ${vatAmount.toFixed(2)}`, margin + 113, tableY + 18, { align: 'right' });
-  doc.setTextColor(15, 23, 42);
-  doc.text(`AED ${amountDue.toFixed(2)}`, margin + 138, tableY + 18, { align: 'right' });
-  doc.setTextColor(5, 150, 105);
-  doc.text(`AED ${amountPaid.toFixed(2)}`, margin + 162, tableY + 18, { align: 'right' });
-  doc.setTextColor(225, 29, 72);
-  doc.text(`AED ${balanceRemaining.toFixed(2)}`, pageWidth - margin - 3, tableY + 18, { align: 'right' });
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.8);
+      doc.setTextColor(15, 23, 42);
+      doc.text(descText, margin + 3, cursorY + 5.5, { maxWidth: 84 });
+
+      if (reasonText) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.6);
+        doc.setTextColor(71, 85, 105);
+        doc.text(reasonText, margin + 3, cursorY + 10.5, { maxWidth: 84 });
+      }
+
+      doc.setFont('courier', 'bold');
+      doc.setFontSize(7.8);
+      doc.setTextColor(51, 65, 85);
+      doc.text(`AED ${Number(li.netAmountExclVat || 0).toFixed(2)}`, margin + 108, cursorY + 7, { align: 'right' });
+      doc.setTextColor(79, 70, 229);
+      doc.text(
+        li.type === 'outstanding_balance' ? '0.00 (Prev)' : `AED ${Number(li.vatAmount || 0).toFixed(2)}`,
+        margin + 140,
+        cursorY + 7,
+        { align: 'right' }
+      );
+      doc.setTextColor(15, 23, 42);
+      doc.text(`AED ${Number(li.totalAmountInclVat || 0).toFixed(2)}`, pageWidth - margin - 3, cursorY + 7, { align: 'right' });
+      cursorY += rowHeight;
+    }
+  } else {
+    doc.setFillColor(255, 255, 255);
+    doc.rect(margin, cursorY, contentWidth, 22, 'FD');
+    doc.setTextColor(15, 23, 42);
+    doc.setFontSize(8.3);
+    const pdfDescTitle = isFranchiseInv && Array.isArray(record.franchiseBranches) && record.franchiseBranches.length > 0
+      ? `${record.serviceName || 'GREASE TRAP MAINTENANCE'} (${record.franchiseBranches.length} BRANCHES)`
+      : (record.serviceName || 'Grease Trap Maintenance & Cleaning Service').toUpperCase();
+    doc.text(safeAscii(pdfDescTitle), margin + 3, cursorY + 7, { maxWidth: 84 });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.2);
+    doc.setTextColor(100, 116, 139);
+    const branchBrief = isFranchiseInv && Array.isArray(record.franchiseBranches) && record.franchiseBranches.length > 0
+      ? record.franchiseBranches.map(b => `${b.clientName || b.branchName} (${b.branchName}${b.location ? ` - ${b.location}` : ''})`).slice(0, 3).join(', ')
+      : `Cycle: ${safeAscii(record.billingPeriod)} | Ref: ${recRef}`;
+    doc.text(safeAscii(branchBrief), margin + 3, cursorY + 14, { maxWidth: 84 });
+
+    doc.setFont('courier', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(51, 65, 85);
+    doc.text(`AED ${subtotalExclVat.toFixed(2)}`, margin + 108, cursorY + 10, { align: 'right' });
+    doc.setTextColor(79, 70, 229);
+    doc.text(`AED ${vatAmount.toFixed(2)}`, margin + 140, cursorY + 10, { align: 'right' });
+    doc.setTextColor(15, 23, 42);
+    doc.text(`AED ${amountDue.toFixed(2)}`, pageWidth - margin - 3, cursorY + 10, { align: 'right' });
+    cursorY += 22;
+  }
 
   // Tax & Total Calculation Summary Box
-  const sumY = 142;
-  const sumX = pageWidth - margin - 82;
+  const sumY = Math.min(205, cursorY + 8);
+  const sumH = carriedForwardTotal > 0 ? 50 : 42;
+  const sumX = pageWidth - margin - 88;
   doc.setFillColor(248, 250, 252);
   doc.setDrawColor(226, 232, 240);
-  doc.roundedRect(sumX, sumY, 82, 42, 2, 2, 'FD');
+  doc.roundedRect(sumX, sumY, 88, sumH, 2, 2, 'FD');
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
+  doc.setFontSize(7.8);
   doc.setTextColor(71, 85, 105);
-  doc.text('Original Amount (Excl. Tax):', sumX + 4, sumY + 8);
+  doc.text(carriedForwardTotal > 0 ? 'Current Services (Excl. VAT):' : 'Original Amount (Excl. Tax):', sumX + 4, sumY + 8);
   doc.text(`AED ${subtotalExclVat.toFixed(2)}`, pageWidth - margin - 4, sumY + 8, { align: 'right' });
 
   doc.setTextColor(67, 56, 202);
-  doc.text('Federal Tax Authority (5% VAT):', sumX + 4, sumY + 15);
+  doc.text(carriedForwardTotal > 0 ? 'VAT 5% (Current Services):' : 'Federal Tax Authority (5% VAT):', sumX + 4, sumY + 15);
   doc.text(`+ AED ${vatAmount.toFixed(2)}`, pageWidth - margin - 4, sumY + 15, { align: 'right' });
 
-  doc.setDrawColor(203, 213, 225);
-  doc.line(sumX + 4, sumY + 19, pageWidth - margin - 4, sumY + 19);
+  let totalLineY = sumY + 26;
+  if (carriedForwardTotal > 0) {
+    doc.setTextColor(190, 18, 60);
+    doc.text('Carried-Forward Balance (No VAT):', sumX + 4, sumY + 22);
+    doc.text(`+ AED ${carriedForwardTotal.toFixed(2)}`, pageWidth - margin - 4, sumY + 22, { align: 'right' });
+    totalLineY = sumY + 34;
+    doc.setDrawColor(203, 213, 225);
+    doc.line(sumX + 4, sumY + 26, pageWidth - margin - 4, sumY + 26);
+  } else {
+    doc.setDrawColor(203, 213, 225);
+    doc.line(sumX + 4, sumY + 19, pageWidth - margin - 4, sumY + 19);
+  }
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
+  doc.setFontSize(9.2);
   doc.setTextColor(15, 23, 42);
-  doc.text('Total Amount (Tax Incl.):', sumX + 4, sumY + 26);
+  doc.text(carriedForwardTotal > 0 ? 'Grand Total Due:' : 'Total Amount (Tax Incl.):', sumX + 4, totalLineY);
   doc.setTextColor(79, 70, 229);
-  doc.text(`AED ${amountDue.toFixed(2)}`, pageWidth - margin - 4, sumY + 26, { align: 'right' });
+  doc.text(`AED ${amountDue.toFixed(2)}`, pageWidth - margin - 4, totalLineY, { align: 'right' });
 
-  doc.setFontSize(8.2);
+  doc.setFontSize(8);
   doc.setTextColor(51, 65, 85);
-  doc.text('Balance Due:', sumX + 4, sumY + 35);
+  doc.text(`Paid: AED ${amountPaid.toFixed(2)}  |  Balance Due:`, sumX + 4, sumY + sumH - 7);
   doc.setTextColor(balanceRemaining > 0 ? 225 : 5, balanceRemaining > 0 ? 29 : 150, balanceRemaining > 0 ? 72 : 105);
-  doc.text(`AED ${balanceRemaining.toFixed(2)}`, pageWidth - margin - 4, sumY + 35, { align: 'right' });
+  doc.text(`AED ${balanceRemaining.toFixed(2)}`, pageWidth - margin - 4, sumY + sumH - 7, { align: 'right' });
 
   // Signatures Area
-  const sigY = 198;
+  const sigY = Math.min(220, sumY + sumH + 8);
   const sigBoxW = (contentWidth - 8) / 2;
   const sigRx = margin + sigBoxW + 8;
   doc.setDrawColor(226, 232, 240);
